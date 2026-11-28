@@ -133,9 +133,13 @@ Paths are from the repository root. Today's code is named where the action exist
 - DocumentsUI `EXTRA_INITIAL_URI` handling: https://android.googlesource.com/platform/packages/apps/DocumentsUI/+/refs/heads/main/src/com/android/documentsui/picker/ActionHandler.java
 - Subfolders of `Download` can be granted: https://commonsware.com/R/pages/chap-scoped-006
 
+## What is built
+
+Everything in the chart, with one exception. Use same folder for an earlier install's files uses the fallback described above: the picker opens at the torrent's folder, but Maglev can't write to those files by their path, so choosing that same folder comes back refused and the dialog then offers only Pick a folder (the model's PickerBack). Writing through file descriptors from the grant (`openFileDescriptor(childDocumentUri, "rw")`, handed to an fd-backed librqbit storage and reopened each time the torrent starts) is a follow-up.
+
 ## On a phone
 
-1. Install a build, add a multi-file torrent, let it reach 20%. Uninstall, install a build signed with another key, add the same torrent. The dialog says the files are from an earlier install. Use same folder opens Android's picker inside `Download/Maglev/<name>`; Use this folder, Allow. The torrent rechecks and continues from about 20%, in the same folder. No `<name> (1)` folder appears.
+1. Install a build, add a multi-file torrent, let it reach 20%. Uninstall, install a build signed with another key, add the same torrent. The dialog says the files are from an earlier install. Use same folder opens Android's picker inside `Download/Maglev/<name>`; Use this folder, Allow. The torrent rechecks and continues from about 20%, in the same folder. No `<name> (1)` folder appears. Until the fd-backed writes land, the same folder comes back refused and the dialog offers only Pick a folder; picking another folder adds the torrent there.
 2. Same as 1, but back out of the picker: the dialog comes back. Cancel: the row says Needs your choice and the torrent stays stopped; nothing in the folder changed. Tap the row's button: the dialog opens again.
 3. Same as 1, but add the torrent from a watch or a feed while Maglev is on screen: no dialog; the row says Needs your choice.
 4. Download a torrent part way, close Maglev (swipe it away and stop the service), delete the folder in a file manager, open Maglev. The torrent shows Needs your choice, and the folder was not made again. Use same folder: the deleted files download again from zero in the same folder.
