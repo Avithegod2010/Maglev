@@ -134,4 +134,4 @@ npm run check:refs   # no new references to private notes
 npm run models       # when you touched a model or a feature's states (needs Java 11+)
 ```
 
-The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models always) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.
+The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models first; nothing else runs if they fail) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.

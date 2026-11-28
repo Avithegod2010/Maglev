@@ -77,7 +77,8 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 
 | Workflow | When | Job | What it runs |
 |---|---|---|---|
-| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. Clippy runs but does not block |
+| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual | **Models** | Installs Java and runs `npm run models` first; if any model fails, every other CI job is skipped |
+| | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. Clippy runs but does not block |
 | | | **JS checks** | `npm run typecheck`, `npm test`, `npm run test:assistant`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI. Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
 | | | **Build APK** | Prebuild and release build, APK signing check, versionCode check (base × 10 + ABI digit), then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`) |
@@ -85,11 +86,11 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 | | | **Reuse pull request APKs** | On a push to `main`, takes the APKs from the pull request's own CI run when the tree is identical, so the build is not repeated. Not a test |
 | `e2e.yml` | a `v*` tag, manual | **Maestro flows** | The flows in `.maestro/` on an API 34 x86_64 emulator, against the APK CI built. Report-only: a failing flow warns and writes a summary but never turns the run red |
 | `audit.yml` | Mondays 04:17 UTC, manual, and pull requests that change a lockfile | **cargo audit**, **npm audit** | Known advisories in Rust and npm dependencies. npm fails on high severity, production dependencies only |
-| `release-apk.yml` | a `v*` tag, manual | **Reuse CI APKs**, **Build Android APK**, **Publish release** | Checks the tag against `app.json` (`bump-version.js check`) and that the release notes build, then reuses or builds the APKs and publishes. It adds no tests of its own |
-| `checks.yml` | pull requests, pushes to `dev` and `main`, manual | **Models**, **No private references** | See [Models](#models) and the line below |
+| `release-apk.yml` | a `v*` tag, manual | **Reuse CI APKs**, **Build Android APK**, **Publish release** | Checks the tag against `app.json` (`bump-version.js check`), that the release notes build, and runs `npm run models`, then reuses or builds the APKs and publishes |
+| `checks.yml` | pull requests, pushes to `dev` and `main`, manual | **No private references** | Checks added lines on PRs into `dev` for references to private notes |
 | `pr-evidence.yml` | every pull request: opened, edited, new commits, ready for review | **PR evidence** | Warns, never blocks, when the description leaves an evidence section empty. See [the PR evidence check](#the-pr-evidence-check) |
 
-**Models** installs Java and runs `npm run models` on every pull request and every push to `dev` and `main`. **No private references** runs only on pull requests into `dev`. It runs `scripts/check-private-refs.js` over the lines your PR adds, and fails if a comment, doc or label cites a private design document. A file you only moved adds no lines. Run `npm run check:refs` before you push. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
+**Models** installs Java and runs `npm run models` first in `ci.yml` on every pull request and every push to `dev` and `main`; nothing else in `ci.yml` runs if it fails. **No private references** runs only on pull requests into `dev`. It runs `scripts/check-private-refs.js` over the lines your PR adds, and fails if a comment, doc or label cites a private design document. A file you only moved adds no lines. Run `npm run check:refs` before you push. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 

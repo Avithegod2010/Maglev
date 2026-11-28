@@ -15,7 +15,7 @@
 // exit 1 for P0 failures), and a check can skip part of itself when the private design documents are not
 // checked out. This runner reads the output as well as the exit code, so both show up.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -371,6 +371,26 @@ async function main() {
 
   console.log(`Running ${selected.length} checks${wanted.length ? ` for ${wanted.join(', ')}` : ''}, ${jobs} at a time.\n`);
   const t0 = Date.now();
+
+  // Run TLA+ models first when Java 11+ is available locally; otherwise note it in one line and continue.
+  if (!wanted.length) {
+    const jv = spawnSync('java', ['-version'], { encoding: 'utf8' });
+    const verText = `${jv.stdout || ''}\n${jv.stderr || ''}`;
+    const verMatch = /version "(\d+)(?:\.(\d+))?/.exec(verText);
+    const major = verMatch ? (verMatch[1] === '1' ? Number(verMatch[2] || 0) : Number(verMatch[1])) : 0;
+    if (jv.status === 0 && major >= 11) {
+      const mRes = await run({ name: 'models', cmd: [process.execPath, 'scripts/check-models.js'] });
+      const mJudge = judge(mRes);
+      results.push({ ...mRes, ...mJudge });
+      const note = mJudge.status === 'PASS' ? '' : `  [${mJudge.note}]`;
+      if (!quiet || mJudge.status !== 'PASS') {
+        console.log(`${pad(mJudge.status, 4)} ${pad(mRes.secs.toFixed(1) + 's', 6)} ${pad('models', width)}  TLA+ state-machine models in specs/.${note}`);
+      }
+    } else if (!quiet) {
+      console.log(`${pad('SKIP', 4)} ${pad('0.0s', 6)} ${pad('models', width)}  TLA+ models skipped (Java 11+ not installed).`);
+    }
+  }
+
   for (const c of alone) report(await run(c));
   let next = 0;
   await Promise.all(
