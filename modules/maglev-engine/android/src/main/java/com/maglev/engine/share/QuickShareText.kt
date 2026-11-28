@@ -28,6 +28,10 @@ object QuickShareText {
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
     const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
 
+    /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
+    fun notEnoughSpace(shortfall: String, othersPending: Boolean) =
+        "Not enough space. Free up $shortfall to download this." + if (othersPending) " Your other downloads are using the rest." else ""
+
     /** Some files of a share were skipped. [total] is how many the user shared. Mirrors `quickShareCopy.someKept`. */
     fun someKept(kept: Int, total: Int) = "Added $kept of $total files. The rest couldn't be read."
 }

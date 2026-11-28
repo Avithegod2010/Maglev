@@ -357,7 +357,7 @@ class QuickShareActivity : Activity() {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     low != null -> CardState(
-                        Glyph.WARNING, title, detail, folderName(), "Needs ${size(low.needBytes)}, ${size(low.freeBytes)} free",
+                        Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
                         CardButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, !adding),
                         CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE),
                     )
