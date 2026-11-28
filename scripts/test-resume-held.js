@@ -37,7 +37,9 @@ const row = (o = {}) => ({
   let s = model.torrentStatus(row(), '—');
   check('finished + files_changed: "Done · Files changed", no percent, size on the right', s.lead === 'Done · Files changed' && !s.pct && s.value === '24.0 GB' && s.slot === 'size', JSON.stringify(s));
   s = model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing' }), '—');
-  check('finished + files_missing: "Done · Files missing"', s.lead === 'Done · Files missing' && !s.pct, JSON.stringify(s));
+  check('finished + files_missing: "Done · Needs your choice"', s.lead === 'Done · Needs your choice' && !s.pct, JSON.stringify(s));
+  s = model.torrentStatus(row({ pausedBy: 'files_foreign', health: 'files_foreign' }), '—');
+  check('finished + files_foreign: "Done · Needs your choice"', s.lead === 'Done · Needs your choice' && !s.pct, JSON.stringify(s));
   s = model.torrentStatus(row({ pausedBy: 'user', health: null }), '—');
   check('finished + user pause: "Done · Paused"', s.lead === 'Done · Paused' && !s.pct, JSON.stringify(s));
   s = model.torrentStatus(row({ finished: false, pausedBy: 'user', health: null }), '—');
@@ -51,11 +53,16 @@ const row = (o = {}) => ({
 
   console.log('[no Resume for a held torrent]');
   check('card: files_changed has no button', model.torrentCardAction(row()) === null);
-  check('card: files_missing has no button', model.torrentCardAction(row({ pausedBy: 'files_missing', health: 'files_missing' })) === null);
+  for (const tag of ['files_missing', 'files_foreign']) {
+    const a = model.torrentCardAction(row({ pausedBy: tag, health: tag }));
+    check(`card: ${tag} offers Choose folder`, !!a && a.kind === 'choose' && a.label === 'Choose folder' && a.icon === 'folder', JSON.stringify(a));
+    const u = model.torrentCardAction(row({ pausedBy: 'user', health: tag }));
+    check(`card: user pause over ${tag} still offers Choose folder`, !!u && u.kind === 'choose', JSON.stringify(u));
+  }
   check('card: user pause over a files_changed tag has no button', model.torrentCardAction(row({ pausedBy: 'user' })) === null);
   check('card: a plain user pause still resumes', model.torrentCardAction(row({ pausedBy: 'user', health: null }))?.kind === 'resume');
   check('swipe: no right swipe for a held torrent', swipePlan({ action: model.torrentCardAction(row({ pausedBy: 'user' })), busy: false, selectionMode: false, enabled: true }).right === null);
-  check('isHeldByFiles', model.isHeldByFiles(row()) && model.isHeldByFiles({ pausedBy: 'files_missing' }) && !model.isHeldByFiles({ pausedBy: 'user', health: 'storage_full' }) && !model.isHeldByFiles({}));
+  check('isHeldByFiles', model.isHeldByFiles(row()) && model.isHeldByFiles({ pausedBy: 'files_missing' }) && model.isHeldByFiles({ health: 'files_foreign' }) && !model.isHeldByFiles({ pausedBy: 'user', health: 'storage_full' }) && !model.isHeldByFiles({}));
 
   const list = [row({ id: 'h1' }), row({ id: 'h2', pausedBy: 'user' }), row({ id: 'u', pausedBy: 'user', health: null }), row({ id: 'n', pausedBy: null, health: null }), row({ id: 'w', pausedBy: 'wifi_only', health: null }), row({ id: 'd', state: 'DOWNLOADING', pausedBy: null, health: null }), row({ id: 'p', pausedBy: 'user', health: null })];
   check('Resume all and bulk Resume skip held torrents', rules.resumableIds(list, (id) => id === 'p').join() === 'u,n', rules.resumableIds(list).join());
@@ -68,6 +75,8 @@ const row = (o = {}) => ({
   check('held by files_missing: the engine message and Open', /missing/.test(n.message) && n.openTorrent);
   n = rules.resumeFailureNotice(refused, row({ pausedBy: 'user', health: null }), 'Season');
   check('UNSUPPORTED without a file hold keeps the generic text', n.message === "Couldn't resume Season. Try again." && !n.openTorrent, JSON.stringify(n));
+  n = rules.resumeFailureNotice({ ok: false, code: 'FILES_MISSING', message: 'Some files are missing. Choose what to do with them first.' }, row({ pausedBy: 'user', health: null }), 'Season');
+  check('FILES_MISSING before the row shows the tag: the engine message and Open', /missing/.test(n.message) && n.openTorrent, JSON.stringify(n));
   n = rules.resumeFailureNotice({ ok: false, code: 'INTERNAL', message: 'boom' }, row(), 'Season');
   check('another failure keeps the generic text', n.message === "Couldn't resume Season. Try again." && !n.openTorrent);
   n = rules.resumeFailureNotice(refused, undefined, 'Season');
@@ -83,7 +92,7 @@ const row = (o = {}) => ({
   check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   const ra = kt.slice(kt.indexOf('fun resumeAll()'), kt.indexOf('fun resumeAll()') + 1200);
-  check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /!heldByFiles/.test(ra));
+  check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /!heldByFiles/.test(ra));
 
   console.log('[Rust source]');
   const fh = read('native/maglev-core/src/file_health.rs');

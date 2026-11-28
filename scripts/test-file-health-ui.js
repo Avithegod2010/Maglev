@@ -97,7 +97,7 @@ async function main() {
   check('missing banner title (1 file)', m.fileHealthBanner({ kind: 'missing', indices: [1] }).title === '1 file was deleted outside Maglev.');
   check(
     'missing banner buttons',
-    JSON.stringify(b2.buttons.map((b) => b.label)) === JSON.stringify(['Stop downloading them', 'Download again', 'Pick folder']),
+    JSON.stringify(b2.buttons.map((b) => b.label)) === JSON.stringify(['Stop downloading them', 'Use same folder', 'Pick a folder']),
   );
   const bc = m.fileHealthBanner(changed);
   check('changed banner title', bc.title === 'Files were changed after downloading. Recheck before sharing them?');
@@ -115,7 +115,8 @@ async function main() {
 
   // State labels
   const labels = {
-    files_missing: 'Files missing',
+    files_missing: 'Needs your choice',
+    files_foreign: 'Needs your choice',
     files_changed: 'Files changed',
     storage_full: 'Storage full',
     storage_unavailable: 'SD card removed',
