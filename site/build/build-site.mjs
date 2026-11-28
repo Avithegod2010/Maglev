@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the static site in site/ from site/build/content.json, site/build/compare.json and app.json.
 //   node site/build/build-site.mjs
-// The output (index.html, compare/index.html, 404.html, sitemap.xml, robots.txt, llms.txt) is committed;
+// The output (index.html, compare/index.html, brand/index.html, 404.html, sitemap.xml, brand.json, llms.txt, ...) is committed;
 // GitHub Pages serves it as is. site/assets/site.css and site/assets/site.js are hand-written.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,7 @@ const BASE_PATH = new URL(SITE_URL).pathname.replace(/\/$/, ''); // "/maglev"
 const A = `${BASE_PATH}/`; // asset prefix
 const HOME = BASE_PATH;
 const COMPARE = `${BASE_PATH}/compare`;
+const BRAND = `${BASE_PATH}/brand`;
 const abs = (p = '') => (p ? `${SITE_URL}/${p}` : SITE_URL);
 const REPO = 'https://github.com/Kaos599/Maglev';
 const RELEASES = `${REPO}/releases/latest`;
@@ -92,6 +93,8 @@ const icon = (name, cls = 'px') => {
 const TITLE = 'Maglev: free video, link and torrent downloader for Android';
 const DESC =
   'Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.';
+/** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
+const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
 const ldBlock = (o) => `<script type="application/ld+json">\n${JSON.stringify(o, null, 2).replace(/</g, '\\u003c')}\n</script>`;
 // Same @id as the Person on harshdayal.dev, so the two graphs join.
@@ -255,6 +258,7 @@ const footer = (home, { compare = true } = {}) => `<footer class="foot">
       <li><a href="${home}#faq">FAQ</a></li>
       <li><a href="${ISSUES}" rel="noopener">Report a bug</a></li>
       <li><a href="${BASE_PATH}/privacy">Privacy</a></li>
+      <li><a href="${BRAND}">Brand</a></li>
       <li><a href="${LICENSE_URL}" rel="noopener">GPL-3.0 licence</a></li>
     </ul>
     <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v${esc(VERSION)}, page updated ${esc(UPDATED_HUMAN)}.</p>
@@ -314,7 +318,7 @@ function indexLd() {
         license: LICENSE_URL,
         downloadUrl: RELEASES,
         sameAs: [REPO],
-        image: abs('assets/icon-512.png'),
+        image: { '@type': 'ImageObject', url: abs('assets/icon-512.png'), width: 512, height: 512, caption: 'The Maglev app icon: a pixel maglev train on a deep teal tile' },
         screenshot: C.screens.map((s) => ({ '@type': 'ImageObject', url: abs(`assets/screens/${s.id}-1080.webp`), width: 1080, height: 2400, caption: s.title, description: s.description })),
         author: PERSON_REF,
       },
@@ -404,7 +408,7 @@ ${header(A, HOME, { compare: !!cmp })}
       </ul>
     </div>
     <div class="hero-art" aria-hidden="true">
-      <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="">
+      <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="${esc(MARK_ALT)}">
       <div class="rails"><i></i><i></i><i></i></div>
     </div>
   </div>
@@ -901,6 +905,127 @@ ${footer(HOME, { compare: !!cmp })}
 `;
 }
 
+// ---------------------------------------------------------------- brand/index.html and brand.json
+
+const BRAND_DESC = 'Maglev is a free, open source Android app that downloads almost any link: videos, files, magnets and torrents.';
+const BRAND_COLOURS = [
+  { name: 'App icon tile', hex: '#0B2A30' },
+  { name: 'Train body', hex: '#A5FB48' },
+  { name: 'Speed lines and rails', hex: '#01E5EF' },
+  { name: 'App accent', hex: '#CCFF00' },
+  { name: 'App background', hex: '#05070A' },
+];
+const fileKb = (p) => `${Math.max(1, Math.round(fs.statSync(path.join(SITE, p)).size / 1024))} KB`;
+/** The logo files on this site. Sizes and formats are stated here once and shown on the page. */
+const BRAND_FILES = [
+  { id: 'icon', file: 'assets/icon-512.png', title: 'App icon', format: 'PNG', size: '512 by 512 px', width: 512, height: 512,
+    alt: 'The Maglev app icon: a pixel maglev train with lime and cyan lines on a deep teal square', note: 'The icon as it appears on the home screen.', dark: false },
+  { id: 'mark', file: 'assets/mark.svg', title: 'Mark', format: 'SVG', size: 'scales to any size', width: 107, height: 44,
+    alt: 'The Maglev mark, a pixel maglev train in lime with cyan speed lines', note: 'The train on its own, without the tile.', dark: true },
+  { id: 'wordmark', file: 'assets/wordmark.svg', title: 'Wordmark', format: 'SVG', size: 'scales to any size', width: 280, height: 56,
+    alt: 'The word MAGLEV in light pixel letters', note: 'The name in pixel letters. It is light grey, so use it on a dark background.', dark: true },
+  { id: 'social', file: 'assets/og.png', title: 'Social preview', format: 'PNG', size: '1200 by 630 px', width: 1200, height: 630,
+    alt: OG_ALT, note: 'The picture shown when a Maglev link is shared.', dark: false },
+];
+
+function brandJson() {
+  const j = {
+    name: 'Maglev',
+    description: BRAND_DESC,
+    website: SITE_URL,
+    repository: REPO,
+    platform: 'Android 7.0 or later',
+    license: 'GPL-3.0',
+    branding: {
+      page: abs('brand'),
+      icon: { url: abs('assets/icon-512.png'), type: 'image/png', width: 512, height: 512 },
+      mark: { url: abs('assets/mark.svg'), type: 'image/svg+xml' },
+      wordmark: { url: abs('assets/wordmark.svg'), type: 'image/svg+xml' },
+      socialPreview: { url: abs('assets/og.png'), type: 'image/png', width: 1200, height: 630 },
+      colors: Object.fromEntries(BRAND_COLOURS.map((c) => [c.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), c.hex])),
+    },
+  };
+  return `${JSON.stringify(j, null, 2)}\n`;
+}
+
+function brandPage(cmp) {
+  const url = abs('brand');
+  const title = 'Maglev logo, icon and colours';
+  const desc = 'Download the Maglev app icon, mark, wordmark and social preview, with the brand colours.';
+  const ld = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebPage',
+        '@id': `${url}#webpage`,
+        url,
+        name: title,
+        description: desc,
+        isPartOf: { '@id': `${SITE_URL}#website` },
+        about: { '@id': `${SITE_URL}#app` },
+        primaryImageOfPage: { '@type': 'ImageObject', url: abs('assets/icon-512.png'), width: 512, height: 512 },
+        dateModified: UPDATED,
+        author: PERSON_REF,
+        inLanguage: 'en',
+      },
+      PERSON,
+    ],
+  };
+  const fig = (f) => `    <figure class="brand-card" id="${f.id}">
+      <div class="brand-art${f.dark ? ' on-dark' : ''}"><img src="${A}${f.file}" width="${f.width}" height="${f.height}" alt="${esc(f.alt)}" loading="lazy" decoding="async"></div>
+      <figcaption>
+        <h3>${esc(f.title)}</h3>
+        <p>${esc(f.note)}</p>
+        <p class="brand-meta">${f.format}, ${esc(f.size)}, ${fileKb(f.file)}</p>
+        <a class="btn small" href="${A}${f.file}" download>${icon('download')}<span>Download ${f.format}</span></a>
+      </figcaption>
+    </figure>`;
+  const swatch = (c) => `      <li><span class="swatch" style="background:${c.hex}" aria-hidden="true"></span><span class="sw-name">${esc(c.name)}</span><code>${c.hex}</code></li>`;
+  return `${head({ title: `${title} | Maglev`, desc, base: A, canonical: url })}
+${ogTags({ title: `${title} | Maglev`, desc, url })}
+${ldBlock(ld)}
+</head>
+<body>
+${header(A, HOME, { compare: !!cmp })}
+<script src="${A}assets/site.js" defer></script>
+<script src="${A}assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">Brand</li></ol></nav>
+    <h1 id="page-title">${esc(title)}</h1>
+    <p class="lede">${esc(BRAND_DESC)} Use these files when you write about it or link to it.</p>
+    <p class="meta"><a href="${REPO}" rel="noopener">Source code on GitHub</a> · <a href="${ALL_RELEASES}" rel="noopener">Releases</a> · <a href="${BASE_PATH}/brand.json">brand.json</a></p>
+  </div>
+</section>
+<section class="prose-sec" aria-labelledby="files-title">
+  <div class="wrap">
+    <h2 class="h2" id="files-title">Logo files</h2>
+    <div class="brand-grid">
+${BRAND_FILES.map(fig).join('\n')}
+    </div>
+  </div>
+</section>
+<section class="prose-sec" aria-labelledby="colours-title">
+  <div class="wrap narrow prose">
+    <h2 class="h2" id="colours-title">Colours</h2>
+    <ul class="swatches">
+${BRAND_COLOURS.map(swatch).join('\n')}
+    </ul>
+    <h2 class="h2">For machines</h2>
+    <p>The same names, sizes and absolute links are in <a href="${BASE_PATH}/brand.json">brand.json</a>.</p>
+    <h2 class="h2">Using the logo</h2>
+    <p>The Maglev code is open source under the <a href="${LICENSE_URL}" rel="noopener">GPL-3.0 licence</a>. That licence covers the code. The project does not give the logo a licence of its own. Please don't change the logo, and don't use it to suggest that Maglev backs something it doesn't.</p>
+  </div>
+</section>
+</main>
+${footer(HOME, { compare: !!cmp })}
+</body>
+</html>
+`;
+}
+
 // ---------------------------------------------------------------- 404.html
 
 // GitHub Pages serves 404.html at whatever path was asked for, so relative paths would break:
@@ -912,7 +1037,7 @@ ${header(A, HOME, { compare: !!cmp })}
 <main id="main" class="nf">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap nf-in">
-    <img class="mark" src="${A}assets/mark.svg" width="180" height="74" alt="">
+    <img class="mark" src="${A}assets/mark.svg" width="180" height="74" alt="${esc(MARK_ALT)}">
     <h1>This page isn't here.</h1>
     <p class="lede">The link may be old, or the address has a typo.</p>
     <div class="ctas">
@@ -950,13 +1075,11 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
     <loc>${abs('privacy')}</loc>
     <lastmod>${C.privacy.updated}</lastmod>
   </url>` : ''}
+  <url>
+    <loc>${abs('brand')}</loc>
+    <lastmod>${UPDATED}</lastmod>
+  </url>
 </urlset>
-`;
-
-const robots = () => `User-agent: *
-Allow: /
-
-Sitemap: ${abs('sitemap.xml')}
 `;
 
 const llms = (cmp) => `# Maglev
@@ -996,6 +1119,7 @@ ${G.guides.map((x) => `- [${x.h1}](${abs(x.slug)})`).join('\n')}
 - [Source code](${REPO})
 - [Report a bug](${ISSUES})
 - [Get updates with Obtainium](${OBTAINIUM})
+- [Brand: logo, icon and colours](${abs('brand')}), also as [brand.json](${abs('brand.json')}) (app icon: ${abs('assets/icon-512.png')})
 - [License](${LICENSE_URL})
 ${cmp ? `
 ## Comparison (checked ${cmp.checkedOn}; anything not listed on an app's own pages counts as No)
@@ -1022,12 +1146,13 @@ const files = {
   'index.html': index(cmp),
   '404.html': notFound(cmp),
   'sitemap.xml': sitemap(cmp),
-  'robots.txt': robots(),
+  'brand.json': brandJson(),
   'llms.txt': llms(cmp),
 };
 if (cmp) files['compare/index.html'] = comparePage(cmp);
 if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html`] = alternativePage(cmp, alt);
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
+files['brand/index.html'] = brandPage(cmp);
 if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);
 else fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
 for (const [name, body] of Object.entries(files)) {
