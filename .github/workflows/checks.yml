@@ -1,7 +1,7 @@
 name: Checks
 
-# Fast checks that don't need the app built: the state-machine models in specs/, and a guard against
-# comments and docs that point at planning documents outside this repository.
+# Fast checks that don't need the app built: a guard against comments and docs that point at
+# planning documents outside this repository. (State-machine models run first in ci.yml.)
 on:
   pull_request:
   push:
@@ -17,37 +17,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  models:
-    name: Models
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22.18'
-
-      - name: Setup Java
-        # TLC, the TLA+ model checker, runs on Java 11 or newer.
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache the model checker
-        # check-models.js downloads tla2tools.jar into .cache/tla and checks its sha256. The key is the jar's
-        # version (TLA_VERSION in that script); change both together.
-        uses: actions/cache@v6
-        with:
-          path: .cache/tla
-          key: tla-1.7.4
-
-      - name: Check every model
-        run: node scripts/check-models.js
-
   private-refs:
     name: No private references
     # Only pull requests into dev: that is where contributions land. A release pull request from dev to main

@@ -61,6 +61,21 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.js build "${{ github.ref_name }}" > /dev/null
 
+      - name: Setup Java for TLA+ models
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Check every TLA+ model before building
+        run: npm run models
+
       - name: Find and download the CI APKs for this commit
         id: find
         # Never fail the release because reuse was not possible; the build job is the fallback.
