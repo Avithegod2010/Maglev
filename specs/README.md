@@ -50,4 +50,5 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 | [`transfer-rules/`](transfer-rules/) | How governance rule tags (Wi-Fi, VPN, battery, schedule, storage) pause and resume transfers alongside user pauses and "Resume anyway". |
 | [`torrents/`](torrents/) | How Rust's scheduler assigns download and seed slots, parks finished torrents, enforces seed limits and file-health tags, and skips moving torrents. |
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
+| [`adblock-lists/`](adblock-lists/) | How the browser's filter lists download, compile into an engine and swap in, so pages are never unfiltered mid-update and a list switched off takes effect without a restart. Planned for 1.2 (#279). |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |
