@@ -119,7 +119,9 @@ export function reasonFor(key: string | null | undefined, ctx: BlockContext = {}
     case 'seed_limit':
       return fixed(key, 'Done', 'Done', 'It reached your seeding limit.', null, false);
     case 'files_missing':
-      return fixed(key, 'Files missing', 'Files missing', "Maglev can't find the downloaded files.", null, false);
+      return fixed(key, 'Needs your choice', 'Needs your choice', 'Some files were deleted outside Maglev.', null, false);
+    case 'files_foreign':
+      return fixed(key, 'Needs your choice', 'Needs your choice', 'Files from an earlier install are in this folder.', null, false);
     case 'files_changed':
       return fixed(key, 'Files changed', 'Files changed', 'The files on your phone changed since Maglev last checked.', null, false);
     case 'storage_unavailable':
@@ -181,7 +183,7 @@ export interface HeldItem {
   pausedBy?: string | null;
 }
 
-const NOT_A_RULE = new Set(['user', 'seed_limit', 'files_missing', 'files_changed', 'storage_unavailable', 'no_peers']);
+const NOT_A_RULE = new Set(['user', 'seed_limit', 'files_missing', 'files_foreign', 'files_changed', 'storage_unavailable', 'no_peers']);
 
 /**
  * Every reason that holds this item, for the "Why it's paused" block. Lists each active block that

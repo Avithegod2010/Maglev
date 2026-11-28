@@ -1477,6 +1477,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'storage_unavailable': return { plain: "The SD card isn't there.", fixes: ['Put the SD card back', 'Move the download'] };
       case 'files_missing':
       case 'files_changed': return { plain: 'Files were deleted or changed outside Maglev.', fixes: ['Restore the files', 'Stop downloading the missing ones', 'Recheck'] };
+      case 'files_foreign': return { plain: 'Files from an earlier install of Maglev are in its folder.', fixes: ['Open the download and pick a folder'] };
       case 'no_peers': return { plain: 'No one is sharing this yet.', fixes: ['Keep trying', 'Remove it'] };
       default: return { plain: 'It is paused.', fixes: ['Resume'] };
     }

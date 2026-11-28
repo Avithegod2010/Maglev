@@ -1217,7 +1217,7 @@ object EngineHost {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
-            val heldByFiles = health == "files_changed" || health == "files_missing"
+            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
                 if (isOk(call { NativeCore.nativeResume(id) })) n++
