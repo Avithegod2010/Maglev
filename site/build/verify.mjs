@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the built site (index.html, compare/index.html, privacy/index.html, 404.html). Exits 1 on any problem.
+// Checks the built site (index.html, compare/index.html, privacy/index.html, brand/index.html, 404.html). Exits 1 on any problem.
 //   node site/build/verify.mjs                 static checks only (no browser)
 //   node site/build/verify.mjs --shots <dir> [--prefix v4]   also renders index and 404 at 390x844 and 1440x900 with
 //                                              Playwright, checks layout, and writes screenshots to <dir>
@@ -114,8 +114,19 @@ function checkGuide(g) {
   if (!html.includes('href="/maglev/compare"')) fail(`${name}: no link to the compare page`);
 }
 
+/** brand.json: every URL it names is an absolute /maglev URL for a file that exists. */
+function checkBrand() {
+  const file = path.join(SITE, 'brand.json');
+  if (!fs.existsSync(file)) return fail('brand.json missing');
+  const urls = [];
+  const walk = (o) => { for (const v of Object.values(o)) { if (typeof v === 'string' && /^https:\/\/harshdayal\.dev\/maglev\//.test(v)) urls.push(v); else if (v && typeof v === 'object') walk(v); } };
+  try { walk(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch (e) { return fail(`brand.json does not parse: ${e.message}`); }
+  for (const u of urls) if (!fs.existsSync(fileFor(new URL(u).pathname))) fail(`brand.json: ${u} does not exist`);
+  if (urls.length < 5) fail(`brand.json names only ${urls.length} URLs`);
+}
+
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   for (const name of pages) {
@@ -141,6 +152,9 @@ function staticChecks() {
   const sm = fs.readFileSync(path.join(SITE, 'sitemap.xml'), 'utf8');
   if (pages.includes('compare/index.html') && !sm.includes('/maglev/compare</loc>')) fail('sitemap.xml lacks /maglev/compare');
   if (pages.includes('privacy/index.html') && !sm.includes('/maglev/privacy</loc>')) fail('sitemap.xml lacks /maglev/privacy');
+  if (!sm.includes('/maglev/brand</loc>')) fail('sitemap.xml lacks /maglev/brand');
+  if (fs.existsSync(path.join(SITE, 'robots.txt'))) fail('site/robots.txt exists: robots.txt is only read at the domain root, so none is built here');
+  checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
   for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
@@ -163,7 +177,7 @@ function loadPlaywright() {
   throw new Error('playwright-core not found. Run `npx --yes playwright-core@1.58.2 --version` once, or set PLAYWRIGHT_CORE.');
 }
 
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.txt': 'text/plain', '.ico': 'image/x-icon' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.json': 'application/json', '.txt': 'text/plain', '.ico': 'image/x-icon' };
 
 /** Serves site/ under /maglev, slashless like the real host (/maglev, /maglev/compare). Unknown paths get 404.html with status 404. */
 function serve() {
@@ -189,7 +203,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
   for (const [name, url] of targets) {
     for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const ctx = await browser.newContext({ viewport: vp });
