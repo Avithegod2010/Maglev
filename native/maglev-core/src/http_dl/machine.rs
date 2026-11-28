@@ -170,6 +170,11 @@ pub enum Event {
     MuxFailed,
     /// Extra (streams): Retry after `MuxFailed` runs the join again, nothing is fetched.
     RetryMux,
+    /// Extra: Download again on a finished download whose file was deleted outside Maglev. The driver has already
+    /// dropped every byte the record held, so this is a new probe, not a resume.
+    UserRedownload,
+    /// Extra: `UserRedownload` while governance blocks. Goes to the pause instead of the network.
+    UserRedownloadBlocked(PauseReason),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +345,9 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
 
         (S::Error(_), E::UserRetry) => (S::Resolving, vec![Effect::Probe]),
         (S::Error(_), E::UserRetryBlocked(r)) => (S::Paused(r), vec![]),
+
+        (S::Finished, E::UserRedownload) => (S::Resolving, vec![Effect::Probe]),
+        (S::Finished, E::UserRedownloadBlocked(r)) => (S::Paused(r), vec![]),
 
         (s, _) => (s, vec![]),
     }
@@ -855,5 +863,20 @@ mod tests {
             step(S::Verifying, E::HashOk),
             (S::Finished, vec![F::RenamePart, F::MediaScan, F::NotifyFinished])
         );
+    }
+
+    #[test]
+    fn download_again_only_from_finished() {
+        assert_eq!(step(S::Finished, E::UserRedownload), (S::Resolving, vec![F::Probe]));
+        assert_eq!(
+            step(S::Finished, E::UserRedownloadBlocked(PauseReason::Network)),
+            (S::Paused(PauseReason::Network), vec![])
+        );
+        // Anywhere else it means nothing: a running, paused or failed download has its own buttons.
+        for s in [S::Downloading, S::Queued, S::Paused(PauseReason::User), S::NeedsLink, S::Error(DlError::Network)] {
+            assert_eq!(step(s, E::UserRedownload), (s, vec![]));
+        }
+        // A plain Retry still refuses a finished download.
+        assert_eq!(step(S::Finished, E::UserRetry), (S::Finished, vec![]));
     }
 }

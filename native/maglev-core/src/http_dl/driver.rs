@@ -1715,6 +1715,9 @@ impl Downloads {
     /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
         let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
+        if s == State::Finished {
+            return self.redownload(id);
+        }
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
@@ -1746,6 +1749,42 @@ impl Downloads {
             return Ok(());
         }
         self.dispatch(id, Event::UserRetry);
+        Ok(())
+    }
+
+    /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before
+    /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
+    /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
+    /// the same name, and only a file that came back meanwhile makes it pick a free one.
+    fn redownload(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let present = self
+            .update(id, |r, _| !r.name.is_empty() && final_path(Path::new(&r.folder), &r.name).exists())
+            .ok_or_else(EngineError::not_found)?;
+        if present {
+            return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
+        }
+        self.update(id, |rec, live| {
+            delete_partial(rec);
+            rec.held = 0;
+            rec.timing.reset();
+            live.acct = Some(0);
+            rec.validator = None;
+            rec.size = None;
+            rec.resumable = false;
+            rec.split_off = false;
+            rec.mux_needed = false;
+            rec.notice = None;
+            rec.status = None;
+            if let Some(s) = rec.stream.as_mut() {
+                s.segments_done = 0;
+                s.segments_total = 0;
+            }
+        });
+        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
+            self.dispatch_tagged(id, Event::UserRedownloadBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
+            return Ok(());
+        }
+        self.dispatch(id, Event::UserRedownload);
         Ok(())
     }
 

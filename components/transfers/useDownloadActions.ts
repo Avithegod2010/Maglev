@@ -117,6 +117,8 @@ export function useDownloadActions(): DownloadActions {
           break;
         case 'retry':
         case 'restart':
+        // On a finished download whose file is gone, the engine's retry is Download again (from 0, same name).
+        case 'downloadAgain':
           retry(d.id);
           break;
         case 'newLink':

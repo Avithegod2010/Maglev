@@ -294,7 +294,7 @@ class MaglevEngineModule : Module() {
             promise.resolve(list)
         }
         AsyncFunction("listTorrents") { promise: Promise ->
-            native(promise) { NativeCore.nativeListTorrents() }
+            engine(promise) { EngineHost.listTorrents() }
         }
         AsyncFunction("getDetail") { id: String, promise: Promise ->
             native(promise) { NativeCore.nativeGetDetail(id) }

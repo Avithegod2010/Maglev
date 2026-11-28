@@ -558,6 +558,12 @@ export interface DownloadSnapshot {
   stream?: DownloadStream | null;
   /** True while the video and audio parts of a stream are being joined (state `verifying`). */
   muxNeeded?: boolean;
+  /**
+   * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
+   * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
+   * `retryDownload` on such a download is Download again: from 0, same name.
+   */
+  fileMissing?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */

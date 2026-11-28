@@ -812,6 +812,9 @@ export default function TorrentDetailScreen() {
   // Every included file is complete, so Open / Share / Open folder show.
   const includedFiles = files.filter((f) => f.included && f.length > 0);
   const allDone = !moving && includedFiles.length > 0 && includedFiles.every((f) => f.progressBytes >= f.length);
+  // Files deleted outside Maglev still read as complete until the banner's choice is made, and Open, Share and Open
+  // folder would only fail. The file-health banner above is the way out.
+  const filesGone = snap.health === 'files_missing' || snap.pausedBy === 'files_missing';
 
   const openSavedFolder = async () => {
     try {
@@ -929,7 +932,7 @@ export default function TorrentDetailScreen() {
         </View>
       ) : null}
 
-      {allDone ? (
+      {filesGone ? null : allDone ? (
         <DoneActions id={id} files={files} onNotice={showNotice} />
       ) : (
         <View style={styles.block}>
@@ -1246,7 +1249,8 @@ export default function TorrentDetailScreen() {
         onResume={() => resumeTorrent(id)}
         onNotice={(text) => showNotice({ tone: 'info', text })}
         onClose={() => setFileSheet(null)}
-        subtitles={fileSheet ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
+        missing={!!fileSheet && missingSet.has(fileSheet.index)}
+        subtitles={fileSheet && !missingSet.has(fileSheet.index) ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
         onFindSubtitles={(f) => {
           setFileSheet(null);
           setSubtitleTarget(torrentTarget(id, snap.outputFolder, f, downloadedFiles));
