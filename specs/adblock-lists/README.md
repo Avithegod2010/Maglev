@@ -161,14 +161,14 @@ Each list is checked on its own, with no maintainer signature:
 | `DatesBounded` | A stored list date is never later than the server's clock. |
 | `Converges` (liveness, `Converges.cfg`) | If your lists, the process and the first upstream address stay put, the engine ends up holding exactly your lists. No Maglev address needs to be up. |
 
-`Converges` assumes fairness: the app's own steps happen when they can, an address that is up eventually serves a good copy, and a compile doesn't fail forever. `scripts/check-models.js` supports one `PROPERTY` per `.cfg`. The liveness `.cfg`s set `LIVE = TRUE`, which drops pages, days, reset and broken disks, so the check takes about 16 s.
+`Converges` assumes fairness: the app's own steps happen when they can, an address that is up eventually serves a good copy, and a compile doesn't fail forever. `scripts/check-models.js` supports one `PROPERTY` per `.cfg`. The liveness `.cfg`s set `LIVE = TRUE`, which drops pages, days, reset and broken disks, so the check takes about 20 s.
 
 ## Designs tried
 
 | Design | Result |
 |---|---|
-| `AdblockLists.cfg`: the chosen design | All invariants hold in 554,008 states (about 21 s). |
-| `Converges.cfg`: liveness of the chosen design | Holds (86,765 states, about 17 s). |
+| `AdblockLists.cfg`: the chosen design | All invariants hold in 2,263,392 distinct states (about 1 min). `check-models.js` prints the first TLC progress line's count, so its number is lower and varies; the figure here is TLC's final line. |
+| `Converges.cfg`: liveness of the chosen design | Holds (120,544 distinct states, about 20 s). |
 | `Today.cfg`: Maglev 1.1, a 3 s wait then an empty list | `AlwaysFiltered` breaks in 2 steps. |
 | `ReplaceInPlace.cfg`: rules added to the live engine | `OnlyWholeEngines`, 3 steps. |
 | `SwapAnyway.cfg`: swap even if the lists changed while compiling | `NoForgottenList`, 4 steps (a list switched back on goes missing). |
