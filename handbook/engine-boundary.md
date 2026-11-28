@@ -342,6 +342,8 @@ Search and Feeds use a short notice instead of a screen.
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | none |
 
+A 429 or 503 on the check says "The server is busy right now. Try again in a moment." and keeps Retry. The quick share card asks the same way and sorts the answer: a file gets the file card, `NOT_A_FILE` gets the page card, 429 or 503 gets "The server is busy", and any other failure or no answer in 5 seconds gets "Couldn't check this link". The last two cards have Try again (`specs/share-card`).
+
 ### Engine start failure (`app/engine-error.tsx`)
 
 `PERMISSION`, `DISK_FULL` and `STORAGE_UNAVAILABLE` offer **Pick folder again**. Everything else offers **Start the downloader**. The screen shows the engine's message; a release build never falls back to fake data.

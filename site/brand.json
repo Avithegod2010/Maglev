@@ -1,0 +1,38 @@
+{
+  "name": "Maglev",
+  "description": "Maglev is a free, open source Android app that downloads almost any link: videos, files, magnets and torrents.",
+  "website": "https://harshdayal.dev/maglev",
+  "repository": "https://github.com/Kaos599/Maglev",
+  "platform": "Android 7.0 or later",
+  "license": "GPL-3.0",
+  "branding": {
+    "page": "https://harshdayal.dev/maglev/brand",
+    "icon": {
+      "url": "https://harshdayal.dev/maglev/assets/icon-512.png",
+      "type": "image/png",
+      "width": 512,
+      "height": 512
+    },
+    "mark": {
+      "url": "https://harshdayal.dev/maglev/assets/mark.svg",
+      "type": "image/svg+xml"
+    },
+    "wordmark": {
+      "url": "https://harshdayal.dev/maglev/assets/wordmark.svg",
+      "type": "image/svg+xml"
+    },
+    "socialPreview": {
+      "url": "https://harshdayal.dev/maglev/assets/og.png",
+      "type": "image/png",
+      "width": 1200,
+      "height": 630
+    },
+    "colors": {
+      "app-icon-tile": "#0B2A30",
+      "train-body": "#A5FB48",
+      "speed-lines-and-rails": "#01E5EF",
+      "app-accent": "#CCFF00",
+      "app-background": "#05070A"
+    }
+  }
+}
