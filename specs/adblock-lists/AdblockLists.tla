@@ -41,8 +41,11 @@ VARIABLES
   seen,       \* ghost: the highest version of each list ever promoted (for NoRollback)
   pend,       \* lists whose new text is staged as pending (fetched, checked, not yet promoted)
   junk,       \* TRUE when a stored or pending text did not pass its checks
-  hostile,    \* TRUE when a stored or pending text calls a privileged scriptlet (it passed every
-              \* other check: a compromised mirror, or a custom list)
+  hostile,    \* an untrusted stored or pending text that calls a privileged scriptlet and passed every
+              \* other check: "no", "name" (a list named like uBO's own but fetched from outside the
+              \* pinned uBO prefixes, e.g. a custom address) or "other" (any other list: EasyList, a
+              \* custom list). The first kind seen is kept. A uBO list fetched from a pinned uBO
+              \* prefix may call privileged scriptlets; that is allowed and not tracked here.
   everHad,    \* ghost: every list whose good text was ever promoted (for RejectKeepsLastGood)
   enabled,    \* lists the user has on
   bypass,     \* TRUE when Ad blocking is off, or off for the example site
@@ -68,11 +71,16 @@ Avail  == have \cup pend
 Target == enabled \cap Avail
 TextVer(l) == IF l \in pend THEN 1 ELSE ver[l]
 \* Privileged scriptlets get a non-default permission when resources are
-\* assembled, and every list compiles with the default mask, so they never
-\* inject. The rejected design keeps adblock-rust's default (every resource
-\* injectable by every list).
+\* assembled. Only a uBO list whose copy came from a pinned uBO prefix (or the
+\* bundled copy of that list) compiles with the trusted mask; every other list
+\* compiles with the default mask. `priv` marks an engine that can inject a
+\* privileged scriptlet from an untrusted text. "allScriptsTrusted" keeps
+\* adblock-rust's default (every resource injectable by every list);
+\* "trustByName" trusts a uBO list by its name, wherever the copy came from.
 Build(ls) == [st |-> "whole", lists |-> ls, vers |-> [l \in Lists |-> IF l \in ls THEN TextVer(l) ELSE 0],
-              junk |-> junk, priv |-> (DESIGN = "allScriptsTrusted" /\ hostile)]
+              junk |-> junk,
+              priv |-> \/ (DESIGN = "allScriptsTrusted" /\ hostile # "no")
+                       \/ (DESIGN = "trustByName" /\ hostile = "name")]
 
 FirstSource == IF DESIGN = "maglevBundle" THEN "maglev" ELSE "m1"
 NextSource(s) == IF s = "m1" THEN "m2" ELSE "none"
@@ -91,7 +99,7 @@ TypeOK ==
   /\ active.lists \subseteq Lists /\ disk.lists \subseteq Lists
   /\ have \subseteq Lists /\ pend \subseteq Lists /\ everHad \subseteq Lists /\ enabled \subseteq Lists
   /\ ver \in [Lists -> 0..1] /\ seen \in [Lists -> 0..1]
-  /\ junk \in BOOLEAN /\ hostile \in BOOLEAN /\ bypass \in BOOLEAN
+  /\ junk \in BOOLEAN /\ hostile \in {"no", "name", "other"} /\ bypass \in BOOLEAN
   /\ job \in {"idle", "fetching", "compiling"}
   /\ want \subseteq Lists
   /\ src \in {"none", "m1", "m2", "maglev"}
@@ -111,7 +119,7 @@ Init ==
   /\ seen = Zero
   /\ pend = {}
   /\ junk = FALSE
-  /\ hostile = FALSE
+  /\ hostile = "no"
   /\ everHad = Defaults
   /\ enabled = Defaults
   /\ bypass = FALSE
@@ -255,13 +263,13 @@ NotChanged ==
 \* Texts that passed every check are staged as pending. In the rejected
 \* "textsFirst" design they replace the current texts at once. In
 \* "timeAtDownload" Settings resets its time now. In "replaceInPlace" the
-\* rules go into the live engine. `h` is TRUE for a hostile text that passed
-\* every check but calls privileged scriptlets. `fut` is TRUE when the list's
+\* rules go into the live engine. `h` is "name" or "other" for an untrusted
+\* text that passed every check but calls privileged scriptlets. `fut` is TRUE when the list's
 \* own date is later than the server's Date header.
 Accept(h, fut) ==
   /\ job' = "compiling"
   /\ src' = "none"
-  /\ hostile' = (hostile \/ h)
+  /\ hostile' = IF h = "no" \/ hostile # "no" THEN hostile ELSE h
   /\ IF DESIGN = "textsFirst"
        THEN /\ have' = have \cup want
             /\ ver' = [l \in Lists |-> IF l \in want THEN 1 ELSE ver[l]]
@@ -281,18 +289,18 @@ FetchGood ==
   /\ job = "fetching"
   /\ src \in up
   /\ ~(DESIGN = "trustsListDate" /\ stamp = "future")
-  /\ Accept(FALSE, FALSE)
+  /\ Accept("no", FALSE)
 
-FetchHostile ==
+FetchHostile(h) ==
   /\ job = "fetching"
   /\ src \in up
-  /\ Accept(TRUE, FALSE)
+  /\ Accept(h, FALSE)
 
 \* A copy dated in the future. It passes, with its date capped at the server's Date.
 FetchFuture ==
   /\ job = "fetching"
   /\ src \in up
-  /\ Accept(FALSE, TRUE)
+  /\ Accept("no", TRUE)
 
 \* No address left. The current generation stays. A switched-off list is still
 \* dropped, from the texts already on the phone.
@@ -399,7 +407,7 @@ ResetToBundled ==
   /\ everHad' = Defaults
   /\ pend' = {}
   /\ junk' = FALSE
-  /\ hostile' = FALSE
+  /\ hostile' = "no"
   /\ stamp' = "ok"
   /\ genAge' = 2
   /\ shownAge' = 2
@@ -427,7 +435,7 @@ Next ==
   \/ \E m \in {"m1", "m2", "maglev"} : MirrorDown(m)
   \/ \E m \in {"m1", "m2"} : MirrorBack(m)
   \/ DayPasses \/ OpenPage \/ PageDone
-  \/ StartUpdate \/ NotChanged \/ FetchGood \/ FetchHostile \/ FetchFuture \/ FetchDown \/ FetchBad
+  \/ StartUpdate \/ NotChanged \/ FetchGood \/ (\E h \in {"name", "other"} : FetchHostile(h)) \/ FetchFuture \/ FetchDown \/ FetchBad
   \/ FetchStale \/ Compiled \/ CompileFails \/ ResetToBundled
   \/ \E l \in Lists : ToggleList(l)
   \/ ToggleBypass
@@ -452,7 +460,8 @@ OnlyWholeEngines == active.st \in {"none", "whole"}
 \* No engine is built from a text that failed its checks.
 CheckedListsOnly == ~active.junk /\ ~disk.junk
 
-\* No engine can inject a privileged (requiresTrust) scriptlet, whatever the lists say.
+\* Only a trusted list (a uBO list from a pinned uBO source) ever yields a
+\* privileged (requiresTrust) scriptlet: no engine can inject one from any other text.
 NoPrivilegedScriptlet == ~active.priv /\ ~disk.priv
 
 \* A refused or failed update never costs a good copy the phone had.

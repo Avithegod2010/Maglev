@@ -52,11 +52,18 @@ Rules:
    - `prevent-clipboard-write` requires trust but has no `trusted-` prefix.
    - `replace-node-text` and `rpnt` are aliases of `trusted-replace-node-text`.
    - `trusted-prevent-xhr` does *not* require trust.
-2. **No list gets that bit.** Every list compiles with the default mask, so no engine can inject a privileged scriptlet. The release check: a unit test over the frozen resources asserts that every `requiresTrust` name and alias has the bit and is not injectable with the default mask. A test list calling `trusted-set-cookie` must produce no injection. The model rule is `NoPrivilegedScriptlet`.
-   - Cost, measured on 2026-11-29: uBO's own lists call privileged scriptlets in 705 of their 10,546 `+js` rules (6.7%). Quick fixes is hit hardest: 99 of its 198. Those rules are skipped. See the first open question.
-3. **Custom lists are network-only** (`RuleTypes::NetworkOnly`). Their `##+js`, `:style`, `$redirect` and `$removeparam` rules are dropped. The warned switch **Allow scripts from this list** (off by default) turns on cosmetic rules, `+js`, `$redirect` and `$removeparam` for that list. Privileged scriptlets stay off even then.
-4. **No generic scriptlets or styles.** A `+js` or `:style` rule with no domain is rejected in every list. Today's default lists contain none, so nothing is lost.
-5. **Delta budget.** An update that adds more than max(200, 10%) `+js` or `:style` lines compared with the stored copy of the same list is refused as a check failure (`FetchBad`). The number gets tuned from measured daily deltas: one 6-hour uBO patch on the test day changed 108 lines of uBlock filters.
+2. **Only uBO's own lists get that bit, like uBO does.** uBO trusts lists whose asset key starts `ublock-` (the `trustedListPrefixes` hidden setting in `src/js/background.js`). Maglev compiles a list with the trusted mask only when both of these are true, every time:
+   - (a) it is one of uBO's own `ublock-*` lists (uBlock filters, Badware risks, Privacy, Unbreak, Quick fixes);
+   - (b) the copy came from one of the pinned uBO path prefixes, or it is the bundled copy of that list.
+
+   A uBO list served from anywhere else (a custom address, a host outside the prefixes) compiles with the default mask. EasyList, EasyPrivacy, any other bundled list and every custom list never get the trusted mask.
+
+   Release check: a unit test over the frozen resources asserts that every `requiresTrust` name and alias has the bit and isn't injectable with the default mask. A test calling `trusted-set-cookie` must inject from the bundled uBlock filters, and must not inject from the same text added as a custom list. The model rule is `NoPrivilegedScriptlet`.
+
+   With trust granted, the 705 privileged calls in uBO's lists (6.7% of their 10,546 `+js` rules on 2026-11-29, 99 of Quick fixes' 198) run as they do in uBO. Nothing is skipped.
+3. **Custom lists are network-only** (`RuleTypes::NetworkOnly`). Their `##+js`, `:style`, `$redirect` and `$removeparam` rules are dropped. The warned switch **Allow scripts from this list** (off by default) turns on cosmetic rules, `+js`, `$redirect` and `$removeparam` for that list. It never grants the trusted mask: privileged scriptlets stay off even then.
+4. **No generic scriptlets or styles.** A `+js` or `:style` rule with no domain is rejected in every list, uBO's included. Today's default lists contain none, so nothing is lost.
+5. **Delta budget.** An update that adds more than max(200, 10%) `+js` or `:style` lines compared with the stored copy of the same list (uBO's included) is refused as a check failure (`FetchBad`). The number gets tuned from measured daily deltas: one 6-hour uBO patch on the test day changed 108 lines of uBlock filters.
 6. **Risky scriptlets that aren't privileged** are allowed with their uBO limits:
    - `set-constant`, `json-prune`, `json-edit*` and `href-sanitizer` don't require trust in uBO.
    - `set-cookie` and `set-local-storage-item` only accept a fixed list of safe values (`getSafeCookieValuesFn`).
@@ -151,7 +158,7 @@ Each list is checked on its own, with no maintainer signature:
 | `AlwaysFiltered` | A page never loads unfiltered because the engine is loading, compiling or failed to update. |
 | `OnlyWholeEngines` | Pages only ever read a complete engine. |
 | `CheckedListsOnly` | No engine is built from a text that failed its checks. |
-| `NoPrivilegedScriptlet` | No engine can inject a privileged scriptlet, whatever a list (or a hostile mirror) says. |
+| `NoPrivilegedScriptlet` | Only a trusted list (a uBO list fetched from a pinned uBO source, or its bundled copy) ever yields a privileged scriptlet. No other text can, whatever it says. |
 | `RejectKeepsLastGood` | A refused or failed update never costs a good copy the phone had. |
 | `NoRollback` | A list never goes back to an older version than one already promoted. |
 | `EngineMatchesTexts` | When idle, the engine holds exactly the stored texts' versions, even after a kill between steps. |
@@ -167,8 +174,8 @@ Each list is checked on its own, with no maintainer signature:
 
 | Design | Result |
 |---|---|
-| `AdblockLists.cfg`: the chosen design | All invariants hold in 2,263,392 distinct states (about 1 min). `check-models.js` prints the first TLC progress line's count, so its number is lower and varies; the figure here is TLC's final line. |
-| `Converges.cfg`: liveness of the chosen design | Holds (120,544 distinct states, about 20 s). |
+| `AdblockLists.cfg`: the chosen design | All invariants hold in 3,394,512 distinct states (about 25 s). `check-models.js` prints the first TLC progress line's count, so its number is lower and varies; the figure here is TLC's final line. |
+| `Converges.cfg`: liveness of the chosen design | Holds (180,816 distinct states, about 23 s). |
 | `Today.cfg`: Maglev 1.1, a 3 s wait then an empty list | `AlwaysFiltered` breaks in 2 steps. |
 | `ReplaceInPlace.cfg`: rules added to the live engine | `OnlyWholeEngines`, 3 steps. |
 | `SwapAnyway.cfg`: swap even if the lists changed while compiling | `NoForgottenList`, 4 steps (a list switched back on goes missing). |
@@ -176,7 +183,8 @@ Each list is checked on its own, with no maintainer signature:
 | `NeedsRestart.cfg`: a switch only saves the choice | `ListOffHonoured`, 3 steps. |
 | `TrustMirror.cfg`: no checks | `CheckedListsOnly`, 4 steps. |
 | `CheckAfterWrite.cfg`: overwrite, then check | `RejectKeepsLastGood`, 3 steps. |
-| `AllScriptsTrusted.cfg`: adblock-rust's default permissions | `NoPrivilegedScriptlet`, 4 steps: a hostile text that passes every check becomes an engine that can run `trusted-set-cookie`. |
+| `AllScriptsTrusted.cfg`: adblock-rust's default permissions | `NoPrivilegedScriptlet`, 4 steps: a hostile EasyList or custom text that passes every check becomes an engine that can run `trusted-set-cookie`. |
+| `TrustByName.cfg`: a uBO list is trusted by its name alone, wherever the copy came from | `NoPrivilegedScriptlet`, 4 steps: a copy of "uBlock filters" from a custom address runs `trusted-set-cookie`. |
 | `TextsFirst.cfg`: the earlier draft (texts stored first, load checks lists but not versions) | `EngineMatchesTexts`, 6 steps: a kill between storing and compiling leaves older rules running under newer texts. |
 | `ForgetsSwitchedOn.cfg`: the earlier draft | `NoForgottenList`, 4 steps: a list switched on during an update is dropped when it ends. |
 | `TimeAtDownload.cfg`: time written at download | `HonestAge`, 3 steps. |
@@ -222,7 +230,7 @@ This is planned code. `KT` is `modules/maglev-engine/android/src/main/java/com/m
   - **Source URL.** It is the page URL, or the service worker's scope origin on the service-worker path.
   - **Conformance matrix.** An on-device matrix records which types are told apart, per WebView version, before release.
 - **Wi-Fi only by default.** A list can be days old on a phone that never joins Wi-Fi, unless the mobile-data switch is on.
-- **Trusted scriptlets are off for every list,** including uBO's own (first open question).
+- **A compromised uBO asset host can run trusted scriptlets in Maglev.** uBO's own lists are trusted when fetched from the pinned uBO prefixes, so whoever controls uBO's `uAssetsCDN` repository or its hosts could ship rules that rewrite page text and responses or set cookies and storage. That is the same exposure uBO users carry. The generic-rule rejection and the delta budget limit how much can change at once; they don't remove the exposure.
 
 ## Licence obligations
 
@@ -240,10 +248,13 @@ This is planned code. `KT` is `modules/maglev-engine/android/src/main/java/com/m
   - Reset to the lists that came with the app
   - Allow scripts from this list
 
+## Decided
+
+- **Trust uBO's own lists, like uBO does.** Only for a `ublock-*` list fetched from a pinned uBO prefix, or its bundled copy. The accepted risk is under "Limits we accept".
+
 ## Open questions
 
-1. **Trust uBO's own lists as uBO does?** uBO lets lists whose key starts `ublock-` call privileged scriptlets. This spec doesn't, so 705 rules (6.7% of uBO's `+js` rules, half of Quick fixes) are skipped. Trusting them, and only when fetched from the pinned uBO prefixes, matches uBO. The cost is that a compromise of uBO's `uAssetsCDN` could then run cookie and response rewriting in Maglev's browser, as it could in uBO.
-2. **EasyList order.** uBO's copies come first because only they support patches. easylist.to first means a full download (about 0.7 MB gzipped) each time EasyList is due.
+1. **EasyList order.** uBO's copies come first because only they support patches. easylist.to first means a full download (about 0.7 MB gzipped) each time EasyList is due.
 
 ## On a phone
 
