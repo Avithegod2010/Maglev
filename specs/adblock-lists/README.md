@@ -251,10 +251,7 @@ This is planned code. `KT` is `modules/maglev-engine/android/src/main/java/com/m
 ## Decided
 
 - **Trust uBO's own lists, like uBO does.** Only for a `ublock-*` list fetched from a pinned uBO prefix, or its bundled copy. The accepted risk is under "Limits we accept".
-
-## Open questions
-
-1. **EasyList order.** uBO's copies come first because only they support patches. easylist.to first means a full download (about 0.7 MB gzipped) each time EasyList is due.
+- **EasyList and EasyPrivacy order:** uBO's copies first (they support patch updates, so less data), with easylist.to and then eyeo as fallbacks.
 
 ## On a phone
 
