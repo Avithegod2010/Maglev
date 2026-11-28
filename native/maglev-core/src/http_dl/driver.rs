@@ -2968,6 +2968,9 @@ impl LinkHeaders {
     }
 }
 
+/// What Add a link says when the server answers 429 or 503: it is busy, and a second try may work.
+const BUSY_PROBE_COPY: &str = "The server is busy right now. Try again in a moment.";
+
 fn probe_error(f: ProbeFail) -> EngineError {
     match f {
         ProbeFail::Net => EngineError::new(
@@ -2988,6 +2991,8 @@ fn probe_error(f: ProbeFail) -> EngineError {
             s,
             if s == 404 || s == 410 {
                 "The file isn't there (404).".to_string()
+            } else if s == 429 || s == 503 {
+                BUSY_PROBE_COPY.to_string()
             } else {
                 format!("The server returned an error ({s}).")
             },
@@ -4252,6 +4257,17 @@ mod link_refused_tests {
         assert!(matches!(with_login, ProbeFail::Auth(403)));
         assert_eq!(probe_error(with_login).code, ErrorCode::AuthRequired);
         assert_eq!(probe_error(ProbeFail::Auth(401)).code, ErrorCode::AuthRequired);
+    }
+
+    #[test]
+    fn a_probe_429_or_503_says_the_server_is_busy() {
+        for status in [429u16, 503] {
+            let e = probe_error(ProbeFail::Status(status, None));
+            assert_eq!(e.code, ErrorCode::HttpStatus);
+            assert_eq!(e.http_status, Some(status));
+            assert_eq!(e.message, "The server is busy right now. Try again in a moment.");
+        }
+        assert_eq!(probe_error(ProbeFail::Status(500, None)).message, "The server returned an error (500).");
     }
 
     // ---- a local server that wants the page's headers ----

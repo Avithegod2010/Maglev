@@ -21,6 +21,7 @@ object QuickShareAdd {
     private const val METADATA_MS = 10_000L
     private const val PROBE_MS = 8_000L
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
+    private val BUSY_STATUSES = setOf(429, 503)
 
     data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
     data class Existing(val percent: Int)
@@ -94,21 +95,44 @@ object QuickShareAdd {
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
             )
         }
-        ShareKind.FILE_LINK -> askServer(cls.source ?: "", PROBE_MS) ?: Info(null, null, null, null)
+        ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
         else -> Info(null, null, null, null)
+    }
+
+    /** What the server said when asked about a link. See [askServer]. */
+    sealed class Answer {
+        /** A file, with the name and size where the server says them. */
+        data class File(val info: Info) : Answer()
+        /** The server answered, and called it a web page (HTML). The only answer that earns the page card. */
+        object Page : Answer()
+        /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
+        object Busy : Answer()
+        /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
+        object Failed : Answer()
     }
 
     /**
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
-     * server says them. A web page, an error or no answer within [timeoutMs] gives null. The engine calls an answer a
-     * page when its content type is HTML, whatever the Content-Disposition says, and its download refuses the same
-     * answers, so the card never offers Download for a link the download would turn down.
+     * server says them. The engine calls an answer a page when its content type is HTML, whatever the
+     * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
+     * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
+     * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
      */
-    fun askServer(url: String, timeoutMs: Long): Info? {
-        if (url.isEmpty() || timeoutMs <= 0) return null
-        val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
-        if (probe["ok"] != true) return null
-        return Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null)
+    fun askServer(url: String, timeoutMs: Long): Answer {
+        if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
+        return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    }
+
+    /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
+    internal fun answerOf(probe: Map<String, Any?>): Answer {
+        if (probe["ok"] == true) {
+            return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
+        }
+        return when (probe["code"] as? String) {
+            "NOT_A_FILE" -> Answer.Page
+            "HTTP_STATUS" -> if (((probe["http_status"] as? Number)?.toInt() ?: -1) in BUSY_STATUSES) Answer.Busy else Answer.Failed
+            else -> Answer.Failed
+        }
     }
 
     /** `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). */
