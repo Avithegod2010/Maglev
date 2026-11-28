@@ -1425,7 +1425,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
   }
 
-  public async pickFolder(): Promise<PickFolderResult> {
+  public async pickFolder(_initialPath: string | null = null): Promise<PickFolderResult> {
     return this.pickDownloadFolder();
   }
 
@@ -1450,6 +1450,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async openFolder(id: string): Promise<EngineResult> {
+    return this.openFile(id, 0);
+  }
+
+  public async openOldFolder(id: string): Promise<EngineResult> {
     return this.openFile(id, 0);
   }
 

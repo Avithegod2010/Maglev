@@ -31,6 +31,13 @@ pub struct PendingAdd {
     /// Set when the lookup failed. Cleared on the next start.
     #[serde(default)]
     pub error: Option<ErrorInfo>,
+    /// `output_folder` is the torrent's own folder, used as it is, not a parent that gets a `<name>`
+    /// subfolder. Set for a torrent held for the user's folder choice, and once the user picked a folder.
+    #[serde(default)]
+    pub folder_exact: bool,
+    /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
+    #[serde(default)]
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -53,9 +60,16 @@ pub struct TorrentMeta {
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
-    /// Health tag: `files_missing`, `files_changed`, `storage_full`,
+    /// Health tag: `files_missing`, `files_foreign`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
+    /// Files whose verified data was found gone when the engine started (deleted while it was closed).
+    /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
+    /// missing until the user chooses. Only read while `health` is `files_missing`.
+    pub lost_files: Vec<u32>,
+    /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
+    /// while that folder exists.
+    pub old_folder: Option<String>,
     /// Wall-clock milliseconds when a magnet started looking for its metadata.
     /// Set when the magnet is added, cleared when the metadata arrives.
     pub resolving_since_ms: Option<i64>,
@@ -268,6 +282,7 @@ mod tests {
         let s2 = MetaStore::load(&dir);
         let m = s2.get("abc").unwrap();
         assert_eq!(m.health.as_deref(), Some("files_missing"));
+        assert!(m.lost_files.is_empty() && m.old_folder.is_none());
         assert_eq!(m.resolving_since_ms, Some(1_700_000_000_000));
         // The stall clock is not saved: a reload starts a fresh window.
         assert_eq!(m.stalled_since_ms, None);

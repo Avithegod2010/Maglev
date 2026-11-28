@@ -427,8 +427,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("pickDownloadFolder") { promise: Promise ->
             startFolderPicker(promise, saveAsDefault = true)
         }
-        AsyncFunction("pickFolder") { promise: Promise ->
-            startFolderPicker(promise, saveAsDefault = false)
+        // initialPath: the folder the picker opens at (Use same folder), or null for Android's default.
+        AsyncFunction("pickFolder") { initialPath: String?, promise: Promise ->
+            startFolderPicker(promise, saveAsDefault = false, initialPath = initialPath)
         }
         AsyncFunction("getStorageStatus") { promise: Promise ->
             engine(promise) { EngineHost.storageStatus() }
@@ -444,6 +445,9 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openFolder(id) }
+        }
+        AsyncFunction("openOldFolder") { id: String, promise: Promise ->
+            engine(promise) { EngineHost.openOldFolder(id) }
         }
         AsyncFunction("openDownloadFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openDownloadFolder(id) }
@@ -883,7 +887,7 @@ class MaglevEngineModule : Module() {
         perms.askForPermissions(PermissionsResponseListener { promise.resolve(PermissionHelper.status(c)) }, permission)
     }
 
-    private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean) {
+    private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean, initialPath: String? = null) {
         if (pendingPick != null) {
             promise.resolve(Json.failure("INTERNAL", "A folder picker is already open"))
             return
@@ -899,6 +903,11 @@ class MaglevEngineModule : Module() {
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
         )
+        // A document URI, not a tree URI: the picker ignores a tree URI as the starting folder.
+        val initial = initialPath?.let { SafStorageManager.documentUriForPath(it) }
+        if (initial != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, initial)
+        }
         pendingPick = promise
         pendingPickSaves = saveAsDefault
         try {

@@ -159,7 +159,7 @@ export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
@@ -487,7 +487,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
     return this.route<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>('listTorrents');
@@ -598,8 +598,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
-  public async pickFolder(): Promise<PickFolderResult> {
-    const res = await this.route<any>('pickFolder');
+  public async pickFolder(initialPath: string | null = null): Promise<PickFolderResult> {
+    // Always passed, null included, so the native function never sees a missing argument.
+    const res = await this.route<any>('pickFolder', initialPath);
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
@@ -627,6 +628,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public openFolder(id: string): Promise<EngineResult> {
     return this.route('openFolder', id);
+  }
+  public openOldFolder(id: string): Promise<EngineResult> {
+    return this.route('openOldFolder', id);
   }
   public openDownloadFolder(id: string): Promise<EngineResult> {
     return this.route('openDownloadFolder', id);

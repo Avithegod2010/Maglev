@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl } from '../../components/ui';
+import { Banner, Button, Dialog, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -40,6 +40,7 @@ import {
   FILE_HEALTH_INITIAL,
   fileHealthBanner,
   fileHealthStep,
+  folderChoiceDialog,
   healthBannerFor,
   type BannerButtonId,
   type HealthBanner,
@@ -94,6 +95,9 @@ function useMachine<S, E, F>(
   );
   return [state, send];
 }
+
+/** How long after a failed Resume on this screen a Needs your choice state still counts as its answer (two polls). */
+const RESUME_INVITES_CHOICE_MS = 5000;
 
 const TABS = [
   { value: 'files', label: 'Files' },
@@ -247,8 +251,9 @@ export default function TorrentDetailScreen() {
           haptic(EFFECT_HAPTIC[e.style]);
           break;
         case 'pickFolder':
+          // Use same folder opens the picker at the torrent's own folder; Pick a folder opens it wherever Android likes.
           maglevEngine
-            .pickFolder()
+            .pickFolder(e.atFolder ? (detail?.snapshot.outputFolder ?? null) : null)
             .then((picked) => send('cancelled' in picked ? { type: 'FOLDER_CANCELLED' } : { type: 'FOLDER_PICKED', dir: picked.uri }))
             .catch(() => send({ type: 'PICK_FAILED' }));
           break;
@@ -290,6 +295,33 @@ export default function TorrentDetailScreen() {
     };
   }, [id, healthTag, tick, sendFh]);
   const missingSet = useMemo(() => new Set(missingIdx), [missingIdx]);
+
+  // Needs your choice. The dialog opens only for something you did on this screen: opening a torrent that already needs a
+  // choice (also after adding it, or from its Choose folder button), or a Resume here that found its files gone. A check
+  // that finds a problem while you only look at the page (the file scan) changes the banner and the row, never opens it.
+  // It comes back after a picker you backed out of or a folder that was refused, and closes on Cancel or once the choice
+  // went through.
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const choiceAtOpen = useRef<boolean | null>(null);
+  const resumeTriedAt = useRef(0);
+  useEffect(() => {
+    if (choiceAtOpen.current === null && detail) {
+      const h = detail.snapshot.health;
+      choiceAtOpen.current = h === 'files_missing' || h === 'files_foreign';
+    }
+  }, [detail]);
+  useEffect(() => {
+    if (fh.kind === 'missing' || fh.kind === 'foreign') {
+      const invited = choiceAtOpen.current === true || Date.now() - resumeTriedAt.current < RESUME_INVITES_CHOICE_MS;
+      if (invited) {
+        choiceAtOpen.current = false;
+        resumeTriedAt.current = 0;
+        setChoiceOpen(true);
+      }
+    } else if (fh.kind === 'idle' || fh.kind === 'changed' || fh.kind === 'kept') {
+      setChoiceOpen(false);
+    }
+  }, [fh.kind]);
 
   // Tick once a second while the "Find more peers" cool-down is showing (in the menu, or on "Ask trackers again").
   useEffect(() => {
@@ -602,6 +634,8 @@ export default function TorrentDetailScreen() {
     haptic('tap');
     const running = snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED';
     const ok = running ? await pauseTorrent(id) : await resumeTorrent(id);
+    // A Resume that found files gone puts the torrent in Needs your choice; the dialog answers this tap.
+    if (!ok && !running) resumeTriedAt.current = Date.now();
     if (!ok) showNotice({ tone: 'danger', text: notices.detail.stateFailed });
   }, [id, pauseTorrent, resumeTorrent, showNotice, snap]);
 
@@ -633,6 +667,9 @@ export default function TorrentDetailScreen() {
           return;
         case 'again':
           sendFh({ type: 'AGAIN' });
+          return;
+        case 'same':
+          sendFh({ type: 'USE_SAME' });
           return;
         case 'folder':
           sendFh({ type: 'PICK_FOLDER' });
@@ -795,7 +832,19 @@ export default function TorrentDetailScreen() {
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
   const healthBanner: HealthBanner | null = fileHealthBanner(fh) ?? healthBannerFor(snap.health);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
-  const busyButton = fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck' : null;
+  const busyButton =
+    fh.action === 'stop'
+      ? 'stop'
+      : fh.action === 'again'
+        ? 'again'
+        : fh.action === 'folder'
+          ? fh.from === 'same'
+            ? 'same'
+            : 'folder'
+          : fh.action === 'recheck'
+            ? 'recheck'
+            : null;
+  const choice = choiceOpen ? folderChoiceDialog(fh) : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
@@ -814,7 +863,17 @@ export default function TorrentDetailScreen() {
   const allDone = !moving && includedFiles.length > 0 && includedFiles.every((f) => f.progressBytes >= f.length);
   // Files deleted outside Maglev still read as complete until the banner's choice is made, and Open, Share and Open
   // folder would only fail. The file-health banner above is the way out.
-  const filesGone = snap.health === 'files_missing' || snap.pausedBy === 'files_missing';
+  const filesGone =
+    snap.health === 'files_missing' || snap.pausedBy === 'files_missing' || snap.health === 'files_foreign' || snap.pausedBy === 'files_foreign';
+
+  const openOldFolder = async () => {
+    try {
+      const res = await maglevEngine.openOldFolder(id);
+      if (!res.ok) showNotice({ tone: 'danger', text: res.message || OPEN_FOLDER_FAILED_TEXT });
+    } catch {
+      showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
+    }
+  };
 
   const openSavedFolder = async () => {
     try {
@@ -962,6 +1021,13 @@ export default function TorrentDetailScreen() {
               uploaded: snap.uploadedBytes,
             }}
           />
+        </View>
+      ) : null}
+
+      {snap.oldFolder ? (
+        <View style={[styles.block, { gap: spacing.sm }]}>
+          <Text style={styles.muted}>{`The old files are still in ${friendlyPath(snap.oldFolder)}.`}</Text>
+          <Button label="Open folder" icon="folder" variant="secondary" onPress={() => void openOldFolder()} />
         </View>
       ) : null}
 
@@ -1124,6 +1190,24 @@ export default function TorrentDetailScreen() {
           </View>
         </View>
       ) : null}
+
+      <Dialog
+        visible={!!choice}
+        onClose={() => setChoiceOpen(false)}
+        title={choice?.title ?? ''}
+        icon="folder"
+        actions={
+          <>
+            {(choice?.buttons ?? []).map((b) => (
+              <Button key={b.id} label={b.label} variant={b.variant} fullWidth onPress={() => handleBannerButton(b.id)} />
+            ))}
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+          </>
+        }
+      >
+        <Text style={styles.muted}>{choice?.body}</Text>
+        {fh.error ? <Text style={styles.muted}>{fh.error}</Text> : null}
+      </Dialog>
 
       <PrioritySheet
         visible={!!prioTarget}

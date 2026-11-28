@@ -58,19 +58,19 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL or path. Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
-| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash}`. `DUPLICATE` carries the existing `id` and changes nothing. |
+| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install: the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. |
 | `listTorrents()` | `nativeListTorrents` | `{torrents: Snapshot[], downloads?: DownloadSnapshot[]}`. Cheap; the poll loop calls it. |
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck` | User actions. Resume clears a rule's `pausedBy`. |
 | `resumeAnyway(id)` | `nativeResumeAnyway` | Resumes and exempts this torrent from the rules a user may override until it finishes, is removed or is paused. |
-| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag. |
+| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag and torrents that need your choice. |
 | `delete(id, deleteFiles)` | `nativeDelete` | |
 | `setIncludedFiles(id, indices)` | `nativeSetIncludedFiles` | |
 | `setFilePriorities(id, entries)` | `nativeSetFilePriorities` | `FilePriority` is `first`, `normal` or `skip`. |
 | `removeFiles(id, indices)` | `nativeRemoveFiles` | `{freedBytes}`. |
 | `setHealth(id, tag)` | `nativeSetHealth` | `''` clears the tag. |
 | `scanFileHealth()`, `fileHealth(id)` | `nativeScanFileHealth`, `nativeFileHealth` | File states `ok`, `missing`, `changed`. `scanFileHealth` also has Kotlin look at the file of every finished link download (`fileMissing`, below). |
-| `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder` or `recheck`. |
+| `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder` or `recheck`. These are the Needs your choice answers: `again` is Use same folder for deleted files, `folder` is Pick a folder (see Needs your choice below). A `files_foreign` torrent takes only `folder`. |
 | `reannounce(id)` | `nativeReannounce` | May fail with `retryAfterSecs`. |
 | `addTrackers(id, urls)`, `removeTracker(id, url)` | `nativeAddTrackers`, `nativeRemoveTracker` | |
 | `exportTorrent(id)` | `nativeExportTorrent` | Kotlin picks the destination path. `shareExportedTorrent(path)` is Kotlin. |
@@ -101,7 +101,27 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 
 ### Storage, files, permissions
 
-All Kotlin, no JNI: `pickDownloadFolder`, `pickFolder`, `getStorageStatus`, `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getPlaybackSupport`, `openStream`.
+All Kotlin, no JNI: `pickDownloadFolder`, `pickFolder(initialPath?)`, `openOldFolder(id)`, `getStorageStatus`, `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getPlaybackSupport`, `openStream`.
+
+`pickFolder(initialPath)` opens Android's folder picker at that folder (`EXTRA_INITIAL_URI`, a document URI on the volume that holds the path) when one is given; the person can still walk anywhere, and the folder they choose is the answer. `openOldFolder(id)` opens the torrent's `oldFolder` in a file manager.
+
+### Needs your choice
+
+A torrent needs your choice when its `health` is `files_missing` (files with verified pieces were deleted outside Maglev) or `files_foreign` (its folder holds its files from an earlier install, which this install can't open for writing). It is stopped, and nothing in its folder is moved, created or deleted until the person answers. The model is [`specs/torrent-folder/`](../specs/torrent-folder/).
+
+| Found by | Cause |
+|---|---|
+| `addTorrent` and a magnet's metadata arriving (`add_resolved`) | `files_foreign`. The torrent is not added to the session; it waits as a pending entry (state `PAUSED`, `pausedBy: files_foreign`) with a copy of its `.torrent` in `<sessionDir>/held/`. Nothing is numbered any more: there is no `<name> (1)` folder. |
+| `resume` | `files_missing`, answered with `FILES_MISSING`. |
+| The file scan (`scanFileHealth`, every 30 passes and on return to the app) | `files_missing`. |
+| Engine start, before librqbit restores any torrent | `files_missing`, for each torrent with verified pieces (its saved bitfield) in an included file that is gone. librqbit then adds it paused and does not make the missing files again (vendored patch, hunk 27). The engine remembers those files (`lost_files` in `maglev_meta.json`), because librqbit's own count of them is gone after the check. |
+
+| Answer | Bridge call | Result |
+|---|---|---|
+| Use same folder, deleted files | `resolveFiles(id, 'again', missing, '')` | The missing files download again in the same folder; the other files keep their pieces. |
+| Use same folder, an earlier install's files | `pickFolder(<the torrent's folder>)`, then `resolveFiles(id, 'folder', [], uri)` | Android's picker opens at the folder. Writing to an earlier install's files needs file descriptors from the document provider, which the engine can't use yet, so choosing the same folder answers `PERMISSION` and the dialog comes back with Pick a folder. Choosing another folder is Pick a folder. |
+| Pick a folder | `pickFolder()`, then `resolveFiles(id, 'folder', [], uri)` | Kotlin turns the tree URI into a path. Rust uses the chosen folder as the torrent's folder when it already holds some of its files, else `<folder>/<name>` for a torrent with several files. An earlier install's files there answer `PERMISSION`; the same folder with the files still gone answers `FILES_MISSING`. Otherwise the torrent switches and is checked again, so pieces already in the new folder are kept. The old files stay where they are, and `oldFolder` says where. |
+| Cancel | none | Nothing changes. The row keeps its Choose folder button. |
 
 ### Rules, schedule, feeds
 
@@ -226,6 +246,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `downLimitBps`, `upLimitBps` | Per-torrent limits, 0 = none. |
 | `moveProgress` | 0 to 1 while `MOVING`, else `null`. |
 | `health` | `null` or a `HealthTag`. |
+| `oldFolder` | `null`, or the folder a Pick a folder answer left files in, while that folder still exists. The torrent page says "The old files are still in <folder>." with Open folder. |
 | `mainFile` | Largest included file, `null` until metadata. |
 | `resolvingSecs`, `stalledSecs` | How long a magnet has looked for metadata; how long a torrent has waited with no peer. |
 | `allowedAnyway` | "Resume anyway" is active. |
@@ -251,7 +272,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 |---|---|---|
 | `TorrentState` | `INITIALIZING`, `QUEUED`, `DOWNLOADING`, `SEEDING`, `PAUSED`, `CHECKING`, `ERROR`, `COMPLETED`, `MOVING` | Rust. `scheduler.rs` plans queue, seed limits and rule pauses; `engine.rs` sets `MOVING`. |
 | `PausedBy` | `user`, `seed_limit` (set when the ratio or time limit is reached); rule tags `wifi_only`, `battery`, `charging_only`, `schedule`, `network_unvalidated`, `vpn_required`, `seed_metered`, `fgs_timeout`; health tags | Rust stores it. Kotlin decides the rule tags. |
-| `HealthTag` | `files_missing`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`), Kotlin storage health. |
+| `HealthTag` | `files_missing`, `files_foreign`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`, the folder check in `engine.rs`), Kotlin storage health. `files_missing` and `files_foreign` are Needs your choice. |
 | `DownloadState` | `resolving`, `queued`, `downloading`, `paused`, `verifying`, `finished`, `needs_link`, `error` | Rust, `http_dl/machine.rs`: a pure `step(state, event)` with a unit test per transition. A finished download whose file is gone stays `finished` with `fileMissing` (Kotlin). |
 | `EngineStatus.kind` | `starting`, `ready`, `unavailable` | TS bridge. |
 
@@ -264,6 +285,7 @@ State rules Rust enforces:
 - `storage_full` never stops a finished torrent (seeding writes nothing). `seed_metered` only touches finished torrents.
 - "Resume anyway" can override `wifi_only`, `battery`, `charging_only`, `schedule` and `seed_metered`. It never overrides storage, VPN, offline or unvalidated-network blocks.
 - Torrents, their states, `pausedBy`, `addedAt` and the config survive process death.
+- A torrent never switches folders and never starts over from zero without the person choosing it. Files deleted while Maglev was closed are not made again on the next start (see Needs your choice).
 
 ## Error codes
 
@@ -302,6 +324,8 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `pausedBy: storage_unavailable` | The SD card isn't there. | Move |
 | `NETWORK`, any code containing `TRACKER` | Can't reach anyone right now. | Retry |
 | `INTERNAL` and anything else (the fallback) | Something went wrong. | Retry, Recheck |
+
+A torrent that needs your choice (`health` `files_missing` or `files_foreign`) shows the file-health banner (`components/detail/fileHealthMachine.ts`) instead, and its row says "Needs your choice" with a Choose folder button. The dialog with Use same folder, Pick a folder and Cancel opens only for something the person did on screen: adding the torrent, tapping Resume, opening the torrent or tapping Choose folder. A watch, a feed, a magnet's metadata, the scan and the engine starting never open it.
 
 ### Adding a torrent (`app/add-torrent.tsx`, `constants/copy.ts`)
 
