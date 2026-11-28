@@ -50,4 +50,5 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 | [`transfer-rules/`](transfer-rules/) | How governance rule tags (Wi-Fi, VPN, battery, schedule, storage) pause and resume transfers alongside user pauses and "Resume anyway". |
 | [`torrents/`](torrents/) | How Rust's scheduler assigns download and seed slots, parks finished torrents, enforces seed limits and file-health tags, and skips moving torrents. |
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
+| [`debrid/`](debrid/) | Planned (issue #286): how one torrent sent to your own debrid account moves from the cache check to the finished file, and what happens when a slot is full, the token is revoked, a link expires or you disconnect. |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |
