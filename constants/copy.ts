@@ -689,6 +689,11 @@ export const quickShareCopy = {
   webPage: 'This is a web page, not a file',
   /** A link whose name doesn't say what it is, while the card asks its server (at most 5 s). */
   checking: 'Checking the link…',
+  /** The server answered 429 or 503 when the card asked what the link is. */
+  serverBusy: 'The server is busy',
+  /** The card got no usable answer (no network, an error, or 5 s passed). It is not a claim that the link is a page. */
+  couldNotCheck: "Couldn't check this link",
+  tryAgain: 'Try again',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',
