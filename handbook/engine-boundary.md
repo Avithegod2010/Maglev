@@ -217,7 +217,9 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `pausedBy` | `null`, `user`, `seed_limit`, a rule tag, or a health tag. |
 | `finished` | Every included piece is present. Completion keys off this flag's false → true edge, never off `state`. |
 | `progressBytes`, `totalBytes`, `includedBytes`, `heldBytes`, `uploadedBytes` | Bytes. |
-| `downBps`, `upBps`, `peersLive`, `peersSeen`, `webSeeds` | Live numbers. |
+| `downBps`, `upBps`, `peersLive`, `webSeeds` | Live numbers. |
+| `peersSeen` | Peer addresses found so far, or `null` when nothing measured it (a pending add that is not a magnet lookup). Never a made-up 0. |
+| `seedsLive` | Connected peers that have the whole torrent, or `null` or missing when the engine did not say. |
 | `etaSecs` | `-1` when unknown. |
 | `ratio`, `seedingSecs`, `addedAt`, `outputFolder` | |
 | `error` | `null` or `{code, message}` with `code` one of `DISK_FULL`, `PERMISSION`, `FILES_MISSING`, `TRACKER`, `INTERNAL` (a failed move can leave its own code: `DISK_FULL`, `PERMISSION` or `INTERNAL`). |
