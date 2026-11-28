@@ -33,7 +33,7 @@ stateDiagram-v2
   Removed --> [*]
 ```
 
-A check is the app coming to the front, every 30th pass of the poll loop, opening the download's page, or the look Download again takes before it starts. Between the deletion and the next check the row still says Done; that window is allowed.
+A check is the app coming to the front, every 30th pass of the poll loop while the app is on screen, opening the download's page, or the look Download again takes before it starts. Between the deletion and the next check the row still says Done; that window is allowed.
 
 ## Rules
 
@@ -71,7 +71,7 @@ Kotlin files are under `modules/maglev-engine/android/src/main/java/com/maglev/e
 |---|---|
 | `Finish` | Rust `http_dl/driver.rs`: `Effect::RenamePart` (`finish_files`, which picks a free name only when the name is taken), then for a custom folder in staging mode Kotlin's `EngineHost.copyStagedDownloads` copies it into the chosen folder and remembers the document it created (`StorageManager.markCopiedUri`). |
 | `DeletedOutside`, `ComesBack`, `StorageChanges` | No code. A file manager, the trash, an SD card, a revoked folder permission. |
-| `Check` | `EngineHost.checkDownloadFiles` runs `storage/DownloadFileCheck.look` for every finished download and keeps `missingDownloads`; `EngineHost.withFileMissing` puts `file_missing` on those rows in `onTelemetry` and `listTorrents`. It runs from `EngineHost.scanFileHealth` (the app coming to the front through `onForegroundHealth`, and the download page calling `maglevEngine.scanFileHealth()` when it opens) and on every 30th poll (`pollLocked`). `look` answers present, absent or unknown: the file at `folder/name`, else the document in `StorageManager.copiedUri`, after making sure the folder (or the chosen tree) can be read at all. |
+| `Check` | `EngineHost.checkDownloadFiles` runs `storage/DownloadFileCheck.look` for every finished download and keeps `missingDownloads`; `EngineHost.withFileMissing` puts `file_missing` on those rows in `onTelemetry` and `listTorrents`. It runs from `EngineHost.scanFileHealth` (the app coming to the front through `onForegroundHealth`, and the download page calling `maglevEngine.scanFileHealth()` when it opens) and on every 30th poll while the app is on screen (`pollLocked`). `look` answers present, absent or unknown: the file at `folder/name`, else the document in `StorageManager.copiedUri`, after making sure the folder (or the chosen tree) can be read at all. |
 | `DownloadAgain` | The row's Download again (`utils/downloadCopy.ts` `downloadActions`, kind `downloadAgain`) calls `retryDownload`. `EngineHost.retryDownload` sees a finished download and runs `downloadAgain`: `look` once more (present clears the state and answers `INVALID_STATE`, unknown answers `STORAGE_UNAVAILABLE`), then `StorageManager.clearCopied`, then `nativeRetryDownload`. Rust `DownloadManager::redownload` refuses when the file is at its path, drops the part file, sidecar and stream parts, zeroes `held`, size, validator and timing, keeps the name, and sends `Event::UserRedownload` (`machine.rs`: `Finished` → `Resolving` with a probe). |
 | `Remove` | Remove from list calls `removeDownload(id, false)`, the same Undo path as any Remove that keeps the file. |
 | `Gone` | No code. The row is gone. |

@@ -17,6 +17,7 @@ export type DownloadActionKind =
   | 'resumeAnyway'
   | 'retry'
   | 'restart'
+  | 'downloadAgain'
   | 'newLink'
   | 'freshLink'
   | 'allowDevice'
@@ -52,6 +53,9 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
+/** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
+export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
 const AUTH_BODY =
@@ -268,6 +272,7 @@ export function downloadStatus(
     case 'verifying':
       return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
     case 'finished':
+      if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
@@ -350,6 +355,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
+  if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
   if (d.state === 'needs_link' && d.error?.code === 'LINK_REFUSED') return offersFreshLink(d) ? VIDEO_SITES_UPDATE_TEXT : LINK_REFUSED_TEXT;
   if (d.state === 'error') {
@@ -368,6 +374,8 @@ const A = {
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
   restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
+  removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
@@ -401,7 +409,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
     case 'needs_link':
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
-      return [A.open];
+      // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -484,18 +493,29 @@ export function probeErrorView(
 }
 
 /** Sheet copy for removing a download. A finished one can keep its file; an unfinished one has only a partial file. */
-export function removeCopy(d: DownloadSnapshot): { keepLabel: string; deleteLabel: string; subtitle: string } {
+export function removeCopy(d: DownloadSnapshot): { keepLabel: string; deleteLabel: string; subtitle: string; canDelete: boolean } {
+  // The file is already gone, so there is nothing to keep or delete: the row just leaves the list.
+  if (d.state === 'finished' && d.fileMissing) {
+    return {
+      keepLabel: 'Remove from list',
+      deleteLabel: 'Remove from list',
+      subtitle: 'The file is already gone from your device.',
+      canDelete: false,
+    };
+  }
   if (d.state === 'finished') {
     return {
       keepLabel: 'Remove (keep file)',
       deleteLabel: 'Remove and delete file',
       subtitle: 'The file can stay on your device or be deleted too.',
+      canDelete: true,
     };
   }
   return {
     keepLabel: 'Remove (keep partial file)',
     deleteLabel: 'Remove and delete partial file',
     subtitle: 'The part that was downloaded can stay on your device or be deleted too.',
+    canDelete: true,
   };
 }
 
