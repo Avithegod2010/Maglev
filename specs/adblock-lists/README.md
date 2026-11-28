@@ -2,13 +2,11 @@
 
 Issue #279 asks for uBlock Origin-grade blocking in the browser. Today the browser blocks whole domains from one hosts list (StevenBlack, about 42,000 domains) plus the crypto-miner list, in `BlocklistStore` and `MaglevBrowserView.shouldInterceptRequest`. It can't block a path on a site that also serves the page, hide the empty boxes ads leave, or stop the scripts that open pop-ups and redirects on download and streaming sites.
 
-The plan is a real filter engine (Brave's `adblock-rust`, compiled into the Rust core Maglev already ships) fed by EasyList, EasyPrivacy and uBlock Origin's own lists, compiled on the phone.
+The plan: Brave's `adblock-rust` (MPL-2.0) compiled into the Rust core Maglev already ships, fed by EasyList, EasyPrivacy and uBlock Origin's lists, compiled on the phone.
 
-It must be **self-serving**, the same goal as issue #233: the lists keep updating with no maintainer, forever. Every list comes straight from its own upstream: the list authors' servers and the mirrors they publish. No Maglev server, Maglev release, CI run or maintainer action is in the update path. The lists bundled in the APK are only for the first run, and the last resort.
+**Self-serving**, the same goal as #233: lists keep updating with no maintainer, forever. Every list comes straight from its own upstream. The update path has no Maglev server, release, CI run or maintainer action in it. CI does one job at build time: it compiles the engine for the lists bundled in the APK, in the same build as the `.so`. That engine is only for the first run and after an app update, never part of an update.
 
-This model checks the part that moves between states: fetching from mirrors, checking, compiling, swapping, failures, dead upstreams, process death, and the switches the user can flip at any time.
-
-Check it:
+This model checks what moves between states: fetching, checking, staging, compiling, promoting, failures, process death, and the switches the user can flip at any time.
 
 ```bash
 node scripts/check-models.js specs/adblock-lists
@@ -20,152 +18,241 @@ The chart shows the chosen design (`AdblockLists.cfg`).
 
 ```mermaid
 stateDiagram-v2
-  state "No engine yet (pages wait)" as None
+  state "No engine yet (requests wait, up to 8 s)" as None
   state "Engine in use, nothing running" as Idle
   state "Fetching from the next upstream address" as Fetching
-  state "Compiling a new engine beside the one in use" as Compiling
+  state "Compiling from pending texts, beside the engine in use" as Compiling
 
-  [*] --> None: the process starts
-  None --> Idle: the saved engine loads, or one compiled from the APK lists
-  None --> Compiling: the loaded engine doesn't hold the lists you have on
-  Idle --> Fetching: a list is due (its own Expires), Update now, overdue at app start, or a list switched on
+  [*] --> None: the process starts (a leftover "compiling" marker discards pending texts)
+  None --> Idle: the current generation loads, or the CI-built engine for the bundled lists
+  None --> Compiling: the loaded engine doesn't match the stored texts or your lists
+  Idle --> Fetching: a list is due, Update now, overdue at start, a retry, or a list switched on
   Idle --> Compiling: a list switched off, or on and already on the phone
-  Fetching --> Fetching: address down, or its answer failed the checks: try the next address
-  Fetching --> Idle: every list answered "not changed" and nothing was switched
-  Fetching --> Compiling: every list passed its checks
-  Fetching --> Idle: no address left (last good copies stay; "Not updating" after 2 failures in a row)
-  Fetching --> Compiling: no address left, but a list was switched off meanwhile
-  Compiling --> Compiling: lists switched while it compiled (start again from the phone's copies)
-  Compiling --> Idle: saved (temp file, sync, rename) and swapped in for the next requests
+  Fetching --> Fetching: address down, or its answer failed a check: next address
+  Fetching --> Idle: every list answered "not changed"
+  Fetching --> Compiling: every list passed: staged as pending
+  Fetching --> Idle: no address left (the generation in use stays; retry after backoff)
+  Compiling --> Compiling: lists switched meanwhile: compile again
+  Compiling --> Idle: one atomic switch promotes texts and engine; swapped in
+  Compiling --> Fetching: promoted, but a list switched on isn't on the phone yet
+  Compiling --> Idle: over budget or broken: pending texts discarded
   Idle --> None: Android kills the process
   Fetching --> None: Android kills the process
   Compiling --> None: Android kills the process
 ```
 
-Pages read the engine in use from the moment it loads. The Ad blocking switch and the per-site switch are read when a page starts loading and can change at any time.
+## Scriptlets: what a list may run
+
+uBO-style lists don't only block requests. `##+js(...)` rules run named scriptlets inside the page, and `:style(...)` rules restyle it. uBO marks some scriptlets `requiresTrust`, because they can rewrite page text and responses or set cookies and storage. uBO only lets its own lists (asset keys starting `ublock-`, the `trustedListPrefixes` hidden setting) call them.
+
+adblock-rust can gate them: `Resource.permission` and `ParseOptions.permissions` (`src/resources/mod.rs`, `src/lists.rs`). But its resource assembler gives every resource the default permission (`resource_assembler.rs`, `permission: Default::default()`), so by default any list can call any scriptlet, a custom list included.
+
+Rules:
+1. **Mark privileged scriptlets after assembly.** Every resource that uBO registers with `requiresTrust: true` gets a non-default `PermissionMask` bit. That is 34 scriptlets at uBO commit `f8827a4` (`src/js/resources/*.js`). The set is read from uBO's source when resources are frozen for a release, not from a name prefix, because the prefix is wrong both ways:
+   - `prevent-clipboard-write` requires trust but has no `trusted-` prefix.
+   - `replace-node-text` and `rpnt` are aliases of `trusted-replace-node-text`.
+   - `trusted-prevent-xhr` does *not* require trust.
+2. **No list gets that bit.** Every list compiles with the default mask, so no engine can inject a privileged scriptlet. The release check: a unit test over the frozen resources asserts that every `requiresTrust` name and alias has the bit and is not injectable with the default mask. A test list calling `trusted-set-cookie` must produce no injection. The model rule is `NoPrivilegedScriptlet`.
+   - Cost, measured on 2026-11-29: uBO's own lists call privileged scriptlets in 705 of their 10,546 `+js` rules (6.7%). Quick fixes is hit hardest: 99 of its 198. Those rules are skipped. See the first open question.
+3. **Custom lists are network-only** (`RuleTypes::NetworkOnly`). Their `##+js`, `:style`, `$redirect` and `$removeparam` rules are dropped. The warned switch **Allow scripts from this list** (off by default) turns on cosmetic rules, `+js`, `$redirect` and `$removeparam` for that list. Privileged scriptlets stay off even then.
+4. **No generic scriptlets or styles.** A `+js` or `:style` rule with no domain is rejected in every list. Today's default lists contain none, so nothing is lost.
+5. **Delta budget.** An update that adds more than max(200, 10%) `+js` or `:style` lines compared with the stored copy of the same list is refused as a check failure (`FetchBad`). The number gets tuned from measured daily deltas: one 6-hour uBO patch on the test day changed 108 lines of uBlock filters.
+6. **Risky scriptlets that aren't privileged** are allowed with their uBO limits:
+   - `set-constant`, `json-prune`, `json-edit*` and `href-sanitizer` don't require trust in uBO.
+   - `set-cookie` and `set-local-storage-item` only accept a fixed list of safe values (`getSafeCookieValuesFn`).
+   - `rpnt` / `replace-node-text` do require trust (above).
+   - These run only from the built-in lists, or from custom lists with the warned switch on.
+
+**Resources are frozen per release.** `scriptlets.js` and the redirect resources (uBO's web-accessible resources) are copied from a pinned uBO commit at build time and never fetched. A newer list can call a scriptlet the app doesn't have, or use argument syntax the frozen code doesn't know. At injection time each list counts its rules that failed (unknown name, unparsable arguments). Settings then says "N rules need a newer Maglev" next to that list. That is real data, never an estimate.
+
+## Script delivery
+
+Spike this first; it is the main technical risk.
+
+- **One static script for every page.** A single `WebViewCompat.addDocumentStartJavaScript` script, registered once for all origins (`*`), holds the frozen scriptlet bodies and a table of functions by name. It never uses `eval` or builds code from strings.
+- **A synchronous, data-only call.** At document start the script calls a `@JavascriptInterface` method. That method returns `[name, args]` pairs for `location.href`, restricted to the table's names, plus the site's hide CSS. It returns data only, never code. Generic class/id selectors arrive later over `addWebMessageListener`.
+- **Waiting for the engine.** `loadUrl` waits for engine-ready through a callback before navigating, so the first page gets its scriptlets.
+- **Old WebViews.** When `DOCUMENT_START_SCRIPT` isn't supported, no scriptlets run. Network blocking and cosmetics still do, and Settings says "Scriptlets need a newer Android System WebView".
+- **The per-site switch** turns off network blocking, scriptlets and cosmetics, on the page and in its service workers.
 
 ## Where the lists come from
 
-Each list has a fixed set of addresses, tried in this order. The set is compiled into the app. Nothing fetched from the network, including Maglev's signed sources file, can change it.
+The addresses come from uBO's [`assets/assets.json`](https://github.com/gorhill/uBlock/blob/master/assets/assets.json) and the EasyList pages. Every one returned 200 on 2026-11-29. Each list's addresses are compiled into the app; nothing fetched (including Maglev's signed sources file) can change them.
 
-The addresses come from uBlock Origin's own [`assets/assets.json`](https://github.com/gorhill/uBlock/blob/master/assets/assets.json) and the EasyList licence page. Each one was fetched on 2026-11-29.
+Pinning: the scheme, host and path prefix are pinned, and a redirect must land inside the same pinned set.
 
-| List | Addresses, in order | Notes |
-|---|---|---|
-| EasyList (on) | 1. `https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist.txt`<br>2. `https://ublockorigin.pages.dev/thirdparties/easylist.txt`<br>3. `https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easylist.txt`<br>4. `https://easylist.to/easylist/easylist.txt`<br>5. `https://easylist-downloads.adblockplus.org/easylist.txt` | 1–3 are uBO's copies, which carry `! Diff-Path`, so small patch updates work. 4 is the list authors' own server and 5 is eyeo's; both serve full files only. Any one organisation can disappear and EasyList still updates. |
-| EasyPrivacy (on) | Same pattern: `…/thirdparties/easyprivacy.txt` on the three uBO hosts, then `https://easylist.to/easylist/easyprivacy.txt`, then `https://easylist-downloads.adblockplus.org/easyprivacy.txt` | Same as EasyList. |
-| uBlock filters – Ads (on) | 1. `https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt`<br>2. `https://ublockorigin.pages.dev/filters/filters.min.txt`<br>3. `https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/filters.min.txt` | uBO's `contentURL` (`uAssets/filters/filters.txt`) uses `!#include` sub-files, which adblock-rust doesn't follow, so only the assembled `.min.txt` copies are used. Three hosts on three providers: GitHub Pages, Cloudflare Pages and jsDelivr. |
-| uBlock Badware risks, Privacy, Unbreak, Quick fixes (on) | `badware.min.txt`, `privacy.min.txt`, `unbreak.min.txt`, `quick-fixes.min.txt` on the same three hosts, same order | Same as uBlock filters. |
-| Peter Lowe's list (off, download only) | `https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext` | Its licence isn't GPL-compatible, so it is never bundled. One upstream only, as in uBO. |
-| StevenBlack hosts (optional) | `https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts`, then `https://cdn.jsdelivr.net/gh/StevenBlack/hosts@master/hosts` | Off for new installs. Kept on for anyone upgrading who has it on. |
-| Your own list addresses | What you typed (https only), then its jsDelivr copy when it is a raw.githubusercontent.com address (as `BlocklistStore.fetchOrMirror` already does) | Same checks, except the title check. Redirects must stay on https. |
+| List | Addresses in order (pinned prefix) |
+|---|---|
+| EasyList (on) | 1. `https://ublockorigin.github.io/uAssetsCDN/thirdparties/`<br>2. `https://ublockorigin.pages.dev/thirdparties/`<br>3. `https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/`<br>4. `https://easylist.to/easylist/`<br>5. `https://easylist-downloads.adblockplus.org/` |
+| EasyPrivacy (on) | Same five, `easyprivacy.txt` |
+| uBlock filters, Badware risks, Privacy, Unbreak, Quick fixes (on) | `…/uAssetsCDN/filters/`, `ublockorigin.pages.dev/filters/`, `cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/`, files `*.min.txt` (uBO's primary `uAssets/filters/filters.txt` uses `!#include`, which adblock-rust doesn't follow) |
+| Peter Lowe's (off, download only) | `https://pgl.yoyo.org/adservers/` (licence not GPL-compatible: never bundled) |
+| StevenBlack hosts (optional) | `https://raw.githubusercontent.com/StevenBlack/hosts/master/`, then `https://cdn.jsdelivr.net/gh/StevenBlack/hosts@master/`. Off for new installs, kept on for upgraders who have it on. |
+| Your own lists | The address you typed, with the same prefix rule. A raw.githubusercontent.com address also gets its jsDelivr copy. Network-only unless you allow scripts. |
 
-What survives what:
-- **One upstream disappears:** every default list still has at least two other hosts.
-- **uBlock Origin's project shuts down entirely:** its lists stop updating, Settings says so, and their last good copies stay in use. EasyList and EasyPrivacy keep updating from easylist.to and eyeo.
-- **easylist.to and eyeo both go:** EasyList keeps updating from uBO's copies.
+**Trust roots, honestly.** The three uBO addresses are one trust root: all three serve uBO's `uAssetsCDN` repository. Pinning keeps out other hosts, not a compromise of that repository.
+- **EasyList and EasyPrivacy** survive the loss of any one organisation. If uBO goes, easylist.to and eyeo remain. If easylist.to and eyeo go, uBO's copies remain.
+- **uBO's own lists** depend on uBO's project. If it shuts down, they stop updating, Settings shows their age, and their last good copies stay in use.
+- **Peter Lowe's and StevenBlack** have one source each, the same as in uBO.
 
 ## What "checked" means
 
-There is no Maglev signature to check, and there must not be one, because it would need a maintainer. Each list text is checked on its own before it can replace the copy on the phone:
+Each list is checked on its own, with no maintainer signature:
 
-1. **Address.** https only. After redirects, the final host must be one of that list's own hosts above. Your own lists: https only.
-2. **Not a web page.** A `text/html` content type, or a body that starts with `<`, is refused.
-3. **The right list.** One of the first 50 lines is `! Title: <expected title>`, for example `! Title: EasyList` or `! Title: uBlock filters`. Your own lists skip this check.
-4. **Size.** At most 10 MB (as now). At least half the lines and half the bytes of the last good copy of the same list, which catches cut-off files and emptied lists (the rule PR #267 added).
-5. **Not older.** When both the new and the stored copy have `! Last modified:` (or `! Version:`), an older one is refused. A stale CDN copy must not roll a list back. This is common: on the test day, jsDelivr served uBlock filters that were 18 hours older than GitHub Pages.
-6. **It parses.** adblock-rust reports which lines it rejects. At least 90% of the rule lines must parse. The exact threshold gets set from measurements of today's lists.
-7. **Patches.** A `! Diff-Path` patch must apply cleanly, and the result must match the patch's `diff name:<list> lines:<n> checksum:<first 10 hex of SHA-1>` line. Otherwise the patch is dropped and the next full fetch is used.
-8. **`! Checksum:`** is only on eyeo's copies. The documented MD5 recipe didn't reproduce it on the test day, so it isn't used as a gate.
+1. **Address.** https, with the final URL inside the list's pinned prefixes.
+2. **Not a web page.** No `text/html` content type, and the body doesn't start with `<`.
+3. **The right list.** `! Title:` matches, within the first 50 lines (custom lists skip this check).
+4. **Size.** At most 10 MB. At least half the lines and bytes of the last accepted copy, unless the same smaller size has now been seen twice in a row or from two different hosts: a real shrink is accepted, a one-off truncation is not.
+5. **Parse regression.** The share of rule lines adblock-rust accepts may drop at most 5 points against the last accepted copy. This replaces an absolute threshold, which could freeze a list on a syntax change.
+6. **Not older.** `! Last modified` (or `! Version`) must not be older than the stored copy's.
+   - Dates are parsed with `Locale.ROOT` and the fixed patterns the lists use. A date that can't be parsed skips this check.
+   - A list date later than the response's HTTP `Date` header is capped at that `Date` before storing, so a future-dated copy can't freeze later copies (`DatesBounded`).
+   - A stored time in the future makes the list due.
+7. **Scriptlet budget.** The delta budget above.
+8. **Patches.**
+   - `! Diff-Path` is resolved against the list's pinned origin and path; anything that leaves it is refused.
+   - The patch must apply cleanly and match `diff … checksum:` (the first 10 hex characters of the SHA-1). That catches corruption only. Whoever can change the list can change the checksum.
+   - Every 10th patch is followed by a full fetch to verify. Validators (`ETag`, `Last-Modified`) are stored per address.
+9. **Not a gate:** eyeo's `! Checksum:`. The documented MD5 recipe didn't reproduce it on the test day.
 
-Every text that passes is stored as `filesDir/browser/lists/<id>.txt`: temp file, sync, rename. The time it passed, its source address, `ETag`, `Last-Modified`, `Expires`, `Diff-Path` and failure count are written inside the same file, so a restore can't show "updated 57 y ago" (the #233 bug). A text that fails is thrown away. The stored copy is never touched.
+## One generation, promoted atomically
+
+- **Layout.** `filesDir/browser/adblock/gen-<n>/` holds every list text plus `engine.dat`. `current` names the generation in use.
+- **Update.** New texts are staged in a pending generation, and a `compiling` marker is written. The engine is compiled under a time budget (30 s) and an item budget (500,000 rules). `engine.dat` is written with a payload checksum (SHA-256 in its header, with the crate version and each list's sha256). Then one atomic rename of `current` promotes texts and engine together, the marker is removed, and the old generation is deleted.
+- **A marker found at start** means a failed update: the pending generation is discarded. A crash loop on a bad list can't repeat, because that list's new version is held back until upstream changes it.
+- **Storage full (ENOSPC).** Staging fails, the pending generation is deleted, and Settings says "Storage full: lists can't update". The generation in use is untouched.
+- **"Updated at"** is the time the running generation was promoted, or last confirmed by a 304. It is written into the generation, so it always describes the rules in use (`HonestAge`).
+- **At load:**
+  1. Read `current`'s `engine.dat` and check its header and checksum.
+  2. On any mismatch, load the CI-built engine for the bundled lists (always loadable; a release check proves it).
+  3. Then rebuild from `current`'s texts at once if they differ from what loaded (`EngineMatchesTexts`).
+- **Why a CI-built engine doesn't make updates depend on a maintainer.** It describes only the lists inside the same APK. It is built in the same CI job as the `.so` that reads it, and it is never fetched. The worst case without it is a slower first page.
+- **The latch.** Requests wait at most 8 s for the first engine. After that a request is answered by the hosts-style domain set built from the same bundled lists (a cheap fallback, never "unfiltered"), and a page that loaded that way is reloaded once the engine is ready. In practice the CI engine loads in milliseconds.
 
 ## When lists update
 
-- **Due time.** Each list is due when its own `! Expires:` has passed since it last passed its checks, clamped to 1–7 days. On the test day that was EasyList 4 days on easylist.to (12 hours on eyeo), uBO's copies 5–6 days, and EasyPrivacy 4 days.
-- **Patches.** Lists from uBO's hosts are also checked for a patch every 12 hours. That costs a few kilobytes: one batch patch on the test day was 6 KB for all nine uBO and EasyList files, against about 1.9 MB for a full gzipped fetch. An empty patch (404 until the next one is published) means no change.
-  - The patch file names don't follow the [diffupdates](https://github.com/ameshkov/diffupdates) spec's name format, so the expiry encoded in the name isn't used. The full fetch at `Expires` remains the backstop.
-- **Background job.** WorkManager unique periodic work (`maglev-lists-update`, as in PR #267), every 12 hours with a flex window. The flex window is the jitter.
-  - Constraints: unmetered network unless "Update lists on mobile data" is on, and battery not low.
-  - It runs with Maglev closed.
-- **App start.** If any list is overdue, the same unique work is enqueued once (KEEP), within the same network rules.
-- **Update now.** It is the user's own request, so it may use mobile data, as Update now does today.
-- **Backoff.** A list that fails backs off on its own: 1 h, 2 h, 4 h … up to 24 h, with ±20% jitter. Other lists aren't held back.
-- **Not updating.** After 2 failed checks in a row, which is several days for most lists, Settings shows "Not updating since <date of the last good copy>" with Retry. The last good copy stays in use. Nothing is shown as updated unless it really was.
-- **No other traffic.** No telemetry. The update path never contacts a Maglev address.
+- **Due time.** Each list is due when its own `! Expires:` has passed, clamped to 1–7 days. On the test day: EasyList 4 days (12 h on eyeo), uBO copies 5–6 days, EasyPrivacy 4 days.
+- **Patches.** uBO's hosts are asked for a patch every 12 h. A 404 means no change yet. A batch patch on the test day was 6 KB for nine lists, against about 1.9 MB for full gzipped files.
+- **Work names.** Two, reconciled with PR #267:
+  - `maglev-lists-periodic`: periodic every 12 h with a flex window as jitter, KEEP.
+  - `maglev-lists-now`: one-time, REPLACE, for Update now, overdue-at-start and a list switch.
+  - Constraints: unmetered unless **Update lists on mobile data** is on, and battery not low. Update now may use mobile data.
+- **Backoff.** Per list: 1 h, 2 h … up to 24 h, ±20% jitter. Jitter also applies before moving to the next address. A 429 with `Retry-After` is honoured.
+- **Status by age.** Every list shows "Last updated N days ago" next to its own `! Last modified`. Over 14 days it shows a warning badge, whatever the reason. Settings has **Reset to the lists that came with the app**.
+- **Who owns the copy of `enabled`.** The switches live in the app's settings store. Every change also writes `filesDir/browser/adblock/enabled.json` (atomic), and the worker reads only that file, so it never needs React Native running.
+- **`sources.json`.** Its `blocklistUrls` field is retired: the filter-list path never reads it. Custom addresses it once set are migrated into "Your own lists" on first run.
+- **Privacy.** Maglev sends nothing to Maglev. List hosts see your IP address when lists update, as with any browser's ad blocker. Requests carry a generic `User-Agent`, and no telemetry is sent.
+- **The real check that no Maglev address is in the path** is a CI grep in `scripts/` (`test-adblock-sources`). It fails if any list address, or any code under `browser/adblock/`, contains a Maglev domain or `github.com/Kaos599`. That is a code property, so it lives in CI, not in the model.
 
 ## Rules
 
-Each rule is an invariant in `AdblockLists.tla`. TLC checks it in every state it can reach.
-
 | Rule | In plain words |
 |---|---|
-| `AlwaysFiltered` | A page never loads unfiltered because the engine is loading, compiling or failed to update. Only the Ad blocking switch or the site's own switch lets a page through. |
+| `AlwaysFiltered` | A page never loads unfiltered because the engine is loading, compiling or failed to update. |
 | `OnlyWholeEngines` | Pages only ever read a complete engine. |
-| `CheckedListsOnly` | The engine in use, and the one saved, are only ever built from list texts that passed their checks. |
-| `RejectKeepsLastGood` | A refused or failed update never costs a good copy the phone already had. |
-| `ListOffHonoured` | Once nothing is being built, a list you switched off is not in the engine. No restart. |
-| `HonestStatus` | Settings says "Not updating" exactly when the last 2 checks failed, and never otherwise. |
-| `NoMaintainerPath` | No update ever fetches from a Maglev-hosted address. |
-| `TypeOK` | Every variable holds the kind of value its comment promises. |
+| `CheckedListsOnly` | No engine is built from a text that failed its checks. |
+| `NoPrivilegedScriptlet` | No engine can inject a privileged scriptlet, whatever a list (or a hostile mirror) says. |
+| `RejectKeepsLastGood` | A refused or failed update never costs a good copy the phone had. |
+| `NoRollback` | A list never goes back to an older version than one already promoted. |
+| `EngineMatchesTexts` | When idle, the engine holds exactly the stored texts' versions, even after a kill between steps. |
+| `ListOffHonoured` | When idle, a switched-off list is not in the engine. |
+| `NoForgottenList` | When idle, every switched-on list is in the engine, unless the last update failed (the backoff retries). |
+| `HonestAge` | "Last updated" is the age of the generation pages are using. |
+| `DatesBounded` | A stored list date is never later than the server's clock. |
+| `Converges` (liveness, `Converges.cfg`) | If your lists, the process and the first upstream address stay put, the engine ends up holding exactly your lists. No Maglev address needs to be up. |
+
+`Converges` assumes fairness: the app's own steps happen when they can, an address that is up eventually serves a good copy, and a compile doesn't fail forever. `scripts/check-models.js` supports one `PROPERTY` per `.cfg`. The liveness `.cfg`s set `LIVE = TRUE`, which drops pages, days, reset and broken disks, so the check takes about 16 s.
 
 ## Designs tried
 
-| Design | What it does | Result |
-|---|---|---|
-| `Today.cfg` | Maglev 1.1. Request threads wait 3 s for the first load of the hosts list, then carry on with an empty list (`BlocklistStore.matcher`). | `AlwaysFiltered` breaks in 2 steps: the process starts and a page opens before the list has loaded. |
-| `ReplaceInPlace.cfg` | New rules are added to the engine pages are reading. | `OnlyWholeEngines` breaks in 3 steps. |
-| `SwapAnyway.cfg` | A compiled engine is always swapped in when it finishes. | `ListOffHonoured` breaks in 5 steps: you switch a list off while an update fetches, and the update swaps in an engine that still has it. |
-| `SkipsOn304.cfg` | An update where every list answers "not changed" stops without compiling. | `ListOffHonoured` breaks in 5 steps. |
-| `NeedsRestart.cfg` | Switching a list only saves the choice. | `ListOffHonoured` breaks in 3 steps. |
-| `TrustMirror.cfg` | Whatever an address returns is stored and compiled. | `CheckedListsOnly` breaks in 4 steps: a mirror returns an error page, and it becomes the engine. |
-| `CheckAfterWrite.cfg` | The download is written over the stored copy, then checked, and deleted when the check fails. | `RejectKeepsLastGood` breaks in 3 steps: one bad answer and the good copy is gone. |
-| `SilentWhenDead.cfg` | Settings keeps saying the lists are fine while every check fails. | `HonestStatus` breaks in 7 steps. |
-| `MaglevBundle.cfg` | Phones fetch a list bundle that the maintainer or CI builds and hosts. | `NoMaintainerPath` breaks in 2 steps. Once the maintainer's server is gone (`MirrorDown("maglev")`, which never comes back), every update fails while the upstream lists are fine. |
-| `AdblockLists.cfg` | Fixed upstream mirror order and per-list checks. Build beside the engine in use, save atomically, then swap. Rebuild from the phone's copies when the lists changed meanwhile, including after a failed fetch. Pages wait for the first engine. | All rules hold in 636,748 states (about 4 s). |
-
-TLC found two bugs in the first draft of the chosen design: an update where every list answered "not changed", and a failed download, each left a switched-off list in the engine. Both are fixed, and `SkipsOn304.cfg` keeps the first one checked.
+| Design | Result |
+|---|---|
+| `AdblockLists.cfg`: the chosen design | All invariants hold in 554,008 states (about 21 s). |
+| `Converges.cfg`: liveness of the chosen design | Holds (86,765 states, about 17 s). |
+| `Today.cfg`: Maglev 1.1, a 3 s wait then an empty list | `AlwaysFiltered` breaks in 2 steps. |
+| `ReplaceInPlace.cfg`: rules added to the live engine | `OnlyWholeEngines`, 3 steps. |
+| `SwapAnyway.cfg`: swap even if the lists changed while compiling | `NoForgottenList`, 4 steps (a list switched back on goes missing). |
+| `SkipsOn304.cfg`: all-304 ends the job without comparing lists | `ListOffHonoured`, 5 steps. |
+| `NeedsRestart.cfg`: a switch only saves the choice | `ListOffHonoured`, 3 steps. |
+| `TrustMirror.cfg`: no checks | `CheckedListsOnly`, 4 steps. |
+| `CheckAfterWrite.cfg`: overwrite, then check | `RejectKeepsLastGood`, 3 steps. |
+| `AllScriptsTrusted.cfg`: adblock-rust's default permissions | `NoPrivilegedScriptlet`, 4 steps: a hostile text that passes every check becomes an engine that can run `trusted-set-cookie`. |
+| `TextsFirst.cfg`: the earlier draft (texts stored first, load checks lists but not versions) | `EngineMatchesTexts`, 6 steps: a kill between storing and compiling leaves older rules running under newer texts. |
+| `ForgetsSwitchedOn.cfg`: the earlier draft | `NoForgottenList`, 4 steps: a list switched on during an update is dropped when it ends. |
+| `TimeAtDownload.cfg`: time written at download | `HonestAge`, 3 steps. |
+| `AcceptsOlder.cfg`: a lagging mirror's copy accepted | `NoRollback`, 6 steps. |
+| `TrustsListDate.cfg`: list date stored as is | `DatesBounded`, 3 steps. The list then freezes, because every later copy looks older. |
+| `MaglevBundle.cfg`: phones fetch a maintainer- or CI-hosted bundle | `Converges` breaks: upstream stays up, the maintainer's server goes away, and the lists never converge. TLC's lasso is 7–9 steps depending on the run, so this `.cfg` pins no step count. |
 
 ## Actions and the code they stand for
 
-This is planned code. `KT` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/` and `RS` is `native/maglev-core/src/`.
+This is planned code. `KT` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/adblock/` and `RS` is `native/maglev-core/src/adblock.rs`.
 
 | Action | Code |
 |---|---|
-| `Start` | App start, or `ListsUpdateWorker` (KT `lists/`, from PR #267), now updating filter lists. |
-| `LoadEngine` | `FilterEngineStore.warm` (KT, replaces `BlocklistStore`) calls RS `adblock.rs` `load(path)` to deserialize `filesDir/browser/engine.dat`. The file starts with a header: the adblock crate version and each list's sha256.<br>A wrong header or a failed deserialize means the APK's list texts are compiled on the phone, and then a rebuild runs if your lists differ. `engine.dat` is a local cache only, never downloaded. |
-| `Die` | Process death. Nothing to do: files are only ever replaced by rename. |
-| `DiskBreaks` | An app update that changes the adblock crate (its saved format is a cache, not a stable format), or a damaged file. |
-| `MirrorDown`, `MirrorBack` | Upstream hosts. No Maglev code. |
-| `OpenPage` | `shouldInterceptRequest`, plus `ServiceWorkerClient.shouldInterceptRequest` where `SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST` is supported.<br>Until the first engine is ready, the request thread waits on the latch with no timeout. The APK lists always compile, and a release check proves it. The Ad blocking switch and `hostAllowsAds(page)` are read first, as now. |
-| `StartUpdate` | `FilterEngineStore.update(dueLists)`, from the worker, Update now, the overdue check at start, or a list switch. One job at a time: `writeLock` plus unique work. |
-| `NotChanged` | Every due list answered 304 to `If-None-Match` / `If-Modified-Since`, or got an empty patch, and the job's list set still equals the switched-on set. |
-| `FetchGood` | `FilterListFetch.fetch(list)` tries the list's addresses in order and returns the first answer that passes "What 'checked' means". Each checked text is stored by temp file, sync and rename. |
-| `FetchDown` | A network error, timeout or HTTP error on one address: the next address. |
-| `FetchBad` | An answer that fails a check: the next address. Nothing is written. |
-| `GiveUp` | No address left. The list's failure count goes up, its backoff grows, and after 2 in a row Settings shows "Not updating since …". The error codes stay those of `BlocklistException`. |
-| `Compiled` | RS `adblock.rs` `compile(texts, resources) -> Engine`, then serialize to `engine.dat.tmp`, fsync and rename. The `Arc<Engine>` behind a `parking_lot::RwLock` is swapped. Before swapping, the job's list set is compared with the current one; if they differ, it compiles again. |
-| `ToggleList` | Settings › Browser › Filter lists. A switch saves the choice and calls `update`. |
-| `ToggleBlocking`, `ToggleSite` | The existing Ad blocking switch, and the per-site switch in `SiteSettingsSheet` (`adAllowHosts`). |
+| `Start`, `LoadEngine` | `FilterEngineStore.warm`: marker check, `current` → RS `load` with header and checksum check, otherwise the APK's `bundled.dat`; rebuild if `Stale`. |
+| `Die`, `DiskBreaks` | Android; an app update with a new crate; a failed checksum. |
+| `MirrorDown`, `MirrorBack`, `DayPasses` | Not Maglev. |
+| `OpenPage`, `PageDone` | `shouldInterceptRequest` and `ServiceWorkerClient.shouldInterceptRequest`, after the bounded latch. |
+| `StartUpdate`, `Retry` | `ListsUpdateWorker` (`maglev-lists-periodic` / `maglev-lists-now`) → `FilterEngineStore.update(due)`. |
+| `NotChanged` | All due lists answered 304 or an empty patch, and the engine is not `Stale`. Writes the confirmation time into `current`. |
+| `FetchGood`, `FetchHostile`, `FetchFuture` | `FilterListFetch.fetch` returns a copy that passed every check. It is staged into the pending generation. Hostile content is still neutralised by rule 2 of the scriptlet rules, and future dates are capped at the HTTP `Date`. |
+| `FetchDown`, `FetchBad`, `FetchStale` | The next address, after jitter. |
+| `GiveUp` | Backoff for that list. The generation in use stays. |
+| `Compiled` | RS `compile` (within the budgets) → `engine.dat` with checksum → rename `current` → swap the `Arc<Engine>`. If a switched-on list is still missing, fetch it. |
+| `CompileFails` | Budget exceeded or an error: discard the pending generation and hold back that list's version. |
+| `ResetToBundled` | Settings → Reset to the lists that came with the app. |
+| `ToggleList`, `ToggleBypass` | Filter lists switches; Ad blocking and the site sheet. |
 
 ## What the model leaves out
 
-- **Per-list results.** The model fetches all due lists as one. The code fetches and checks each list on its own: one list's failure, backoff or "Not updating" never holds back the others. The engine is built from the newest good copy of each list.
-- **Time.** `Expires`, the 12-hour patch check, backoff and jitter only decide when `StartUpdate` happens. A rule about what an update does can't depend on when it starts.
-- **Patches versus full files.** A patch that applies and matches its checksum is `FetchGood`. One that doesn't is `FetchBad`, followed by the full fetch.
-- **Network and battery constraints.** They gate when the job runs, not what it does.
-- **Compiling never fails** in the model. adblock-rust skips rules it can't parse instead of failing, and the parse ratio was checked before. Running out of memory is process death (`Die`).
-- **The rebuild window.** A page opened while a rebuild runs still uses the old engine for about a second.
-- **The engine's own matching**, cosmetic filtering and scriptlets. These are pure functions, covered by the test pages in the PR.
+- **Per-list results.** The model fetches all due lists as one; the code handles each list on its own.
+- **Time.** Expiry, the patch interval, backoff and jitter only decide when `StartUpdate` runs.
+- **Check details.** The individual checks behind `FetchBad`: size rules, parse regression, title, delta budget, patch checksum.
+- **The latch fallback.** The domain set used after 8 s, and the reload. The model's pages wait.
+- **Hostile scriptlets.** One boolean stands for "some text calls a privileged scriptlet".
+
+## Limits we accept
+
+- **The adblock crate and the scriptlet resources are frozen per release.** New scriptlets or syntax in upstream lists need a Maglev update, and Settings says "N rules need a newer Maglev".
+- **List addresses are compiled in.** If an upstream moves somewhere outside its pinned prefixes, that list needs an app update. Until then it shows its age.
+- **WebView blind spots.**
+  - **Not visible at all:** WebSocket and WebRTC requests, request bodies, and responses. So there is no HTML filtering, no `$csp`, no `$header`, and no `$removeparam` on subresources.
+  - **Request type is unreliable.** `Sec-Fetch-*` headers may not be visible in `WebResourceRequest`. The request type is inferred from `isForMainFrame`, `Accept` and the file extension. A request whose type is unknown is matched as `other`.
+  - **Source URL.** It is the page URL, or the service worker's scope origin on the service-worker path.
+  - **Conformance matrix.** An on-device matrix records which types are told apart, per WebView version, before release.
+- **Wi-Fi only by default.** A list can be days old on a phone that never joins Wi-Fi, unless the mobile-data switch is on.
+- **Trusted scriptlets are off for every list,** including uBO's own (first open question).
+
+## Licence obligations
+
+- **NOTICE.** The NOTICE file names adblock-rust (MPL-2.0, source offered under section 3.3), EasyList and EasyPrivacy (GPLv3 option, "The EasyList authors"), and uBO's lists and resources (GPL-3.0).
+- **Licence generator.** `scripts/` gets extended to cover the bundled lists and resources.
+- **CI check.** A CI check confirms that each bundled list keeps its header (title, licence and homepage lines) byte for byte.
+
+## UX
+
+- **Site sheet.** It says what its switch turns off: blocking, scripts and hiding on this site. It also offers **Disable once** (until the tab reloads) and a plain list of what was blocked on this page.
+- **Filter lists screen.** It shows an age badge per list.
+- **Settings search.** Every new row gets a `utils/settingsIndex.ts` entry:
+  - Filter lists
+  - Update lists on mobile data
+  - Reset to the lists that came with the app
+  - Allow scripts from this list
+
+## Open questions
+
+1. **Trust uBO's own lists as uBO does?** uBO lets lists whose key starts `ublock-` call privileged scriptlets. This spec doesn't, so 705 rules (6.7% of uBO's `+js` rules, half of Quick fixes) are skipped. Trusting them, and only when fetched from the pinned uBO prefixes, matches uBO. The cost is that a compromise of uBO's `uAssetsCDN` could then run cookie and response rewriting in Maglev's browser, as it could in uBO.
+2. **EasyList order.** uBO's copies come first because only they support patches. easylist.to first means a full download (about 0.7 MB gzipped) each time EasyList is due.
 
 ## On a phone
 
-1. Fresh install, airplane mode on. Open the browser on a page with ads: ads are blocked using the lists that came in the APK. Settings › Browser › Filter lists says the lists came with the app.
-2. Airplane mode off, on Wi-Fi, tap Update now. Each list shows a real update time. `adb logcat -s MaglevLists` shows only upstream hosts, never a Maglev one.
-3. Block `ublockorigin.github.io` (for example with a hosts entry on a test network) and tap Update now. The uBO lists update from `ublockorigin.pages.dev`.
-4. Block all three uBO hosts and run the job twice (`adb shell cmd jobscheduler run -f com.maglev <id>`). The uBO lists show "Not updating since <date>". EasyList still updates, and pages stay filtered.
-5. Serve an HTML page, or a list cut to 30%, from a test mirror. The update is refused and the old time stays.
-6. Start Update now, and while it runs switch uBlock filters off. When it ends, the page shows what uBlock filters was hiding, without restarting Maglev.
-7. Swipe Maglev away while it compiles, then open it again: the browser filters with the last good lists.
-8. Turn blocking off for one site from its site sheet. That site loads ads; other sites don't.
-9. On mobile data with "Update lists on mobile data" off, run the job: nothing is fetched. Turn the switch on: it updates.
+1. Fresh install, airplane mode on. Ads are blocked on the first page, using the CI-built engine for the bundled lists.
+2. On Wi-Fi, tap Update now. Each list shows a real time and its own `! Last modified`. `adb logcat -s MaglevLists` shows only pinned upstream hosts.
+3. Block `ublockorigin.github.io` and tap Update now. The uBO lists come from `ublockorigin.pages.dev`.
+4. Serve an HTML page, a 30% list, or a list with 1,000 new `+js` lines from a test mirror. Each is refused and the old time stays.
+5. Add a custom list containing `example.com##+js(trusted-set-cookie, a, b)` and `##+js(set-constant, x, 1)`. Neither runs. Turn on Allow scripts from this list: `set-constant` runs, but `trusted-set-cookie` and generic `+js` never do.
+6. Kill Maglev while it compiles (`adb shell am kill`). It reopens filtering with the previous generation, and Settings' time is unchanged.
+7. Switch a list on during an update. When the update ends, the list is fetched and active without another tap.
+8. Fill the storage and tap Update now. Settings says storage is full, and pages stay filtered.
+9. On a WebView without `DOCUMENT_START_SCRIPT` (an old emulator image), Settings says scriptlets need a newer WebView.
