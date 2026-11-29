@@ -76,9 +76,10 @@ These rules exist because an early phase was once marked "complete" while the en
 5. **Native binaries are never committed.** `jniLibs/` is gitignored. CI builds the binaries on every push.
 6. **Settings must reach the code they control.** Every user-facing setting is persisted (expo-sqlite kv-store) and reaches the code it controls: Rust through `toNativeConfig` (proved by `nativeGetEffectiveConfig`), Kotlin through `toGovernance`, or the screen itself for UI-only settings such as the font style. A toggle that does nothing must not ship.
 7. **Settings must be searchable.** Every user-facing setting row gets an entry in `utils/settingsIndex.ts` (title = the visible label, with keywords people would type). `ListRow` and `ChipGroup` already wrap themselves in `FocusAnchor` by title, so a search result scrolls to and highlights the row. `scripts/test-settings-coverage.js` fails on a row with no entry and on an entry with no row.
-8. **Errors are plain English and recoverable.** Each error code in [handbook/engine-boundary.md](handbook/engine-boundary.md) maps to a message and an action (Retry, Recheck, Pick folder again, Open settings).
-9. **State machines first.** A new feature, or a change to how one moves between states, starts with a model in `specs/<feature>/` (copy `specs/_template/`). Its rules (invariants) are the PR's acceptance rules, and `npm run models` must pass. Layout, copy and pure functions need no model.
-10. **Comments stand on their own.** Explain why in the comment itself. `npm run check:refs` fails on new lines that point at private notes.
+8. **Never close silently on what another app sends.** A share, link or file handed to Maglev ends on something the user can see: a card, an add, the app, or at worst the "No link" card with Copy details. Only a `maglev://` route Maglev can't read may close without a word. Every known hand-off shape is a row in `scripts/device/test-share-handoffs.sh`; run it before a release, and add a row for each new shape a report brings.
+9. **Errors are plain English and recoverable.** Each error code in [handbook/engine-boundary.md](handbook/engine-boundary.md) maps to a message and an action (Retry, Recheck, Pick folder again, Open settings).
+10. **State machines first.** A new feature, or a change to how one moves between states, starts with a model in `specs/<feature>/` (copy `specs/_template/`). Its rules (invariants) are the PR's acceptance rules, and `npm run models` must pass. Layout, copy and pure functions need no model.
+11. **Comments stand on their own.** Explain why in the comment itself. `npm run check:refs` fails on new lines that point at private notes.
 
 ---
 

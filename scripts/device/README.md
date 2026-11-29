@@ -21,3 +21,14 @@ Every file is checked by SHA-256 against the bytes the server sent. What each ro
 - **speed**: with each connection capped at 3 MB/s, 4 parts must be at least 3x faster than 1.
 
 Run it before a release; it takes a few minutes.
+
+## test-share-handoffs.sh
+
+Replays every known way another app hands a link to the share card, exactly as that app sends it, and checks the
+card shows up. Soul Browser, for one, sends no action at all: just the link and a type. Turn "Add without asking" off
+first; the script only opens the card and presses Back, so nothing is added.
+
+    scripts/device/test-share-handoffs.sh
+
+Every row must end on a card except an unreadable `maglev://` route, the only hand-off allowed to close without a
+word. When a report's Copy details shows a new shape, add it as a row. Run it before a release; it takes under a minute.
