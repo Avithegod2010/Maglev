@@ -46,7 +46,8 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
       </View>
       <View style={styles.text}>
         <Text style={styles.title}>{title}</Text>
-        {body ? <Text style={styles.body}>{body}</Text> : null}
+        {/* Balanced line breaks: a two-line body splits evenly instead of leaving one word on the last line. */}
+        {body ? <Text style={styles.body} textBreakStrategy="balanced">{body}</Text> : null}
         {(actionLabel && onAction) || extraAction ? (
           <View style={styles.action}>
             {actionLabel && onAction ? <Button label={actionLabel} onPress={onAction} variant="secondary" /> : null}

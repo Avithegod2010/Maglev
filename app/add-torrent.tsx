@@ -16,7 +16,7 @@ import { AddFileRow } from '../components/add/AddFileRow';
 import { SpaceStrip } from '../components/add/SpaceStrip';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { fileExt } from '../components/detail/torrentLabels';
-import { admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
+import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { admissionCaption } from '../utils/admissionCopy';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { banners, empty, mobileDataLine, notices } from '../constants/copy';
@@ -436,10 +436,8 @@ export default function AddTorrentScreen() {
     }
     const selectedBytes = meta.files.reduce((n, f) => (selected.has(f.index) ? n + f.length : n), 0);
     const allSelected = selected.size === meta.files.length;
-    // Writes land in the free-space path; in staging mode the SAF target must fit it too.
-    const freeBytes = freeSpace
-      ? Math.min(freeSpace.freeBytes, freeSpace.targetFreeBytes ?? freeSpace.freeBytes)
-      : null;
+    // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
+    const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
     const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
     const admission: AdmissionOutcome | null =
       freeBytes !== null && selectedBytes > 0
@@ -541,7 +539,8 @@ export default function AddTorrentScreen() {
         />
         <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
           {admission && admissionCaption(admission, pendingNeed) ? (
-            <Text style={styles.caption}>{admissionCaption(admission, pendingNeed)}</Text>
+            // Balanced: two even lines, not a full line and one word left over.
+            <Text style={styles.caption} textBreakStrategy="balanced">{admissionCaption(admission, pendingNeed)}</Text>
           ) : null}
           <Button
             label={

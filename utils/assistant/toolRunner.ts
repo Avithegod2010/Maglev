@@ -18,7 +18,7 @@ import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
   MetadataFile, PlaybackSupport, Snapshot,
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
-import { ADMISSION_RESERVE_BYTES, admit, pendingNeedOf } from '../admission.ts';
+import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
 import { buildMagnet, infoHashFromMagnet, normalizeInfoHash } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
@@ -321,7 +321,10 @@ interface Space {
   known: boolean;
   /** The download list was read. */
   listOk: boolean;
+  /** Free on the phone (the smaller of folder and SAF target): the figure to show. */
   freeBytes: number;
+  /** What admission judges against: [freeBytes] less the storage rule's reserve (admissionFree). Never shown alone. */
+  usableBytes: number;
   pendingNeed: number;
   stagingFactor: 1 | 2;
   mode: 'direct' | 'staging' | 'unknown';
@@ -421,7 +424,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const unfinished = torrents.filter((t) => !t.finished).length;
     if (!fsRes.ok || !listRes.ok) {
       return {
-        known: false, listOk: listRes.ok, freeBytes: UNKNOWN_FREE, pendingNeed, stagingFactor: 1, mode: 'unknown', path: '',
+        known: false, listOk: listRes.ok, freeBytes: UNKNOWN_FREE, usableBytes: UNKNOWN_FREE, pendingNeed, stagingFactor: 1, mode: 'unknown', path: '',
         unfinished, torrents, downloads,
       };
     }
@@ -429,6 +432,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       known: true,
       listOk: true,
       freeBytes: Math.min(fsRes.freeBytes, fsRes.targetFreeBytes ?? fsRes.freeBytes),
+      usableBytes: admissionFree(fsRes),
       pendingNeed,
       stagingFactor: fsRes.mode === 'staging' ? 2 : 1,
       mode: fsRes.mode,
@@ -440,7 +444,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   }
 
   const admitFor = (s: Space, bytes: number, extraPending = 0): AdmissionOutcome =>
-    admit({ freeBytes: s.freeBytes, pendingNeed: s.pendingNeed + extraPending, stagingFactor: s.stagingFactor, selectionBytes: bytes });
+    admit({ freeBytes: s.usableBytes, pendingNeed: s.pendingNeed + extraPending, stagingFactor: s.stagingFactor, selectionBytes: bytes });
 
   const fitOf = (o: { result: AdmissionOutcome['result'] } | null, known: boolean): ResultCardView['fit'] =>
     !o || !known ? 'unknown' : o.result === 'Fits' ? 'fits' : o.result === 'Tight' ? 'tight' : 'too_big';
@@ -476,7 +480,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     try {
       advice = diskAdvice(candidates, {
         profile,
-        freeBytes: s.freeBytes,
+        freeBytes: s.usableBytes,
         pendingNeed: s.pendingNeed,
         stagingFactor: s.stagingFactor,
         unfinishedCount: s.unfinished,
@@ -724,7 +728,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
 
     const tail: Data = {};
     if (space.known) {
-      const usable = Math.max(0, space.freeBytes - space.pendingNeed - ADMISSION_RESERVE_BYTES);
+      const usable = Math.max(0, space.usableBytes - space.pendingNeed - ADMISSION_RESERVE_BYTES);
       // "0 B free" reads as a bug when the phone shows 1.1 GB free: name what holds the space.
       tail.free_text = space.pendingNeed > 0
         ? `${formatBytes(usable)} usable for new downloads (${formatBytes(space.freeBytes)} free, but unfinished downloads still need ${formatBytes(space.pendingNeed)})`
@@ -854,7 +858,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const scoreCtx: ScoreContext = {
       profile,
       runtimeMin,
-      freeBytes: space.freeBytes,
+      freeBytes: space.usableBytes,
       pendingNeed: space.pendingNeed,
       stagingFactor: space.stagingFactor,
       maxBytes,
@@ -984,7 +988,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const raw = `${order} ${kind}`;
     const out = scoreResults(kept, {
       profile,
-      freeBytes: space.freeBytes,
+      freeBytes: space.usableBytes,
       pendingNeed: space.pendingNeed,
       stagingFactor: space.stagingFactor,
       playback: support,
@@ -1261,7 +1265,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       free_text: formatBytes(s.freeBytes),
       promised_text: formatBytes(s.pendingNeed),
       budget_text: formatBytes(Math.max(0, o.budget)),
-      kept_spare_text: formatBytes(ADMISSION_RESERVE_BYTES),
+      // Everything kept back from free, so free - promised - kept spare = budget for whoever reads the numbers.
+      kept_spare_text: formatBytes(s.freeBytes - s.usableBytes + ADMISSION_RESERVE_BYTES),
       unfinished_downloads: s.unfinished,
       needs_double_space: s.stagingFactor === 2,
     });

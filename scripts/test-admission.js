@@ -71,6 +71,20 @@ async function main() {
   const hair = admit({ freeBytes: 1000 * MB, pendingNeed: 0, stagingFactor: 1, selectionBytes: 800 * MB + 1 });
   check('the shortfall rounds up to a whole MB', shortfallBytes(hair) === MB, String(shortfallBytes(hair)));
   check('no "free" figure in a no-space line', !/ free\b/.test(heldBody + aloneBody));
+  // The app judges space with the storage rule's reserve, as the share card does (seen on a phone: the card asked
+  // to free 4.4 GB and Add torrent 3.6 GB for the same torrent, 824 MiB apart).
+  const { admissionFree } = await import('../utils/admission.ts');
+  const GiB = 1024 * MB;
+  check('admissionFree takes off the reserve admission does not keep (1 GiB cap less 200 MB)', admissionFree({ freeBytes: 3 * GiB, totalBytes: 231 * GiB }) === 3 * GiB - (GiB - 200 * MB));
+  check('admissionFree on a small volume uses the 500 MiB floor', admissionFree({ freeBytes: 2 * GiB, totalBytes: 16 * GiB }) === 2 * GiB - 300 * MB);
+  check('admissionFree never goes negative', admissionFree({ freeBytes: 500 * MB, totalBytes: 231 * GiB }) === 0);
+  check('admissionFree uses the smaller of folder and SAF target', admissionFree({ freeBytes: 5 * GiB, targetFreeBytes: 2 * GiB, totalBytes: 16 * GiB }) === 2 * GiB - 300 * MB);
+  for (const f of ['app/add-torrent.tsx', 'app/(tabs)/search.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    check(`${f}: admission gets admissionFree, not the raw free space`, /admissionFree\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
+  }
+  const feed = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
+  check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(free, /.test(feed));
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
   for (const f of ['app/add-download.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
