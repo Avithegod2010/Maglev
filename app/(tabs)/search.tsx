@@ -20,7 +20,7 @@ import { followRuleFromResult, type FollowTarget } from '../../utils/follow';
 import { NoticeBanner, addErrorNotice, useNotice, type NoticeState } from '../../components/search/Notice';
 import { buildExtraProviders, loadExtraProviders } from '../../components/search/extra';
 import { CATEGORY_LABEL, formatAge, providerMap } from '../../components/search/meta';
-import { admit, oneTapDecision, pendingNeedOf } from '../../utils/admission';
+import { admissionFree, admit, oneTapDecision, pendingNeedOf } from '../../utils/admission';
 import { formatBytes } from '../../constants/format';
 import { riskySources } from '../../utils/search/safety';
 import { addRecentSearch, clearRecentSearches, getSearchPrefs, removeRecentSearch, useSearchPrefs } from '../../utils/prefs/search';
@@ -374,7 +374,7 @@ export default function SearchScreen() {
             const fs = await getFreeSpace();
             if (fs.ok) {
               const out = admit({
-                freeBytes: Math.min(fs.freeBytes, fs.targetFreeBytes ?? fs.freeBytes),
+                freeBytes: admissionFree(fs),
                 pendingNeed: pendingNeedOf(telemetry.torrents, downloads),
                 stagingFactor: fs.mode === 'staging' ? 2 : 1,
                 selectionBytes: size,
