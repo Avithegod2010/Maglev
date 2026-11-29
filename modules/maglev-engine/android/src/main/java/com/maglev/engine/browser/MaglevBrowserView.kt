@@ -1037,10 +1037,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "referer" to (webView.url ?: curUrl).ifEmpty { null },
             ),
         )
-        val ref = (webView.url ?: curUrl).ifEmpty { null }
+        // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.
         val ua = (userAgent ?: webView.settings.userAgentString).ifEmpty { null }
         val c = FoundClassifier.classifyPage(norm) ?: Classified(kindFromMime(cleanMime), FoundClassifier.extensionOf(norm), null, false)
-        val item = FoundClassifier.item(norm, c, "download", curUrl, curTitle, mime = cleanMime, size = size, referer = ref, userAgent = ua)
+        val item = FoundClassifier.item(norm, c, "download", curUrl, curTitle, mime = cleanMime, size = size, userAgent = ua)
         if (item != null && tracker.add(item)) scheduleFlush()
     }
 
