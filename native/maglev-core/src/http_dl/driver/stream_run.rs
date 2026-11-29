@@ -34,9 +34,11 @@ fn strip_ts_prefix(data: &[u8]) -> &[u8] {
     }
     let max_i = (data.len() - (TS_PACKET_LEN * 2 + 1)).min(TS_SYNC_SCAN_LIMIT);
     for i in 1..=max_i {
+        // Require whole-packet alignment so packed-audio streams (AAC/MP3) with accidental 0x47 bytes stay intact.
         if data[i] == TS_SYNC_BYTE
             && data[i + TS_PACKET_LEN] == TS_SYNC_BYTE
             && data[i + TS_PACKET_LEN * 2] == TS_SYNC_BYTE
+            && (data.len() - i) % TS_PACKET_LEN == 0
         {
             return &data[i..];
         }
@@ -981,5 +983,12 @@ mod tests {
         // Without 3-packet sync, bytes are left untouched.
         let raw = b"\x89PNGnot-a-ts-stream".to_vec();
         assert_eq!(strip_ts_prefix(&raw), raw.as_slice());
+
+        // Accidental 0x47 bytes at i, i+188, i+376 without whole-packet alignment (e.g. packed audio) stay untouched.
+        let mut misaligned = vec![0xAAu8; 70 + TS_PACKET_LEN * 3 + 5];
+        misaligned[70] = TS_SYNC_BYTE;
+        misaligned[70 + TS_PACKET_LEN] = TS_SYNC_BYTE;
+        misaligned[70 + TS_PACKET_LEN * 2] = TS_SYNC_BYTE;
+        assert_eq!(strip_ts_prefix(&misaligned), misaligned.as_slice());
     }
 }
