@@ -71,7 +71,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setAudioId(null);
     setName(sanitizeFileName((pageTitle || item.name || '').trim()));
     void (async () => {
-      const headers = await downloadHeaders({ url, pageUrl: item.pageUrl || pageUrl, userAgent });
+      const headers = await downloadHeaders({ url, pageUrl: item.pageUrl || pageUrl, referer: item.referer, userAgent: item.userAgent || userAgent });
       const res = await probeStream(url, { headers });
       if (mine !== token.current) return;
       if (res.ok) {
@@ -109,7 +109,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
-    const headers = await downloadHeaders({ url: it.url, pageUrl: it.pageUrl || pageUrl, userAgent });
+    const headers = await downloadHeaders({ url: it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: it.userAgent || userAgent });
     const res = await startDownload(it.url, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
