@@ -13,6 +13,8 @@
  *          assets/adaptive-icon-monochrome.png  1024x1024  white train silhouette on transparent, same scale (Android 13+ themed icon)
  *          assets/splash-icon.png     1024x1024  transparent, mark spans the full width (expo-splash-screen scales it to imageWidth)
  *          assets/favicon.png         48x48      tile + mark
+ *          site/assets/icon-512.png, site/apple-touch-icon.png (180), site/favicon.ico (16/32/48), site/favicon.svg
+ *                                                tile + mark, the website's copies of the launcher icon
  */
 const { execFileSync } = require('child_process');
 const path = require('path');
@@ -66,6 +68,21 @@ magick('-size', '1024x1024', 'xc:none', splashMark, '-gravity', 'center', '-comp
 // 4. Favicon
 rasterize(ICON_SVG, 1024, 48, path.join(assets, 'favicon.png'));
 
+// 5. Website icons, from the same teal tile as the launcher icon, so the site, its structured data and brand.json show
+// the icon people see on their phone. The site header and hero use the tile-less mark (site/assets/mark.svg) instead.
+const site = path.join(root, 'site');
+const tiled = (size, out) => {
+  rasterize(ICON_SVG, 1024, size, out);
+  magick(out, '-background', TILE, '-alpha', 'remove', '-alpha', 'off', out);
+};
+tiled(512, path.join(site, 'assets', 'icon-512.png'));
+tiled(180, path.join(site, 'apple-touch-icon.png'));
+const ico = [16, 32, 48].map((s) => path.join(site, `.favicon-${s}.tmp.png`));
+[16, 32, 48].forEach((s, i) => tiled(s, ico[i]));
+magick(...ico, path.join(site, 'favicon.ico'));
+ico.forEach((f) => require('fs').rmSync(f, { force: true }));
+require('fs').copyFileSync(ICON_SVG, path.join(site, 'favicon.svg'));
+
 require('fs').rmSync(adaptiveMark, { force: true });
 require('fs').rmSync(splashMark, { force: true });
-console.log('Icons written to', assets);
+console.log('Icons written to', assets, 'and', site);

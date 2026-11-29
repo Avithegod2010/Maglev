@@ -1106,7 +1106,7 @@ enum ProbeFail {
     Auth(u16),
     /// 403 with no sign-in details: the site refused the link.
     Refused(u16),
-    Status(u16),
+    Status(u16, Option<Duration>),
     Html,
     LocalRedirect,
     /// The playlist can't be saved.
@@ -1715,6 +1715,9 @@ impl Downloads {
     /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
         let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
+        if s == State::Finished {
+            return self.redownload(id);
+        }
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
@@ -1746,6 +1749,42 @@ impl Downloads {
             return Ok(());
         }
         self.dispatch(id, Event::UserRetry);
+        Ok(())
+    }
+
+    /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before
+    /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
+    /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
+    /// the same name, and only a file that came back meanwhile makes it pick a free one.
+    fn redownload(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let present = self
+            .update(id, |r, _| !r.name.is_empty() && final_path(Path::new(&r.folder), &r.name).exists())
+            .ok_or_else(EngineError::not_found)?;
+        if present {
+            return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
+        }
+        self.update(id, |rec, live| {
+            delete_partial(rec);
+            rec.held = 0;
+            rec.timing.reset();
+            live.acct = Some(0);
+            rec.validator = None;
+            rec.size = None;
+            rec.resumable = false;
+            rec.split_off = false;
+            rec.mux_needed = false;
+            rec.notice = None;
+            rec.status = None;
+            if let Some(s) = rec.stream.as_mut() {
+                s.segments_done = 0;
+                s.segments_total = 0;
+            }
+        });
+        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
+            self.dispatch_tagged(id, Event::UserRedownloadBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
+            return Ok(());
+        }
+        self.dispatch(id, Event::UserRedownload);
         Ok(())
     }
 
@@ -2128,7 +2167,7 @@ impl Downloads {
                 self.update(&id, |r, _| r.status = Some(s));
                 self.dispatch(&id, Event::ProbeAuth);
             }
-            Err(ProbeFail::Status(s)) => {
+            Err(ProbeFail::Status(s, _)) => {
                 self.update(&id, |r, _| r.status = Some(s));
                 self.dispatch(&id, Event::ProbeStatus);
             }
@@ -2215,7 +2254,7 @@ impl Downloads {
                     self.dispatch(&id, Event::Auth);
                     return;
                 }
-                Err(ProbeFail::Status(s)) => {
+                Err(ProbeFail::Status(s, _)) => {
                     self.update(&id, |r, _| r.status = Some(s));
                     self.dispatch(&id, Event::HttpFatal);
                     return;
@@ -2892,7 +2931,7 @@ async fn probe_request(
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
-        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s)),
+        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
         ProbeVerdict::Html => Err(ProbeFail::Html),
     }
 }
@@ -2968,6 +3007,9 @@ impl LinkHeaders {
     }
 }
 
+/// What Add a link says when the server answers 429 or 503: it is busy, and a second try may work.
+const BUSY_PROBE_COPY: &str = "The server is busy right now. Try again in a moment.";
+
 fn probe_error(f: ProbeFail) -> EngineError {
     match f {
         ProbeFail::Net => EngineError::new(
@@ -2984,10 +3026,12 @@ fn probe_error(f: ProbeFail) -> EngineError {
             e.http_status = Some(s);
             e
         }
-        ProbeFail::Status(s) => EngineError::http_status(
+        ProbeFail::Status(s, _) => EngineError::http_status(
             s,
             if s == 404 || s == 410 {
                 "The file isn't there (404).".to_string()
+            } else if s == 429 || s == 503 {
+                BUSY_PROBE_COPY.to_string()
             } else {
                 format!("The server returned an error ({s}).")
             },
@@ -4252,6 +4296,17 @@ mod link_refused_tests {
         assert!(matches!(with_login, ProbeFail::Auth(403)));
         assert_eq!(probe_error(with_login).code, ErrorCode::AuthRequired);
         assert_eq!(probe_error(ProbeFail::Auth(401)).code, ErrorCode::AuthRequired);
+    }
+
+    #[test]
+    fn a_probe_429_or_503_says_the_server_is_busy() {
+        for status in [429u16, 503] {
+            let e = probe_error(ProbeFail::Status(status, None));
+            assert_eq!(e.code, ErrorCode::HttpStatus);
+            assert_eq!(e.http_status, Some(status));
+            assert_eq!(e.message, "The server is busy right now. Try again in a moment.");
+        }
+        assert_eq!(probe_error(ProbeFail::Status(500, None)).message, "The server returned an error (500).");
     }
 
     // ---- a local server that wants the page's headers ----

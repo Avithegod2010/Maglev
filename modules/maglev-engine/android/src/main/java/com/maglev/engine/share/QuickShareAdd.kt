@@ -21,10 +21,12 @@ object QuickShareAdd {
     private const val METADATA_MS = 10_000L
     private const val PROBE_MS = 8_000L
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
+    private val BUSY_STATUSES = setOf(429, 503)
 
     data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
     data class Existing(val percent: Int)
-    data class LowSpace(val needBytes: Long, val freeBytes: Long)
+    /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
+    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
     data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -94,21 +96,44 @@ object QuickShareAdd {
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
             )
         }
-        ShareKind.FILE_LINK -> askServer(cls.source ?: "", PROBE_MS) ?: Info(null, null, null, null)
+        ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
         else -> Info(null, null, null, null)
+    }
+
+    /** What the server said when asked about a link. See [askServer]. */
+    sealed class Answer {
+        /** A file, with the name and size where the server says them. */
+        data class File(val info: Info) : Answer()
+        /** The server answered, and called it a web page (HTML). The only answer that earns the page card. */
+        object Page : Answer()
+        /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
+        object Busy : Answer()
+        /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
+        object Failed : Answer()
     }
 
     /**
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
-     * server says them. A web page, an error or no answer within [timeoutMs] gives null. The engine calls an answer a
-     * page when its content type is HTML, whatever the Content-Disposition says, and its download refuses the same
-     * answers, so the card never offers Download for a link the download would turn down.
+     * server says them. The engine calls an answer a page when its content type is HTML, whatever the
+     * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
+     * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
+     * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
      */
-    fun askServer(url: String, timeoutMs: Long): Info? {
-        if (url.isEmpty() || timeoutMs <= 0) return null
-        val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
-        if (probe["ok"] != true) return null
-        return Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null)
+    fun askServer(url: String, timeoutMs: Long): Answer {
+        if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
+        return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    }
+
+    /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
+    internal fun answerOf(probe: Map<String, Any?>): Answer {
+        if (probe["ok"] == true) {
+            return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
+        }
+        return when (probe["code"] as? String) {
+            "NOT_A_FILE" -> Answer.Page
+            "HTTP_STATUS" -> if (((probe["http_status"] as? Number)?.toInt() ?: -1) in BUSY_STATUSES) Answer.Busy else Answer.Failed
+            else -> Answer.Failed
+        }
     }
 
     /** `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). */
@@ -136,7 +161,12 @@ object QuickShareAdd {
         return Existing(pct.coerceIn(0, 100))
     }
 
-    /** "Needs X, Y free": the same admission check the feed drain uses (`Admission`). Null when it fits or cannot be judged. */
+    /**
+     * "Free up X": the same admission check the feed drain uses (`Admission`). Null when it fits or cannot be judged.
+     * X is need minus budget, rounded up to a whole MiB so freeing it is always enough (freeUpLine in
+     * utils/admissionCopy.ts uses the same rule). The card shows no "free" figure: part of the phone's free space
+     * is kept for the phone, so such a figure would disagree with Android's Settings.
+     */
     fun lowSpace(needBytes: Long): LowSpace? {
         val space = EngineHost.freeSpace()
         if (space["ok"] != true) return null
@@ -150,7 +180,10 @@ object QuickShareAdd {
         // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
         val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
         val out = Admission.admit(usable, pending, if (staged) 2 else 1, needBytes)
-        return if (out.result == Admission.Result.DoesntFit) LowSpace(out.need, (usable - Admission.RESERVE_BYTES).coerceAtLeast(0L)) else null
+        if (out.result != Admission.Result.DoesntFit) return null
+        val mib = 1024L * 1024
+        val shortfall = (out.need - out.budget).coerceAtLeast(1L)
+        return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
     }
 
     /**

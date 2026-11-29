@@ -17,6 +17,7 @@ export type DownloadActionKind =
   | 'resumeAnyway'
   | 'retry'
   | 'restart'
+  | 'downloadAgain'
   | 'newLink'
   | 'freshLink'
   | 'allowDevice'
@@ -52,6 +53,9 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
+/** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
+export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
 const AUTH_BODY =
@@ -102,15 +106,13 @@ function isFinal4xx(status: number | null | undefined): boolean {
 }
 
 /** Sorts an engine error code into what the card does about it. Unknown codes land in `other`. */
-function errorKind(code: string | undefined, httpStatus?: number | null): ErrorKind {
-  const c = (code ?? '').toUpperCase();
+function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined, httpStatus?: number | null): ErrorKind {
   if (c === 'FILE_CHANGED') return 'fileChanged';
   if (c === 'NOT_A_FILE') return 'notAFile';
   if (c === 'CHECKSUM_MISMATCH') return 'checksum';
-  if (c === 'PERMISSION' || c === 'EACCES') return 'permission';
+  if (c === 'PERMISSION') return 'permission';
   if (c === 'HTTP_STATUS') return isFinal4xx(httpStatus) ? 'httpGone' : 'network';
   if (c === 'NETWORK') return 'network';
-  // Exact codes from native/maglev-core (http_dl).
   if (c === 'FILE_TOO_LARGE') return 'tooBig';
   if (c === 'STORAGE_UNAVAILABLE') return 'folderGone';
   if (c === 'LOCAL_REDIRECT') return 'localBlocked';
@@ -268,6 +270,7 @@ export function downloadStatus(
     case 'verifying':
       return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
     case 'finished':
+      if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
@@ -350,6 +353,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
+  if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
   if (d.state === 'needs_link' && d.error?.code === 'LINK_REFUSED') return offersFreshLink(d) ? VIDEO_SITES_UPDATE_TEXT : LINK_REFUSED_TEXT;
   if (d.state === 'error') {
@@ -368,6 +372,8 @@ const A = {
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
   restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
+  removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
@@ -401,7 +407,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
     case 'needs_link':
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
-      return [A.open];
+      // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -484,18 +491,29 @@ export function probeErrorView(
 }
 
 /** Sheet copy for removing a download. A finished one can keep its file; an unfinished one has only a partial file. */
-export function removeCopy(d: DownloadSnapshot): { keepLabel: string; deleteLabel: string; subtitle: string } {
+export function removeCopy(d: DownloadSnapshot): { keepLabel: string; deleteLabel: string; subtitle: string; canDelete: boolean } {
+  // The file is already gone, so there is nothing to keep or delete: the row just leaves the list.
+  if (d.state === 'finished' && d.fileMissing) {
+    return {
+      keepLabel: 'Remove from list',
+      deleteLabel: 'Remove from list',
+      subtitle: 'The file is already gone from your device.',
+      canDelete: false,
+    };
+  }
   if (d.state === 'finished') {
     return {
       keepLabel: 'Remove (keep file)',
       deleteLabel: 'Remove and delete file',
       subtitle: 'The file can stay on your device or be deleted too.',
+      canDelete: true,
     };
   }
   return {
     keepLabel: 'Remove (keep partial file)',
     deleteLabel: 'Remove and delete partial file',
     subtitle: 'The part that was downloaded can stay on your device or be deleted too.',
+    canDelete: true,
   };
 }
 
@@ -583,9 +601,24 @@ export function peerLimitText(mins: number): string | null {
   return `${h} ${h === 1 ? 'hour' : 'hours'}`;
 }
 
+/** The "found" row, or nothing when no count was measured. */
+function foundRow(peersTotal: number | null): { label: string; value: string }[] {
+  return peersTotal == null ? [] : [{ label: whyCopy.labels.found, value: String(peersTotal) }];
+}
+
+/**
+ * The "Trackers replied" row, or nothing while every tracker's status is unknown. The engine cannot see
+ * per-tracker replies, so "0 of N" would claim trackers that never answered.
+ */
+function trackersRow(trackers: readonly { status: string }[]): { label: string; value: string }[] {
+  if (trackers.every((t) => t.status === 'unknown')) return [];
+  return [{ label: whyCopy.labels.trackers, value: `${trackers.filter((t) => t.status === 'working').length} of ${trackers.length}` }];
+}
+
 export interface TorrentWhyInput {
   situation: 'connecting' | 'waiting';
-  peersTotal: number;
+  /** Null when nothing measured it. */
+  peersTotal: number | null;
   peersConnected: number;
   trackers: readonly { status: string }[];
   peers: readonly { downBps: number }[];
@@ -601,10 +634,10 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
   const L = whyCopy.labels;
   if (i.situation === 'connecting') {
     const stats: { label: string; value: string }[] = [
-      { label: L.found, value: String(i.peersTotal) },
+      ...foundRow(i.peersTotal),
       { label: L.connected, value: String(i.peersConnected) },
+      ...trackersRow(i.trackers),
     ];
-    if (i.trackers.length > 0) stats.push({ label: L.trackers, value: `${i.trackers.filter((t) => t.status === 'working').length} of ${i.trackers.length}` });
     stats.push({ label: L.trying, value: formatClock(i.quietMs) });
     return {
       kind: 'connecting',
@@ -621,7 +654,7 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
     title: whyCopy.waitingTitle,
     sentence: whyCopy.torrentWaiting(formatSpan(i.quietMs)) + (limit ? whyCopy.stopsWaiting(limit) : ''),
     stats: [
-      { label: L.found, value: String(i.peersTotal) },
+      ...foundRow(i.peersTotal),
       { label: L.connected, value: `${i.peersConnected}${sending ? '' : whyCopy.none}` },
       { label: L.lastData, value: i.lastDataAgoMs == null ? '—' : `${formatSpan(i.lastDataAgoMs)} ago` },
     ],
@@ -630,7 +663,7 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
 }
 
 export interface TorrentResolvingWhyInput {
-  peersTotal: number;
+  peersTotal: number | null;
   trackers: readonly { status: string }[];
   /** Whole seconds the engine has been looking for the file list. */
   resolvingSecs: number;
@@ -642,13 +675,12 @@ export interface TorrentResolvingWhyInput {
  */
 export function torrentResolvingWhy(i: TorrentResolvingWhyInput): WhyModel {
   const L = whyCopy.labels;
-  const stats: { label: string; value: string }[] = [{ label: L.found, value: String(i.peersTotal) }];
-  if (i.trackers.length > 0) stats.push({ label: L.trackers, value: `${i.trackers.filter((t) => t.status === 'working').length} of ${i.trackers.length}` });
+  const stats: { label: string; value: string }[] = [...foundRow(i.peersTotal), ...trackersRow(i.trackers)];
   stats.push({ label: L.trying, value: formatClock(i.resolvingSecs * 1000) });
   return {
     kind: 'resolving',
     title: whyCopy.connectingTitle,
-    sentence: whyCopy.resolvingSentence + (i.peersTotal > 0 ? whyCopy.resolvingAsking(i.peersTotal) : whyCopy.resolvingNoPeers),
+    sentence: whyCopy.resolvingSentence + (i.peersTotal == null ? '' : i.peersTotal > 0 ? whyCopy.resolvingAsking(i.peersTotal) : whyCopy.resolvingNoPeers),
     stats,
     askTrackers: false,
   };

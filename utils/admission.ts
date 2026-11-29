@@ -4,10 +4,24 @@
  * Kotlin port `Admission.kt` must match `scripts/fixtures/admission-vectors.json`.
  */
 
+import { reserveBytes } from '../components/transfers/freeSpace.ts';
+
 /** Keep this much free for the system. */
 export const ADMISSION_RESERVE_BYTES = 200 * 1024 * 1024;
 /** Tight is the band of less than this left over the budget. */
 const ADMISSION_TIGHT_BAND_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * The free space to hand to `admit`, from `getFreeSpace`: the smaller of the folder and the SAF target, less the
+ * part of the storage rule's reserve (up to 1 GiB, see freeSpace.ts) that admission's own 200 MB doesn't cover.
+ * Without it a download admission lets in is paused as Storage full the moment it starts, and the app asked for
+ * less than the share card does (QuickShareAdd.lowSpace uses StorageGuard.shareCardFree, the same rule).
+ */
+export function admissionFree(fs: { freeBytes: number; totalBytes?: number; targetFreeBytes?: number | null }): number {
+  const free = Math.min(fs.freeBytes, fs.targetFreeBytes ?? fs.freeBytes);
+  const extra = Math.max(0, reserveBytes(fs.totalBytes ?? 0) - ADMISSION_RESERVE_BYTES);
+  return Math.max(0, free - extra);
+}
 
 export type AdmissionResult = 'Fits' | 'Tight' | 'DoesntFit';
 

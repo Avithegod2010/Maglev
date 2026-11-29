@@ -49,11 +49,16 @@ class QuickShareActivity : Activity() {
     private var shape: String = ""
     /** True while the card asks the server what a link is ([askServer]). Main thread only. */
     private var checking = false
-    /** After [ASK_MS] with no answer, the card stops waiting and shows the page card. */
+    /** Why the card could not place the link, once asking is over without a file or page answer. Null otherwise. Main thread only. */
+    private var unsure: Unsure? = null
+    /** Counts the asks, so "Try again" can tell a late answer of an earlier ask from the current one. Main thread only. */
+    private var askId = 0
+    /** After [ASK_MS] with no answer, the card stops waiting and says it couldn't check the link (not that it is a page). */
     private val giveUp = Runnable {
         if (checking) {
             checking = false
-            Log.i(TAG, "no answer in time, showing the page card")
+            unsure = Unsure.FAILED
+            Log.i(TAG, "no answer in time, showing the couldn't check card")
             render()
         }
     }
@@ -311,13 +316,22 @@ class QuickShareActivity : Activity() {
                 Glyph.WARNING, QuickShareText.NO_LINK, null, null, null, close,
                 CardButton(CardAction.COPY_DETAILS, QuickShareText.COPY_DETAILS),
             )
-            ShareKind.WEB_PAGE -> if (checking) {
-                CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null)
-            } else {
-                CardState(
-                    Glyph.PAGE, QuickShareText.WEB_PAGE, host(cls.source), null, null,
-                    CardButton(CardAction.FIND_VIDEOS, QuickShareText.FIND_VIDEOS), close,
-                )
+            ShareKind.WEB_PAGE -> {
+                val u = unsure
+                when {
+                    checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null)
+                    // Find videos opens the link in Maglev's browser, which also handles a link that turns out to be a file.
+                    u != null -> CardState(
+                        Glyph.WARNING, if (u == Unsure.BUSY) QuickShareText.SERVER_BUSY else QuickShareText.COULD_NOT_CHECK,
+                        host(cls.source), null, null,
+                        CardButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN),
+                        CardButton(CardAction.FIND_VIDEOS, QuickShareText.FIND_VIDEOS),
+                    )
+                    else -> CardState(
+                        Glyph.PAGE, QuickShareText.WEB_PAGE, host(cls.source), null, null,
+                        CardButton(CardAction.FIND_VIDEOS, QuickShareText.FIND_VIDEOS), close,
+                    )
+                }
             }
             else -> {
                 val glyph = if (cls.kind == ShareKind.FILE_LINK) Glyph.FILE else Glyph.MAGNET
@@ -343,7 +357,7 @@ class QuickShareActivity : Activity() {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     low != null -> CardState(
-                        Glyph.WARNING, title, detail, folderName(), "Needs ${size(low.needBytes)}, ${size(low.freeBytes)} free",
+                        Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
                         CardButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, !adding),
                         CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE),
                     )
@@ -391,36 +405,57 @@ class QuickShareActivity : Activity() {
 
     /**
      * Asks the server what the link is, with the request Add a link makes, and waits at most [ASK_MS] for engine start
-     * and answer together. A file answer turns the card into the file card, with the name and size the server gave. A
-     * page, an error or no answer in time leaves the page card. Download is offered, never started: this is a link the
+     * and answer together. A file answer turns the card into the file card, with the name and size the server gave. Only
+     * a page answer (HTML) gives the page card. A busy server, any other failure or no answer in time gives the
+     * "couldn't check" card, which can ask again ([retryAsk]). Download is offered, never started: this is a link the
      * user may have meant as a page, so "Add without asking" does not apply.
      */
     private fun askServer() {
         val url = cls.source
-        if (url == null) { checking = false; render(); return }
+        if (url == null) { checking = false; unsure = Unsure.FAILED; render(); return }
         val app = applicationContext
+        val id = ++askId
         val deadline = SystemClock.elapsedRealtime() + ASK_MS
+        ui.removeCallbacks(giveUp)
         ui.postDelayed(giveUp, ASK_MS)
         worker.execute {
-            val answer = if (QuickShareAdd.startEngine(app)) QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime()) else null
-            ui.post { onServerAnswer(url, answer) }
+            val answer = if (QuickShareAdd.startEngine(app)) {
+                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime())
+            } else {
+                QuickShareAdd.Answer.Failed
+            }
+            ui.post { onServerAnswer(id, url, answer) }
         }
     }
 
-    /** Main thread. Ignored once the card closed or stopped waiting, so a late answer changes nothing. */
-    private fun onServerAnswer(url: String, answer: QuickShareAdd.Info?) {
-        if (!checking || isDestroyed) return
+    /** "Try again": a new ask with a fresh [ASK_MS]. The earlier ask's answer, if it still comes, is ignored by its id. */
+    private fun retryAsk() {
+        if (checking || unsure == null) return
+        unsure = null
+        checking = true
+        render()
+        askServer()
+    }
+
+    /** Main thread. Ignored once the card closed, stopped waiting, or asked again, so a late answer changes nothing. */
+    private fun onServerAnswer(id: Int, url: String, answer: QuickShareAdd.Answer) {
+        if (id != askId || !checking || isDestroyed) return
         checking = false
         ui.removeCallbacks(giveUp)
-        Log.i(TAG, if (answer != null) "the server says the link is a file" else "the server says the link is a page, or failed")
-        if (answer != null) {
-            val c = ShareClass(ShareKind.FILE_LINK, url, answer.name, null)
-            cls = c
-            info = answer
-            worker.execute {
-                settle(c, answer)
-                ui.post { if (!isDestroyed) render() }
+        when (answer) {
+            is QuickShareAdd.Answer.File -> {
+                Log.i(TAG, "the server says the link is a file")
+                val c = ShareClass(ShareKind.FILE_LINK, url, answer.info.name, null)
+                cls = c
+                info = answer.info
+                worker.execute {
+                    settle(c, answer.info)
+                    ui.post { if (!isDestroyed) render() }
+                }
             }
+            QuickShareAdd.Answer.Page -> Log.i(TAG, "the server says the link is a page")
+            QuickShareAdd.Answer.Busy -> { Log.i(TAG, "the server is busy"); unsure = Unsure.BUSY }
+            QuickShareAdd.Answer.Failed -> { Log.i(TAG, "the server could not be asked"); unsure = Unsure.FAILED }
         }
         render()
     }
@@ -430,6 +465,7 @@ class QuickShareActivity : Activity() {
             CardAction.CLOSE -> finish()
             CardAction.OPEN_IN_MAGLEV -> openMaglev(null)
             CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
+            CardAction.TRY_AGAIN -> retryAsk()
             CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.COPY_DETAILS -> copyDetails()
@@ -511,12 +547,15 @@ class QuickShareActivity : Activity() {
 
     // endregion
 
+    /** Why a link could not be placed: the server said it is busy (429, 503), or it could not be asked or did not answer. */
+    private enum class Unsure { BUSY, FAILED }
+
     private companion object {
         val VIDEO_SITE_HOSTS = listOf("youtube.com", "youtu.be", "x.com", "twitter.com", "instagram.com", "reddit.com", "vimeo.com", "tiktok.com")
 
         const val TAG = "MaglevShare"
 
-        /** How long the card asks a server what a link is before it shows the page card. */
+        /** How long the card asks a server what a link is before it gives up and says it could not check. */
         const val ASK_MS = 5_000L
 
         /** Extras download managers (1DM, ADM) and some browsers use for the link (issue #162). Read only as text. */
