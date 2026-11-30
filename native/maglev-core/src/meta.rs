@@ -68,6 +68,7 @@ pub struct TorrentMeta {
     #[serde(skip)]
     pub stalled_since_ms: Option<i64>,
     /// Bumped on every user pause/resume so an in-flight scheduler tick never overwrites a newer user action.
+    /// Not persisted: a tick never outlives the engine, so a count from before a restart is never compared.
     #[serde(skip)]
     pub user_gen: u64,
 }
