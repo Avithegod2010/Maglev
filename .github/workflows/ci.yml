@@ -20,8 +20,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  models:
+    name: Models
+    runs-on: ubuntu-latest
+    # The first job: every other job in this file waits for it, so a failing model stops the run here.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Setup Java
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        # check-models.js downloads tla2tools.jar into .cache/tla and checks its sha256. The key is the jar's
+        # version (TLA_VERSION in that script); change both together.
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Check every model
+        run: node scripts/check-models.js
+
   rust-test:
     name: Rust tests (no JNI feature)
+    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -52,6 +85,7 @@ jobs:
 
   js:
     name: JS checks (typecheck, tests, assistant eval)
+    needs: models
     runs-on: ubuntu-latest
     # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
     steps:
@@ -85,6 +119,7 @@ jobs:
   # pull request's CI (base main) passed, take its APKs instead of building them again. Otherwise build.
   reuse:
     name: Reuse pull request APKs
+    needs: models
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -156,9 +191,10 @@ jobs:
 
   rust-android:
     name: Rust Android
-    needs: reuse
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing).
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    needs: [models, reuse]
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), but never after a failed
+    # model: reuse is skipped then too, so the models result has to be checked here.
+    if: ${{ !cancelled() && needs.models.result == 'success' && needs.reuse.outputs.found != 'true' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
       # Release builds (main, and pull requests into main) build all three ABIs; everything else builds arm64 only.
@@ -501,6 +537,7 @@ jobs:
 
   contracts:
     name: Contract tests
+    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

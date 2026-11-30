@@ -54,6 +54,26 @@ jobs:
           ALLOW_UNREACHABLE: ${{ inputs.allow_unreachable && '1' || '' }}
         run: node scripts/check-updater-reach.js "${{ github.ref_name }}"
 
+      - name: Setup Java
+        if: startsWith(github.ref, 'refs/tags/')
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Every state-machine model passes
+        if: startsWith(github.ref, 'refs/tags/')
+        # Same check as the Models job in ci.yml. Every later job needs this one, so a failing model builds no release.
+        run: npm run models
+
       - name: Release notes exist for this version (release-notes/<version>.md)
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.js build "${{ github.ref_name }}" > /dev/null

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// One command for the checks CI runs on every push: tsc, `npm test` and `npm run test:assistant`.
+// One command for the checks CI runs on every push: the TLA+ models (first, when Java is installed), tsc,
+// `npm test` and `npm run test:assistant`.
 //
 //   node scripts/run-checks.js                  everything CI runs (10 to 15 seconds, four at a time)
 //   node scripts/run-checks.js --area search    only the checks for one area (comma list allowed)
@@ -15,7 +16,7 @@
 // exit 1 for P0 failures), and a check can skip part of itself when the private design documents are not
 // checked out. This runner reads the output as well as the exit code, so both show up.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -368,6 +369,23 @@ async function main() {
     const note = j.status === 'PASS' ? '' : `  [${j.note}]`;
     console.log(`${pad(j.status, 4)} ${pad(r.secs.toFixed(1) + 's', 6)} ${pad(r.check.name, width)}  ${info(r.check.name).desc}${note}`);
   };
+
+  // CI runs the models first and stops if they fail; do the same here. Without Java there is nothing to run.
+  if (!wanted.length) {
+    const java = spawnSync('java', ['-version'], { stdio: 'ignore' });
+    if (java.error || java.status !== 0) {
+      console.log('Java is not installed, so the TLA+ models were not checked (npm run models needs Java 11 or newer).\n');
+    } else {
+      const m = await run({ name: 'models', cmd: [process.execPath, 'scripts/check-models.js'] });
+      const note = m.code === 0 ? '' : `  [exit ${m.code}]`;
+      console.log(`${m.code === 0 ? 'PASS' : 'FAIL'} ${(m.secs.toFixed(1) + 's').padEnd(6)} models  Every TLA+ model gives the result its .cfg expects.${note}\n`);
+      if (m.code !== 0) {
+        console.log(m.out.split('\n').filter(Boolean).slice(-12).join('\n'));
+        console.log('\nThe models failed, so nothing else was run (CI works the same way).');
+        process.exit(1);
+      }
+    }
+  }
 
   console.log(`Running ${selected.length} checks${wanted.length ? ` for ${wanted.join(', ')}` : ''}, ${jobs} at a time.\n`);
   const t0 = Date.now();
