@@ -23,6 +23,29 @@ use crate::http_dl::stream::{
     self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_IN_FLIGHT, MAX_SEGMENT_BYTES,
 };
 
+const TS_PACKET_LEN: usize = 188;
+const TS_SYNC_BYTE: u8 = 0x47;
+const TS_SYNC_SCAN_LIMIT: usize = 4096;
+
+/// Drops disguised image/header bytes prepended before the first 188-byte MPEG-TS sync sequence.
+fn strip_ts_prefix(data: &[u8]) -> &[u8] {
+    if data.first() == Some(&TS_SYNC_BYTE) || data.len() <= TS_PACKET_LEN * 2 + 1 {
+        return data;
+    }
+    let max_i = (data.len() - (TS_PACKET_LEN * 2 + 1)).min(TS_SYNC_SCAN_LIMIT);
+    for i in 1..=max_i {
+        // Require whole-packet alignment so packed-audio streams (AAC/MP3) with accidental 0x47 bytes stay intact.
+        if data[i] == TS_SYNC_BYTE
+            && data[i + TS_PACKET_LEN] == TS_SYNC_BYTE
+            && data[i + TS_PACKET_LEN * 2] == TS_SYNC_BYTE
+            && (data.len() - i) % TS_PACKET_LEN == 0
+        {
+            return &data[i..];
+        }
+    }
+    data
+}
+
 pub(super) fn stream_dl_error(e: StreamError) -> DlError {
     match e {
         StreamError::Protected => DlError::StreamProtected,
@@ -708,13 +731,14 @@ impl Downloads {
                 }
             };
 
-            let len = data.len() as u64;
+            let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
+            let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len);
             // The session's limiter is shared with torrents (same code as `stream_body`).
             if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
                 let waiting_since = Instant::now();
-                let mut left = data.len();
+                let mut left = slice.len();
                 while left > 0 {
                     let n = left.min(step_max.max(1));
                     if let Some(nz) = NonZeroU32::new(n as u32) {
@@ -725,7 +749,7 @@ impl Downloads {
                 clock.excuse(waiting_since.elapsed(), Instant::now());
             }
             let pos = runs[ti].bytes;
-            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&file, &data, pos)) {
+            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&file, slice, pos)) {
                 let n = self.update(c.id, |_, l| l.attempts).unwrap_or(0);
                 self.flush_stream_side(c, runs);
                 let ev = io_event(&e, n);
@@ -940,5 +964,31 @@ mod tests {
             assert!(!d.join(n).exists(), "{n}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn strip_ts_prefix_drops_disguised_header_and_keeps_clean_segments() {
+        let mut ts = vec![0xFFu8; TS_PACKET_LEN * 3];
+        ts[0] = TS_SYNC_BYTE;
+        ts[TS_PACKET_LEN] = TS_SYNC_BYTE;
+        ts[TS_PACKET_LEN * 2] = TS_SYNC_BYTE;
+        assert_eq!(strip_ts_prefix(&ts), ts.as_slice());
+
+        // 70-byte PNG prefix (including a 0x47 byte inside the PNG header at index 3) + 3 TS packets.
+        let mut disguised = vec![0u8; 70];
+        disguised[..4].copy_from_slice(b"\x89PNG");
+        disguised.extend_from_slice(&ts);
+        assert_eq!(strip_ts_prefix(&disguised), ts.as_slice());
+
+        // Without 3-packet sync, bytes are left untouched.
+        let raw = b"\x89PNGnot-a-ts-stream".to_vec();
+        assert_eq!(strip_ts_prefix(&raw), raw.as_slice());
+
+        // Accidental 0x47 bytes at i, i+188, i+376 without whole-packet alignment (e.g. packed audio) stay untouched.
+        let mut misaligned = vec![0xAAu8; 70 + TS_PACKET_LEN * 3 + 5];
+        misaligned[70] = TS_SYNC_BYTE;
+        misaligned[70 + TS_PACKET_LEN] = TS_SYNC_BYTE;
+        misaligned[70 + TS_PACKET_LEN * 2] = TS_SYNC_BYTE;
+        assert_eq!(strip_ts_prefix(&misaligned), misaligned.as_slice());
     }
 }

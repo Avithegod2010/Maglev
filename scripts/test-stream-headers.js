@@ -38,6 +38,8 @@ check('the app sends Referer, Origin, User-Agent and per-host cookies', () => {
     assert(fn.includes(k), `downloadHeaders does not set ${k.trim()}`);
   }
   assert(/getCookies\(u\)/.test(fn), 'the page host cookie is not read');
+  assert(fn.includes('[t.url, t.referer, t.pageUrl]'), 'cookies are read for url, referer and pageUrl');
+  assert(/const referer = t\.referer \|\| t\.pageUrl/.test(fn), 'Referer/Origin prefer captured request referer over pageUrl');
 });
 
 check('the TS options type carries Origin and Cookies', () => {

@@ -239,6 +239,12 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 `fileMissing` is `true` on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin adds it (Rust doesn't send it), to `onTelemetry` and `listTorrents` alike. It looks where the finished file lives: the path in `folder` for the default folder and a direct custom folder, else the document Maglev's copy created in the chosen folder. A check that can't look (storage unmounted, SD card out, the folder's permission revoked, the folder itself gone) leaves the field as it was, so "can't check" never reads as missing. Kotlin checks when the app comes to the front and on every `scanFileHealth`, on every 30th poll while the app is on screen, and right before Download again. The field lives in memory only; the first check after a restart sets it again.
 
+### FoundItem (`MaglevBrowserView` `onFound` event)
+
+`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download`), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional).
+
+`referer` and `userAgent` are captured from `shouldInterceptRequest` headers (falling back to the cached WebView user agent for `userAgent`) so cross-origin iframe players send their own `Referer` and derived `Origin` rather than the outer page's.
+
 ### Detail
 
 `{snapshot, files, peers, trackers, pieceCount, pieceLength}`. Each file has `index`, `path`, `length`, `progressBytes`, `onDiskBytes`, `included`, `priority`, `streamReadyBytes`, `tailReady`. Tracker `status` is always `unknown` because librqbit doesn't report it; the UI shows the URL only. Peer `progress` is always 0 for the same reason and isn't shown.

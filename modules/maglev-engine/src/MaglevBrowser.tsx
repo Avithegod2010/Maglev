@@ -28,6 +28,10 @@ export type FoundItem = {
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;
+  /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
+  referer?: string | null;
+  /** User-Agent header of the intercepted network request (or the WebView's active UA), when captured. */
+  userAgent?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
