@@ -15,6 +15,17 @@
    with that same User-Agent. The download then uses exactly the link and
    User-Agent that the probe got a 2xx with.
 
+   The token can be bound to more than the User-Agent (one host also binds
+   the Accept-Language the WebView sent, which native requests never send).
+   Then no captured User-Agent works and only the re-read can: that is the
+   case where bound is not in seen.
+
+   Which page the re-read reads matters. A playlist on another site is
+   requested with only the player's origin as Referer (the browsers' default
+   referrer policy). That origin's root is the site's home page, which holds
+   no player. So when the Referer is only an origin the re-read reads the
+   tab's page and its iframes instead.
+
    Code: components/browser/StreamSheet.tsx (probe loop and Start),
    components/browser/FoundDownload.tsx downloadHeaders (Referer, Origin,
    cookies, User-Agent), MaglevBrowserView.kt noteNetwork and FoundTracker.add
@@ -27,12 +38,13 @@ CONSTANTS
   UAs,        \* User-Agents the WebView may send for a page, e.g. {"a", "b", "c"}
   MaxSeen,    \* how many distinct User-Agents the browser keeps per found item
   NativeUa,   \* the one User-Agent the native re-read uses
-  DESIGN      \* "pairing" (ships), "firstUaWins", "retryForever" or "downloadDefaultUa"
+  DESIGN      \* "pairing" (ships), "firstUaWins", "retryForever", "downloadDefaultUa" or "rereadReferer"
 
 VARIABLES
   seen,       \* the item's captured User-Agents, in the order the browser saw them; fixed per found item
   bound,      \* the User-Agent the site bound the link's token to; may be one the browser never captured
-  canMint,    \* whether re-reading the player frame natively yields a fresh link bound to NativeUa
+  canMint,    \* whether the player page (read itself, or as an iframe of the tab's page) holds a fresh link
+  refKind,    \* the item's Referer: "frame" (the player page's full address) or "origin" (only its origin)
   phase,      \* the stream sheet: "probing", "ready" (qualities shown), "error" (refused), "downloading"
   log,        \* this round's probes, in order: [url, ua, item] where item = Referer/Origin/cookies sent
   reread,     \* the native re-read of the player frame happened this round
@@ -41,7 +53,7 @@ VARIABLES
   ok,         \* the (url, ua) pair the probe got a 2xx with, or NoPair
   dl          \* the (url, ua) pair the download was started with, or NoPair
 
-vars == <<seen, bound, canMint, phase, log, reread, rereadItem, fresh, ok, dl>>
+vars == <<seen, bound, canMint, refKind, phase, log, reread, rereadItem, fresh, ok, dl>>
 
 NoPair == [url |-> "none", ua |-> "none"]
 Pair(u, a) == [url |-> u, ua |-> a]
@@ -74,6 +86,7 @@ TypeOK ==
   /\ seen \in SeenLists
   /\ bound \in UAs
   /\ canMint \in BOOLEAN
+  /\ refKind \in {"frame", "origin"}
   /\ phase \in {"probing", "ready", "error", "downloading"}
   /\ \A i \in DOMAIN log : log[i].url \in {"orig", "fresh"} /\ log[i].ua \in UAs \cup {NativeUa} /\ log[i].item \in BOOLEAN
   /\ reread \in BOOLEAN
@@ -88,6 +101,7 @@ Init ==
   /\ seen \in SeenLists
   /\ bound \in UAs
   /\ canMint \in BOOLEAN
+  /\ refKind \in {"frame", "origin"}
   /\ phase = "probing"
   /\ log = <<>>
   /\ reread = FALSE
@@ -105,20 +119,27 @@ SheetProbesCandidate ==
        THEN Send("orig", Cands[(Len(log) % Len(Cands)) + 1])
        ELSE /\ Len(log) < Len(Cands)
             /\ Send("orig", Cands[Len(log) + 1])
-  /\ UNCHANGED <<seen, bound, canMint, reread, rereadItem, fresh, dl>>
+  /\ UNCHANGED <<seen, bound, canMint, refKind, reread, rereadItem, fresh, dl>>
+
+\* The page the re-read reads. With a full Referer, the player page itself.
+\* With only an origin, the shipped design reads the tab's page and its
+\* iframes; the rejected "rereadReferer" reads the origin's root, the home page.
+ReadPage == IF refKind = "frame" THEN "player"
+            ELSE IF DESIGN = "rereadReferer" THEN "home" ELSE "tab"
 
 \* Every candidate was refused: Maglev reads the player frame again natively,
-\* once, with NativeUa and the item's Referer/Origin/cookies. If the page holds
-\* a playlist link, the site mints a fresh token bound to NativeUa.
+\* once, with NativeUa and the item's Referer/Origin/cookies. If the page it
+\* reads holds the player's playlist link (the home page never does), the site
+\* mints a fresh token bound to NativeUa.
 MaglevRereadsFrame ==
-  /\ DESIGN \in {"pairing", "downloadDefaultUa"}
+  /\ DESIGN \in {"pairing", "downloadDefaultUa", "rereadReferer"}
   /\ phase = "probing"
   /\ ~reread
   /\ Len(log) = Len(Cands)
   /\ reread' = TRUE
   /\ rereadItem' = TRUE
-  /\ fresh' = IF canMint THEN NativeUa ELSE "none"
-  /\ UNCHANGED <<seen, bound, canMint, phase, log, ok, dl>>
+  /\ fresh' = IF canMint /\ ReadPage # "home" THEN NativeUa ELSE "none"
+  /\ UNCHANGED <<seen, bound, canMint, refKind, phase, log, ok, dl>>
 
 \* The sheet probes the fresh link with the same User-Agent the re-read used.
 SheetProbesFreshLink ==
@@ -127,7 +148,7 @@ SheetProbesFreshLink ==
   /\ fresh # "none"
   /\ ~Tried("fresh", fresh)
   /\ Send("fresh", fresh)
-  /\ UNCHANGED <<seen, bound, canMint, reread, rereadItem, fresh, dl>>
+  /\ UNCHANGED <<seen, bound, canMint, refKind, reread, rereadItem, fresh, dl>>
 
 \* Nothing left to try: the sheet shows "The site refused this link".
 SheetShowsRefused ==
@@ -137,7 +158,7 @@ SheetShowsRefused ==
   /\ IF DESIGN = "firstUaWins" THEN TRUE
      ELSE reread /\ (fresh = "none" \/ Tried("fresh", fresh))
   /\ phase' = "error"
-  /\ UNCHANGED <<seen, bound, canMint, log, reread, rereadItem, fresh, ok, dl>>
+  /\ UNCHANGED <<seen, bound, canMint, refKind, log, reread, rereadItem, fresh, ok, dl>>
 
 \* You tap Try again: a fresh bounded round, same site and same captures.
 YouTryAgain ==
@@ -148,7 +169,7 @@ YouTryAgain ==
   /\ rereadItem' = FALSE
   /\ fresh' = "none"
   /\ ok' = NoPair
-  /\ UNCHANGED <<seen, bound, canMint, dl>>
+  /\ UNCHANGED <<seen, bound, canMint, refKind, dl>>
 
 \* You pick a quality and tap Start. The rejected "downloadDefaultUa" sends the
 \* item's first User-Agent, whatever the probe used.
@@ -156,7 +177,7 @@ YouStart ==
   /\ phase = "ready"
   /\ phase' = "downloading"
   /\ dl' = IF DESIGN = "downloadDefaultUa" THEN Pair(ok.url, seen[1]) ELSE ok
-  /\ UNCHANGED <<seen, bound, canMint, log, reread, rereadItem, fresh, ok>>
+  /\ UNCHANGED <<seen, bound, canMint, refKind, log, reread, rereadItem, fresh, ok>>
 
 \* The download runs; the sheet is gone. A real end, not a hang.
 Downloading ==
@@ -175,7 +196,7 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 \* The link can be fetched at all: the bound User-Agent is among the captured
-\* ones, or a native re-read can mint a fresh token.
+\* ones, or the player page holds a fresh link a native read can get.
 Possible == bound \in Range(seen) \/ canMint
 
 \* Rules. A state with no step out also fails the run (TLC's deadlock check),
@@ -208,5 +229,5 @@ FindsItWhenPossible == phase = "error" => ~Possible
 ErrorIsFinal == phase = "error" =>
   /\ ok = NoPair
   /\ AllCandsTried
-  /\ (DESIGN \in {"pairing", "downloadDefaultUa"} => reread /\ (fresh = "none" \/ Tried("fresh", fresh)))
+  /\ (DESIGN \in {"pairing", "downloadDefaultUa", "rereadReferer"} => reread /\ (fresh = "none" \/ Tried("fresh", fresh)))
 =============================================================================
