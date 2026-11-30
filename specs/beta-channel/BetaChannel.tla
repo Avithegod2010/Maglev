@@ -25,6 +25,12 @@ CONSTANTS
 
 None == [code |-> 0, ring |-> "none", ver |-> 0]
 
+\* Time-based codes, as scripts/beta/plan.js makes them: day * PerDay + the build's number that day,
+\* where the number comes from the feed (one more than the feed's if the feed is from today, else 0).
+\* Two days are enough: a run that can't read the feed starts its count again at 0.
+PerDay == MaxBuilds + 1
+LastDay == 2
+
 \* Stable versionCodes, far above anything a beta build can reach in this model. Only the
 \* rejected same-app-id design ever compares them with beta codes.
 StableCode(v) == v * 100
@@ -41,6 +47,8 @@ VARIABLES
   built,        \* how many builds the workflow has made; time moves forward with each one
   ringCount,    \* builds per ring, [nightly |-> n, rc |-> m]; only the rejected per-ring code design reads it
   pending,      \* the build this run is publishing, or None when no run is publishing
+  stopped,      \* a run that stopped part way (a failed step), which the owner may run again; or None
+  day,          \* the UTC day, 1 or 2
   step,         \* where the run is: "idle", "built", "apk", "nofeed", "feed"
   \* A phone
   stableApp,    \* what is installed as com.maglev: [code, kind], kind "stable" or "beta"
@@ -53,11 +61,12 @@ VARIABLES
   codesGrew,    \* every build put on the feed had a higher versionCode than every build before it
   maxCode       \* the highest versionCode ever put on the feed
 
-vars == <<stableTags, betaReleases, files, feed, built, ringCount, pending, step,
+vars == <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step,
           stableApp, betaApp, inBeta, ring, offered, rcDisplaced, codesGrew, maxCode>>
 
 Codes == 0..(StableCode(Max(Versions)) + MaxBuilds)
 Build == [code : Codes, ring : {"nightly", "rc", "none"}, ver : {0} \cup Versions]
+Run == [code : Codes, ring : {"nightly", "rc"}, ver : {0} \cup Versions, displacesRc : BOOLEAN]
 
 \* Every variable holds the kind of value the comments above promise.
 TypeOK ==
@@ -67,7 +76,9 @@ TypeOK ==
   /\ feed \in Build
   /\ built \in 0..MaxBuilds
   /\ ringCount \in [{"nightly", "rc"} -> 0..MaxBuilds]
-  /\ pending \in Build \cup [code : Codes, ring : {"nightly", "rc"}, ver : {0} \cup Versions, displacesRc : BOOLEAN]
+  /\ pending \in {None} \cup Run
+  /\ stopped \in {None} \cup Run
+  /\ day \in 1..LastDay
   /\ step \in {"idle", "built", "apk", "nofeed", "feed"}
   /\ stableApp \in [code : Codes, kind : {"stable", "beta"}]
   /\ betaApp \in Codes
@@ -86,6 +97,8 @@ Init ==
   /\ built = 0
   /\ ringCount = [r \in {"nightly", "rc"} |-> 0]
   /\ pending = None
+  /\ stopped = None
+  /\ day = 1
   /\ step = "idle"
   /\ stableApp = [code |-> StableCode(1), kind |-> "stable"]
   /\ betaApp = 0
@@ -100,46 +113,58 @@ Init ==
 (* The workflow. *)
 
 \* An RC is "up" while the feed names it and its stable tag doesn't exist yet.
-RcUp == feed.ring = "rc" /\ feed.ver \notin stableTags
+RcUpIn(f) == f.ring = "rc" /\ f.ver \notin stableTags
+RcUp == RcUpIn(feed)
+
+\* What a run reads as the feed. shipped: the feed as it is, or the run fails. feedReadFailsOpen
+\* (rejected): a failed read (a network error, or no feed.json left by a run that stopped after
+\* deleting it) also counts as "no feed yet".
+SeenFeeds == IF DESIGN = "feedReadFailsOpen" THEN {feed, None} ELSE {feed}
+
+\* shipped: a release that has files but no feed.json is left by a run that stopped part way. A new run
+\* then fails instead of guessing; the owner re-runs the stopped one.
+MayStart == DESIGN = "feedReadFailsOpen" \/ ~(feed = None /\ files # {})
 
 \* The versionCode a new build gets.
 \*  shipped: time based. Every build gets a higher code than every build before it, whatever its ring.
 \*  perRingCodes: a run counter per ring, as two workflows' run numbers would be.
 \*  sameAppId: the build must sit above the newest stable code, because it installs over the normal app.
-NewCode(r) ==
+NewCode(r, seen) ==
   CASE DESIGN = "perRingCodes" -> ringCount[r] + 1
     [] DESIGN = "sameAppId"    -> StableCode(Max(stableTags)) + built + 1
-    [] OTHER                   -> built + 1
+    [] OTHER                   -> day * PerDay + (IF seen # None /\ seen.code \div PerDay = day
+                                                  THEN (seen.code % PerDay) + 1 ELSE 0)
 
 \* The workflow reads the feed first and refuses a code that isn't higher than the one on it.
 \* The rejected per-ring design has no such check, since it trusts the counters.
-CodeAccepted(c) == DESIGN = "perRingCodes" \/ feed = None \/ c > feed.code
+CodeAccepted(c, seen) == DESIGN = "perRingCodes" \/ seen = None \/ c > seen.code
 
-StartBuild(r, v, forced) ==
+StartBuild(r, v, forced, seen) ==
   /\ step = "idle"
+  /\ MayStart
   /\ built < MaxBuilds
-  /\ LET c == NewCode(r) IN
-       /\ CodeAccepted(c)
+  /\ LET c == NewCode(r, seen) IN
+       /\ CodeAccepted(c, seen)
        /\ pending' = [code |-> c, ring |-> r, ver |-> v,
                       displacesRc |-> (r = "nightly" /\ RcUp /\ ~forced)]
   /\ built' = built + 1
   /\ ringCount' = [ringCount EXCEPT ![r] = @ + 1]
   /\ step' = "built"
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, stableApp, betaApp, inBeta, ring, offered,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, stopped, day, stableApp, betaApp, inBeta, ring, offered,
                  rcDisplaced, codesGrew, maxCode>>
 
 \* The nightly run (schedule, or after CI on dev). While an RC is up it builds nothing,
 \* unless the owner runs it by hand with replace_rc (forced), which withdraws the RC.
 \* The rejected noRcPause design doesn't look.
-NightlyRuns(forced) ==
-  /\ ~(RcUp /\ ~forced /\ DESIGN # "noRcPause")
-  /\ StartBuild("nightly", 0, forced)
+NightlyRuns(forced, seen) ==
+  /\ ~(RcUpIn(seen) /\ ~forced /\ DESIGN # "noRcPause")
+  /\ StartBuild("nightly", 0, forced, seen)
 
 \* The owner starts a release candidate for a version that has no stable tag yet. A newer RC may replace an older one.
-RcRuns(v) ==
+RcRuns(v, seen) ==
   /\ v \notin stableTags
   /\ v > Max(stableTags)
-  /\ StartBuild("rc", v, FALSE)
+  /\ StartBuild("rc", v, FALSE, seen)
 
 \* The order the run touches the release in. shipped: APK first, then the feed, then the old files.
 \* feedFirst (rejected): the feed first, then the APK.
@@ -156,7 +181,7 @@ UploadApk ==
   /\ files' = files \cup {pending.code}
   /\ betaReleases' = IF DESIGN = "releasePerBuild" THEN betaReleases \cup {built} ELSE {1}
   /\ step' = "apk"
-  /\ UNCHANGED <<stableTags, feed, built, ringCount, pending, stableApp, betaApp, inBeta, ring, offered,
+  /\ UNCHANGED <<stableTags, feed, built, ringCount, pending, stopped, day, stableApp, betaApp, inBeta, ring, offered,
                  rcDisplaced, codesGrew, maxCode>>
 
 \* `gh release upload --clobber` deletes the old feed.json before the new one is there.
@@ -164,7 +189,7 @@ RemoveFeed ==
   /\ step # "idle" /\ NextStep(step) = "nofeed"
   /\ feed' = None
   /\ step' = "nofeed"
-  /\ UNCHANGED <<stableTags, betaReleases, files, built, ringCount, pending, stableApp, betaApp, inBeta, ring,
+  /\ UNCHANGED <<stableTags, betaReleases, files, built, ringCount, pending, stopped, day, stableApp, betaApp, inBeta, ring,
                  offered, rcDisplaced, codesGrew, maxCode>>
 
 UploadFeed ==
@@ -174,7 +199,7 @@ UploadFeed ==
   /\ codesGrew' = (codesGrew /\ pending.code > maxCode)
   /\ maxCode' = IF pending.code > maxCode THEN pending.code ELSE maxCode
   /\ step' = "feed"
-  /\ UNCHANGED <<stableTags, betaReleases, files, built, ringCount, pending, stableApp, betaApp, inBeta, ring,
+  /\ UNCHANGED <<stableTags, betaReleases, files, built, ringCount, pending, stopped, day, stableApp, betaApp, inBeta, ring,
                  offered>>
 
 \* Last: delete the previous build's files, set the title and notes. The run is over.
@@ -183,15 +208,45 @@ DeleteOldFiles ==
   /\ files' = {pending.code}
   /\ pending' = None
   /\ step' = "idle"
-  /\ UNCHANGED <<stableTags, betaReleases, feed, built, ringCount, stableApp, betaApp, inBeta, ring, offered,
+  /\ UNCHANGED <<stableTags, betaReleases, feed, built, ringCount, stopped, day, stableApp, betaApp, inBeta, ring, offered,
                  rcDisplaced, codesGrew, maxCode>>
+
+\* A step of the run fails (GitHub's API, the network, a runner that dies). Whatever it already did
+\* to the release stays as it is: after RemoveFeed, the release has files and no feed.json.
+RunStops ==
+  /\ step \in {"built", "apk", "nofeed", "feed"}
+  /\ stopped' = pending
+  /\ pending' = None
+  /\ step' = "idle"
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, day, stableApp, betaApp, inBeta, ring,
+                 offered, rcDisplaced, codesGrew, maxCode>>
+
+\* The owner re-runs the stopped run's failed jobs. Its publish job checks the release again first: the
+\* planned code must still be above the feed's; with no feed.json, only when this run's own APKs are
+\* already on the release (it is the run that deleted it) or the release has no files at all.
+RerunStopped(seen) ==
+  /\ step = "idle"
+  /\ stopped # None
+  /\ IF seen = None THEN MayStart \/ stopped.code \in files ELSE stopped.code > seen.code
+  /\ pending' = stopped
+  /\ stopped' = None
+  /\ step' = "built"
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, day, stableApp, betaApp, inBeta, ring,
+                 offered, rcDisplaced, codesGrew, maxCode>>
+
+\* The next UTC day starts.
+NewDay ==
+  /\ day < LastDay
+  /\ day' = day + 1
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, step, stableApp, betaApp,
+                 inBeta, ring, offered, rcDisplaced, codesGrew, maxCode>>
 
 \* The owner publishes the next stable release (tag v<version>). That ends an RC's pause.
 OwnerTagsStable(v) ==
   /\ v \notin stableTags
   /\ v > Max(stableTags)
   /\ stableTags' = stableTags \cup {v}
-  /\ UNCHANGED <<betaReleases, files, feed, built, ringCount, pending, step, stableApp, betaApp, inBeta, ring,
+  /\ UNCHANGED <<betaReleases, files, feed, built, ringCount, pending, stopped, day, step, stableApp, betaApp, inBeta, ring,
                  offered, rcDisplaced, codesGrew, maxCode>>
 
 -----------------------------------------------------------------------------
@@ -204,7 +259,7 @@ Current == IF DESIGN = "sameAppId" THEN stableApp.code ELSE betaApp
 YouJoinBeta ==
   /\ ~inBeta
   /\ inBeta' = TRUE
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, stableApp, betaApp, ring,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, stableApp, betaApp, ring,
                  offered, rcDisplaced, codesGrew, maxCode>>
 
 \* The beta updater reads feed.json. A missing feed means "try again later".
@@ -213,7 +268,7 @@ BetaChecks ==
   /\ inBeta
   /\ feed # None
   /\ offered' = IF (ring = "nightly" \/ feed.ring = "rc") /\ feed.code > Current THEN feed ELSE None
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, stableApp, betaApp, inBeta,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, stableApp, betaApp, inBeta,
                  ring, rcDisplaced, codesGrew, maxCode>>
 
 \* You tap Install. The download works only if the APK the offer names is on the release.
@@ -228,7 +283,7 @@ YouInstallBeta ==
                /\ UNCHANGED stableApp
      ELSE UNCHANGED <<stableApp, betaApp>>
   /\ offered' = None
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, inBeta, ring, rcDisplaced,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, inBeta, ring, rcDisplaced,
                  codesGrew, maxCode>>
 
 \* Settings > Developer: "Get every nightly" or "Release candidates only".
@@ -237,7 +292,7 @@ YouSwitchRing ==
   /\ inBeta
   /\ ring' = IF ring = "nightly" THEN "rc" ELSE "nightly"
   /\ offered' = IF DESIGN = "ringSwitchKeepsOffer" THEN offered ELSE None
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, stableApp, betaApp, inBeta,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, stableApp, betaApp, inBeta,
                  rcDisplaced, codesGrew, maxCode>>
 
 \* You stop testing. With a separate app that is "uninstall Maglev Beta". With the same app id
@@ -247,7 +302,7 @@ YouLeaveBeta ==
   /\ inBeta' = FALSE
   /\ offered' = None
   /\ betaApp' = IF DESIGN = "sameAppId" THEN betaApp ELSE 0
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, stableApp, ring,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, stableApp, ring,
                  rcDisplaced, codesGrew, maxCode>>
 
 \* The normal app's updater installs the newest stable release. It never offers a prerelease,
@@ -257,13 +312,14 @@ StableUpdates ==
   /\ StableCode(Max(stableTags)) > stableApp.code
   /\ stableApp' = [code |-> StableCode(Max(stableTags)), kind |-> "stable"]
   /\ offered' = IF DESIGN = "sameAppId" THEN None ELSE offered
-  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, step, betaApp, inBeta, ring,
+  /\ UNCHANGED <<stableTags, betaReleases, files, feed, built, ringCount, pending, stopped, day, step, betaApp, inBeta, ring,
                  rcDisplaced, codesGrew, maxCode>>
 
 Next ==
-  \/ \E forced \in BOOLEAN : NightlyRuns(forced)
-  \/ \E v \in Versions : RcRuns(v) \/ OwnerTagsStable(v)
+  \/ \E forced \in BOOLEAN, seen \in SeenFeeds : NightlyRuns(forced, seen)
+  \/ \E v \in Versions : (\E seen \in SeenFeeds : RcRuns(v, seen)) \/ OwnerTagsStable(v)
   \/ UploadApk \/ RemoveFeed \/ UploadFeed \/ DeleteOldFiles
+  \/ RunStops \/ (\E seen \in SeenFeeds : RerunStopped(seen)) \/ NewDay
   \/ YouJoinBeta \/ BetaChecks \/ YouInstallBeta \/ YouSwitchRing \/ YouLeaveBeta
   \/ StableUpdates
 
