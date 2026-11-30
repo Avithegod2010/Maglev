@@ -12,58 +12,62 @@ import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders } from '../../utils/subtitles/providers';
 import { buildQuery, searchSubtitles, type PreparedSubtitle } from '../../utils/subtitles/search';
 import { acceptPrivacy, effectiveLanguages, needsPrivacyNotice } from '../../utils/subtitles/prefs';
-import { GROUP_LABEL, type SubtitleGroup } from '../../utils/subtitles/rank';
+import { GROUP_LABEL } from '../../utils/subtitles/rank';
 import { LANGUAGES, languageName } from '../../utils/subtitles/languages';
 import {
   CANCEL_EDIT_BUTTON,
-  SEARCH_ANOTHER_NAME,
+  CLEAR_NAME_LABEL,
   downloadButton,
-  DOWNLOAD_NONE,
   DOWNLOAD_PICK,
-  searchedAll,
+  DOWNLOAD_WAIT,
   HEARING_IMPAIRED_TAG,
   COPIES_FULL_TITLE,
   KEEP_BOTH_NOTE,
   NO_OTHER_ROWS,
   NAME_TAKEN_ACTIONS,
   NAME_TAKEN_TITLE,
-  NOTHING_FITS_BODY,
-  NOTHING_FITS_TITLE,
+  NOT_THIS_RELEASE,
   NOTICE_CONTINUE,
   NOTICE_NOT_NOW,
   CHANGE_NAME_LABEL,
+  ROW_BUTTONS,
+  SEARCH_FOR_LABEL,
   SEARCHING_FOR_LABEL,
   SEARCH_BUTTON,
+  TIMING_MAY_BE_OFF,
   TYPE_A_TITLE,
   USE_FILE_NAME,
   OTHER_LANGUAGE_TAB,
   SHEET_TITLE,
   alreadyHasCopy,
-  askedSources,
-  TURN_ON_MORE_SOURCES,
   errorCopy,
+  noResultsDetail,
+  noSubtitlesFound,
   offSourcesLine,
   privacyNotice,
+  searchEndLine,
+  searchingSources,
+  turnOnMoreSources,
 } from '../../utils/subtitles/copy';
 import { looksLikeAnime } from '../../utils/subtitles/offSources';
 import { useSubtitleOffSources } from './useSubtitleEntry';
 import { SUBTITLE_PROVIDERS } from '../../utils/subtitles/providers';
 import {
-  didntRespondLine,
   downloadAndSave,
   errorFromThrown,
   hashIfComplete,
   looksOffline,
+  noAnswerCount,
   savedToast,
-  sourceProblems,
   toFlowError,
+  type SaveRunResult,
   type SubtitleTarget,
 } from './flow';
-import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, nothingFits, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsDownload, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
+import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, isSaveStageError, nothingFits, rowHas, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsDownload, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
+import { SubtitleSkeleton } from './SubtitleSkeleton';
 import { forgetState, recordState } from './stateStore';
 import { beginWrite, handBack, holdVideo, markSaved, writesDone } from '../../utils/subtitles/requests';
 import { hasExistingSubtitle } from '../../utils/subtitles/existing';
-import { parsedText, parseTyped } from '../../utils/subtitles/parseName';
 
 interface Props {
   /** The video to find subtitles for, or null when the sheet is closed. */
@@ -73,8 +77,6 @@ interface Props {
   initial?: 'results' | 'edit-name';
 }
 
-const GROUP_TAG: Record<SubtitleGroup, string> = { fits: 'Fits', probably: 'Probably', maybe: 'Out of sync' };
-const GROUPS: SubtitleGroup[] = ['fits', 'probably', 'maybe'];
 const nameOf = (id: string): string => SUBTITLE_PROVIDERS.find((p) => p.id === id)?.name ?? id;
 
 /**
@@ -91,7 +93,6 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   const listsVersion = useListsVersion();
   const [state, dispatch] = useReducer(sheetReducer, CLOSED);
   const [picker, setPicker] = useState(false);
-  const [showSources, setShowSources] = useState(false);
   // "Turn on more sources" hides the sheet while Settings is open; coming back runs the search again.
   const [away, setAway] = useState<string | null>(null);
   const blurred = useRef(false);
@@ -137,8 +138,8 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     prepared.current = null;
     openFor.current = targetKey;
     setPicker(false);
-    setShowSources(false);
-    dispatch({ type: 'OPEN', languages, needsNotice: needsPrivacyNotice(sub), editName: initial === 'edit-name' ? searchText(targetRef.current?.fileName ?? '', null, true) : undefined });
+    // The field opens on the same words the row shows, "(2026)" and all.
+    dispatch({ type: 'OPEN', languages, needsNotice: needsPrivacyNotice(sub), editName: initial === 'edit-name' ? searchText(targetRef.current?.fileName ?? '', null) : undefined });
     setRunKey((k) => k + 1);
     // Re-run only when the video changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -210,8 +211,12 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     const s = stateRef.current;
     if (!t || s.phase !== 'downloading') return;
     const row = selectedRow(s);
-    const provider = row ? providersRef.current.find((p) => p.id === row.candidate.providerId) : undefined;
-    if (!row || !provider) {
+    // The row's sources, best first: the first that works is used.
+    const copies = row ? row.sources.flatMap((c) => {
+      const p = providersRef.current.find((x) => x.id === c.providerId);
+      return p ? [{ candidate: c, provider: p }] : [];
+    }) : [];
+    if (!row || copies.length === 0) {
       dispatch({ type: 'DOWNLOAD_FAILED', error: toFlowError('error') });
       return;
     }
@@ -223,19 +228,30 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
       if (ctl.signal.aborted) return;
       const endWrite = beginWrite(t.ownerKey, t.videoPath);
       const q = queryRef.current ?? buildQuery({ fileName: t.fileName, videoBytes: t.videoBytes }, s.languages);
-      const out = await downloadAndSave(
-        {
-          candidate: row.candidate,
-          provider,
-          sourceName: provider.name,
-          target: t,
-          query: q,
-          choice: s.pendingChoice ?? 'normal',
-          prepared: prepared.current?.key === key ? prepared.current.value : null,
-          signal: ctl.signal,
-        },
-        { unzip: (b64) => maglevEngine.unzipSubtitles(b64), save: (v, n, b64, r) => maglevEngine.saveSubtitle(v, n, b64, r) },
-      ).finally(endWrite);
+      const reuse = prepared.current?.key === key ? prepared.current.value : null;
+      let out: SaveRunResult = { status: 'failed', error: toFlowError('error') };
+      try {
+        for (const [i, copy] of copies.entries()) {
+          out = await downloadAndSave(
+            {
+              candidate: copy.candidate,
+              provider: copy.provider,
+              sourceName: copy.provider.name,
+              target: t,
+              query: q,
+              choice: s.pendingChoice ?? 'normal',
+              // Replace or Keep both reuses the file already downloaded; the copies of one row share language and format.
+              prepared: i === 0 ? reuse : null,
+              signal: ctl.signal,
+            },
+            { unzip: (b64) => maglevEngine.unzipSubtitles(b64), save: (v, n, b64, r) => maglevEngine.saveSubtitle(v, n, b64, r) },
+          );
+          // Another source of the same release is tried only when this one's download failed, not the save.
+          if (ctl.signal.aborted || out.status !== 'failed' || isSaveStageError(out.error.code) || reuse) break;
+        }
+      } finally {
+        endWrite();
+      }
       if (ctl.signal.aborted) {
         // The sheet was closed while the native save was running. The file is on disk, so the
         // card still gets its saved state (and the toast) even though the sheet no longer listens.
@@ -319,9 +335,13 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     onClose();
   }, [onClose]);
 
-  // Back, the backdrop and a drag leave the name field first; only with the field closed do they close the sheet.
+  // Back, the backdrop and a drag step back first: from the language list to the sheet, from the edit mode to the
+  // list. Only from the list do they close the sheet.
+  const pickerRef = useRef(picker);
+  pickerRef.current = picker;
   const requestClose = useCallback(() => {
-    if (stateRef.current.editing) send({ type: 'CANCEL_EDIT' });
+    if (pickerRef.current) setPicker(false);
+    else if (stateRef.current.editing) send({ type: 'CANCEL_EDIT' });
     else close();
   }, [close, send]);
 
@@ -377,23 +397,33 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   const tabs = tabsOf(state);
   const rows = rowsOf(state);
   const status = tabStatus(state);
-  const problems = sourceProblems(state.sources, nameOf);
+  const noAnswer = noAnswerCount(state.sources);
   const asked = state.sources.filter((s) => s.state !== 'searching').length;
   const maxList = Math.round(height * 0.42);
   const busy = state.phase === 'downloading';
   const listed = showsList(state.phase);
-  const progress = askedSources(asked, state.sources.length);
 
-  // The "Searching for" row.
+  // The "Searching for" row and the edit mode.
   const detectedTyping = target ? searchText(target.fileName, null, true) : '';
   const shownText = target ? searchText(target.fileName, state.searchName) : '';
   const draftOk = draftTitleOk(state.draft);
-  const draftDiffers = parseTyped(state.draft).title === '' || parsedText(parseTyped(state.draft), true) !== detectedTyping;
-  const startEdit = () => send({ type: 'EDIT_NAME', draft: target ? searchText(target.fileName, state.searchName, true) : '' });
+  const draftBad = state.draft.trim() !== '' && !draftOk;
+  // The field holds the same words the row shows, "(2026)" included.
+  const startEdit = () => send({ type: 'EDIT_NAME', draft: shownText });
   const submitName = () => {
     if (draftOk) send({ type: 'SEARCH_NAME', detected: detectedTyping });
   };
   const note = target && state.searchDone ? searchNote(state, target.complete) : null;
+  const hasCopy = !!target?.existing && hasExistingSubtitle(target.existing.videoPath, state.language, target.existing.files);
+
+  const chips = (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
+      {tabs.map((code) => (
+        <Chip key={code} label={languageName(code)} role="radio" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
+      ))}
+      <Chip label={OTHER_LANGUAGE_TAB} disabled={busy} onPress={() => setPicker(true)} />
+    </ScrollView>
+  );
 
   const body = () => {
     if (state.phase === 'notice') {
@@ -433,8 +463,9 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     }
     if (picker) {
       return (
-        <View style={styles.stack}>
-          <ScrollView style={{ maxHeight: maxList + 80 }} keyboardShouldPersistTaps="handled">
+        // The list gives up height to the Back button under it, so its last row scrolls clear of the button.
+        <View style={[styles.stack, styles.shrink]}>
+          <ScrollView style={[styles.shrink, { maxHeight: maxList + 80 }]} contentContainerStyle={styles.pickerList} keyboardShouldPersistTaps="handled">
             {LANGUAGES.map((l) => (
               <ListRow
                 key={l.code}
@@ -452,162 +483,126 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         </View>
       );
     }
+    if (state.editing) {
+      // The edit mode: only the new search. The list and the Download bar come back on Search or Cancel.
+      return (
+        <View style={[styles.stack, styles.shrink]}>
+          <View style={styles.editHead}>
+            <Text style={[styles.hint, draftBad && styles.hintDanger]}>{draftBad ? TYPE_A_TITLE : SEARCH_FOR_LABEL}</Text>
+            <Button label={CANCEL_EDIT_BUTTON} variant="ghost" onPress={() => send({ type: 'CANCEL_EDIT' })} />
+          </View>
+          <TextField
+            onSurface
+            size="lg"
+            value={state.draft}
+            onChangeText={(t) => send({ type: 'DRAFT_CHANGE', draft: t })}
+            placeholder={TYPE_A_TITLE}
+            mono
+            clearable
+            clearLabel={CLEAR_NAME_LABEL}
+            returnKeyType="search"
+            onSubmitEditing={submitName}
+            autoCorrect={false}
+            autoFocus
+            accessibilityLabel={SEARCH_FOR_LABEL}
+          />
+          <View style={styles.quietAction}>
+            <Button label={USE_FILE_NAME} variant="ghost" onPress={() => send({ type: 'USE_FILE_NAME' })} />
+          </View>
+          {chips}
+          <Button label={SEARCH_BUTTON} fullWidth disabled={!draftOk} onPress={submitName} />
+        </View>
+      );
+    }
     return (
-      // flexShrink lets the result list give up height when the keyboard is up, so Download stays on screen.
+      // flexShrink lets the result list give up height on short screens, so Download stays on screen.
       <View style={[styles.stack, styles.shrink]}>
-        {/* The "Searching for" row: the name the search runs on, editable. */}
-        {/* The name and its field share one slot, and the pencil stays in its place (dimmed while the field is open),
-            so opening the field does not move anything. The button row under it is reserved in both modes. */}
+        {/* The "Searching for" row: the name the search runs on. The pencil turns on the edit mode. */}
         <View style={styles.nameRow}>
           <View style={styles.nameText}>
-            <Text style={[styles.hint, state.editing && state.draft.trim() !== '' && !draftOk && styles.hintDanger]}>
-              {state.editing && state.draft.trim() !== '' && !draftOk ? TYPE_A_TITLE : SEARCHING_FOR_LABEL}
+            <Text style={styles.hint}>{SEARCHING_FOR_LABEL}</Text>
+            <Text style={styles.searchText} numberOfLines={1} ellipsizeMode="tail">
+              {shownText}
             </Text>
-            <View style={styles.nameSlot}>
-              {state.editing ? (
-                <TextField
-                  onSurface
-                  value={state.draft}
-                  onChangeText={(t) => send({ type: 'DRAFT_CHANGE', draft: t })}
-                  placeholder={TYPE_A_TITLE}
-                  mono
-                  returnKeyType="search"
-                  onSubmitEditing={submitName}
-                  autoCorrect={false}
-                  autoFocus
-                  accessibilityLabel={SEARCHING_FOR_LABEL}
-                />
-              ) : (
-                <Text style={styles.searchText} numberOfLines={1} ellipsizeMode="tail">
-                  {shownText}
-                </Text>
-              )}
-            </View>
           </View>
-          <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} disabled={busy || state.editing} onPress={startEdit} />
-        </View>
-        <View style={styles.nameActions}>
-          {state.editing ? (
-            <>
-              <Button label={SEARCH_BUTTON} variant="secondary" disabled={!draftOk} onPress={submitName} />
-              <Button label={CANCEL_EDIT_BUTTON} variant="ghost" onPress={() => send({ type: 'CANCEL_EDIT' })} />
-              {draftDiffers ? <Button label={USE_FILE_NAME} variant="ghost" icon="undo" onPress={() => send({ type: 'USE_FILE_NAME' })} /> : null}
-            </>
-          ) : null}
+          {/* Pixelarticons' pencil points left; mirrored, it leans the way a hand writes. */}
+          <View style={styles.mirror}>
+            <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} disabled={busy} onPress={startEdit} />
+          </View>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
-          {tabs.map((code) => (
-            <Chip key={code} label={languageName(code)} role="radio" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
-          ))}
-          <Chip label={OTHER_LANGUAGE_TAB} disabled={busy} onPress={() => setPicker(true)} />
-        </ScrollView>
+        {chips}
 
-        {status === 'searching' ? (
-          <View style={styles.stack} accessibilityLiveRegion="polite">
-            {[0, 1, 2].map((i) => (
-              <View key={i} style={styles.skeleton} />
-            ))}
-          </View>
+        {/* One slot above the rows: how far the search is, then, once done, the timing warning when nothing fits. */}
+        {!state.searchDone && status !== 'nothing' ? (
+          <Text style={styles.hint} accessibilityLiveRegion="polite">
+            {searchingSources(asked, state.sources.length)}
+          </Text>
         ) : null}
+        {state.searchDone && status === 'rows' && nothingFits(state) ? (
+          <Text style={styles.hint}>
+            {`${NOT_THIS_RELEASE} `}
+            <Text style={styles.warn}>{TIMING_MAY_BE_OFF}</Text>
+          </Text>
+        ) : null}
+
+        {status === 'searching' ? <SubtitleSkeleton /> : null}
 
         {status === 'nothing' ? (
           <View style={styles.stack}>
-            <Text style={styles.heading}>{target?.existing && hasExistingSubtitle(target.existing.videoPath, state.language, target.existing.files) ? alreadyHasCopy(state.language) : errorCopy('nothing', { language: state.language }).message}</Text>
-            {offSources.count > 0 && !(target?.existing && hasExistingSubtitle(target.existing.videoPath, state.language, target.existing.files)) ? (
-              <>
-                <Text style={styles.hint}>{offSourcesLine(offSources.count, offSources.animeName)}</Text>
-                <Button label={TURN_ON_MORE_SOURCES} fullWidth onPress={() => runAction('more-sources')} />
-              </>
-            ) : null}
-            <Button label={errorCopy('nothing').action} variant="secondary" fullWidth onPress={() => setPicker(true)} />
+            <Text style={styles.heading}>{hasCopy ? alreadyHasCopy(state.language) : noSubtitlesFound(state.language)}</Text>
+            <Text style={styles.hint}>{noResultsDetail(shownText, state.sources.length, noAnswer)}</Text>
+            <View style={styles.actions}>
+              <Button label={ROW_BUTTONS.editName} variant="secondary" onPress={startEdit} />
+              <Button label={errorCopy('nothing').action} variant="secondary" onPress={() => setPicker(true)} />
+              {offSources.count > 0 && !hasCopy ? (
+                <Button
+                  label={turnOnMoreSources(offSources.count)}
+                  variant="secondary"
+                  accessibilityLabel={`${turnOnMoreSources(offSources.count)}. ${offSourcesLine(offSources.count, offSources.animeName)}`}
+                  onPress={() => runAction('more-sources')}
+                />
+              ) : null}
+            </View>
           </View>
         ) : null}
 
         {status === 'rows' ? (
-          <ScrollView style={{ maxHeight: maxList }} keyboardShouldPersistTaps="handled">
-            {nothingFits(state) ? (
-              <View style={styles.box}>
-                <Text style={styles.boxTitle}>{NOTHING_FITS_TITLE}</Text>
-                <Text style={styles.hint}>{NOTHING_FITS_BODY}</Text>
-              </View>
-            ) : null}
-            {GROUPS.map((g) => {
-              const inGroup = rows.filter((r) => r.group === g);
-              if (inGroup.length === 0) return null;
+          <ScrollView style={[styles.shrink, { maxHeight: maxList }]} contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled">
+            {rows.map((r) => {
+              const key = rowKey(r);
+              const on = state.selectedKey !== null && rowHas(r, state.selectedKey);
+              const c = r.candidate;
+              const fits = r.group === 'fits';
+              const names = Array.from(new Set(r.sources.map((x) => nameOf(x.providerId))));
+              const rest = [c.hearingImpaired ? HEARING_IMPAIRED_TAG : null, ...names].filter(Boolean).join(' · ');
               return (
-                <View key={g} style={styles.group}>
-                  <Text style={styles.groupTitle}>{GROUP_LABEL[g]}</Text>
-                  {inGroup.map((r) => {
-                    const key = rowKey(r);
-                    const on = key === state.selectedKey;
-                    const c = r.candidate;
-                    return (
-                      <PressableScale
-                        key={key}
-                        onPress={() => send({ type: 'SELECT', key })}
-                        disabled={busy}
-                        scaleTo={0.99}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: on, disabled: busy }}
-                        accessibilityLabel={`${c.releaseName}, ${GROUP_TAG[g]}${c.hearingImpaired ? `, ${HEARING_IMPAIRED_TAG}` : ''}, ${nameOf(c.providerId)}`}
-                        style={[styles.row, on && styles.rowOn]}
-                      >
-                        <Text style={styles.release} numberOfLines={2} ellipsizeMode="middle">
-                          {c.releaseName}
-                        </Text>
-                        <Text style={styles.meta} numberOfLines={1}>
-                          {[GROUP_TAG[g], c.hearingImpaired ? HEARING_IMPAIRED_TAG : null, nameOf(c.providerId)].filter(Boolean).join(' · ')}
-                        </Text>
-                      </PressableScale>
-                    );
-                  })}
-                </View>
+                <PressableScale
+                  key={key}
+                  testID="subtitle-result"
+                  onPress={() => send({ type: 'SELECT', key })}
+                  disabled={busy}
+                  scaleTo={0.99}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on, disabled: busy }}
+                  accessibilityLabel={[c.releaseName, fits ? GROUP_LABEL.fits : null, rest].filter(Boolean).join(', ')}
+                  style={[styles.row, on && styles.rowOn]}
+                >
+                  <Text style={styles.release} numberOfLines={2} ellipsizeMode="middle">
+                    {c.releaseName}
+                  </Text>
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {fits ? <Text style={styles.fit}>{GROUP_LABEL.fits}</Text> : null}
+                    {fits ? ' · ' : ''}
+                    {rest}
+                  </Text>
+                </PressableScale>
               );
             })}
           </ScrollView>
         ) : null}
-        {/* One fixed slot under the rows: the end line when sources are done, and the
-            "didn't respond" line. The sheet sits on the bottom edge, so a line that came and went here would move the pencil. */}
-        {status === 'rows' ? (
-          <View style={styles.footSlot}>
-            {state.searchDone && !busy ? (
-              <View style={styles.doneRow}>
-                <Text style={[styles.hint, styles.doneText]}>{searchedAll(state.sources.length, rows.length)}</Text>
-                {state.editing ? null : (
-                  <PressableScale onPress={startEdit} accessibilityRole="button" accessibilityLabel={SEARCH_ANOTHER_NAME} style={styles.linkBtn}>
-                    <Text style={styles.link}>{SEARCH_ANOTHER_NAME}</Text>
-                  </PressableScale>
-                )}
-              </View>
-            ) : null}
-            {problems.length > 0 && state.searchDone ? (
-              <View>
-                <PressableScale onPress={() => setShowSources((v) => !v)} accessibilityRole="button" accessibilityLabel={`${didntRespondLine(state.sources)}. Shows which.`} style={styles.problemsBtn}>
-                  <Text style={styles.hint}>{didntRespondLine(state.sources)}</Text>
-                </PressableScale>
-                {showSources ? problems.map((p) => (
-                  <Text key={p.id} style={styles.hint}>
-                    {p.text}
-                  </Text>
-                )) : null}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
-        {state.searchDone && status !== 'rows' && problems.length > 0 ? (
-          <View>
-            <PressableScale onPress={() => setShowSources((v) => !v)} accessibilityRole="button" accessibilityLabel={`${didntRespondLine(state.sources)}. Shows which.`} style={styles.problemsBtn}>
-              <Text style={styles.hint}>{didntRespondLine(state.sources)}</Text>
-            </PressableScale>
-            {showSources ? problems.map((p) => (
-              <Text key={p.id} style={styles.hint}>
-                {p.text}
-              </Text>
-            )) : null}
-          </View>
-        ) : null}
+        {/* The end of the search: one quiet line under the rows. */}
+        {status === 'rows' && state.searchDone ? <Text style={styles.hint}>{searchEndLine(state.sources.length, rows.length, noAnswer)}</Text> : null}
 
         {state.error && listed ? (
           <Banner tone="danger" title={state.error.message} actionLabel={state.error.action} onAction={() => runAction(state.error!.actionKind)} />
@@ -615,12 +610,12 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {state.noneLeft && listed ? <Text style={styles.hint}>{NO_OTHER_ROWS}</Text> : null}
         {state.keepBothNote && busy ? <Text style={styles.hint}>{KEEP_BOTH_NOTE}</Text> : null}
         {/* One muted line under the results. */}
-        {note && listed ? <Text style={styles.hint}>{note}</Text> : null}
+        {note && listed && status === 'rows' ? <Text style={styles.hint}>{note}</Text> : null}
 
-        {/* The Download bar is always here, in the same place. Until a row is chosen it is off and says why. */}
+        {/* The Download bar, in the same place throughout: greyed until a row is chosen, gone when nothing was found. */}
         {showsDownload(state) ? (
           <Button
-            label={canDownload(state) || busy ? downloadButton(languageName(state.language)) : status === 'nothing' ? DOWNLOAD_NONE : status === 'searching' || !state.searchDone ? progress : DOWNLOAD_PICK}
+            label={canDownload(state) || busy ? downloadButton(languageName(state.language)) : state.searchDone ? DOWNLOAD_PICK : DOWNLOAD_WAIT}
             fullWidth
             loading={busy}
             disabled={!canDownload(state) && !busy}
@@ -644,29 +639,24 @@ const makeStyles = (c: ThemeColors) =>
     shrink: { flexShrink: 1 },
     tabsScroll: { flexGrow: 0, flexShrink: 0 },
     hintDanger: { color: c.danger },
-    nameSlot: { height: touch.min, justifyContent: 'center' },
     body: { ...type.body, fontSize: type.size.lg, color: c.text },
     heading: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     mono: { ...type.mono, fontSize: type.size.md, color: c.textMuted },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    warn: { color: c.warning },
+    fit: { color: c.success },
     tabs: { gap: spacing.sm, paddingVertical: spacing.xs },
-    skeleton: { height: 56, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, opacity: 0.6 },
-    box: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: alpha(c.warning, 0.4), backgroundColor: alpha(c.warning, 0.1), marginBottom: spacing.sm, gap: 2 },
-    boxTitle: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
-    group: { marginBottom: spacing.sm, gap: spacing.xs },
-    groupTitle: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted, paddingVertical: spacing.xs },
+    rows: { gap: spacing.xs },
+    pickerList: { paddingBottom: spacing.sm },
     row: { minHeight: 56, justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface },
     rowOn: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     release: { ...type.mono, fontSize: type.size.md, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
-    nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     nameText: { flex: 1, justifyContent: 'center' },
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },
-    nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
-    footSlot: { minHeight: touch.min * 2, justifyContent: 'flex-start' },
-    doneRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md, minHeight: touch.min },
-    doneText: { flexShrink: 1 },
-    linkBtn: { minHeight: touch.min, justifyContent: 'center' },
-    link: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, textDecorationLine: 'underline' },
-    problemsBtn: { minHeight: touch.min, justifyContent: 'center' },
+    mirror: { transform: [{ scaleX: -1 }] },
+    editHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+    quietAction: { alignItems: 'flex-start' },
+    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   });

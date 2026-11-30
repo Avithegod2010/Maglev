@@ -29,7 +29,8 @@ export interface RankOptions {
   hearingImpaired: 'both' | 'prefer' | 'avoid';
 }
 
-const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+/** A release name with case and punctuation gone, so copies of one release compare equal. */
+export const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 /**
  * True when the subtitle's release name is the same release as the video: same group and source, and the same
