@@ -99,8 +99,98 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 
 ## What the model leaves out
 
-- Several releases. One newer version is enough: the release picking is a pure function, checked by `npm run test:update`, and the background job's Kotlin copy of it follows the TypeScript one line by line.
+- Several releases. One newer version is enough here. Which release a check picks, across many releases, is its own model: [Release picking](#release-picking) below.
 - The 24 hour gate, the job's schedule and GitHub's rate-limit wait. They decide when a check happens, not what a check may do, so every check is allowed at any moment here.
 - A download that starts on Wi-Fi and carries on when the phone switches to mobile data. The rule is about starting one; Android usually keeps Wi-Fi while a transfer runs, and the app behaved the same way before 1.1.2.
 - Notices. The job and the app claim each notice through `UpdateSchedule.claimNotice`, so one version posts each notice once; that doesn't change what downloads or installs.
 - "Install automatically" from the background job. It never installs on its own: an install restarts Maglev, and only the app knows whether a transfer is running.
+
+## Release picking
+
+A second model, `ReleasePicking.tla`, checks which release a check offers when many come out over time, so that no installed copy is ever stranded. The design it checks is proposed, not built: [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md) has the audit, the two approaches and the plan. Until that ships, `PickToday.cfg` is what the code does.
+
+### Goal
+
+When GitHub holds a release this phone can install, a check offers one, and never one Android would refuse. That stays true when the tag shape, the version scheme, the minimum Android version or the number of releases changes, and when a broken release is pulled.
+
+### States
+
+How the proposed picker decides, once per check, in the app and in the background job alike:
+
+```mermaid
+stateDiagram-v2
+  state "Read feed.json" as Feed
+  state "Read the release list, page by page" as List
+  state "Use each release's manifest, else its tag" as Read
+  state "Keep what this phone can install" as Filter
+  state "Offer the highest versionCode" as Offer
+  state "Nothing to offer" as None
+  state "Couldn't check" as Failed
+  state "Saved find: check the feed again" as Recheck
+  state "Install" as Install
+  [*] --> Feed: daily check, or you tap Check
+  Feed --> Read: read
+  Feed --> List: missing or unreachable
+  List --> Read: read
+  List --> Failed: unreachable
+  Read --> Filter: not a draft or prerelease, not pulled, minSdk, ABI, versionCode, signer, stepping stone
+  Filter --> Offer: something left
+  Filter --> None: nothing left
+  Offer --> Recheck: before an install from a saved find
+  Recheck --> Install: still the pick
+  Recheck --> None: pulled since
+  Recheck --> Failed: feed unreachable, so wait
+```
+
+### Rules
+
+| Rule | In plain words |
+|---|---|
+| `PickersAgree` | The app and the background job offer the same release. |
+| `NeverStranded` | When GitHub holds a release this phone can install, a check offers one. |
+| `NeverOfferUninstallable` | A check never offers a release Android would refuse: one that needs a newer Android, or whose versionCode isn't higher. Offering one means a full download every day that never installs. |
+| `NeverDowngrade` | Nothing older than the installed version is offered. |
+| `YankedNeverOffered` | A check never offers a pulled release. |
+| `NeverInstallYanked` | A pulled release never installs, even from a find saved before it was pulled. |
+| `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+### Designs tried
+
+Each run publishes up to 3 releases, each with a tag 1.1.2 can or can't read, normal or prerelease, for this phone's Android or a newer one, with a versionCode that went up or didn't; any of them can be pulled. A windowed reader sees the newest 2, which stands for the 20 that 1.1.2 reads.
+
+| Design | What it did | Result |
+|---|---|---|
+| `ReleasePicking.cfg` | Proposed: every release read from the feed or the paged list, numbers from the manifest, filtered by minSdk, versionCode and pulled, a saved find checked again before install, one picker for app and job. | All rules hold in all 121,768 reachable states. |
+| `PickToday.cfg` | Maglev 1.1.2: the 20 newest releases, `v1.2` or `v1.2.3` tags only, newer by tag, no minSdk check, saved finds trusted. | `NeverOfferUninstallable` breaks in 2 steps: a release comes out whose versionCode didn't go up (as 1.100 and 2.0 would share 20000), and the check offers it. Android refuses it, and the next check offers it again. |
+| `PickStrictTags.cfg` | Proposed, but only tags shaped `v1.2` or `v1.2.3` are read. | `NeverStranded` breaks in 2 steps: the maintainer tags a release in a new shape (`v2.0.0.1`, `2.0`) and the check offers nothing. |
+| `PickNoSdkCheck.cfg` | Proposed, but a release's minSdk isn't compared. | `NeverOfferUninstallable` breaks in 2 steps: a release that needs a newer Android comes out and an older phone is offered it. |
+| `PickTagOrder.cfg` | Proposed, but newer means a higher tag, not a higher versionCode. | `NeverOfferUninstallable` breaks in 2 steps, the same way as `PickToday.cfg`. |
+| `PickWindow.cfg` | Proposed, but only the newest releases are read, as `?per_page=20` does. | `NeverStranded` breaks in 4 steps: a normal release, then two prereleases, then a check. The window holds only the prereleases, so the release the phone could install is never seen. |
+| `PickTrustSaved.cfg` | Proposed, but a find saved before a release was pulled installs without checking again. | `NeverInstallYanked` breaks in 4 steps: a release comes out, the check saves it, the maintainer pulls it, and you install it from the saved find. |
+| `PickDrift.cfg` | The app's picker as proposed, the background job's still as in 1.1.2. | `PickersAgree` breaks in 2 steps: a release with a new tag shape comes out, and the app offers it while the job doesn't. |
+| `PickLatestOnly.cfg` | Maglev 0.23 to 1.0: only GitHub's latest release is read. | `NeverStranded` breaks in 2 steps: a release comes out without the latest mark (every patch release), and the check offers nothing. |
+
+### Actions and the code they stand for
+
+| Action | Code |
+|---|---|
+| `ReleasePublished` | No Maglev code: the maintainer tags, and `.github/workflows/release-apk.yml` publishes (with the manifest and the feed, once built). |
+| `ReleasePulled` | No Maglev code yet: today, marking the release a prerelease by hand; proposed, the "pull a release" workflow run. |
+| `MaglevChecks` | Today: `checkForUpdate` and `pickRelease` in `utils/update/check.ts` (app), `UpdateSchedule.runOnce` and `ReleasePicker.pick` (job). Proposed: one native picker both call. |
+| `YouInstall` | `installNow` and `restoreAvailable` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`, where Android has the last word. |
+
+### What the model leaves out
+
+- The tag parser, numeric compare and asset choice themselves. They are pure functions; the model only says whether a reader can read a release at all.
+- Stepping stones, signer lists, new ABIs and the 150 MB cap. Each is one more filter of the same shape as minSdk, so it adds states but no new order of events.
+- The feed being briefly missing while it is replaced, rate limits and outages. They decide whether a check runs, not what it may pick; the proposed picker waits instead of installing blind.
+- More than 3 releases. Every counterexample above needs at most 3.
+
+### On a phone
+
+When the proposed picker is built, on an Android 16 phone with a release build installed:
+
+1. Publish a test release in a fork whose manifest says `minSdk` 37. The check offers the previous release, or says up to date; it never downloads the new one.
+2. Publish a normal release, then 20 prereleases. The check still offers the normal one.
+3. Let the check find a release, mark it pulled, open Maglev with "Install automatically" on. It doesn't install; the card goes back to up to date.
+4. Rename the fork. The check still works.
