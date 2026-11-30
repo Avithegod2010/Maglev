@@ -4,7 +4,7 @@ import { decodeEntities, stripTags } from '../../search/text.ts';
 import { baseLanguage } from '../languages.ts';
 import type { SubtitleCandidate, SubtitleContext, SubtitleProvider, SubtitleQuery } from '../types.ts';
 import { httpBytes, httpPageBytes, toPayload } from '../http.ts';
-import { fold, joinBase, pathOf, resolveHref, titleMatches, tokens } from '../match.ts';
+import { foldAccents, fold, joinBase, pathOf, resolveHref, titleMatches, tokens } from '../match.ts';
 
 export const ID = 'soustitreseu';
 
@@ -38,7 +38,7 @@ const TWO_LETTER: Record<string, string> = { en: 'en', fr: 'fr' };
 export function nameLanguages(name: string): string[] {
   const raw = (() => {
     try {
-      return name.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+      return foldAccents(name);
     } catch {
       return name;
     }

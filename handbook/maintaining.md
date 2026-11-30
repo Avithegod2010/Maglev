@@ -21,7 +21,7 @@ Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search):
 
 ## Required checks
 
-After the checks workflow (`.github/workflows/checks.yml`) merges, add its jobs **Models** and **No private references** as required status checks for `dev` in branch protection. **PR evidence** stays optional because it only warns. **No private references** runs only on pull requests into `dev`, so don't require it on `main`.
+Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
 
 ## Versions
 
@@ -71,7 +71,7 @@ What the release workflow does:
 
 When the release workflow finishes, `.github/workflows/pages.yml` rebuilds the website and the self-hosted F-Droid repo from the release APKs.
 
-A pull request that touches versioning, the ABI split, the updater or these scripts runs the job **Legacy updaters still reach the next release** in `checks.yml`: it simulates this version, the next patch and the next minor (`check-updater-reach.js --simulate <tag>`).
+A pull request that touches versioning, the ABI split, the updater or these scripts runs the job **Legacy updaters still reach the next release** in `ci.yml`: it simulates this version, the next patch and the next minor (`check-updater-reach.js --simulate <tag>`).
 
 ## Pulling a release
 

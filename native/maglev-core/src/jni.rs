@@ -405,6 +405,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetHealth(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeReleaseToHealth(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.release_to_health(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeScanFileHealth(
     mut env: JNIEnv,
     _class: JClass,

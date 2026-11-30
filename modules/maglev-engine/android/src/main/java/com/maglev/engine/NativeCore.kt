@@ -62,6 +62,7 @@ object NativeCore {
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
     @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
+    @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
     @JvmStatic external fun nativeFileHealth(id: String): String
     @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String): String
