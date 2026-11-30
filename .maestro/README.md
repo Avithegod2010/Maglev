@@ -9,6 +9,7 @@ End-to-end flows for the Android app (package `com.maglev`). Docs: https://docs.
 | `pause-resume.yaml` | Pause and resume from the card |
 | `search-add.yaml` | Search "Sintel", one-tap add, shows in Transfers |
 | `transfers-link-download.yaml` | Add a direct https link (Blender's Sintel trailer, CC BY), card exists, pause and resume if still running (it can finish in 1 s), remove and delete files |
+| `subtitles-name-field.yaml` | Download the Sintel trailer, open its Subtitles sheet, wait for a result row, one tap on the pencil opens the "Searching for" field, Back twice leaves the field and keeps the sheet (leaves the file in Transfers; the next flow clears it) |
 | `transfers-detail.yaml` | Open a torrent's detail screen: Files, Peers, Trackers, Pieces; open a file's sheet; back |
 | `transfers-remove.yaml` | Remove a transfer and keep its files, add it again, remove it with its files; "Nothing downloading" |
 | `transfers-filters.yaml` | Filter pills (Downloading, Done, All), the name filter and the sort sheet change the list, then reset |

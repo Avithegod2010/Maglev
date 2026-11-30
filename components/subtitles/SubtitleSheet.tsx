@@ -15,7 +15,10 @@ import { acceptPrivacy, effectiveLanguages, needsPrivacyNotice } from '../../uti
 import { GROUP_LABEL, type SubtitleGroup } from '../../utils/subtitles/rank';
 import { LANGUAGES, languageName } from '../../utils/subtitles/languages';
 import {
-  DOWNLOAD_BUTTON,
+  CANCEL_EDIT_BUTTON,
+  SEARCH_ANOTHER_NAME,
+  downloadButton,
+  searchedAll,
   HEARING_IMPAIRED_TAG,
   COPIES_FULL_TITLE,
   KEEP_BOTH_NOTE,
@@ -54,7 +57,7 @@ import {
   toFlowError,
   type SubtitleTarget,
 } from './flow';
-import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, nothingFits, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
+import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, nothingFits, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsDownload, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
 import { forgetState, recordState } from './stateStore';
 import { beginWrite, handBack, holdVideo, markSaved, writesDone } from '../../utils/subtitles/requests';
 import { hasExistingSubtitle } from '../../utils/subtitles/existing';
@@ -314,6 +317,12 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     onClose();
   }, [onClose]);
 
+  // Back, the backdrop and a drag leave the name field first; only with the field closed do they close the sheet.
+  const requestClose = useCallback(() => {
+    if (stateRef.current.editing) send({ type: 'CANCEL_EDIT' });
+    else close();
+  }, [close, send]);
+
   const continueNotice = () => {
     updateSettings(acceptPrivacy());
     send({ type: 'NOTICE_CONTINUE' });
@@ -462,6 +471,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             />
             <View style={styles.nameActions}>
               <Button label={SEARCH_BUTTON} variant="secondary" disabled={!draftOk} onPress={submitName} />
+              <Button label={CANCEL_EDIT_BUTTON} variant="ghost" onPress={() => send({ type: 'CANCEL_EDIT' })} />
               {draftDiffers ? <Button label={USE_FILE_NAME} variant="ghost" icon="undo" onPress={() => send({ type: 'USE_FILE_NAME' })} /> : null}
             </View>
           </View>
@@ -556,6 +566,18 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
           </Text>
         ) : null}
 
+        {/* Every source has answered and rows are on screen: say so, and offer another name. */}
+        {state.searchDone && status === 'rows' && !busy ? (
+          <View style={styles.doneRow}>
+            <Text style={[styles.hint, styles.doneText]}>{searchedAll(state.sources.length, rows.length)}</Text>
+            {state.editing ? null : (
+              <PressableScale onPress={startEdit} accessibilityRole="button" accessibilityLabel={SEARCH_ANOTHER_NAME} style={styles.linkBtn}>
+                <Text style={styles.link}>{SEARCH_ANOTHER_NAME}</Text>
+              </PressableScale>
+            )}
+          </View>
+        ) : null}
+
         {state.searchDone && problems.length > 0 ? (
           <View>
             <PressableScale onPress={() => setShowSources((v) => !v)} accessibilityRole="button" accessibilityLabel={`${didntRespondLine(state.sources)}. Shows which.`} style={styles.problemsBtn}>
@@ -577,13 +599,16 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {/* One muted line under the results. */}
         {note && listed ? <Text style={styles.hint}>{note}</Text> : null}
 
-        <Button label={DOWNLOAD_BUTTON} fullWidth loading={busy} disabled={!canDownload(state) && !busy} onPress={() => send({ type: 'DOWNLOAD' })} />
+        {/* No button until a row is chosen (a "Fits this file" row is chosen by default), or while its download runs. */}
+        {showsDownload(state) ? (
+          <Button label={downloadButton(languageName(state.language))} fullWidth loading={busy} disabled={!canDownload(state) && !busy} onPress={() => send({ type: 'DOWNLOAD' })} />
+        ) : null}
       </View>
     );
   };
 
   return (
-    <Sheet visible={visible} onClose={close} title={SHEET_TITLE} subtitle={target?.fileName} scroll={false}>
+    <Sheet visible={visible} onClose={requestClose} title={SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere scroll={false}>
       {body()}
     </Sheet>
   );
@@ -610,5 +635,9 @@ const makeStyles = (c: ThemeColors) =>
     nameText: { flex: 1, minHeight: touch.min, justifyContent: 'center' },
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },
     nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    doneRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md },
+    doneText: { flexShrink: 1 },
+    linkBtn: { minHeight: touch.min, justifyContent: 'center' },
+    link: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, textDecorationLine: 'underline' },
     problemsBtn: { minHeight: touch.min, justifyContent: 'center' },
   });

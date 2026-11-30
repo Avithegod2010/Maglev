@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, backdropOpacity, motion, radius, sheetDragOffset, shouldDismissSheet, spacing, type } from '../../constants/theme';
 import { useMotion } from './useMotion';
+import { ForgivingPressContext } from './PressableScale';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { useOverlayTracking } from '../../utils/overlayTracker';
 
@@ -15,6 +16,11 @@ export interface SheetProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  /**
+   * Let the subtitle (a file name) break after . - _ [ ] ( ) + and fill each line, up to 3 lines. Without it, a long name
+   * with no spaces wraps at only about half the width. TalkBack still reads the plain text.
+   */
+  subtitleBreakAnywhere?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   children?: React.ReactNode;
@@ -34,6 +40,19 @@ export interface SheetProps {
   onOpened?: () => void;
 }
 
+const MAX_NAME = 120;
+
+/**
+ * A file name with a zero-width space after . - _ [ ] ( ) + so a line can end anywhere in it, and cut in the middle
+ * past about three lines (Android does not ellipsize the middle of a multi-line text). Letters stay joined, so scripts
+ * that connect letters still shape.
+ */
+export function breakable(name: string): string {
+  const chars = Array.from(name);
+  const cut = chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME / 2 - 1).join('')}…${chars.slice(chars.length - MAX_NAME / 2).join('')}` : name;
+  return cut.replace(/([.\-_\[\]()+])(?!\u200B)/g, '$1\u200B');
+}
+
 /**
  * Bottom sheet. Slides up and fades its backdrop in (220 ms ease-out), slides out the same way,
  * and can be dragged down by its handle and title: a fling or a drag past 30% of its height
@@ -44,7 +63,7 @@ export interface SheetProps {
  * A Modal is its own native window on Android, outside the app's root gesture view, so the sheet
  * brings its own GestureHandlerRootView.
  */
-export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
+export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -267,11 +286,21 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
                     <Text ref={titleRef} style={styles.title} accessibilityRole="header">
                       {title}
                     </Text>
-                    {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+                    {subtitle ? (
+                      subtitleBreakAnywhere ? (
+                        // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
+                        <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
+                          {breakable(subtitle)}
+                        </Text>
+                      ) : (
+                        <Text style={styles.subtitle}>{subtitle}</Text>
+                      )
+                    ) : null}
                   </>
                 )}
               </View>
             </GestureDetector>
+            <ForgivingPressContext.Provider value>
             {scroll ? (
               <ScrollView
                 style={contentStyle}
@@ -285,6 +314,7 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
             ) : (
               <View style={contentStyle}>{children}</View>
             )}
+            </ForgivingPressContext.Provider>
           </Animated.View>
           </Animated.View>
           </View>
