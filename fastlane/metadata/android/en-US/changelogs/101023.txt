@@ -1,1 +1,7 @@
-- Downloads sent from Soul Browser open the share card again, ready to download.
+- Search: set any custom size range in KB, MB, GB or TB.
+- Watches: no one-tap Download from risky sources unless you turn it on.
+- Daily update check while Maglev is closed; downloads on Wi-Fi only, never installs by itself.
+- Subtitles: Pick now while sources are still searching.
+- yt-dlp and lists update themselves safely, with rollback.
+- Soul Browser downloads open the share card again.
+- Embedded video players on some sites download instead of being refused.
