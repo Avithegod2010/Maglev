@@ -162,6 +162,7 @@ Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new
 | Design | What it did | Result |
 |---|---|---|
 | `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull. | All rules hold in all 30,104 reachable states. |
+| `MigWindowOnly.cfg` | As proposed, but nothing goes back to drafts: the window check alone guards 1.1.2. This is the release workflow until drafting is switched on after the fork test. | All rules hold in all 19,766 reachable states. The cost is not a stranded phone: the window check refuses a release once 18 releases 1.1.2 can't use sit above the newest one it can. |
 | `MigRelative.cfg` | The guards compare with the previous release. | `NeverOfferUninstallable` breaks in 3 steps: a new-tag release raises minSdk, then a plain-tagged one with the same minSdk passes "didn't go up", and a 1.1.2 phone on Android 7 is offered it. |
 | `MigNoDrafts.cfg` | Nothing goes back to drafts and nothing checks 1.1.2's window. | `NeverStranded` breaks in 3 steps: two new-tag releases after the stone, and a 1.1.2 phone's window holds only releases it can't read. |
 | `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 3 steps: a normal release, then a prerelease; the normal one goes to drafts though nothing replaced it, and the new updater is offered only the stone. |
@@ -174,10 +175,12 @@ The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes
 
 | Action | Code |
 |---|---|
-| `ReleasePublished` | `release-apk.yml`: the legacy guards, `make_latest`, the `/releases/latest` assertion, the window check (19 places), and drafting superseded releases once the fork test passes (never the stone or `beta`). |
-| `ReleasePulled` | The "pull a release" run: prerelease flag, un-draft what it superseded, window check. |
+| `ReleasePublished` | `release-apk.yml` with `scripts/check-updater-reach.js`: the legacy guards on the real APKs (`--manifest`), `make_latest` passed on every publish, the `/releases/latest` assertion (`latest`), the window check with 19 places before and after publishing (`window`), and drafting superseded releases (`plan-drafts`, never the stone or `beta`), off until the fork test passes (repository variable `UPDATER_DRAFT_SUPERSEDED`). |
+| `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement (`pull-check`); checks the window first (`window --assume-pulled`); sets the prerelease flag, puts the latest mark back, un-drafts what it superseded (`plan-undrafts`, only while drafting is on), and checks again. |
 | `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: the native picker. |
 | `YouInstall` | `AppUpdater.install`; Android has the last word. |
+
+`WindowOk` asks for any installable release in the window, because every model release is the stone or later and installing one moves the phone to the new updater. Before the stone that isn't true, so the code asks for more: the newest release 0.23 to 1.1.2 can install must be in the 19 places, whatever order GitHub lists releases in.
 
 ### What the model leaves out
 
@@ -245,8 +248,8 @@ Up to 3 releases, each normal, needing a newer Android, or refused here for a re
 
 | Action | Code |
 |---|---|
-| `ReleasePublished` | `release-apk.yml` with `scripts/update-manifest.js`: the manifest and its cumulative pulled list. |
-| `ReleasePulled` | "Pull a release": the prerelease flag now, the pulled list in the next manifest. |
+| `ReleasePublished` | `release-apk.yml`, job "Build and sign the update manifest": `scripts/update-manifest.js build` (every field from the release-signed APKs, the cumulative pulled list from every verified manifest plus every versioned prerelease), `sign`, `verify`; the publish job uploads it to a draft, `check-release` compares GitHub's digests and bytes, then publishes and checks the manifest downloads and verifies without a token. |
+| `ReleasePulled` | `pull-release.yml`: the prerelease flag now; the next `update-manifest.js build` adds the release to `pulled`. |
 | `ManifestLost`, `ManifestRestored` | No Maglev code: a failed upload, a deletion, a re-upload. |
 | `MaglevChecks` | The native picker: `GET /repositories/1441873455/releases`, manifests verified with `ListSignature.verifyWith`, the pulled union saved. |
 | `YouInstall` | `AppUpdater.install` after the recheck. |

@@ -50,6 +50,9 @@
                    release ("minSdk didn't go up", "size didn't cross 150").
      "noDrafts"    as proposed, but nothing is turned back into a draft and
                    nothing checks 1.1.2's window: only the written rule.
+     "windowOnly"  as proposed, but nothing is turned back into a draft: the
+                   window check alone guards 1.1.2. This is what the release
+                   workflow does until drafting is switched on.
      "draftAll"    as proposed, but every older release after the stone is
                    turned into a draft, whatever Android it needs.
      "uiLatest"    as proposed, but the latest mark can land on a release
@@ -167,7 +170,7 @@ ReleasePublished ==
        /\ LET r == Append(rels, [traits |-> t]) IN
             /\ rels' = r
             /\ drafts' =
-                 CASE DESIGN = "noDrafts" -> drafts
+                 CASE DESIGN \in {"noDrafts", "windowOnly"} -> drafts
                    [] DESIGN = "draftAll" -> drafts \cup (2..N)
                    [] OTHER -> drafts \cup {v \in 2..N : Superseded(r, v)}
             /\ DESIGN # "noDrafts" => WindowOk(r, drafts', pulled)
