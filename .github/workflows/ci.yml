@@ -107,6 +107,13 @@ jobs:
           node-version: '22.18'
           cache: npm
 
+      # A tree retargeted at a rehearsal fork (scripts/rehearsal-retarget.js) must never land here. The release
+      # workflow refuses one too; this catches it on the pull request. It keys on GITHUB_REPOSITORY, which is
+      # Kaos599/Maglev for every pull request into it, forks included, so only the tree's own lines decide; in a
+      # fork's own CI it passes, since a rehearsal fork builds its retargeted tree on purpose. Reads files only.
+      - name: Not a rehearsal build
+        run: node scripts/rehearsal-retarget.js --refuse-in-release
+
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
