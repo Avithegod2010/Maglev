@@ -139,6 +139,8 @@ Older builds stay as the run's `beta-signed` artifact for 90 days. The `beta` re
 3. Merge `beta.yml` into `main` (schedules only run from the default branch), then run **Beta builds** by hand once with ring `nightly`. It creates the `beta` release.
 4. Check the release is marked "Pre-release", not "Latest", and that `/releases/latest` still shows the newest stable release.
 
+If a run stops part way through publishing, the `beta` release can be left with files but no `feed.json`. Every later run then fails at **Read feed.json** instead of guessing what is up. Re-run the stopped run's failed jobs; it finishes what it started. If its artifacts are gone, upload `feed.json` and `feed.json.sig` from the last good run's `beta-signed` artifact to the release by hand.
+
 If the beta key is ever lost, make a new one with the script; testers uninstall Maglev Beta and install it again, which costs them only beta data. GitHub turns off a schedule after 60 days without activity in the repository; after a long break, turn it back on under Actions → Beta builds.
 
 ## Where builds go

@@ -25,8 +25,9 @@
 //   - versionCode base = days since EPOCH * 100 + the build's number that UTC day (0 to 99); the APK's code is
 //     base * 10 + ABI digit (plugins/withAbiSplits.js). Nightlies and RCs share it, so a later build always has a
 //     higher code, whatever its ring. A base that is not above the feed's is refused.
-//   - a nightly builds nothing while the feed holds an RC whose v<version> tag doesn't exist yet, unless REPLACE_RC.
-//   - an RC for a version that already has its v<version> tag is refused.
+//   - a nightly builds nothing while the feed holds an RC whose stable tag (v<version>, or v<version>-<suffix>)
+//     doesn't exist yet, unless REPLACE_RC.
+//   - an RC for a version that already has its stable tag is refused.
 
 'use strict';
 
@@ -60,11 +61,14 @@ function readFeed(file) {
   }
 }
 
-/** True when the stable tag v<version> exists on origin. */
+/**
+ * True when a stable tag for <version> exists on origin: v<version>, or v<version>-<suffix> (0.x's -beta tags, and
+ * the tags old updaters can't read, such as v3.0.0-a26). Not v<version>.<more>: v1.2.1 doesn't release 1.2.
+ */
 function stableTagExists(version) {
-  const ref = `refs/tags/v${version}`;
-  const res = execFileSync('git', ['ls-remote', '--tags', 'origin', ref], { encoding: 'utf8' });
-  return res.split('\n').some((line) => line.trim().endsWith(ref));
+  const res = execFileSync('git', ['ls-remote', '--tags', 'origin'], { encoding: 'utf8' });
+  const tag = new RegExp(`\\srefs/tags/v${version.replace(/\./g, '\\.')}(-[^/^]+)?$`);
+  return res.split('\n').some((line) => tag.test(line.trim()));
 }
 
 function main(env = process.env) {

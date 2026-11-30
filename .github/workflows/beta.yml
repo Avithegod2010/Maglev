@@ -16,7 +16,10 @@ name: Beta builds
 # Signing: as in ci.yml, the build job never sees a real key. It signs with the public test key; the job `sign`
 # re-signs with the beta key from the `beta-signing` environment and signs feed.json with the beta update key.
 # That environment must allow `main` (schedules always run from the default branch), `dev`, and `rc/*` tags. The
-# owner's setup steps are in handbook/maintaining.md under "Beta builds".
+# environment checks the run's ref (GITHUB_REF), not the commit a run by hand builds, so `sign` reads only files from
+# this workflow's own commit. On an rc/* tag push that commit is the tagged one, workflow file included: whoever can
+# push an rc/* tag can reach the beta secrets, so only the owner should. The owner's setup steps are in
+# handbook/maintaining.md under "Beta builds".
 
 on:
   schedule:
@@ -121,13 +124,9 @@ jobs:
           else echo "abis=arm64-v8a" >> "$GITHUB_OUTPUT"; fi
 
       - name: Read feed.json on the beta release
-        shell: bash
-        run: |
-          set -uo pipefail
-          mkdir -p feed
-          # No release or no feed yet means there is nothing to compare with.
-          gh release download beta --pattern feed.json --dir feed 2>/dev/null || echo "No feed.json on the beta release yet"
-          [ -f feed/feed.json ] && cat feed/feed.json || true
+        # Fails on any error, and on a release left with files but no feed.json, instead of planning as if there
+        # were no feed (which would skip the RC pause and the versionCode check).
+        run: bash scripts/beta/read-feed.sh feed
 
       - name: Decide
         id: plan
@@ -283,13 +282,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  # Holds the beta key and the beta update key. Runs none of the repository's build code: it checks out two
-  # scripts and the pinned release certificate, re-signs with apksigner, and signs feed.json with openssl.
+  # Holds the beta key and the beta update key. Runs none of the built commit's code: the files it reads come from
+  # this workflow's own commit (github.sha), whose ref the beta-signing environment checked, never from the ref a
+  # run by hand asked to build. The test-signed APKs are checked before the key is decoded, feed.json is written
+  # in a step without any secret, and the beta update key is only in the step that signs it with openssl.
   sign:
     name: Sign with the beta key
     needs: [plan, apk]
     runs-on: ubuntu-latest
     environment: beta-signing
+    outputs:
+      # The publish job has no environment, so it can't read the environment variable itself.
+      cert_sha256: ${{ steps.verify.outputs.cert_sha256 }}
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       RING: ${{ needs.plan.outputs.ring }}
@@ -303,15 +307,15 @@ jobs:
       # wrong secret then fails here instead of shipping a build testers can't update to.
       BETA_CERT_SHA256: ${{ vars.MAGLEV_BETA_CERT_SHA256 }}
     steps:
-      - name: Checkout the files this job reads
+      - name: Checkout the files this job reads (this workflow's commit, not the built one)
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             android-test-key/maglev-test.jks
             scripts/beta/feed.js
             modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt
+            modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateKeys.kt
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -324,6 +328,24 @@ jobs:
         with:
           name: beta-apks-to-sign
           path: to-sign
+
+      - name: Check the test-signed APKs before the beta key signs them
+        # The build job ran the built commit's code, so its own checks are not trusted here: only com.maglev.beta
+        # APKs signed with the public test key get the beta key.
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
+          for apk in to-sign/*.apk; do
+            NAME=$(basename "$apk")
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            echo "$NAME: $PKG, signer $CERT"
+            [ "$CERT" = "$TEST_CERT" ] || { echo "::error::$NAME is not signed with the test key"; exit 1; }
+            [ "$PKG" = com.maglev.beta ] || { echo "::error::$NAME is $PKG, expected com.maglev.beta"; exit 1; }
+          done
 
       - name: Decode the beta keystore
         env:
@@ -360,6 +382,7 @@ jobs:
           ls -lh out/apks
 
       - name: Verify the beta signature (never the release key, never the test key)
+        id: verify
         shell: bash
         run: |
           set -euo pipefail
@@ -378,16 +401,24 @@ jobs:
             echo "$OUT" | grep -q 'Number of signers: 1' || { echo "::error::$NAME has more than one signer"; exit 1; }
             "$ZIPALIGN" -c -P 16 4 "$apk" >/dev/null || { echo "::error::$NAME lost its alignment"; exit 1; }
           done
+          echo "cert_sha256=$BETA_CERT_SHA256" >> "$GITHUB_OUTPUT"
 
-      - name: Write and sign feed.json, write SHA256SUMS
+      - name: Write feed.json and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          AAPT2="$AAPT2" node scripts/beta/feed.js out/apks out/feed.json
+          (cd out/apks && sha256sum *.apk) > out/SHA256SUMS
+          cat out/SHA256SUMS
+
+      - name: Sign feed.json with the beta update key
         env:
           MAGLEV_BETA_UPDATE_KEY_PEM: ${{ secrets.MAGLEV_BETA_UPDATE_KEY_PEM }}
         shell: bash
         run: |
           set -euo pipefail
           [ -n "$MAGLEV_BETA_UPDATE_KEY_PEM" ] || { echo "::error::The beta-signing environment has no MAGLEV_BETA_UPDATE_KEY_PEM secret."; exit 1; }
-          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
-          AAPT2="$AAPT2" node scripts/beta/feed.js out/apks out/feed.json
           KEY="$RUNNER_TEMP/beta-update.pem"
           (umask 077; printf '%s\n' "$MAGLEV_BETA_UPDATE_KEY_PEM" > "$KEY")
           # ECDSA P-256 over the file's exact bytes, base64 of the DER signature: the same form as a stable
@@ -396,10 +427,14 @@ jobs:
           openssl dgst -sha256 -sign "$KEY" -out "$RUNNER_TEMP/feed.der" out/feed.json
           openssl pkey -in "$KEY" -pubout -out "$RUNNER_TEMP/beta-update.pub"
           rm -f "$KEY"
+          # The beta update key must never be one a stable app trusts: a beta run could then sign a stable manifest.
+          UPDATE_KEYS=modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateKeys.kt
+          PUB_B64=$(openssl pkey -pubin -in "$RUNNER_TEMP/beta-update.pub" -outform DER | base64 -w0)
+          if [ -f "$UPDATE_KEYS" ] && grep -qF "$PUB_B64" "$UPDATE_KEYS"; then
+            echo "::error::The beta update key is one of the stable update keys in UpdateKeys.kt"; exit 1
+          fi
           base64 -w0 "$RUNNER_TEMP/feed.der" > out/feed.json.sig
           openssl dgst -sha256 -verify "$RUNNER_TEMP/beta-update.pub" -signature "$RUNNER_TEMP/feed.der" out/feed.json
-          (cd out/apks && sha256sum *.apk) > out/SHA256SUMS
-          cat out/SHA256SUMS
 
       - name: Upload the signed build
         uses: actions/upload-artifact@v7
@@ -426,7 +461,7 @@ jobs:
       VERSION_NAME: ${{ needs.plan.outputs.version_name }}
       VERSION_CODE: ${{ needs.plan.outputs.version_code }}
       RC_VERSION: ${{ needs.plan.outputs.rc_version }}
-      BETA_CERT_SHA256: ${{ vars.MAGLEV_BETA_CERT_SHA256 }}
+      BETA_CERT_SHA256: ${{ needs.sign.outputs.cert_sha256 }}
     steps:
       - name: Checkout the built commit
         uses: actions/checkout@v7
@@ -469,8 +504,9 @@ jobs:
           EXPECT_CODE: ${{ needs.plan.outputs.version_code }}
         run: |
           set -euo pipefail
-          mkdir -p now
-          gh release download beta --pattern feed.json --dir now 2>/dev/null || true
+          # With FILE_STEM: a re-run of this run's failed jobs may go on when it was this run that left the release
+          # without feed.json.
+          bash scripts/beta/read-feed.sh now "$FILE_STEM"
           node scripts/beta/plan.js > now/decision
           cat now/decision
           grep -qx 'build=true' now/decision || { echo "::error::$(grep '^reason=' now/decision | cut -d= -f2-)"; exit 1; }
@@ -537,6 +573,8 @@ jobs:
       - name: Upload SHA256SUMS
         run: gh release upload beta out/SHA256SUMS --clobber
 
+      # Between the two files a check can see the new feed.json with the old signature, or none. The signature then
+      # fails to verify, which a reader must treat like a missing feed: try again later.
       - name: Replace feed.json and its signature
         run: gh release upload beta out/feed.json out/feed.json.sig --clobber
 
