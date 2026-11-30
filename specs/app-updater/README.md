@@ -127,21 +127,21 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 
 ### Goal
 
-Every generation reaches the stepping stone and is never offered a release its updater or Android will refuse, whatever later releases do, as long as the release workflow's legacy guards are absolute, the latest mark stays on plain releases, and 1.1.2's window always holds a release it can install.
+Every generation reaches the stepping stone and is never offered a release its updater or Android will refuse, whatever later releases do, as long as the release workflow's legacy guards are absolute, the latest mark stays on plain releases, and 1.1.2's window always holds a release it can install, counting the place the rolling `beta` prerelease always takes.
 
 ### States
 
 ```mermaid
 stateDiagram-v2
   state "0.23 to 1.0: latest release only" as Latest
-  state "1.1 to 1.1.2: 20 newest" as Window
+  state "1.1 to 1.1.2: 20 newest, one is beta" as Window
   state "The new updater" as New
   state "Stepping stone installed" as Stone
   [*] --> Latest
   [*] --> Window
   [*] --> New
   Latest --> Stone: the latest mark is on a plain release within the guards
-  Window --> Stone: a plain release within the guards is in the 20 newest
+  Window --> Stone: a plain release within the guards is in the 19 places beta leaves
   New --> Stone: signed manifest
   Stone --> New: every later release, any tag, any minSdk, any size
 ```
@@ -157,7 +157,7 @@ stateDiagram-v2
 
 ### Designs tried
 
-Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, or be over 150 MB, two of those at once; any but the stone can be pulled. The window is 2, standing for 20. The phone starts below the stone, on any generation.
+Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, or be over 150 MB, two of those at once; any but the stone can be pulled. The window is 3, standing for 20; the rolling `beta` prerelease (`BETA = TRUE`) takes one place in every design, at the newest end, which is the worst case, leaving 2 for versioned releases, standing for 19. The beta release is never a draft, never offered and never marked latest, so it is not one of the model's releases. With `BETA = TRUE` and `WINDOW = 3` the phone sees exactly what it saw before with `WINDOW = 2`, so every earlier result and state count is unchanged. The phone starts below the stone, on any generation.
 
 | Design | What it did | Result |
 |---|---|---|
@@ -166,6 +166,7 @@ Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new
 | `MigNoDrafts.cfg` | Nothing goes back to drafts and nothing checks 1.1.2's window. | `NeverStranded` breaks in 3 steps: two new-tag releases after the stone, and a 1.1.2 phone's window holds only releases it can't read. |
 | `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 3 steps: a normal release, then a prerelease; the normal one goes to drafts though nothing replaced it, and the new updater is offered only the stone. |
 | `MigUiLatest.cfg` | The latest mark can land on a new-tag release (ticked by hand). | `NeverStranded` breaks in 2 steps: a new-tag release takes the mark, and 0.23 to 1.0 are offered nothing. |
+| `MigBetaUncounted.cfg` | The window check forgets the beta release and counts all 20 places as free. | `NeverStranded` breaks in 3 steps: a new-tag release, then a prerelease; the check still finds the stone in 3 places, but with beta in one of them a 1.1.2 phone sees only the two it can't use. |
 
 The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes to drafts), 3 is pulled, and the new updater is offered only the stone. A pull now brings back from draft the release it had superseded.
 
@@ -173,7 +174,7 @@ The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes
 
 | Action | Code |
 |---|---|
-| `ReleasePublished` | `release-apk.yml`: the legacy guards, `make_latest`, the `/releases/latest` assertion, the window check, and (pending the owner) drafting superseded releases. |
+| `ReleasePublished` | `release-apk.yml`: the legacy guards, `make_latest`, the `/releases/latest` assertion, the window check (19 places), and drafting superseded releases once the fork test passes (never the stone or `beta`). |
 | `ReleasePulled` | The "pull a release" run: prerelease flag, un-draft what it superseded, window check. |
 | `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: the native picker. |
 | `YouInstall` | `AppUpdater.install`; Android has the last word. |
@@ -419,7 +420,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 34 of 34 as expected:
+`node scripts/check-models.js specs/app-updater`, 35 of 35 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
@@ -432,6 +433,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | Migration | `MigNoDrafts.cfg` | fail | `NeverStranded`, 3 steps |
 | Migration | `MigDraftAll.cfg` | fail | `NeverStranded`, 3 steps |
 | Migration | `MigUiLatest.cfg` | fail | `NeverStranded`, 2 steps |
+| Migration | `MigBetaUncounted.cfg` | fail | `NeverStranded`, 3 steps |
 | ReleasePicking | `ReleasePicking.cfg` | pass | 140,522 states |
 | ReleasePicking | `PickLive.cfg` | pass (liveness) | 5,076 states |
 | ReleasePicking | `PickWeakCheck.cfg` | fail | `EventuallyOffered` |

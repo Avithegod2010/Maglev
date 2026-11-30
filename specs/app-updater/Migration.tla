@@ -28,6 +28,14 @@
    prerelease, with a plain tag, and for latestOnly the one with the latest
    mark, for window20 one of the WINDOW newest non-drafts.
 
+   BETA says whether the repository also carries the rolling beta release:
+   one prerelease with the fixed tag "beta", never a draft, never marked
+   latest, its files replaced on every build. No generation ever offers it
+   (a prerelease, and not a version tag), so it is not one of rels. It still
+   takes one of window20's WINDOW places for good; the model puts it in the
+   newest place, the worst case. latestOnly never sees it (a prerelease is
+   never the latest release) and the new updater reads every page.
+
    DESIGN picks which version to check:
      "proposed"    the release workflow's legacy guards are absolute: a
                    release an old generation can see has minSdk at most 24
@@ -45,7 +53,9 @@
      "draftAll"    as proposed, but every older release after the stone is
                    turned into a draft, whatever Android it needs.
      "uiLatest"    as proposed, but the latest mark can land on a release
-                   with a new tag shape (ticked by hand in the web UI).     *)
+                   with a new tag shape (ticked by hand in the web UI).
+     "betaUncounted" as proposed, but the window check forgets the beta
+                   release and counts all WINDOW places as free.            *)
 
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -54,7 +64,8 @@ CONSTANTS
   MaxReleases,  \* releases in a run, the stone included
   WINDOW,       \* how many of the newest releases 1.1 to 1.1.2 read (20, here 2)
   TRAITS,       \* the traits releases after the stone may have in this run
-  MaxTraits     \* how many traits one release may have at once
+  MaxTraits,    \* how many traits one release may have at once
+  BETA          \* the rolling beta prerelease is on GitHub and takes a window place
 
 AllTraits == {"newTag", "pre", "newerAndroid", "over150"}
 Gens == {"latestOnly", "window20", "new"}
@@ -80,7 +91,11 @@ Has(v, t) == t \in rels[v].traits
 Legacy == gen # "new"
 Visible == (1..N) \ drafts
 
+\* The places in 1.1 to 1.1.2's window left for versioned releases.
+Slots == IF BETA THEN WINDOW - 1 ELSE WINDOW
+
 TypeOK ==
+  /\ BETA \in BOOLEAN /\ Slots >= 1
   /\ rels \in Seq(Release) /\ N <= MaxReleases
   /\ marked \subseteq 1..N /\ pulled \subseteq 1..N /\ drafts \subseteq 1..N
   /\ gen \in Gens /\ installed \in 0..N /\ offered \in 0..N
@@ -102,7 +117,7 @@ Latest == LET m == marked \ (pulled \cup drafts) IN IF m = {} THEN 0 ELSE Max(m)
 Pick ==
   LET seen ==
         CASE gen = "latestOnly" -> (IF Latest = 0 THEN {} ELSE {Latest})
-          [] gen = "window20"   -> {v \in Visible : Cardinality({w \in Visible : w > v}) < WINDOW}
+          [] gen = "window20"   -> {v \in Visible : Cardinality({w \in Visible : w > v}) < Slots}
           [] OTHER              -> Visible
       ok(v) == /\ v > installed
                /\ ~Has(v, "pre") /\ v \notin pulled
@@ -124,11 +139,13 @@ GuardAllows(t) ==
     ELSE LegacyVisible(t) => ("newerAndroid" \notin t /\ "over150" \notin t)
 
 \* 1.1 to 1.1.2 still find a release they can install among the WINDOW
-\* newest non-drafts. The workflow checks this after drafting, on every
-\* publish and every pull (with WINDOW = 20).
+\* newest non-drafts, after the beta release takes its place. The workflow
+\* checks this after drafting, on every publish and every pull (with 19 of
+\* the 20 places).
 WindowOk(r, d, p) ==
-  LET vis == (1..Len(r)) \ d
-      win == {v \in vis : Cardinality({w \in vis : w > v}) < WINDOW}
+  LET free == IF DESIGN = "betaUncounted" THEN WINDOW ELSE Slots
+      vis == (1..Len(r)) \ d
+      win == {v \in vis : Cardinality({w \in vis : w > v}) < free}
   IN \E v \in win : /\ v \notin p
                     /\ r[v].traits \cap AllTraits = {}
 
