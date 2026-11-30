@@ -46,7 +46,7 @@ maglevEngine.pause(id)
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
 
-These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder` and `pickDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus` and `videoSitesConfigure`, and `getActiveBlocks`. `getPieceBitfield` and `version` are plain too (see their rows).
+These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder` and `pickDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield` and `version` are plain too (see their rows).
 
 ### Engine and torrents
 
@@ -69,7 +69,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `setFilePriorities(id, entries)` | `nativeSetFilePriorities` | `FilePriority` is `first`, `normal` or `skip`. |
 | `removeFiles(id, indices)` | `nativeRemoveFiles` | `{freedBytes}`. |
 | `setHealth(id, tag)` | `nativeSetHealth` | `''` clears the tag. |
-| `scanFileHealth()`, `fileHealth(id)` | `nativeScanFileHealth`, `nativeFileHealth` | File states `ok`, `missing`, `changed`. |
+| `scanFileHealth()`, `fileHealth(id)` | `nativeScanFileHealth`, `nativeFileHealth` | File states `ok`, `missing`, `changed`. `scanFileHealth` also has Kotlin look at the file of every finished link download (`fileMissing`, below). |
 | `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder` or `recheck`. |
 | `reannounce(id)` | `nativeReannounce` | May fail with `retryAfterSecs`. |
 | `addTrackers(id, urls)`, `removeTracker(id, url)` | `nativeAddTrackers`, `nativeRemoveTracker` | |
@@ -90,14 +90,16 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `probeUrl(url, options, timeoutMs)` | `nativeProbeUrl` | `{name, size, resumable, urlDisplay}`. Size is `null` when the server doesn't say. |
 | `probeStream(url, options, timeoutMs)` | `nativeProbeStream` | HLS or DASH. Adds `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`. |
 | `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. |
-| `pauseDownload`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, `removeDownload(id, deleteFiles)` | same names with `native` prefix | `retryDownload` after `FILE_CHANGED` starts over from zero. |
+| `pauseDownload`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, `removeDownload(id, deleteFiles)` | same names with `native` prefix | `retryDownload` after `FILE_CHANGED` starts over from zero. On a `finished` download it is **Download again** (`specs/download-files`): Kotlin looks at the file first and answers `INVALID_STATE` when it is there and `STORAGE_UNAVAILABLE` when it can't look; otherwise it forgets the copy in the chosen folder and Rust drops every byte the record held and starts from 0 under the same name. Rust also answers `INVALID_STATE` when the file is still at its path. |
 | `refreshDownloadUrl(id, url, options)` | `nativeRefreshDownloadUrl` | Only for `needs_link`. `FILE_CHANGED` when the new link is another file. |
 | `setDownloadLimits(id, {downLimitBps})` | `nativeSetDownloadLimits` | |
 | `allowLanHost(id)` | `nativeAllowLanHost` | Allows a host on the user's own network. Call `retryDownload` next. |
 | `openDownload`, `shareDownload` | Kotlin | `NO_APP` when nothing can open the file. |
 | `getNetworkState()` | Kotlin | `{connected, metered}`. |
 | `videoSitesResolve(url)` | Kotlin (yt-dlp) | `{json}`: the page's formats as trimmed yt-dlp JSON. Maglev's own downloader fetches the files. |
-| `videoSitesUpdate`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` | Kotlin | yt-dlp self-update. `videoSitesUpdate` answers `updated`, `current` or `failed`; `failed` is a normal answer. |
+| `videoSitesUpdate`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` | Kotlin | yt-dlp self-update from yt-dlp's release files, checked against `SHA2-256SUMS`, swapped under a read/write lock and test-run, rolled back on failure ([model](../specs/self-updating-parts/)). `videoSitesUpdate` answers `updated`, `current` or `failed`; `failed` is a normal answer. |
+| `videoSitesReport()` | Kotlin | `{version, lastCheckAt, result, error, builtIn}` for Settings: `result` is `updated`, `current`, `failed`, `blocked` or `rolledBack`; `builtIn` is true while the copy that came with the app runs. Called from `utils/videoSitesStatus.ts`; null without the native module. |
+| `listsConfigure(enabled, urls)` | Kotlin | Turns the daily background ad list job (WorkManager, unmetered) on with these addresses, or off. Called from `utils/lists/native.ts`. |
 
 ### Storage, files, permissions
 
@@ -223,7 +225,9 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `pausedBy` | `null`, `user`, `seed_limit`, a rule tag, or a health tag. |
 | `finished` | Every included piece is present. Completion keys off this flag's false → true edge, never off `state`. |
 | `progressBytes`, `totalBytes`, `includedBytes`, `heldBytes`, `uploadedBytes` | Bytes. |
-| `downBps`, `upBps`, `peersLive`, `peersSeen`, `webSeeds` | Live numbers. |
+| `downBps`, `upBps`, `peersLive`, `webSeeds` | Live numbers. |
+| `peersSeen` | Peer addresses found so far, or `null` when nothing measured it (a pending add that is not a magnet lookup). Never a made-up 0. |
+| `seedsLive` | Connected peers that have the whole torrent, or `null` or missing when the engine did not say. |
 | `etaSecs` | `-1` when unknown. |
 | `ratio`, `seedingSecs`, `addedAt`, `outputFolder` | |
 | `error` | `null` or `{code, message}` with `code` one of `DISK_FULL`, `PERMISSION`, `FILES_MISSING`, `TRACKER`, `INTERNAL` (a failed move can leave its own code: `DISK_FULL`, `PERMISSION` or `INTERNAL`). |
@@ -237,7 +241,15 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 ### DownloadSnapshot (one link download)
 
-`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `pageUrl`, `allowedAnyway`, and the same timing fields as a torrent.
+`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `pageUrl`, `allowedAnyway`, `fileMissing`, and the same timing fields as a torrent.
+
+`fileMissing` is `true` on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin adds it (Rust doesn't send it), to `onTelemetry` and `listTorrents` alike. It looks where the finished file lives: the path in `folder` for the default folder and a direct custom folder, else the document Maglev's copy created in the chosen folder. A check that can't look (storage unmounted, SD card out, the folder's permission revoked, the folder itself gone) leaves the field as it was, so "can't check" never reads as missing. Kotlin checks when the app comes to the front and on every `scanFileHealth`, on every 30th poll while the app is on screen, and right before Download again. The field lives in memory only; the first check after a restart sets it again.
+
+### FoundItem (`MaglevBrowserView` `onFound` event)
+
+`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download`), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional).
+
+`referer` and `userAgent` are captured from `shouldInterceptRequest` headers (falling back to the cached WebView user agent for `userAgent`) so cross-origin iframe players send their own `Referer` and derived `Origin` rather than the outer page's.
 
 ### Detail
 
@@ -254,7 +266,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `TorrentState` | `INITIALIZING`, `QUEUED`, `DOWNLOADING`, `SEEDING`, `PAUSED`, `CHECKING`, `ERROR`, `COMPLETED`, `MOVING` | Rust. `scheduler.rs` plans queue, seed limits and rule pauses; `engine.rs` sets `MOVING`. |
 | `PausedBy` | `user`, `seed_limit` (set when the ratio or time limit is reached); rule tags `wifi_only`, `battery`, `charging_only`, `schedule`, `network_unvalidated`, `vpn_required`, `seed_metered`, `fgs_timeout`; health tags | Rust stores it. Kotlin decides the rule tags. |
 | `HealthTag` | `files_missing`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`), Kotlin storage health. |
-| `DownloadState` | `resolving`, `queued`, `downloading`, `paused`, `verifying`, `finished`, `needs_link`, `error` | Rust, `http_dl/machine.rs`: a pure `step(state, event)` with a unit test per transition. |
+| `DownloadState` | `resolving`, `queued`, `downloading`, `paused`, `verifying`, `finished`, `needs_link`, `error` | Rust, `http_dl/machine.rs`: a pure `step(state, event)` with a unit test per transition. A finished download whose file is gone stays `finished` with `fileMissing` (Kotlin). |
 | `EngineStatus.kind` | `starting`, `ready`, `unavailable` | TS bridge. |
 
 State rules Rust enforces:
@@ -290,7 +302,7 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
-| `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE` | Kotlin (yt-dlp) | Video-site reads. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
+| `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
 
 `TRACKER`, `LOCAL_REDIRECT`, `BLOCKED`, `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` reach TS but are missing from the `EngineErrorCode` union; the copy code matches them as strings. `TRACKER` is typed on `SnapshotError.code`, and `DownloadError.code` lists `LOCAL_REDIRECT` and `BLOCKED` in an `Extract` over the union, which drops them. `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` are typed nowhere. Add them to the union when you next touch it.
 
@@ -345,8 +357,11 @@ Search and Feeds use a short notice instead of a screen.
 | `AUTH_REQUIRED` | This link needs you to sign in again. Paste the link again. | Paste new link |
 | `LINK_REFUSED` (state `error`) | The site refused this link. Open its page again, then retry. | Paste new link |
 | `STALLED` | The server stopped sending data. | Retry |
+| `fileMissing` (state `finished`) | File deleted outside Maglev | Download again, Remove from list. Open, Share and Find subtitles are hidden. |
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | none |
+
+A 429 or 503 on the check says "The server is busy right now. Try again in a moment." and keeps Retry. The quick share card asks the same way and sorts the answer: a file gets the file card, `NOT_A_FILE` gets the page card, 429 or 503 gets "The server is busy", and any other failure or no answer in 5 seconds gets "Couldn't check this link". The last two cards have Try again (`specs/share-card`).
 
 ### Engine start failure (`app/engine-error.tsx`)
 

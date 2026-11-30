@@ -57,8 +57,10 @@ export interface TorrentTelemetry {
   totalSizeBytes: number;
   etaSeconds: number;
   peersConnected: number;
-  peersTotal: number;
-  seedsConnected: number;
+  /** Peer addresses found so far, or null when nothing measured it. Never a made-up 0. */
+  peersTotal: number | null;
+  /** Connected peers that have the whole torrent, or null when the engine did not say. */
+  seedsConnected: number | null;
   ratio: number;
   sequential?: boolean;
   seedDurationSeconds?: number;
@@ -212,6 +214,14 @@ export type EngineErrorCode =
   | 'NO_APP'
   /** The server stopped sending data and the retries ran out. */
   | 'STALLED'
+  /** The folder or drive a download writes to is gone. */
+  | 'STORAGE_UNAVAILABLE'
+  /** The file is bigger than the folder's file system allows. */
+  | 'FILE_TOO_LARGE'
+  /** A redirect pointed at a device on the local network. */
+  | 'LOCAL_REDIRECT'
+  /** The link is blocked by the user's own rules. */
+  | 'BLOCKED'
   /** Saving HLS and DASH streams. */
   | 'STREAM_PROTECTED'
   | 'STREAM_LIVE'
@@ -316,7 +326,10 @@ export interface Snapshot {
   downBps: number;
   upBps: number;
   peersLive: number;
-  peersSeen: number;
+  /** Null when nothing measured it (a pending add that is not a magnet lookup). */
+  peersSeen: number | null;
+  /** Connected peers that have the whole torrent. Null or missing when the engine did not say. */
+  seedsLive?: number | null;
   /** Web seeds configured for the torrent. 0 when none. */
   webSeeds: number;
   etaSecs: number; // -1 = unknown
@@ -506,7 +519,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -545,6 +558,12 @@ export interface DownloadSnapshot {
   stream?: DownloadStream | null;
   /** True while the video and audio parts of a stream are being joined (state `verifying`). */
   muxNeeded?: boolean;
+  /**
+   * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
+   * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
+   * `retryDownload` on such a download is Download again: from 0, same name.
+   */
+  fileMissing?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */

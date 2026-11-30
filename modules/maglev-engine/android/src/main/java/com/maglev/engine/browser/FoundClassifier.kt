@@ -17,13 +17,17 @@ data class FoundItem(
     val stream: String?,
     val pageUrl: String,
     val pageTitle: String,
+    /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
+    val referer: String? = null,
+    /** User-Agent header of the intercepted network request (or the active WebView UA), when captured. */
+    val userAgent: String? = null,
     /** Installer types get a warning in the UI. Not part of the JS shape: the UI derives it from [ext]. */
     val installer: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
-        "pageUrl" to pageUrl, "pageTitle" to pageTitle,
+        "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent,
     )
 }
 
@@ -177,6 +181,15 @@ object FoundClassifier {
         return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
     }
 
+    private fun httpHeaderUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            trimmed
+        } else {
+            null
+        }
+    }
+
     /** Builds an item, or null when the URL is not http(s) or not classifiable for [source]. */
     fun item(
         url: String,
@@ -188,12 +201,17 @@ object FoundClassifier {
         size: Long? = null,
         width: Int? = null,
         height: Int? = null,
+        referer: String? = null,
+        userAgent: String? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
             id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
-            pageUrl = pageUrl, pageTitle = pageTitle, installer = c.installer,
+            pageUrl = pageUrl, pageTitle = pageTitle,
+            referer = httpHeaderUrl(referer),
+            userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            installer = c.installer,
         )
     }
 }
@@ -206,10 +224,23 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
 
-    /** Adds [item] unless its id is already known. Returns true when it was new. */
+    /**
+     * Adds [item] unless its id is already known. When a known item lacks `referer` or `userAgent` (for example from
+     * an earlier page scan) and the new hit brings them, merges them into the stored entry and queues it for flush.
+     */
     @Synchronized
     fun add(item: FoundItem): Boolean {
-        if (items.containsKey(item.id)) return false
+        val prev = items[item.id]
+        if (prev != null) {
+            val nextReferer = prev.referer ?: item.referer
+            val nextUserAgent = prev.userAgent ?: item.userAgent
+            if (nextReferer == prev.referer && nextUserAgent == prev.userAgent) return false
+            val merged = prev.copy(referer = nextReferer, userAgent = nextUserAgent)
+            items[item.id] = merged
+            pending.removeAll { it.id == item.id }
+            pending.add(merged)
+            return true
+        }
         items[item.id] = item
         pending.add(item)
         while (items.size > cap) {

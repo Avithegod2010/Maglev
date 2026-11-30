@@ -61,6 +61,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const token = useRef(0);
 
   const url = item?.url ?? null;
+  const referer = item?.referer ?? null;
   useEffect(() => {
     if (!url || !item) return;
     const mine = ++token.current;
@@ -71,7 +72,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setAudioId(null);
     setName(sanitizeFileName((pageTitle || item.name || '').trim()));
     void (async () => {
-      const headers = await downloadHeaders({ url, pageUrl: item.pageUrl || pageUrl, userAgent });
+      const headers = await downloadHeaders({ url, pageUrl: item.pageUrl || pageUrl, referer, userAgent: item.userAgent || userAgent });
       const res = await probeStream(url, { headers });
       if (mine !== token.current) return;
       if (res.ok) {
@@ -92,9 +93,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       }
       setPhase('error');
     })();
-    // The item object changes with every render of the parent; the link and a retry decide a new probe.
+    // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, tries, probeStream]);
+  }, [url, referer, tries, probeStream]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
@@ -109,7 +110,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
-    const headers = await downloadHeaders({ url: it.url, pageUrl: it.pageUrl || pageUrl, userAgent });
+    const headers = await downloadHeaders({ url: it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: it.userAgent || userAgent });
     const res = await startDownload(it.url, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),

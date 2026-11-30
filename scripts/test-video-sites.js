@@ -53,6 +53,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('youtube: playlists and storyboards are never offered', yt.options.every((o) => /^https:\/\//.test(o.video.url) && !/sb\d|233|234|m3u8/.test(o.id)));
   check('youtube: at most six qualities plus audio', yt.options.length === 7);
 
+  // ---- YouTube with 5.1 surround audio (258) + muxed 360p (18): prefers stereo (140) so sizes stay monotonic (#217)
+  const ytSurround = V.buildVideoSiteInfo({
+    title: 'Big Buck Bunny', id: 'bbb', duration: 635, extractor_key: 'Youtube',
+    formats: [
+      { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', audio_channels: 2, abr: 129, tbr: 129, filesize: 10271496, protocol: 'https' },
+      { format_id: '258', url: 'https://a.test/258.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', audio_channels: 6, abr: 388, tbr: 388, filesize: 30767611, protocol: 'https' },
+      { format_id: '160', url: 'https://a.test/160.mp4', ext: 'mp4', vcodec: 'avc1.4D400C', acodec: 'none', height: 144, width: 256, tbr: 55, filesize: 4323893, protocol: 'https' },
+      { format_id: '133', url: 'https://a.test/133.mp4', ext: 'mp4', vcodec: 'avc1.4D4015', acodec: 'none', height: 240, width: 426, tbr: 118, filesize: 9323483, protocol: 'https' },
+      { format_id: '18', url: 'https://a.test/18.mp4', ext: 'mp4', vcodec: 'avc1.42001E', acodec: 'mp4a.40.2', height: 360, width: 640, tbr: 360, filesize: null, filesize_approx: 28526904, protocol: 'https' },
+      { format_id: '135', url: 'https://a.test/135.mp4', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'none', height: 480, width: 854, tbr: 356, filesize: 28207144, protocol: 'https' },
+    ],
+  });
+  check('youtube surround: picks stereo 140 over 6ch 258', ytSurround.options.filter((o) => o.audio).every((o) => o.id.endsWith('+140')), ytSurround.options.map((o) => o.id));
+  const surroundSizes = ytSurround.options.map((o) => o.estBytes);
+  check('youtube surround: sizes decrease monotonically', surroundSizes.every((s, i) => s !== null && (i === 0 || surroundSizes[i - 1] >= s)), surroundSizes);
+
   // ---- X: plain MP4 files that already have sound
   const x = V.buildVideoSiteInfo(fixture('x'));
   check('x: two single files, tallest first', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256', x.options.map((o) => o.id));
@@ -164,10 +180,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('card: other sites keep Paste new link', DC.downloadActions(dl({ pageUrl: 'https://example.com/a' })).map((a) => a.label).join() === 'Paste new link');
 
   // ---- yt-dlp stays current
-  check('kotlin updates yt-dlp from the stable channel', /updateYoutubeDL\(context, YoutubeDL\.UpdateChannel\.STABLE\)/.test(kt));
+  // The library's updater trusted a saved tag, deleted the copy in use before the new one was in place and never
+  // checked a checksum. Maglev now fetches yt-dlp's stable release files itself and checks them against SHA2-256SUMS.
+  const rel = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/YtDlpRelease.kt');
+  check('kotlin updates yt-dlp from the stable release files, checked against SHA2-256SUMS, never through the library',
+    rel.includes('https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS') && /got != latest\.sha256/.test(kt) && !kt.includes('updateYoutubeDL'));
   const resolveBody = kt.slice(kt.indexOf('fun resolve'), kt.indexOf('fun classify'));
   check('kotlin: resolve never updates or waits on an update', !/update|autoUpdate/i.test(resolveBody.replace(/\/\/.*$/gm, '')) && !kt.includes('shouldAutoUpdate'));
-  check('kotlin: one update at a time', /synchronized\(updateLock\)/.test(kt) && kt.includes('last_check_ms'));
+  check('kotlin: one update at a time', /synchronized\(updateLock\)/.test(kt) && kt.includes('"checkedAt"'));
   const upd = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSitesUpdater.kt');
   check('kotlin: daily unique periodic work, unmetered unless mobile data is allowed, cancelled when off',
     /PeriodicWorkRequest\.Builder\(VideoSitesUpdateWorker::class\.java, 1, TimeUnit\.DAYS\)/.test(upd) && upd.includes('ExistingPeriodicWorkPolicy.KEEP') && /if \(mobileData\) NetworkType\.CONNECTED else NetworkType\.UNMETERED/.test(upd) && upd.includes('cancelUniqueWork(UNIQUE_PERIODIC)'));

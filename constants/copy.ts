@@ -689,6 +689,11 @@ export const quickShareCopy = {
   webPage: 'This is a web page, not a file',
   /** A link whose name doesn't say what it is, while the card asks its server (at most 5 s). */
   checking: 'Checking the link…',
+  /** The server answered 429 or 503 when the card asked what the link is. */
+  serverBusy: 'The server is busy',
+  /** The card got no usable answer (no network, an error, or 5 s passed). It is not a claim that the link is a page. */
+  couldNotCheck: "Couldn't check this link",
+  tryAgain: 'Try again',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',
@@ -697,6 +702,9 @@ export const quickShareCopy = {
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
   engineFailed: "Maglev couldn't start. Open the app and try again.",
+  /** The low-space line. Same wording as freeUpLine in utils/admissionCopy.ts; mirrored in QuickShareText.kt notEnoughSpace. */
+  notEnoughSpace: (shortfall: string, othersPending: boolean) =>
+    `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
 } as const;
@@ -728,6 +736,11 @@ export const watchCopy = {
   noneNew: 'Nothing new yet',
   every: 'Check every',
   backgroundNote: 'Android decides the exact time, so a check can come later than you chose. It does not run after you force-stop Maglev, until you open it again.',
+  riskyRow: 'Download from risky sources',
+  riskyHint: 'Off: a new copy only on a source known for fakes or malware opens Search, where you see the warning.',
+  riskyHintNoWarnings: 'Turn on "Warn about risky sources" in Settings, Search sources first.',
+  /** The Add screen banner for a copy a watch found only on risky sources. Same words as the Search row. */
+  riskyBanner: (names: string) => `Risky source: ${names}`,
 } as const;
 // endregion watch
 
@@ -976,4 +989,28 @@ export const siteSheetCopy = {
 export const timeRowsCopy = {
   started: 'Started',
   finished: 'Finished',
+} as const;
+
+/** Search: the Custom size sheet under the size slider. */
+export const customSizeCopy = {
+  button: 'Custom size',
+  title: 'Custom size',
+  subtitle: 'Files of unknown size always show.',
+  smallest: 'Smallest',
+  largest: 'Largest',
+  noMinimum: 'No minimum',
+  noMaximum: 'No maximum',
+  clearSmallest: 'Clear smallest',
+  clearLargest: 'Clear largest',
+  smallestUnit: 'Smallest unit',
+  largestUnit: 'Largest unit',
+  apply: 'Apply',
+  cancel: 'Cancel',
+  removeChip: 'Remove size filter',
+  errors: {
+    bad: 'Enter a number, like 1.5',
+    over: "That's more than 1024 TB",
+    zero: 'Largest must be more than 0',
+    order: 'Smallest must be less than largest',
+  },
 } as const;

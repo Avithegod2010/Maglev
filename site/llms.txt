@@ -1,6 +1,6 @@
 # Maglev
 
-> Maglev is a free, open source Android app that downloads almost any link. Paste or share a YouTube, X (Twitter) or Instagram video link, a file, a magnet link or a .torrent file, and Maglev gets it, with a quality picker for videos and pause and resume for everything. It also has a browser that finds videos on a page, search across torrent sources, feeds and subtitles. No ads, no tracking, no account. Android 7 and later. Version 1.1.
+> Maglev is a free, open source Android app that downloads almost any link. Paste or share a YouTube, X (Twitter) or Instagram video link, a file, a magnet link or a .torrent file, and Maglev gets it, with a quality picker for videos and pause and resume for everything. It also has a browser that finds videos on a page, search across torrent sources, feeds and subtitles. No ads, no tracking, no account. Android 7 and later. Version 1.1.2.
 
 Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599). License: GPL-3.0.
 
@@ -49,6 +49,7 @@ Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599)
 - [Source code](https://github.com/Kaos599/Maglev)
 - [Report a bug](https://github.com/Kaos599/Maglev/issues)
 - [Get updates with Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev)
+- [Brand: logo, icon and colours](https://harshdayal.dev/maglev/brand), also as [brand.json](https://harshdayal.dev/maglev/brand.json) (app icon: https://harshdayal.dev/maglev/assets/icon-512.png)
 - [License](https://github.com/Kaos599/Maglev/blob/main/LICENSE)
 
 ## Comparison (checked 2026-11-13; anything not listed on an app's own pages counts as No)

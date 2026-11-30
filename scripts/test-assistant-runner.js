@@ -874,7 +874,8 @@ async function main() {
     w.torrents = [snap({ id: 'tor1', totalBytes: 3 * GB, progressBytes: 1 * GB, includedBytes: 3 * GB })];
     w.free.mode = 'staging';
     const j = parse(await call(createToolRunner(w.deps), 'get_free_space', {}));
-    check('free space: promised and budget', j.ok && j.data.free_text === '50.0 GB' && j.data.promised_text === '2.0 GB' && j.data.budget_text === '47.8 GB' && j.data.needs_double_space === true, j.data);
+    // The budget leaves the storage rule's reserve (1 GiB on a 128 GB phone), and kept spare names all of it.
+    check('free space: promised and budget', j.ok && j.data.free_text === '50.0 GB' && j.data.promised_text === '2.0 GB' && j.data.budget_text === '47.0 GB' && j.data.kept_spare_text === '1.0 GB' && j.data.needs_double_space === true, j.data);
 
     const p = parse(await call(createToolRunner(world().deps), 'parse_release_name', { names: [HARBOR_A, 'Some.Show.S02E05.720p.HDTV.x264-GRP'] }));
     check('parse_release_name explains each name', p.ok && p.data.items.length === 2 && p.data.items[0].resolution === 1080 && p.data.items[0].year === 2023 && p.data.items[1].season === 2 && p.data.items[1].episodes[0] === 5, p.data.items);

@@ -1,0 +1,5 @@
+- When something doesn't fit, Maglev says how much space to free, and every screen judges space the same way.
+- A finished file deleted in a file manager says so and offers Download again.
+- Search: Best match is the default, and adult results stay out of normal searches.
+- Videos with separate sound finish joining much faster; 144p and 240p are smaller.
+- The share card says when a server is busy and offers Try again.

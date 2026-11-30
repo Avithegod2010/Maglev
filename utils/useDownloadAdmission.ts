@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
-import { admit, pendingNeedOf, type AdmissionOutcome } from './admission';
+import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from './admission';
 import { noSpaceBody } from './admissionCopy';
 
 /**
@@ -33,7 +33,7 @@ export function useDownloadAdmission(size: number | null | undefined, active: bo
       alive = false;
     };
   }, [active]);
-  const freeBytes = free ? Math.min(free.freeBytes, free.targetFreeBytes ?? free.freeBytes) : null;
+  const freeBytes = free ? admissionFree(free) : null;
   const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
   const outcome =
     freeBytes !== null && size
