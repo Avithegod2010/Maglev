@@ -212,7 +212,14 @@ Full diagnostics in stable builds behind a hidden toggle. Pros: a stable user wi
 
 Because the main trigger is `workflow_run`, a pause in activity just means no nightlies, which is correct. The 60-day schedule shutdown doesn't matter while `dev` gets pushes; the release checklist in `handbook/maintaining.md` gains a line to re-enable it after a long break.
 
-**Release candidates.** `workflow_dispatch` on the same workflow with `ring: rc` and a version, or a tag `rc/<version>-<n>` on the commit that will become the release. Same build, ring "rc", versionName `1.2-rc.1`, and it may build every ABI (arm64-v8a, armeabi-v7a, x86_64, universal). An RC replaces whatever is on the `beta` release, so while one is up, nightly-ring testers get it too; the next nightly replaces it. There is no minimum soak: the owner decides per release when the stable tag follows. Because there is one `beta` release, an RC is downloadable only until the next nightly replaces it; "RC only" testers who haven't updated by then wait for the next RC.
+**Release candidates.** `workflow_dispatch` on the same workflow with `ring: rc` and a version, or a tag `rc/<version>-<n>` on the commit that will become the release. Same build, ring "rc", versionName `1.2-rc.1`, and it may build every ABI (arm64-v8a, armeabi-v7a, x86_64, universal). An RC replaces whatever is on the `beta` release, so while one is up, nightly-ring testers get it too. There is no minimum soak: the owner decides per release when the stable tag follows.
+
+**Nightlies pause while an RC is up** (owner's decision; a second rolling `rc` release was rejected because it costs another slot of the 19 the stepping stone needs). Before publishing, the nightly job reads the `beta` release's `feed.json`. If it holds an RC whose stable tag `v<version>` doesn't exist yet, the job builds nothing and says "Skipped: RC <version> is up". The pause ends when:
+- the stable tag `v<version>` is published (the next nightly runs as usual);
+- the owner withdraws the RC by running the workflow by hand with `ring: nightly` and `replace_rc: true`; or
+- a newer RC replaces it.
+
+So an RC stays downloadable for as long as it is the candidate, and "RC only" testers never miss it.
 
 ## How testers install and update
 
@@ -308,6 +315,7 @@ Decided by the owner on 2026-11-30, except the two marked as defaults.
 3. **Signing:** a beta key of its own, in its own `beta-signing` environment, with a beta update key for the feed. Rejected: the release key.
 4. **ABIs:** nightlies arm64 only; RCs may build every ABI. Rejected: arm64 and universal nightlies (twice the build time for a file few testers need).
 5. **RC soak:** no minimum; the owner decides per release. Rejected: a fixed number of days.
+   Nightlies pause while an RC is up, until its stable tag is out, it is withdrawn, or a newer RC replaces it. Rejected: a second rolling `rc` release (one more of the 19 places).
 6. **Stable diagnostics:** Kotlin and Rust crash capture and `ApplicationExitInfo` reasons ship in stable too, stored on the phone only, leaving it only when the user shares a report. Rejected: stable unchanged.
 7. **Testers:** anyone; the README links the beta with a clear "may break" warning. Rejected: only people the owner points to it (no free way to enforce it).
 8. **Trace mode** turns itself off after 24 hours. A default taken without asking the owner.
