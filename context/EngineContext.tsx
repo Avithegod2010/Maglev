@@ -72,6 +72,15 @@ export interface EngineNotice {
   onAction?: () => void;
 }
 
+type TapKind = Extract<PendingKind, 'pause' | 'resume'>;
+
+/** One torrent's pause/resume calls: `want` is the newest tap, `group` its pending entry. */
+interface TapQueue {
+  want: TapKind;
+  group: number;
+  waiters: Array<(r: { res: EngineResult; last: boolean }) => void>;
+}
+
 /** How long an optimistic pause, resume or remove holds the row before telemetry is trusted again. */
 const OVERRIDE_TIMEOUT_MS = 5000;
 /** How long "Removed X · Undo" stays before the engine delete runs. */
@@ -217,6 +226,53 @@ const detailStore = (() => {
 /** Re-renders the caller each time cached detail was refreshed. Detail screens use it; nothing else should. */
 export function useDetailVersion(): number {
   return useSyncExternalStore(detailStore.subscribe, detailStore.getSnapshot, detailStore.getSnapshot);
+}
+
+/** One torrent's row as the pause/resume button needs it: state with any pending tap applied. */
+export type TapView = Pick<TransferTelemetry, 'state' | 'pausedBy' | 'pendingAction'>;
+
+/**
+ * The button view of every engine row, outside React state, so a detail screen re-renders only when
+ * its own torrent's state or pending tap changes, not on every telemetry tick.
+ */
+const tapViewStore = (() => {
+  let views = new Map<string, TapView>();
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    get: (id: string): TapView | null => views.get(id) ?? null,
+    publish(rows: readonly TransferTelemetry[]) {
+      const next = new Map<string, TapView>();
+      let changed = false;
+      for (const r of rows) {
+        if (r.lastKnown) continue; // the saved list is not the engine's answer
+        const old = views.get(r.id);
+        if (old && old.state === r.state && old.pausedBy === r.pausedBy && old.pendingAction === r.pendingAction) {
+          next.set(r.id, old);
+        } else {
+          next.set(r.id, { state: r.state, pausedBy: r.pausedBy, pendingAction: r.pendingAction });
+          changed = true;
+        }
+      }
+      if (!changed && next.size === views.size) return;
+      views = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/**
+ * The list row for `id` as the pause/resume button should see it, or null before the engine lists it.
+ * It follows a tap at once; a detail screen's own poll can be a second behind.
+ */
+export function useTapView(id: string | undefined): TapView | null {
+  const get = useCallback(() => (id ? tapViewStore.get(id) : null), [id]);
+  return useSyncExternalStore(tapViewStore.subscribe, get, get);
 }
 
 const EMPTY_AGGREGATE: TransferAggregate = {
@@ -640,6 +696,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     () => (linkDown > 0 ? { ...torrentTelemetry, totalDownloadSpeedBytes: torrentTelemetry.totalDownloadSpeedBytes + linkDown } : torrentTelemetry),
     [torrentTelemetry, linkDown],
   );
+  useEffect(() => tapViewStore.publish(telemetry.torrents), [telemetry.torrents]);
 
   // A pending tap ends when engine telemetry agrees (settled in `ingest`), or when it is older than
   // OVERRIDE_TIMEOUT_MS: then telemetry is trusted again, silently. A failed engine call says so
@@ -692,24 +749,67 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [updatePending, showNotice]
   );
 
+  // Pause and resume taps per torrent: the call in flight, and the newest tap that came in meanwhile.
+  const tapQueues = useRef(new Map<string, TapQueue>());
+
+  /**
+   * Sends a pause or resume tap. The last tap wins: every tap shows at once (beginTap) and none is
+   * dropped. One engine call runs at a time per torrent; a tap that comes in meanwhile replaces any
+   * waiting one and is sent when the call returns, unless that call already did the same thing.
+   * Resolves with the result of the burst's last call, and `last` true only for the burst's last tap,
+   * so one failure shows one notice.
+   */
+  const sendTap = useCallback(
+    (id: string, kind: TapKind): Promise<{ res: EngineResult; last: boolean }> => {
+      const group = beginTap([id], kind);
+      return new Promise((resolve) => {
+        const busy = tapQueues.current.get(id);
+        if (busy) {
+          busy.want = kind;
+          busy.group = group;
+          busy.waiters.push(resolve);
+          return;
+        }
+        const q: TapQueue = { want: kind, group, waiters: [resolve] };
+        tapQueues.current.set(id, q);
+        void (async () => {
+          let sent: TapKind | null = null;
+          let res: EngineResult = { ok: true };
+          while (q.want !== sent) {
+            sent = q.want;
+            try {
+              res = sent === 'pause' ? await maglevEngine.pause(id) : await maglevEngine.resume(id);
+            } catch (e) {
+              res = { ok: false, code: 'INTERNAL', message: e instanceof Error ? e.message : 'Engine call failed' };
+            }
+          }
+          tapQueues.current.delete(id);
+          endTap(q.group, res.ok);
+          const lastWaiter = q.waiters[q.waiters.length - 1];
+          for (const w of q.waiters) w({ res, last: w === lastWaiter });
+        })();
+      });
+    },
+    [beginTap, endTap]
+  );
+
   const pauseTorrent = useCallback(
     async (id: string) => {
-      if (pendingRef.current[id]) return false; // a tap is already in flight
+      if (pendingRef.current[id]?.kind === 'remove') return false; // on its way out of the list
       const label = nameOf(id);
-      const group = beginTap([id], 'pause');
-      const ok = (await maglevEngine.pause(id)).ok;
-      endTap(group, ok, notices.engine.pauseFailed(label));
-      return ok;
+      const { res, last } = await sendTap(id, 'pause');
+      if (!last) return true; // a later tap took over; it reports for the burst
+      if (!res.ok) showNotice({ message: notices.engine.pauseFailed(label) });
+      return res.ok;
     },
-    [nameOf, beginTap, endTap]
+    [nameOf, sendTap, showNotice]
   );
   const resumeTorrent = useCallback(
     async (id: string) => {
-      if (pendingRef.current[id]) return false;
+      if (pendingRef.current[id]?.kind === 'remove') return false;
       const label = nameOf(id);
-      const group = beginTap([id], 'resume');
-      const res = await maglevEngine.resume(id);
-      endTap(group, res.ok);
+      const { res, last } = await sendTap(id, 'resume');
+      if (!last) return true;
       if (!res.ok) {
         // A file-health hold says why, and Open goes to the Recheck banner.
         const held = liveRef.current.torrents.find((t) => t.id === id);
@@ -722,7 +822,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return res.ok;
     },
-    [nameOf, beginTap, endTap, showNotice]
+    [nameOf, sendTap, showNotice]
   );
   const pauseAll = useCallback(async () => {
     const ids = liveRef.current.torrents
