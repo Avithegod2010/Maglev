@@ -2255,6 +2255,8 @@ impl MaglevEngine {
                             m.queued = true;
                         }
                     });
+                } else {
+                    self.repause_if_user_paused(&id, &h).await;
                 }
             }
             removed.map_err(|e| {
@@ -2352,6 +2354,7 @@ impl MaglevEngine {
             let (code, message) = classify_runtime_error(&format!("{e:#}"));
             return Err(EngineError::new(code, message));
         }
+        self.repause_if_user_paused(id, h).await;
         Ok(())
     }
 
@@ -3092,6 +3095,22 @@ impl MaglevEngine {
         }
     }
 
+    /// Call after unpausing a torrent. `pause` doesn't take the tick lock, so a pause tapped while
+    /// the torrent was briefly paused by the engine found it already paused and left it; the unpause
+    /// has started it since. Stop it again. A pause tapped after this read sees it running and
+    /// pauses it itself.
+    async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
+        let user_paused = self
+            .meta
+            .lock()
+            .get(id)
+            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .unwrap_or(false);
+        if user_paused {
+            self.ensure_paused(h).await;
+        }
+    }
+
     async fn ensure_running(&self, id: &str, h: &Handle20) {
         let rq = rq_state(&h.stats());
         if rq == RqState::Paused || rq == (RqState::Initializing { paused: true }) {
@@ -3104,6 +3123,11 @@ impl MaglevEngine {
                 let (code, message) = classify_runtime_error(&format!("{e:#}"));
                 warn!("resume failed: {e:#}");
                 self.meta.lock().update(id, |m| {
+                    // A pause tapped while the unpause was in flight stands: the torrent didn't
+                    // start, and the planner leaves a user pause alone.
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                        return;
+                    }
                     if code == ErrorCode::DiskFull {
                         // A full disk is a health state, not an error.
                         m.health = Some(HEALTH_STORAGE_FULL.to_string());
@@ -3205,17 +3229,7 @@ impl MaglevEngine {
                         return;
                     }
                     self.ensure_running(&id, h).await;
-                    // A pause tapped while the unpause was in flight found the torrent still paused and
-                    // left it; librqbit has started it since. Stop it again.
-                    let user_paused = self
-                        .meta
-                        .lock()
-                        .get(&id)
-                        .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
-                        .unwrap_or(false);
-                    if user_paused {
-                        self.ensure_paused(h).await;
-                    }
+                    self.repause_if_user_paused(&id, h).await;
                 }
             }
         }
@@ -3875,6 +3889,8 @@ impl MaglevEngine {
                         m.queued = true;
                     }
                 });
+            } else {
+                self.repause_if_user_paused(id, h).await;
             }
         }
         result.map_err(|e| {
