@@ -4,8 +4,15 @@ name: CI
 # main requires these checks on the pull request itself; a run started by hand on the same commit does not count.
 on:
   # Flow: feature branches → PR into dev → dev (the main CI run, where features converge) → PR dev → main
-  # (the release build: all three ABIs, strict signing, APK set) → main reuses that PR's APKs (job `reuse`),
-  # and release-apk.yml publishes them. Main only builds if the merge changed anything the PR didn't build.
+  # (the release build: all three ABIs and the app bundle) → main re-signs that PR's build (jobs `reuse`, `sign`),
+  # and release-apk.yml publishes it. Main only builds if the merge changed anything the PR didn't build.
+  #
+  # Signing. No build job ever sees the release key: every APK and bundle is built and signed with the public test
+  # key in android-test-key/. Only the job `sign` holds the release key, through the `release-signing` environment,
+  # which GitHub opens only to the main and dev branches (and v* tags in release-apk.yml). It runs on pushes to main
+  # and dev and re-signs the test-signed build with apksigner, without running any of the repository's build code.
+  # Pull requests (forks included) and every other branch build com.maglev.pr ("Maglev PR", plugins/withPrBuild.js),
+  # which installs next to the real app. A pull request into main builds com.maglev so main can re-sign its bytes.
   push:
     branches: [main, dev]
     paths-ignore: ['**/*.md', 'docs/**', 'screens/**', 'LICENSE']
@@ -82,7 +89,8 @@ jobs:
         run: node scripts/eval-assistant/run.js --fake
 
   # On a push to main: if this merge commit has exactly the tree of the pull request it came from, and that
-  # pull request's CI (base main) passed, take its APKs instead of building them again. Otherwise build.
+  # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs and app bundle
+  # instead of building them again. Otherwise main builds. This job only looks; it downloads nothing.
   reuse:
     name: Reuse pull request APKs
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -92,6 +100,7 @@ jobs:
       contents: read
     outputs:
       found: ${{ steps.find.outputs.found }}
+      run_id: ${{ steps.find.outputs.run_id }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -101,7 +110,7 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Find and download the pull request's APKs
+      - name: Find the pull request's run
         id: find
         # Never fails the run: when reuse isn't possible, the build jobs run as usual.
         continue-on-error: true
@@ -117,42 +126,14 @@ jobs:
             --json databaseId --jq '.[0].databaseId // empty') || RUN=""
           if [ -z "$RUN" ]; then echo "Not reusing: no successful pull request CI run for $HEAD2"; exit 0; fi
           echo "Pull request CI run: $RUN"
-          rm -rf pr-apks pr-set
-          gh run download "$RUN" --name apks --dir pr-apks || { echo "Not reusing: run $RUN has no apks artifact"; exit 0; }
-          for abi in universal arm64-v8a armeabi-v7a x86_64; do
-            test -f "pr-apks/app-${abi}-release.apk" || { echo "Not reusing: app-${abi}-release.apk missing (run $RUN was not a release build)"; exit 0; }
-          done
-          gh run download "$RUN" --name accrescent-apks --dir pr-set || echo "Run $RUN has no APK set (no signing secrets); none is reused"
+          # A pull request into main builds com.maglev with the test key and uploads these two for main to re-sign.
+          # Runs from before that change uploaded release-signed `apks` instead; they are not reused.
+          LIVE=$(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --paginate \
+            --jq '.artifacts[] | select((.name == "apks-to-sign" or .name == "aab-to-sign") and (.expired | not)) | .name' | sort -u | wc -l)
+          if [ "$LIVE" -lt 2 ]; then echo "Not reusing: run $RUN has no live apks-to-sign and aab-to-sign artifacts"; exit 0; fi
+          echo "run_id=$RUN" >> "$GITHUB_OUTPUT"
           echo "found=true" >> "$GITHUB_OUTPUT"
-          echo "Reusing APKs from pull request CI run $RUN"
-
-      - name: Upload APKs
-        if: steps.find.outputs.found == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: apks
-          path: pr-apks/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      # The arm64 APK again, unzipped, so testing on a phone downloads one file instead of the whole zip of four
-      # (scripts/device/fetch-apk.sh). With archive: false the artifact takes the file's name; `name` is ignored.
-      - name: Upload arm64 APK for testing on a phone
-        if: steps.find.outputs.found == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          path: pr-apks/app-arm64-v8a-release.apk
-          archive: false
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload APK set
-        if: steps.find.outputs.found == 'true' && hashFiles('pr-set/maglev.apks') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: accrescent-apks
-          path: pr-set/maglev.apks
-          retention-days: 7
+          echo "Reusing the build from pull request CI run $RUN"
 
   rust-android:
     name: Rust Android
@@ -176,6 +157,15 @@ jobs:
       # Everyday CI builds arm64 only (plugins/withAbiSplits.js). main and pull requests into main build all three;
       # main reuses a pull request's set when nothing changed (job reuse), and release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
       MAGLEV_ABIS: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      # "release" (com.maglev) for pushes to main and dev, which the job `sign` re-signs, and for pull requests into
+      # main, which main re-signs. "pr" (com.maglev.pr) for everything else.
+      MAGLEV_APP_VARIANT: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'pull_request' && github.base_ref == 'main')) && 'release' || 'pr' }}
+      # The public test key (android-test-key/). It is not a secret: it only signs builds that are either re-signed
+      # with the release key before anyone gets them, or that install as com.maglev.pr.
+      MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
+      MAGLEV_KEYSTORE_PASSWORD: maglev-test
+      MAGLEV_KEY_ALIAS: maglev-test
+      MAGLEV_KEY_PASSWORD: maglev-test
       # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, expo-modules-core, the app).
       # NDK r27 reads NDK_CCACHE only as a CMake variable, not from the environment; CMake (3.17+) reads these two
       # environment variables for every module, including third-party ones.
@@ -257,25 +247,8 @@ jobs:
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
-      - name: Decode release keystore (only when the secret exists)
-        # Forks and PRs have no secrets: this step is a no-op and Gradle keeps debug signing (plugins/withReleaseSigning.js).
-        env:
-          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
-        run: |
-          if [ -n "$MAGLEV_KEYSTORE_B64" ]; then
-            (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
-            echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
-            echo "Release keystore decoded"
-          else
-            echo "No release keystore secret; APKs stay debug-signed"
-          fi
-
       - name: Build release APKs
-        # Passwords are given to this step only, not to every later step.
-        env:
-          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
-          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
-          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
+        # Signed with the test key (job env, plugins/withReleaseSigning.js).
         run: |
           cd android
           chmod +x gradlew
@@ -294,27 +267,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Verify APK signing
-        # Fails on main, pull requests into main and tags when an APK still carries the Android debug certificate; warns elsewhere.
-        # Only the public SHA-256 certificate digest is printed.
+      - name: Verify APK signing (the test key) and package name
+        # Every APK must carry the test key: not the debug key (the plugin fell back), and never the release key.
+        # The digest is read from every signer line apksigner prints; more than one distinct certificate fails.
         shell: bash
         run: |
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          STRICT=false
-          if [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.base_ref }}" = "main" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then STRICT=true; fi
-          BAD=0
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          TEST_CERT=$(keytool -exportcert -keystore "$MAGLEV_KEYSTORE_PATH" -storepass "$MAGLEV_KEYSTORE_PASSWORD" -alias "$MAGLEV_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          WANT_PKG=com.maglev
+          [ "$MAGLEV_APP_VARIANT" = pr ] && WANT_PKG=com.maglev.pr
           for apk in android/app/build/outputs/apk/release/*.apk; do
             CERTS=$("$APKSIGNER" verify --print-certs "$apk") || { echo "::error::apksigner rejected $apk"; exit 1; }
-            echo "$(basename "$apk"): $(echo "$CERTS" | grep -m1 'certificate SHA-256 digest')"
-            if echo "$CERTS" | grep -q 'CN=Android Debug'; then
-              BAD=1
-              echo "::warning::$(basename "$apk") is signed with the Android debug certificate"
-            fi
+            GOT=$(echo "$CERTS" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            echo "$(basename "$apk"): $PKG, signer $GOT"
+            echo "$CERTS" | grep 'certificate SHA-256 digest' || true
+            [ "$GOT" = "$TEST_CERT" ] || { echo "::error::$(basename "$apk") is not signed with the test key"; exit 1; }
+            [ "$PKG" = "$WANT_PKG" ] || { echo "::error::$(basename "$apk") is $PKG, expected $WANT_PKG"; exit 1; }
           done
-          if [ "$BAD" = 1 ] && [ "$STRICT" = true ]; then
-            echo "::error::Debug-signed APK on main or a tag. Set the MAGLEV_KEYSTORE_* secrets (docs/RELEASE_SIGNING.md)."
-            exit 1
-          fi
 
       - name: List APKs
         run: ls -lh android/app/build/outputs/apk/release/*.apk
@@ -333,7 +304,9 @@ jobs:
             [ "$GOT" = "$WANT" ] || { echo "::error::$NAME has versionCode $GOT, expected $WANT"; exit 1; }
           done
 
+      # com.maglev.pr builds are final: `apks` is what a tester installs.
       - name: Upload APKs
+        if: env.MAGLEV_APP_VARIANT == 'pr'
         uses: actions/upload-artifact@v7
         with:
           name: apks
@@ -344,11 +317,24 @@ jobs:
       # The arm64 APK again, unzipped, so testing on a phone downloads one file instead of the whole zip of four
       # (scripts/device/fetch-apk.sh). With archive: false the artifact takes the file's name; `name` is ignored.
       - name: Upload arm64 APK for testing on a phone
+        if: env.MAGLEV_APP_VARIANT == 'pr'
         uses: actions/upload-artifact@v7
         with:
           path: android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
           archive: false
           if-no-files-found: warn
+          retention-days: 7
+
+      # com.maglev builds wait for the release key: the job `sign` (pushes to main and dev) or main's `sign` (pull
+      # requests into main) turns them into `apks`. Under another name, so nobody installs a test-signed com.maglev
+      # over the real app (Android would refuse it).
+      - name: Upload APKs for the release key
+        if: env.MAGLEV_APP_VARIANT == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: apks-to-sign
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
           retention-days: 7
 
       # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
@@ -357,21 +343,30 @@ jobs:
           cd android
           ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
 
-  # The Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK build instead of
-  # following it. It must stay a separate Gradle run: bundleRelease in the same invocation as assembleRelease makes
-  # plugins/withAbiSplits.js drop the ABI splits. release-apk.yml and job `reuse` read the `accrescent-apks` artifact.
+  # The app bundle for the Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK
+  # build instead of following it. It must stay a separate Gradle run: bundleRelease in the same invocation as
+  # assembleRelease makes plugins/withAbiSplits.js drop the ABI splits. It uploads the bundle (`aab-to-sign`); the job
+  # `sign` on main turns it into the APK set with the release key (bundletool build-apks), and release-apk.yml
+  # publishes that `accrescent-apks` artifact.
   apk-set:
-    name: Build Accrescent APK set
+    name: Build app bundle (Accrescent APK set)
     needs: rust-android
-    # Job-level `if` cannot read secrets, so the steps below skip themselves when there is no keystore.
-    if: ${{ !cancelled() && needs.rust-android.result == 'success' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/')) }}
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
-      # Always all three ABIs: this job only runs for main, pull requests into main and tags.
+      # Always all three ABIs and com.maglev: this job only runs for main and pull requests into main.
       MAGLEV_ABIS: arm64-v8a,armeabi-v7a,x86_64
-      HAS_KEYSTORE: ${{ secrets.MAGLEV_KEYSTORE_B64 != '' }}
+      MAGLEV_APP_VARIANT: release
+      # The public test key, as in the job `apk`. bundletool ignores the bundle's own signature.
+      MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
+      MAGLEV_KEYSTORE_PASSWORD: maglev-test
+      MAGLEV_KEY_ALIAS: maglev-test
+      MAGLEV_KEY_PASSWORD: maglev-test
+      # bundletool 1.18.3; digest matches the GitHub release page.
+      BUNDLETOOL_VERSION: '1.18.3'
+      BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
       CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
@@ -380,37 +375,31 @@ jobs:
 
     steps:
       - name: Checkout repository
-        if: env.HAS_KEYSTORE == 'true'
         uses: actions/checkout@v7
 
       - name: Setup Java 17
-        if: env.HAS_KEYSTORE == 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Node.js 22
-        if: env.HAS_KEYSTORE == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Gradle (dependency and build cache)
-        if: env.HAS_KEYSTORE == 'true'
         uses: gradle/actions/setup-gradle@v6
         with:
           # Reads only: the `apk` job writes the Gradle cache, and a second writer would store the same files twice.
           cache-read-only: true
 
       - name: Accept Android SDK licenses
-        if: env.HAS_KEYSTORE == 'true'
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
 
       - name: Install NDK (retries a corrupt download)
-        if: env.HAS_KEYSTORE == 'true'
         # Must match the ndkVersion React Native pins; Gradle would otherwise fetch it mid-build with no retry.
         run: |
           NDK="ndk;27.1.12297006"
@@ -421,7 +410,6 @@ jobs:
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
 
       - name: Restore C++ compile cache (ccache)
-        if: env.HAS_KEYSTORE == 'true'
         uses: hendrikmuhs/ccache-action@v1.2.25
         with:
           # Shares the `apk` job's all-abis cache (same sources, same flags). Only `apk` saves it, so the two jobs
@@ -431,7 +419,6 @@ jobs:
           save: false
 
       - name: Download jniLibs
-        if: env.HAS_KEYSTORE == 'true'
         uses: actions/download-artifact@v8
         with:
           pattern: jniLibs-*
@@ -439,31 +426,12 @@ jobs:
           path: modules/maglev-engine/android/src/main/jniLibs
 
       - name: Install dependencies
-        if: env.HAS_KEYSTORE == 'true'
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
       - name: Prebuild Android project
-        if: env.HAS_KEYSTORE == 'true'
         run: npx expo prebuild --platform android --clean
 
-      - name: Decode release keystore
-        if: env.HAS_KEYSTORE == 'true'
-        env:
-          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
-        run: |
-          (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
-          echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
-          echo "Release keystore decoded"
-
-      - name: Build signed APK set for Accrescent (when signing secrets exist)
-        if: env.MAGLEV_KEYSTORE_PATH != ''
-        env:
-          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
-          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
-          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
-          # bundletool 1.18.3; digest matches the GitHub release page.
-          BUNDLETOOL_VERSION: '1.18.3'
-          BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+      - name: Build the app bundle and try the APK set with the test key
         run: |
           set -euo pipefail
           (cd android && ./gradlew bundleRelease --stacktrace)
@@ -478,19 +446,236 @@ jobs:
           GOT=$(java -jar "$JAR" dump manifest --bundle="$AAB" --xpath /manifest/@android:versionCode)
           echo "AAB versionCode $GOT (want $WANT)"
           [ "$GOT" = "$WANT" ] || { echo "::error::AAB versionCode $GOT, expected $WANT"; exit 1; }
+          PKG=$(java -jar "$JAR" dump manifest --bundle="$AAB" --xpath /manifest/@package)
+          [ "$PKG" = com.maglev ] || { echo "::error::AAB package $PKG, expected com.maglev"; exit 1; }
+          # The same build-apks the job `sign` runs with the release key, here with the test key and thrown away, so a
+          # bundle bundletool refuses fails this pull request instead of main.
+          java -jar "$JAR" build-apks --bundle="$AAB" --output="$RUNNER_TEMP/test.apks" \
+            --ks="$MAGLEV_KEYSTORE_PATH" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
+            --ks-pass="pass:$MAGLEV_KEYSTORE_PASSWORD" --key-pass="pass:$MAGLEV_KEY_PASSWORD"
+          ls -lh "$AAB" "$RUNNER_TEMP/test.apks"
+
+      - name: Upload app bundle for the release key
+        uses: actions/upload-artifact@v7
+        with:
+          name: aab-to-sign
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job in this workflow that holds the release key. It runs on pushes to main and dev, in the
+  # `release-signing` environment (whose secrets GitHub releases only to main, dev and v* tags), and re-signs the
+  # test-signed com.maglev build: this run's own, or on main the pull request's (job reuse). It runs no npm, Gradle or
+  # other repository build code; it only checks out two files, runs apksigner and bundletool, and checks the result.
+  # Re-signing leaves every file inside the APK as it was (the step below compares them); apksigner replaces the v2
+  # and v3 signatures and keeps native libraries 16 KB aligned, exactly as Gradle signs them.
+  sign:
+    name: Sign with the release key
+    needs: [reuse, apk, apk-set]
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      actions: read
+      contents: read
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      REUSED: ${{ needs.reuse.outputs.found == 'true' }}
+      IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+      BUNDLETOOL_VERSION: '1.18.3'
+      BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+    steps:
+      - name: Checkout the files the checks read
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            app.json
+            android-test-key/maglev-test.jks
+            modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Each artifact is downloaded by name into its own folder. A `pattern` that matches only one artifact (dev has no
+      # app bundle) unpacks it straight into `path` with no folder of its own, so the paths below would not exist.
+      - name: Download the APKs from this run
+        if: env.REUSED != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: apks-to-sign
+          path: to-sign/apks-to-sign
+
+      - name: Download the app bundle from this run
+        if: env.REUSED != 'true' && env.IS_MAIN == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: aab-to-sign
+          path: to-sign/aab-to-sign
+
+      - name: Download the APKs from the pull request's run
+        if: env.REUSED == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: apks-to-sign
+          path: to-sign/apks-to-sign
+          run-id: ${{ needs.reuse.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the app bundle from the pull request's run
+        if: env.REUSED == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: aab-to-sign
+          path: to-sign/aab-to-sign
+          run-id: ${{ needs.reuse.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check the test-signed APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
+          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
+          declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
+          WANT_ABIS="universal arm64-v8a"
+          [ "$IS_MAIN" = true ] && WANT_ABIS="universal arm64-v8a armeabi-v7a x86_64"
+          for abi in $WANT_ABIS; do
+            test -f "to-sign/apks-to-sign/app-${abi}-release.apk" || { echo "::error::app-${abi}-release.apk missing"; ls -R to-sign; exit 1; }
+          done
+          # Only bytes CI built with the test key, as com.maglev with this commit's versionCodes, get the release key.
+          for apk in to-sign/apks-to-sign/*.apk; do
+            NAME=$(basename "$apk" -release.apk); ABI=${NAME#app-}
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            CODE=$("$AAPT2" dump badging "$apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
+            echo "$NAME: $PKG, versionCode $CODE, signer $CERT"
+            [ "$CERT" = "$TEST_CERT" ] || { echo "::error::$NAME is not signed with the test key"; exit 1; }
+            [ "$PKG" = com.maglev ] || { echo "::error::$NAME is $PKG, expected com.maglev"; exit 1; }
+            [ "$CODE" = "$((BASE * 10 + ${DIGIT[$ABI]}))" ] || { echo "::error::$NAME has versionCode $CODE"; exit 1; }
+          done
+          if [ "$IS_MAIN" = true ]; then test -f to-sign/aab-to-sign/app-release.aab || { echo "::error::app bundle missing"; exit 1; }; fi
+
+      - name: Decode release keystore
+        env:
+          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$MAGLEV_KEYSTORE_B64" ]; then
+            echo "::error::The release-signing environment has no MAGLEV_KEYSTORE_B64 secret (handbook/maintaining.md, Signing)."; exit 1
+          fi
+          (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
+          echo "Release keystore decoded"
+
+      - name: Re-sign the APKs with the release key
+        env:
+          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
+          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
+          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          mkdir -p signed
+          for apk in to-sign/apks-to-sign/*.apk; do
+            # The same schemes Gradle uses (plugins/withReleaseSigning.js): v2 and v3, no v1 (minSdk 24), no v4 file.
+            "$APKSIGNER" sign --ks "$RUNNER_TEMP/maglev-release.jks" --ks-key-alias "$MAGLEV_KEY_ALIAS" \
+              --ks-pass env:MAGLEV_KEYSTORE_PASSWORD --key-pass env:MAGLEV_KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+              --out "signed/$(basename "$apk")" "$apk"
+          done
+          ls -lh signed
+
+      - name: Verify the release signature
+        # The certificate must be one the app itself accepts as the release key (update/ReleaseSigner.kt), so a wrong
+        # secret fails here instead of shipping APKs every installed copy refuses as an update.
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          ZIPALIGN=$(ls -d "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          [ -n "$RELEASE_CERTS" ] || { echo "::error::No release certificate found in ReleaseSigner.kt"; exit 1; }
+          for apk in signed/*.apk; do
+            NAME=$(basename "$apk")
+            OUT=$("$APKSIGNER" verify -v --print-certs "$apk")
+            CERT=$(echo "$OUT" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            echo "$NAME: signer $CERT"
+            echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$NAME is not signed with the pinned release certificate"; exit 1; }
+            echo "$OUT" | grep -q 'Number of signers: 1' || { echo "::error::$NAME has more than one signer"; exit 1; }
+            echo "$OUT" | grep -q 'v2 scheme (APK Signature Scheme v2): true' || { echo "::error::$NAME has no v2 signature"; exit 1; }
+            echo "$OUT" | grep -q 'v3 scheme (APK Signature Scheme v3): true' || { echo "::error::$NAME has no v3 signature"; exit 1; }
+            "$ZIPALIGN" -c -P 16 4 "$apk" >/dev/null || { echo "::error::$NAME lost its alignment"; exit 1; }
+            # Same files, same contents: only the signing block changed.
+            diff <(unzip -v "to-sign/apks-to-sign/$NAME" | awk 'NR>3 && $8 != "" {print $7, $8}' | sort) \
+                 <(unzip -v "$apk" | awk 'NR>3 && $8 != "" {print $7, $8}' | sort) >/dev/null \
+              || { echo "::error::$NAME contents changed while re-signing"; exit 1; }
+          done
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: apks
+          path: signed/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # The arm64 APK again, unzipped, so testing on a phone downloads one file instead of the whole zip of four
+      # (scripts/device/fetch-apk.sh). With archive: false the artifact takes the file's name; `name` is ignored.
+      - name: Upload arm64 APK for testing on a phone
+        uses: actions/upload-artifact@v7
+        with:
+          path: signed/app-arm64-v8a-release.apk
+          archive: false
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Build the APK set with the release key (main)
+        if: env.IS_MAIN == 'true'
+        env:
+          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
+          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
+          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          JAR="$RUNNER_TEMP/bundletool.jar"
+          curl -fsSL -o "$JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          echo "$BUNDLETOOL_SHA256  $JAR" | sha256sum -c -
           # bundletool takes passwords as pass: or file: only (no env:), so use 0600 files and remove them after.
           (umask 077
            printf '%s' "$MAGLEV_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/ks.pass"
            printf '%s' "$MAGLEV_KEY_PASSWORD" > "$RUNNER_TEMP/key.pass")
           trap 'rm -f "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"' EXIT
           mkdir -p apkset
-          java -jar "$JAR" build-apks --bundle="$AAB" --output=apkset/maglev.apks \
-            --ks="$MAGLEV_KEYSTORE_PATH" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
+          java -jar "$JAR" build-apks --bundle=to-sign/aab-to-sign/app-release.aab --output=apkset/maglev.apks \
+            --ks="$RUNNER_TEMP/maglev-release.jks" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
             --ks-pass="file:$RUNNER_TEMP/ks.pass" --key-pass="file:$RUNNER_TEMP/key.pass"
           ls -lh apkset/maglev.apks
 
+      - name: Verify the APK set's signature (main)
+        if: env.IS_MAIN == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          mkdir -p "$RUNNER_TEMP/set" && unzip -q -o apkset/maglev.apks -d "$RUNNER_TEMP/set"
+          N=0
+          while IFS= read -r apk; do
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$apk in the APK set is not signed with the pinned release certificate"; exit 1; }
+            N=$((N + 1))
+          done < <(find "$RUNNER_TEMP/set" -name '*.apk')
+          [ "$N" -gt 0 ] || { echo "::error::The APK set holds no APKs"; exit 1; }
+          echo "All $N APKs in the set carry the release certificate"
+
       - name: Upload APK set
-        if: env.MAGLEV_KEYSTORE_PATH != ''
+        if: env.IS_MAIN == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: accrescent-apks
@@ -498,6 +683,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Remove the release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/maglev-release.jks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"
 
   contracts:
     name: Contract tests
