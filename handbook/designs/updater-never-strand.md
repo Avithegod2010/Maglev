@@ -1,6 +1,6 @@
 # Never strand an installed app
 
-Status: proposed, round 3. Nothing here is built yet. The owner approved the simpler design (one signed manifest per release, no feed); the models check it. The open questions were decided on 2026-11-30 (see [Decisions](#decisions)). Drafting superseded releases is approved but switched on only after the fork test passes.
+Status: proposed, round 3. Phase 2, the app side, is built (`update/UpdatePicker.kt` and its neighbours); phases 0 and 1, the release side, are not yet. The owner approved the simpler design (one signed manifest per release, no feed); the models check it. The open questions were decided on 2026-11-30 (see [Decisions](#decisions)). Drafting superseded releases is approved but switched on only after the fork test passes.
 
 Goal: every version of Maglev we ship from now on keeps finding an update it can install, whatever we change later: the tag shape, the version scheme, the latest mark, the APK names and sizes, the minimum Android version, the signing key, or the repository's name. A release we pull because it is broken stops being offered, everywhere. Nobody who can change what GitHub serves, but holds none of our keys, can make a phone install bytes we didn't release, install a release it knows we pulled, or leave it stuck after they stop.
 
@@ -155,7 +155,7 @@ There is no feed, no serial, no `update-feed` release and no mirror.
 1. **The APK signing certificate decides what can install.** Its SHA-256 is pinned in the app (`ReleaseSigner.RELEASE_CERTS`), the APK's rotation lineage is read, and Android enforces the same thing on every update, together with a higher versionCode. The models leave out these two Android rules as invariants because they hold in every design; the updater checks them first only so it never downloads what Android will refuse.
 2. **The update key decides what should install.** A new ECDSA P-256 key signs every manifest. The app pins its public half and a backup public key whose private half is kept offline; when the main key is lost, the backup signs from the next release. This key can hide a release, pull one, or change its minSdk; it can never make a foreign or older APK install.
 
-The verify code is the one the source lists already use: `ListSignature.verifyWith` (`SHA256withECDSA` from `java.security`, every Android level Maglev supports). `lists/sources.json` is signed with ECDSA P-256 too, not Ed25519. The update key is separate from `LISTS_SIGNING_KEY`, so a leak of one doesn't let anyone sign the other. How the key is held (a tag ruleset and an environment that needs the owner's approval) is being set up separately; this design only needs "the update key signs only in the release workflow".
+The verify code is the one the source lists already use, `SHA256withECDSA` from `java.security` (every Android level Maglev supports), in `UpdateManifest.verify`: it checks the file's exact bytes, where `ListSignature.verifyWith` checks text. `lists/sources.json` is signed with ECDSA P-256 too, not Ed25519. The update key is separate from `LISTS_SIGNING_KEY`, so a leak of one doesn't let anyone sign the other. How the key is held (a tag ruleset and an environment that needs the owner's approval) is being set up separately; this design only needs "the update key signs only in the release workflow".
 
 ### Pulls
 
