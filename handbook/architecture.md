@@ -39,8 +39,6 @@ Two more rules for new code:
 - **Anything that must work with no screen open goes in Kotlin or Rust**, never only in TypeScript: background jobs, checks that run on a timer, anything a notification acts on, anything that must survive the app being killed. The JS runtime may not be running then. The in-app updater follows this: Kotlin decides what to offer and verifies it, and TypeScript only shows the result.
 - **Screens stay in TypeScript.** Don't add a screen in Kotlin (Compose or Views). Two UI systems would mean two themes, two navigation stacks and a bridge between them.
 
-**Why TypeScript for the screens.** React Native draws real Android views, so the screens aren't a web page in a wrapper. TypeScript lets screens change fast (a change shows on the phone in seconds), and most contributors can read it. The screens hold no transfer state, so nothing they do can lose a download. The parts where speed, Android access or running in the background matter are already Kotlin and Rust. Moving the screens to Kotlin later stays possible because of this split: only the top layer would change.
-
 ## A download, start to finish
 
 Here is a link download from the Add screen. A torrent follows the same path with `resolveMetadata` and `addTorrent` in place of `probeUrl` and `addDownload`.
