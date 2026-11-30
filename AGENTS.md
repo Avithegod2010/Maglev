@@ -41,7 +41,7 @@ plugins/                 Expo config plugins (ABI splits, share intents, signing
 specs/                   TLA+ state machines, one folder per feature, checked by `npm run models`
 handbook/                how Maglev works and how to contribute (start at handbook/README.md)
 scripts/                 checks (`npm run check` explains each one), icon and licence generators
-.github/workflows/       ci.yml (every push), checks.yml (models, private references), release-apk.yml (tags), check-signing-key.yml (manual)
+.github/workflows/       ci.yml (every push, models first), checks.yml (private references), release-apk.yml (tags), check-signing-key.yml (manual)
 android-test-key/        the public test signing key for CI builds (not a secret)
 ```
 
@@ -136,4 +136,4 @@ npm run check:refs   # no new references to private notes
 npm run models       # when you touched a model or a feature's states (needs Java 11+)
 ```
 
-The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models always) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.
+The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models first; nothing else runs if they fail) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.
