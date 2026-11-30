@@ -2,7 +2,7 @@
 # C-SVC-3 device check: the foreground service must come back after a crash.
 #
 # Usage:
-#   scripts/device/test-service-restart.sh [--serial SERIAL] [--package com.maglev] [--timeout 60]
+#   scripts/device/test-service-restart.sh [--serial SERIAL] [--package com.maglev|com.maglev.pr] [--timeout 60]
 #
 # Prerequisites: adb on PATH, one device or emulator, a debuggable or `adb shell am crash`-able Maglev build installed.
 # Two runs, each prepared by hand:

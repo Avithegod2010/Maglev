@@ -1,7 +1,9 @@
 name: Build and Release Android APK
 
-# Releases reuse the APKs that ci.yml built for the same commit on main (all three ABIs).
-# If that run is missing, failed or expired, this workflow builds them itself.
+# Releases reuse the APKs that ci.yml built and signed with the release key for the same commit on main (all three
+# ABIs). If that run is missing, failed or expired, this workflow builds them itself, in the `release-signing`
+# environment, which GitHub opens only to main, dev and v* tags (and only repository admins may push a v* tag).
+# Every APK published is checked against the pinned release certificate in update/ReleaseSigner.kt.
 
 on:
   push:
@@ -29,6 +31,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -57,6 +60,25 @@ jobs:
       - name: Release notes exist for this version (release-notes/<version>.md)
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.js build "${{ github.ref_name }}" > /dev/null
+
+      - name: Setup Java
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        # Same key as ci.yml; change both with TLA_VERSION in scripts/check-models.js.
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Every state-machine model passes
+        # Same check as the Models job in ci.yml. Every later job needs this one, so a failing model builds and
+        # publishes no release. It also runs on a manual run, which can publish too.
+        run: npm run models
 
       - name: Find and download the CI APKs for this commit
         id: find
@@ -102,11 +124,33 @@ jobs:
             cp "$f" reuse-apks/
           done
           ls -lh reuse-apks
+          # Only APKs that carry the pinned release certificate and the com.maglev package are reused.
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          for apk in reuse-apks/*.apk; do
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            echo "$(basename "$apk"): $PKG, signer $CERT"
+            if ! echo "$RELEASE_CERTS" | grep -qx "$CERT" || [ "$PKG" != com.maglev ]; then
+              echo "Not reusing: $(basename "$apk") from run $RUN is not com.maglev signed with the release key"; exit 0
+            fi
+          done
           echo "ready=true" >> "$GITHUB_OUTPUT"
           # Optional: the Accrescent APK set exists only when CI had the signing secrets.
           mkdir -p reuse-apkset
           if gh run download "$RUN" --name accrescent-apks --dir reuse-apkset 2>/dev/null && [ -f reuse-apkset/maglev.apks ]; then
-            echo "apkset=true" >> "$GITHUB_OUTPUT"
+            BAD=0
+            mkdir -p "$RUNNER_TEMP/set" && unzip -q -o reuse-apkset/maglev.apks -d "$RUNNER_TEMP/set"
+            while IFS= read -r apk; do
+              CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+              echo "$RELEASE_CERTS" | grep -qx "$CERT" || BAD=1
+            done < <(find "$RUNNER_TEMP/set" -name '*.apk')
+            if [ "$BAD" = 0 ]; then
+              echo "apkset=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::The APK set from run $RUN is not signed with the release key; releasing APKs only"
+            fi
           else
             echo "No accrescent-apks artifact on run $RUN; releasing APKs only"
           fi
@@ -153,6 +197,8 @@ jobs:
     needs: [reuse, rust-android]
     if: needs.reuse.outputs.found != 'true'
     runs-on: ubuntu-latest
+    # The release key lives only in this environment. A run started by hand on any other branch is refused here.
+    environment: release-signing
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
@@ -213,16 +259,15 @@ jobs:
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
-      - name: Decode release keystore (only when the secret exists)
+      - name: Decode release keystore
         env:
           MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
         run: |
-          if [ -n "$MAGLEV_KEYSTORE_B64" ]; then
-            (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
-            echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No release keystore secret; APKs are debug-signed"
+          if [ -z "$MAGLEV_KEYSTORE_B64" ]; then
+            echo "::error::The release-signing environment has no MAGLEV_KEYSTORE_B64 secret (handbook/maintaining.md, Signing)."; exit 1
           fi
+          (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
+          echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
 
       - name: Build Android Release APK
         env:
@@ -234,15 +279,15 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
 
-      - name: Verify APK signing (tags must not be debug-signed)
+      - name: Verify APK signing (the pinned release certificate)
         run: |
+          set -euo pipefail
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
           for apk in android/app/build/outputs/apk/release/*.apk; do
-            CERTS=$("$APKSIGNER" verify --print-certs "$apk")
-            echo "$(basename "$apk"): $(echo "$CERTS" | grep -m1 'certificate SHA-256 digest')"
-            if echo "$CERTS" | grep -q 'CN=Android Debug'; then
-              echo "::error::$(basename "$apk") is debug-signed. Set the MAGLEV_KEYSTORE_* secrets (docs/RELEASE_SIGNING.md)."; exit 1
-            fi
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            echo "$(basename "$apk"): signer $CERT"
+            echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$(basename "$apk") is not signed with the pinned release certificate"; exit 1; }
           done
 
       - name: Build signed APK set for Accrescent
@@ -274,6 +319,17 @@ jobs:
           java -jar "$JAR" build-apks --bundle="$AAB" --output=apkset/maglev.apks \
             --ks="$MAGLEV_KEYSTORE_PATH" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
             --ks-pass="file:$RUNNER_TEMP/ks.pass" --key-pass="file:$RUNNER_TEMP/key.pass"
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          mkdir -p "$RUNNER_TEMP/set" && unzip -q -o apkset/maglev.apks -d "$RUNNER_TEMP/set"
+          while IFS= read -r apk; do
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$apk in the APK set is not signed with the pinned release certificate"; exit 1; }
+          done < <(find "$RUNNER_TEMP/set" -name '*.apk')
+
+      - name: Remove the release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/maglev-release.jks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"
 
       - name: List APKs
         run: ls -lh android/app/build/outputs/apk/release/*.apk

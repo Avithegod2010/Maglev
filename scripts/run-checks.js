@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// One command for the checks CI runs on every push: tsc, `npm test` and `npm run test:assistant`.
+// One command for the checks CI runs on every push: the TLA+ models (first, when Java 11+ is installed), tsc,
+// `npm test` and `npm run test:assistant`.
 //
-//   node scripts/run-checks.js                  everything CI runs (10 to 15 seconds, four at a time)
+//   node scripts/run-checks.js                  everything CI runs (about a minute with the models, then the rest four at a time)
 //   node scripts/run-checks.js --area search    only the checks for one area (comma list allowed)
 //   node scripts/run-checks.js --list           print the areas and what each one runs
 //   node scripts/run-checks.js --all            also the checks `npm test` leaves out (search providers, updater, unlisted files)
@@ -15,7 +16,7 @@
 // exit 1 for P0 failures), and a check can skip part of itself when the private design documents are not
 // checked out. This runner reads the output as well as the exit code, so both show up.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -240,8 +241,10 @@ const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*
 // "skip <what>: <why>" (scripts/lib/privateDocs.js and test-private-docs) and "⏭️  SKIP: <why>" (the reality
 // contracts). A test name that contains the word "skip" is not one.
 const SKIP_LINE = /^\s*(?:⏭️?\s*SKIP:\s|skip [\w -]+:\s)/;
-// A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest.
+// A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
+// run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
+const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
 
 function chain(script) {
   return (pkg.scripts[script] || '')
@@ -316,7 +319,7 @@ function run(check) {
     const timer = setTimeout(() => {
       timedOut = true;
       p.kill('SIGKILL');
-    }, CHECK_TIMEOUT_MS);
+    }, check.timeoutMs || CHECK_TIMEOUT_MS);
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
     p.on('error', (e) => {
@@ -334,7 +337,7 @@ function judge(r) {
   const lines = r.out.split('\n');
   const failLines = lines.filter((l) => FAIL_LINE.test(l));
   const skipLines = lines.filter((l) => SKIP_LINE.test(l));
-  if (r.timedOut) return { status: 'FAIL', note: `timed out after ${CHECK_TIMEOUT_MS / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
+  if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
   if (r.code !== 0) return { status: 'FAIL', note: `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
   // tsc prints errors as "file(1,2): error TS..." and exits non-zero, so exit 0 is enough for it.
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
@@ -371,6 +374,32 @@ async function main() {
 
   console.log(`Running ${selected.length} checks${wanted.length ? ` for ${wanted.join(', ')}` : ''}, ${jobs} at a time.\n`);
   const t0 = Date.now();
+
+  // CI runs the models first and nothing else runs if they fail; do the same here. TLC needs Java 11 or newer,
+  // so without it say so in one line and carry on (CI is the place that always has Java).
+  if (!wanted.length) {
+    const jv = spawnSync('java', ['-version'], { encoding: 'utf8' });
+    const verMatch = /version "(\d+)(?:\.(\d+))?/.exec(`${jv.stdout || ''}\n${jv.stderr || ''}`);
+    // Old style is "1.8.0", new style is "17.0.2".
+    const major = verMatch ? (verMatch[1] === '1' ? Number(verMatch[2] || 0) : Number(verMatch[1])) : 0;
+    if (!jv.error && jv.status === 0 && major >= 11) {
+      const mRes = await run({ name: 'models', cmd: [process.execPath, 'scripts/check-models.js'], timeoutMs: MODELS_TIMEOUT_MS });
+      const mJudge = judge(mRes);
+      results.push({ ...mRes, ...mJudge });
+      const note = mJudge.status === 'PASS' ? '' : `  [${mJudge.note}]`;
+      if (!quiet || mJudge.status !== 'PASS') {
+        console.log(`${pad(mJudge.status, 4)} ${pad(mRes.secs.toFixed(1) + 's', 6)} ${pad('models', width)}  Every TLA+ model gives the result its .cfg expects.${note}`);
+      }
+      if (mJudge.status === 'FAIL') {
+        console.log(mRes.out.split('\n').filter(Boolean).slice(-12).join('\n'));
+        console.log('\nThe models failed, so nothing else was run (CI works the same way). Reproduce with: npm run models');
+        process.exit(1);
+      }
+    } else if (!quiet) {
+      console.log('SKIP: Java 11 or newer is not installed, so the TLA+ models were not checked (npm run models needs it).\n');
+    }
+  }
+
   for (const c of alone) report(await run(c));
   let next = 0;
   await Promise.all(
