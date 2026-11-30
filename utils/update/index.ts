@@ -417,7 +417,7 @@ async function onActive(): Promise<void> {
   // A failed download or install waits for the next daily check, not for Maglev to restart.
   const settled = ['idle', 'upToDate', 'checkFailed', 'skipped', 'downloadFailed', 'installFailed'].includes(state.kind);
   // A find nothing is happening to yet is checked again too, so a pull or a newer release reaches the card.
-  const holding = ['available', 'waiting', 'waitingForWifi', 'readyAsk'].includes(state.kind);
+  const holding = HOLDING.includes(state.kind);
   if (due && (settled || holding)) {
     if (!networkAllows(await readNet(), rules())) return;
     if (settled) await checkNow({ manual: false });
@@ -425,32 +425,56 @@ async function onActive(): Promise<void> {
   }
 }
 
+/** The states whose card shows a find nothing is happening to yet, so it can be checked again. */
+const HOLDING = ['available', 'waiting', 'waitingForWifi', 'readyAsk'];
+
+let rechecking = false;
+function getRechecking(): boolean {
+  return rechecking;
+}
+/** A check of the find on the card is running. */
+export function useRechecking(): boolean {
+  return useSyncExternalStore(subscribe, getRechecking, getRechecking);
+}
+
 /**
- * The daily check while a find waits on the card. The same release still the pick: nothing changes, and a file
- * already downloaded stays Ready. Pulled, or something else is the pick now: the find is forgotten and the result is
- * routed like any check. A failed check keeps the find; the install checks again anyway.
+ * Checks the find on the card again: the daily check while it waits, or "Check again" on the card (`manual`).
+ * The same release still the pick: nothing changes, and a file already downloaded stays Ready. Pulled, or something
+ * else is the pick now: the find is forgotten and the result is shown like any check (and, for the daily check,
+ * routed by mode and network). A failed check keeps the find; the install checks again anyway.
  */
-async function recheckFind(): Promise<void> {
+async function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed' | null> {
   const kind = state.kind;
   const held = 'info' in state ? state.info : null;
-  if (!held) return;
+  if (!held || rechecking || !HOLDING.includes(kind)) return null;
+  rechecking = true;
+  emit();
   updateUpdatePrefs({ lastCheckAt: Date.now() });
   let info: UpdateInfo | null;
   try {
     info = await runCheck();
   } catch {
-    return;
+    return 'failed';
+  } finally {
+    rechecking = false;
+    emit();
   }
-  if (state.kind !== kind || !('info' in state) || state.info.sha256 !== held.sha256) return;
-  if (info && info.sha256 === held.sha256) return;
+  if (state.kind !== kind || !('info' in state) || state.info.sha256 !== held.sha256) return null;
+  if (info && info.sha256 === held.sha256) return 'same';
   updateUpdatePrefs({ pending: null, available: null });
   if (kind === 'waitingForWifi') stopWifiWatch();
   void maglevEngine.clearUpdateNotice('available').catch(() => {});
   void maglevEngine.clearUpdateNotice('ready').catch(() => {});
   dispatch({ type: 'stale' });
-  dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual: false });
+  dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual });
   updateUpdatePrefs({ available: state.kind === 'available' ? state.info : null });
-  await routeFound();
+  if (!manual) await routeFound();
+  return 'changed';
+}
+
+/** "Check again" on the update card. Like the Check row, it ignores the 24 h gate and the network rules. */
+export function recheckNow(): Promise<'same' | 'changed' | 'failed' | null> {
+  return recheckFind(true);
 }
 
 /**

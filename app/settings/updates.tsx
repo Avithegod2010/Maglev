@@ -25,10 +25,12 @@ import {
   installNow,
   isForeignBuild,
   openInstallPermission,
+  recheckNow,
   RELEASES_PAGE_URL,
   skipThisVersion,
   syncUpdateSchedule,
   useCheckNote,
+  useRechecking,
 } from '../../utils/update';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
@@ -451,6 +453,8 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const s = useMemo(() => makeStyles(colors), [colors]);
   const text = plainNotes(notes);
   const c = updateCopy.card;
+  const rechecking = useRechecking();
+  const [recheckNote, setRecheckNote] = useState<string | null>(null);
 
   const status = (() => {
     switch (state.kind) {
@@ -481,6 +485,15 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const signed = info ? isSigned(info) : false;
   // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
   const canSkip = (canDownload || canInstall) && signed;
+  // A find nothing is happening to yet can be checked again: the same check the app runs once a day while it waits.
+  const canRecheck = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi' || state.kind === 'readyAsk';
+  const recheck = () => {
+    setRecheckNote(null);
+    void recheckNow().then((r) => {
+      if (r === 'same') setRecheckNote(c.stillNewest);
+      else if (r === 'failed') setRecheckNote(c.checkAgainFailed);
+    });
+  };
   // The size is on the button, so a download on mobile data starts only after a tap that showed it.
   const downloadLabel = info && info.size > 0 ? c.downloadSize(formatBytes(info.size)) : c.download;
 
@@ -494,6 +507,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
+      {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}
       <View style={s.actions}>
         {state.kind === 'needsPermission' ? (
           <Button label={c.allowInstalls} onPress={() => void openInstallPermission()} />
@@ -516,6 +530,9 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
             onClose();
           }}
         />
+        {canRecheck ? (
+          <Button label={c.checkAgain} variant="ghost" loading={rechecking} disabled={rechecking} onPress={recheck} />
+        ) : null}
         {canSkip ? (
           <Button
             label={c.skip}

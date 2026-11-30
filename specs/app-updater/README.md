@@ -53,6 +53,9 @@ stateDiagram-v2
   [*] --> Settled: Maglev opens
   Settled --> Checking: daily check, or you tap Check
   Checking --> Available: a newer version
+  Available --> Checking: daily recheck, or you tap Check again
+  Waiting --> Checking: daily recheck, or you tap Check again
+  Wifi --> Checking: daily recheck, or you tap Check again
   Available --> Waiting: mode Tell me
   Available --> Downloading: Wi-Fi, or you tap Download
   Available --> Wifi: mobile data
@@ -61,6 +64,7 @@ stateDiagram-v2
   Downloading --> DlFailed: network, or the checks failed
   DlFailed --> Checking: next daily check
   Ready --> Installing: you tap Install, or auto when nothing transfers
+  Ready --> Checking: waiting for your tap, daily recheck, or you tap Check again
   Installing --> Asks: Android needs you
   Asks --> Installing: you tap Install
   Installing --> InFailed: checks or Android refuse
@@ -88,7 +92,7 @@ The background job has no screen. It saves what it found, posts "available" (Tel
 
 | Design | What it did | Result |
 |---|---|---|
-| `AppUpdater.cfg` | Check the installed signer against the release key before anything else, and route the background job's download through the same native call as the app's, which lets one thread write and makes a second caller for the same release join it. | All rules hold in all 9,477 reachable states. |
+| `AppUpdater.cfg` | Check the installed signer against the release key before anything else, and route the background job's download through the same native call as the app's, which lets one thread write and makes a second caller for the same release join it. A find waiting on the card can be checked again. | All rules hold in all 9,531 reachable states. |
 | `Today.cfg` | Maglev 1.1.1: no signer check before the download, no background job. | `ForeignNeverDownloads` breaks in 4 steps: a release is out, Maglev opens, it checks and finds it, and you tap Download. The checks refuse the file only after the whole download, and the next day's check offers it again. (In "Download on Wi-Fi" mode it starts without the tap.) |
 | `NaiveWorker.cfg` | As shipped, but the background job downloads on its own instead of through the app's lock. | `OneDownloadAtATime` breaks in 3 steps: the job starts downloading while Maglev is closed, you open Maglev and it shows the version the job found, and you tap Download: a second download writes the same file. |
 | `TrustRestore.cfg` | As shipped, but a file checked before Maglev closed is installed without checking it again. | `RestoreNeverSkipsVerify` breaks in 4 steps: the job downloads the file while Maglev is closed and it passes, you open Maglev and it restores the file as Ready, and you tap Install: it goes to Android without the checks. Had the file changed on disk, or had you installed a newer version by hand in between, nothing would catch it. |
@@ -100,7 +104,7 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 | Action | Code |
 |---|---|
 | `YouOpenMaglev` | `utils/update/index.ts` `startUpdates`: `loadSource` (`getInstallSource`, whose `signer` comes from `ReleaseSigner.check`) dispatches `managed` or `foreign`; then `adoptBackgroundUpdate` (`takeBackgroundUpdate`), the `restore` of `pending`, `cleanupUpdates` and `restoreAvailable`. A foreign copy clears `pending` and `available` and deletes the folder. |
-| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`; a find waiting on the card, in Available, Waiting, Waiting for Wi-Fi or Ready, goes through `recheckFind`, which keeps it while it is still the pick and otherwise drops it with the machine's `stale` event); `runCheck` asks the native picker (`checkUpdate`, `UpdatePicker.check`). Only without a native module (dev, web) does it read the list itself with `pickRelease` in `check.ts`. |
+| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`; a find waiting on the card, in Available, Waiting, Waiting for Wi-Fi or Ready, goes through `recheckFind`, which keeps it while it is still the pick and otherwise drops it with the machine's `stale` event; "Check again" on the update card is `recheckNow`, the same path without the 24 h gate and the network rules, shown only in those states and disabled while it runs); `runCheck` asks the native picker (`checkUpdate`, `UpdatePicker.check`). Only without a native module (dev, web) does it read the list itself with `pickRelease` in `check.ts`. |
 | `AppRoutes` | `routeFound`: `route` with `autoDownloadAllowed` from `rules.ts`. |
 | `WifiReturns` | `startWifiWatch` listens to `onNetworkChanged` and calls `pollWifi`; `syncUpdateSchedule` also asks the job for one run on the next unmetered network (`UpdateSchedule.apply`, `UNIQUE_WIFI`). |
 | `YouTapDownload` | `downloadNow` (network rules, then `runDownload`). |
@@ -413,7 +417,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 | Action | Code |
 |---|---|
-| `AppChecks`, `JobChecks` | `UpdatePicker.check`, from `runCheck` in `utils/update/index.ts` (`checkNow`, or `recheckFind` while a find waits on the card; never during the app's own download or Android's confirm screen) and from `UpdateSchedule.runOnce`. A pull seen, by a signed list or by GitHub's prerelease flag on a newer release (`UpdatePicker.flagged`, never saved to `UpdateStore`): `UpdatePicker.dropPulled` abandons a session waiting on the confirm screen (`PackageInstaller.abandonSession`, the id saved by `UpdateStore.setSession`), deletes that release's files unless they are downloading (`AppUpdater.deleteRelease`) and drops the job's find; `dropPulled` in `index.ts` drops the app's saved `pending` and `available`. |
+| `AppChecks`, `JobChecks` | `UpdatePicker.check`, from `runCheck` in `utils/update/index.ts` (`checkNow`, or `recheckFind` while a find waits on the card, daily or from "Check again"; never during the app's own download or Android's confirm screen) and from `UpdateSchedule.runOnce`. A pull seen, by a signed list or by GitHub's prerelease flag on a newer release (`UpdatePicker.flagged`, never saved to `UpdateStore`): `UpdatePicker.dropPulled` abandons a session waiting on the confirm screen (`PackageInstaller.abandonSession`, the id saved by `UpdateStore.setSession`), deletes that release's files unless they are downloading (`AppUpdater.deleteRelease`) and drops the job's find; `dropPulled` in `index.ts` drops the app's saved `pending` and `available`. |
 | `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`: 2.5 times the signed size free (`freeBytes`, `StorageManager.getAllocatableBytes` on API 26+), the shared `FutureTask` lock. Automatic only on an unmetered network (`autoDownloadAllowed`); the card's Download button shows the size. |
 | `Progress`, `DownloadStops` | `AppUpdater.fetch`: `Range` from the `.part` file, `If-Range` on the ETag saved next to it (`.part.etag`; a weak or missing ETag starts over), stopping at the signed size. |
 | `YouInstall`, `MaglevAutoInstalls` | `installNow` and `routeReady` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: `UpdatePicker.recheck`, `verify`, `createSession`, `commit`. `UpdateInstallReceiver` counts `FAILURE_BLOCKED` per release (`UpdateStore.addBlocked`); `install` with `silent` refuses once it reaches `UpdateStore.RETRY_LIMIT` (2), and a tap still installs. Only a signed find installs without a tap. |
@@ -434,7 +438,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
-| AppUpdater | `AppUpdater.cfg` | pass | 9,477 states |
+| AppUpdater | `AppUpdater.cfg` | pass | 9,531 states |
 | AppUpdater | `Today.cfg` | fail | `ForeignNeverDownloads`, 4 steps |
 | AppUpdater | `NaiveWorker.cfg` | fail | `OneDownloadAtATime`, 3 steps |
 | AppUpdater | `TrustRestore.cfg` | fail | `RestoreNeverSkipsVerify`, 4 steps |
