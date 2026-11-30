@@ -64,16 +64,19 @@ object AppUpdater {
     /**
      * What `verify` holds the file to. [size] and [versionCode] are 0 when unknown (an unsigned offer); [signed] says
      * the SHA-256 and size come from a signed manifest, so a refusal after they match is about the release, not the
-     * download, and may be remembered as "can't install here".
+     * download, and may be remembered as "can't install here". [base] is the base code the offer's tag stands for
+     * (unsigned offers), 0 when unknown: the APK inside must be that release, not another one served at its address.
      */
-    class Expect(val sha256: String, val size: Long = 0L, val versionCode: Long = 0L, val signed: Boolean = false)
+    class Expect(val sha256: String, val size: Long = 0L, val versionCode: Long = 0L, val signed: Boolean = false, val base: Long = 0L)
 
     /** Null when every check passes. [lasting]: the refusal will not change on this phone until Maglev is updated. */
     class Refusal(val reason: String, val lasting: Boolean)
 
     private fun expectFor(context: Context, sha256: String): Expect {
         val o = UpdateStore.offerFor(context, sha256)
-        return if (o == null) Expect(sha256) else Expect(sha256, o.size, if (o.mode == UpdatePicker.MODE_SIGNED) o.versionCode else 0L, o.mode == UpdatePicker.MODE_SIGNED)
+        if (o == null) return Expect(sha256)
+        val signed = o.mode == UpdatePicker.MODE_SIGNED
+        return Expect(sha256, o.size, if (signed) o.versionCode else 0L, signed, if (signed) 0L else o.versionCode / 10)
     }
 
     /** https on an allowed host, nothing else. */
@@ -438,7 +441,8 @@ object AppUpdater {
      * The checks before every install, from every path. Returns null when all pass, otherwise the refusal:
      *  1. SHA-256 (and the size, when known) equal the offer's, which for a signed offer is the manifest's;
      *  2. the package is com.maglev;
-     *  3. its versionCode equals the manifest's for that APK (signed offers) and is above the installed one;
+     *  3. its versionCode equals the manifest's for that APK (signed offers) or belongs to the offer's tag (unsigned
+     *     offers), is above the installed one, and is not a release this phone knows was pulled (every mode);
      *  4. its minSdk is at most this phone's, and its native code suits one of the phone's ABIs;
      *  5. its signer lineage holds the installed copy's signer, which is one of the pinned release certificates.
      * Once the bytes match, every refusal but an unreadable signer or an unreadable installed app is lasting.
@@ -453,6 +457,9 @@ object AppUpdater {
         val installed = try { installedInfo(pm, context.packageName) } catch (e: Exception) { return Refusal("installed app unreadable", false) }
         val code = versionOf(archive)
         if (expect.versionCode > 0 && code != expect.versionCode) return Refusal("versionCode not the manifest's", true)
+        if (expect.base > 0 && code / 10 != expect.base) return Refusal("versionCode not the tag's", true)
+        // Whatever path found it, a release this phone knows was pulled never installs.
+        if (code / 10 in UpdateStore.pulled(context)) return Refusal("pulled", true)
         if (code <= versionOf(installed)) return Refusal("not newer", true)
         val minSdk = archive.applicationInfo?.minSdkVersion ?: return Refusal("unreadable package", false)
         if (minSdk > Build.VERSION.SDK_INT) return Refusal("needs a newer Android", true)

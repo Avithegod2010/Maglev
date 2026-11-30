@@ -11,7 +11,7 @@
 # prerelease flag (scripts/update-manifest.js pulled checks each manifest's signature first).
 #
 # Env: FDROID_KEYSTORE_B64 (base64 PKCS12), FDROID_KEYSTORE_PASS, FDROID_KEY_ALIAS, GH_TOKEN, GITHUB_REPOSITORY,
-#      ANDROID_HOME (apksigner), KEEP_RELEASES (default 5), MAGLEV_UPDATE_PUBLIC_KEYS (until the app pins the keys).
+#      ANDROID_HOME (apksigner), KEEP_RELEASES (default 5). Manifest signatures are checked with the keys update/UpdateKeys.kt pins.
 # The keystore signs the repo index only; APKs keep the app's own signature. config.yml and the keystore live in
 # a temp folder and are never copied to the output.
 set -euo pipefail

@@ -31,9 +31,8 @@ permissions:
 
 env:
   # The stepping stone's tag, once it is released: tags from it on carry the new updater and are not legacy.
+  # The public update keys come only from update/UpdateKeys.kt in the tagged tree, never from a variable.
   UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
-  # Public update keys (base64 SPKI) until the app pins them in update/UpdateKeys.kt, which then wins.
-  MAGLEV_UPDATE_PUBLIC_KEYS: ${{ vars.MAGLEV_UPDATE_PUBLIC_KEYS }}
 
 jobs:
   reuse:
@@ -54,6 +53,23 @@ jobs:
         with:
           # All tags and history: the updater guard reads the previous release's code with git show.
           fetch-depth: 0
+
+      # A run started by hand from a branch would publish a release named after the branch. Only v* tags release.
+      - name: Only a v* tag can be released
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) echo "Releasing ${GITHUB_REF_NAME}" ;;
+            *) echo "::error::This workflow releases v* tags only, not ${GITHUB_REF}. Push the tag, or run it by hand from the tag."; exit 1 ;;
+          esac
+
+      # A rehearsal build (scripts/rehearsal-retarget.js) points the updater at a throwaway fork and pins its keys.
+      # It must never be released from this repository.
+      - name: Not a rehearsal build
+        run: node scripts/rehearsal-retarget.js --refuse-in-release
+
+      # A build that carries the new updater but pins no update key (or no backup key) could never verify an update.
+      - name: The app pins the main and backup update keys
+        run: node scripts/update-manifest.js keys --require
 
       - name: Tag matches app.json version (v<major>.<minor> or v<major>.<minor>.<patch>)
         if: startsWith(github.ref, 'refs/tags/')
@@ -374,7 +390,7 @@ jobs:
   manifest:
     name: Build and sign the update manifest
     needs: [reuse, build-apk]
-    if: always() && (needs.reuse.outputs.found == 'true' || needs.build-apk.result == 'success')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.reuse.outputs.found == 'true' || needs.build-apk.result == 'success')
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -460,11 +476,13 @@ jobs:
   publish:
     name: Publish release
     needs: [reuse, build-apk, manifest]
-    if: always() && needs.manifest.result == 'success'
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.manifest.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     # One run at a time changes releases, here and in "Pull a release", so the guards see a settled list.
+    # GitHub keeps only one run waiting per group: a third run cancels the one waiting, which then has to be re-run.
+    # The manifest job checked the window before this lock, so it is checked again below, under the lock.
     concurrency:
       group: releases
       cancel-in-progress: false
@@ -589,6 +607,9 @@ jobs:
         run: |
           node scripts/update-manifest.js check-release --tag "${{ github.ref_name }}" \
             --manifest build-artifacts/maglev-update.json --sig build-artifacts/maglev-update.json.sig
+
+      - name: 1.1.2's window still holds the newest release it can install, checked again under the releases lock
+        run: node scripts/check-updater-reach.js window --manifest build-artifacts/maglev-update.json
 
       - name: Publish the release (latest mark set explicitly)
         run: |

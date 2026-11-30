@@ -6,8 +6,10 @@ name: Pull a release
 # latest release. From the next release on, its versionCode is in the signed manifest's `pulled` list, which phones
 # on the new updater keep for good. A pull is never undone; to bring a version back, release a new one.
 #
-# Refused: the rolling `beta` prerelease (not a version), and, unless a replacement is named, the stepping stone or
-# the newest release for some Android. The self-hosted F-Droid repo rebuilds when this run finishes (pages.yml).
+# Refused: the rolling `beta` prerelease (not a version); unless a replacement is named, the stepping stone or the
+# newest release for some Android; and any pull that would leave no v<major>.<minor> release 0.23 to 1.0 can install
+# for the latest mark. Every refusal comes before anything changes. The self-hosted F-Droid repo rebuilds when this
+# run finishes (pages.yml).
 on:
   workflow_dispatch:
     inputs:
@@ -44,7 +46,6 @@ jobs:
       CONFIRM: ${{ inputs.confirm }}
       REPLACEMENT: ${{ inputs.replacement }}
       UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
-      MAGLEV_UPDATE_PUBLIC_KEYS: ${{ vars.MAGLEV_UPDATE_PUBLIC_KEYS }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -67,19 +68,28 @@ jobs:
       - name: 1.1.2's window still holds a release it can install after the pull
         run: node scripts/check-updater-reach.js window --assume-pulled "$TAG"
 
+      # Pulling the release that holds the latest mark makes GitHub pick another, which may be a tag 0.23 to 1.0
+      # can't read. Find where the mark goes with the pull applied, and refuse now, before anything changes, when
+      # there is no such release.
+      - name: The latest mark has a release to go to after the pull
+        id: intended
+        run: |
+          set -euo pipefail
+          read -r ID INTENDED < <(node scripts/check-updater-reach.js latest --print-intended --assume-pulled "$TAG")
+          echo "Latest after the pull: $INTENDED"
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
       - name: Mark the release a prerelease
         run: |
           set -euo pipefail
           ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F prerelease=true -f make_latest=false --jq '"Pulled " + .tag_name'
 
-      # Pulling the release that held the latest mark makes GitHub pick another, which may be a tag 0.23 to 1.0
-      # can't read. Put the mark on the newest v<major>.<minor> they can install.
       - name: Put the latest mark on the newest v<major>.<minor> 0.23 to 1.0 can install
+        env:
+          INTENDED_ID: ${{ steps.intended.outputs.id }}
         run: |
-          set -euo pipefail
-          read -r ID _ < <(node scripts/check-updater-reach.js latest --print-intended)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f make_latest=true --jq '"Latest: " + .tag_name'
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$INTENDED_ID" -f make_latest=true --jq '"Latest: " + .tag_name'
 
       # Only drafting makes drafts this run may publish again, so it is off whenever drafting is.
       # See "Draft superseded releases" in release-apk.yml.

@@ -11,10 +11,21 @@
      "newTag"        a tag 0.23 to 1.1.2 can't read;
      "pre"           a prerelease;
      "newerAndroid"  minSdk above this phone's Android (and above 24);
-     "over150"       an APK over 150 MB, the cap in every updater up to 1.1.2.
+     "over150"       an APK over 150 MB, the cap in every updater up to 1.1.2;
+     "patch"         a fix-release tag, v<major>.<minor>.<patch>: 1.1 to 1.1.2
+                     read it, 0.23 to 1.0 don't, and it never takes the
+                     latest mark.
    A release can be pulled (marked a prerelease, and listed as pulled in the
    next signed manifest) and turned into a draft (gone from what an
-   unauthenticated reader sees).
+   unauthenticated reader sees). The stone is pulled only with a
+   replacement: a newer, normal, unpulled release that needs no newer
+   Android.
+
+   The latest mark is GitHub's: it sits on one release. A publish moves it
+   only when asked (make_latest). When the release holding it is pulled or
+   drafted, GitHub moves it on its own to a normal release of its choosing,
+   which may be one 0.23 to 1.0 can't read; the workflow then puts it on
+   the newest plain v<major>.<minor> release they can install.
 
    The phone starts below the stone on one of three generations:
      "latestOnly"  0.23 to 1.0: GitHub's latest release only, plain v1.2 tags;
@@ -58,7 +69,11 @@
      "uiLatest"    as proposed, but the latest mark can land on a release
                    with a new tag shape (ticked by hand in the web UI).
      "betaUncounted" as proposed, but the window check forgets the beta
-                   release and counts all WINDOW places as free.            *)
+                   release and counts all WINDOW places as free.
+     "markAfter"   as proposed, but a pull sets the prerelease flag first
+                   and only then looks for the release that should hold the
+                   latest mark. When none is left, the pull has already
+                   happened and the mark stays where GitHub put it.       *)
 
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -70,13 +85,13 @@ CONSTANTS
   MaxTraits,    \* how many traits one release may have at once
   BETA          \* the rolling beta prerelease is on GitHub and takes a window place
 
-AllTraits == {"newTag", "pre", "newerAndroid", "over150"}
+AllTraits == {"newTag", "pre", "newerAndroid", "over150", "patch"}
 Gens == {"latestOnly", "window20", "new"}
 Release == [traits : SUBSET AllTraits]
 
 VARIABLES
   rels,        \* the releases on GitHub, oldest first; release 1 is the stone
-  marked,      \* releases that got the latest mark when published
+  latest,      \* the release holding GitHub's latest mark; 0 = none
   pulled,      \* releases the maintainer pulled
   drafts,      \* releases turned back into drafts
   gen,         \* the updater generation on the phone
@@ -86,7 +101,7 @@ VARIABLES
   remembered,  \* saved on disk by the new updater: "can't install here"
   failedOn     \* history: releases whose install failed for good on this phone
 
-vars == <<rels, marked, pulled, drafts, gen, installed, offered, fresh, remembered, failedOn>>
+vars == <<rels, latest, pulled, drafts, gen, installed, offered, fresh, remembered, failedOn>>
 
 N == Len(rels)
 Max(S) == CHOOSE x \in S : \A y \in S : x >= y
@@ -100,7 +115,7 @@ Slots == IF BETA THEN WINDOW - 1 ELSE WINDOW
 TypeOK ==
   /\ BETA \in BOOLEAN /\ Slots >= 1
   /\ rels \in Seq(Release) /\ N <= MaxReleases
-  /\ marked \subseteq 1..N /\ pulled \subseteq 1..N /\ drafts \subseteq 1..N
+  /\ latest \in 0..N /\ pulled \subseteq 1..N /\ drafts \subseteq 1..N
   /\ gen \in Gens /\ installed \in 0..N /\ offered \in 0..N
   /\ fresh \in BOOLEAN /\ remembered \subseteq 1..N /\ failedOn \subseteq 1..N
 
@@ -114,8 +129,14 @@ UpdaterTakes(v) == AndroidTakes(v) /\ (Legacy => ~Has(v, "over150"))
 \* count: hiding the last release for an Android is the bug to catch.
 Wanted == {v \in 1..N : ~Has(v, "pre") /\ v \notin pulled /\ UpdaterTakes(v)}
 
-\* GitHub's latest release: the newest one with the mark that isn't pulled or a draft.
-Latest == LET m == marked \ (pulled \cup drafts) IN IF m = {} THEN 0 ELSE Max(m)
+\* GitHub's latest release, as GET /releases/latest returns it.
+Latest == latest
+
+\* The release the workflow puts the mark on: the newest plain v<major>.<minor>
+\* release (no trait at all) that is published and not pulled.
+IntendedLatest(r, d, p) ==
+  LET c == {v \in (1..Len(r)) \ d : v \notin p /\ r[v].traits = {}}
+  IN IF c = {} THEN 0 ELSE Max(c)
 
 Pick ==
   LET seen ==
@@ -125,6 +146,7 @@ Pick ==
       ok(v) == /\ v > installed
                /\ ~Has(v, "pre") /\ v \notin pulled
                /\ (Legacy => ~Has(v, "newTag"))
+               /\ (gen = "latestOnly" => ~Has(v, "patch"))
                /\ (~Legacy => (~Has(v, "newerAndroid") /\ v \notin remembered))
       c == {v \in seen : ok(v)}
   IN IF c = {} THEN 0 ELSE Max(c)
@@ -150,7 +172,7 @@ WindowOk(r, d, p) ==
       vis == (1..Len(r)) \ d
       win == {v \in vis : Cardinality({w \in vis : w > v}) < free}
   IN \E v \in win : /\ v \notin p
-                    /\ r[v].traits \cap AllTraits = {}
+                    /\ r[v].traits \subseteq {"patch"}
 
 \* After a release, which older ones go back to drafts.
 SupersededGiven(newRels, p, v) ==
@@ -165,8 +187,8 @@ ReleasePublished ==
   /\ \E t \in SUBSET TRAITS, m \in BOOLEAN :
        /\ Cardinality(t) <= MaxTraits
        /\ GuardAllows(t)
-       \* The latest mark: only a plain, normal release, unless ticked by hand.
-       /\ m => ("pre" \notin t /\ (DESIGN = "uiLatest" \/ "newTag" \notin t))
+       \* The latest mark: only a plain v<major>.<minor>, normal release, unless ticked by hand.
+       /\ m => ("pre" \notin t /\ "patch" \notin t /\ (DESIGN = "uiLatest" \/ "newTag" \notin t))
        /\ LET r == Append(rels, [traits |-> t]) IN
             /\ rels' = r
             /\ drafts' =
@@ -174,27 +196,45 @@ ReleasePublished ==
                    [] DESIGN = "draftAll" -> drafts \cup (2..N)
                    [] OTHER -> drafts \cup {v \in 2..N : Superseded(r, v)}
             /\ DESIGN # "noDrafts" => WindowOk(r, drafts', pulled)
-       /\ marked' = IF m THEN marked \cup {N + 1} ELSE marked
+            \* Drafting is planned first and refused when it would leave no
+            \* release for the latest mark; a drafted holder's mark is put back.
+            /\ IntendedLatest(r, drafts', pulled) # 0
+            /\ latest' = IF m THEN N + 1
+                         ELSE IF latest \in drafts' THEN IntendedLatest(r, drafts', pulled)
+                         ELSE latest
   /\ fresh' = FALSE
   /\ UNCHANGED <<pulled, gen, installed, offered, remembered, failedOn>>
 
-\* "Pull a release": never the stone. A release it had superseded comes
-\* back from draft, since it is again the newest for its Android.
+\* "Pull a release": the stone only with a replacement. A release it had
+\* superseded comes back from draft, since it is again the newest for its
+\* Android. The workflow finds the release for the latest mark with the pull
+\* applied and refuses when there is none, before it changes anything; then
+\* it pulls and puts the mark there in one run.
 ReleasePulled ==
-  /\ \E v \in (2..N) \ pulled :
+  /\ \E v \in (1..N) \ pulled :
+       /\ v = 1 => \E w \in 2..N : w \notin pulled /\ ~Has(w, "pre") /\ ~Has(w, "newerAndroid")
        /\ pulled' = pulled \cup {v}
        /\ drafts' = IF DESIGN = "draftAll" THEN drafts
                     ELSE {d \in drafts : SupersededGiven(rels, pulled', d)}
        /\ DESIGN # "noDrafts" => WindowOk(rels, drafts', pulled')
+       /\ LET i == IntendedLatest(rels, drafts', pulled')
+              \* GitHub's own pick once the holder is gone: any normal, published release.
+              gh == {w \in (1..N) \ (drafts' \cup pulled') : ~Has(w, "pre")}
+          IN IF DESIGN = "markAfter"
+               THEN latest' \in IF i # 0 THEN {i}
+                               ELSE IF latest \in pulled' \cup drafts'
+                                      THEN (IF gh = {} THEN {0} ELSE gh)
+                                      ELSE {latest}
+               ELSE i # 0 /\ latest' = i
   /\ fresh' = FALSE
-  /\ UNCHANGED <<rels, marked, gen, installed, offered, remembered, failedOn>>
+  /\ UNCHANGED <<rels, gen, installed, offered, remembered, failedOn>>
 
 \* ---- The phone ---------------------------------------------------------------
 
 MaglevChecks ==
   /\ offered' = Pick
   /\ fresh' = TRUE
-  /\ UNCHANGED <<rels, marked, pulled, drafts, gen, installed, remembered, failedOn>>
+  /\ UNCHANGED <<rels, latest, pulled, drafts, gen, installed, remembered, failedOn>>
 
 \* You install what was just offered. Installing any release puts the new
 \* updater on the phone. A refusal for good is remembered by the new updater only.
@@ -207,10 +247,10 @@ YouInstall ==
             /\ remembered' = IF Legacy THEN remembered ELSE remembered \cup {offered}
             /\ UNCHANGED <<installed, gen>>
   /\ offered' = 0 /\ fresh' = FALSE
-  /\ UNCHANGED <<rels, marked, pulled, drafts>>
+  /\ UNCHANGED <<rels, latest, pulled, drafts>>
 
 Init ==
-  /\ rels = <<[traits |-> {}]>> /\ marked = {1}
+  /\ rels = <<[traits |-> {}]>> /\ latest = 1
   /\ pulled = {} /\ drafts = {}
   /\ gen \in Gens /\ installed = 0
   /\ offered = 0 /\ fresh = FALSE

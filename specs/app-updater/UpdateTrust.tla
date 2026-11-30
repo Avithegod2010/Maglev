@@ -29,7 +29,12 @@
                          its own.
      "firstCheckFallback" the automatic fallback is allowed until the phone
                          has accepted its first signed manifest.
-     "noBackupKey"       one update key, no backup.                        *)
+     "noBackupKey"       one update key, no backup.
+     "unpinnedKey"       the workflow signs with whatever key it holds and
+                         checks it only against keys the new release pins or
+                         a repository variable, never against the keys the
+                         apps already installed pin. A release can come out
+                         signed with a key no installed phone trusts.     *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -42,7 +47,7 @@ Versions == 1..MaxReleases
 VARIABLES
   pub,          \* releases published: 1..pub exist
   keyLost,      \* the main update key is lost
-  signedBy,     \* per release: "main", "backup" or "none" (no valid signature)
+  signedBy,     \* per release: "main", "backup", "other" (a key no installed app pins) or "none"
   pulled,       \* releases the maintainer pulled
   pulledList,   \* per release: the pulled list its manifest was signed with
   present,      \* releases whose manifest file is on GitHub
@@ -70,7 +75,7 @@ Max(S) == CHOOSE x \in S : \A y \in S : x >= y
 
 TypeOK ==
   /\ pub \in 0..MaxReleases /\ keyLost \in BOOLEAN
-  /\ signedBy \in [Versions -> {"main", "backup", "none"}]
+  /\ signedBy \in [Versions -> {"main", "backup", "other", "none"}]
   /\ pulled \subseteq Versions /\ pulledList \in [Versions -> SUBSET Versions]
   /\ present \subseteq Versions /\ flagged \subseteq Versions
   /\ attack \in BOOLEAN /\ everSigned \in BOOLEAN
@@ -79,15 +84,17 @@ TypeOK ==
   /\ file \in 0..MaxReleases /\ installed \in 0..MaxReleases
   /\ fresh \in BOOLEAN /\ unverified \in BOOLEAN /\ installedKnownPulled \in BOOLEAN
 
-Verified(v) == v \in present /\ signedBy[v] # "none"
+Verified(v) == v \in present /\ signedBy[v] \in {"main", "backup"}
 
 \* ---- The maintainer and the attacker -----------------------------------------
 
 ReleasePublished ==
   /\ pub < MaxReleases
   /\ pub' = pub + 1
-  /\ signedBy' = [signedBy EXCEPT ![pub + 1] =
-                    IF ~keyLost THEN "main" ELSE IF DESIGN = "noBackupKey" THEN "none" ELSE "backup"]
+  /\ LET k == IF ~keyLost THEN "main" ELSE IF DESIGN = "noBackupKey" THEN "none" ELSE "backup"
+     \* proposed: the signing key must be one every release from the stone on pins.
+     IN \E s \in (IF DESIGN = "unpinnedKey" THEN {k, "other"} ELSE {k}) :
+          signedBy' = [signedBy EXCEPT ![pub + 1] = s]
   /\ pulledList' = [pulledList EXCEPT ![pub + 1] = pulled]
   /\ present' = present \cup {pub + 1}
   /\ fresh' = FALSE

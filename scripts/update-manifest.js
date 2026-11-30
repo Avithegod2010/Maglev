@@ -19,16 +19,38 @@
  *   node scripts/update-manifest.js pulled [--tags]
  *       The cumulative pulled list as JSON, or one tag per line with --tags.
  *   node scripts/update-manifest.js public-key <pem file>
- *       Prints the base64 SPKI of a key, the value the app pins and MAGLEV_UPDATE_PUBLIC_KEYS holds.
- *   node scripts/update-manifest.js keys
+ *       Prints the base64 SPKI of a key, the value to paste into UpdateKeys.kt.
+ *   node scripts/update-manifest.js keys [--require]
+ *       The keys UpdateKeys.kt pins. --require fails when this checkout holds the new updater (UpdatePicker.kt) but
+ *       pins fewer than two real keys: such a build could never verify an update.
  *
- * Public keys come from UpdateKeys.kt when it pins real values, otherwise from MAGLEV_UPDATE_PUBLIC_KEYS.
+ * Public keys come only from this checkout's UpdateKeys.kt, the file the app is built from.
  * GitHub calls use GH_TOKEN or GITHUB_TOKEN. aapt2 comes from AAPT2 or the newest $ANDROID_HOME/build-tools.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const R = require('./lib/releases');
+const { parseLikeStone } = require('./lib/stone-manifest');
+
+/** What the stone's parser would get wrong about this manifest, compared with what the release meant. */
+function stoneReads(bytes, m) {
+  const got = parseLikeStone(bytes);
+  if (!got) return ['it rejects the whole file'];
+  const p = [];
+  if (got.tag !== m.tag) p.push(`tag ${got.tag}`);
+  if (got.versionCode !== m.versionCode) p.push(`versionCode ${got.versionCode}`);
+  if (got.minSdk !== m.minSdk) p.push(`minSdk ${got.minSdk}`);
+  if (got.requiresFromVersionCode !== (m.requiresFromVersionCode || 0)) p.push(`requiresFromVersionCode ${got.requiresFromVersionCode}`);
+  for (const a of m.assets) {
+    const s = got.assets.find((x) => x.name === a.name);
+    if (!s) p.push(`it drops ${a.name}`);
+    else if (s.abi !== a.abi || s.versionCode !== a.versionCode || s.sha256 !== a.sha256 || s.size !== a.size) p.push(`it reads ${a.name} differently`);
+  }
+  const pulled = new Set(got.pulled.map((e) => e.versionCode));
+  for (const e of m.pulled || []) if (!pulled.has(e.versionCode)) p.push(`it drops the pull of ${e.tag}`);
+  return p;
+}
 
 function fail(message) {
   console.error(`::error::${message}`);
@@ -157,8 +179,10 @@ function sign(opts) {
   const outFile = need(opts, 'out');
   const pem = process.env.MAGLEV_UPDATE_KEY;
   if (!pem || !pem.trim()) fail('MAGLEV_UPDATE_KEY is empty: add the update key to the release-signing environment (handbook/maintaining.md, Update key)');
+  const problem = R.keysProblem();
+  if (problem) fail(problem);
   const { keys, source } = R.pinnedKeys();
-  if (keys.length === 0) fail('no public update key is configured (UpdateKeys.kt or MAGLEV_UPDATE_PUBLIC_KEYS), so nothing could check this signature');
+  if (keys.length === 0) fail(`${R.UPDATE_KEYS_KT} pins no update key, so nothing could check this signature`);
   let spki;
   try {
     spki = R.spkiOf(pem);
@@ -167,6 +191,9 @@ function sign(opts) {
   }
   // A manifest signed with a key the app doesn't pin is skipped by every phone, so refuse it here.
   if (!keys.includes(spki)) fail(`MAGLEV_UPDATE_KEY's public half is not one of the keys from ${source}`);
+  // Every app from the stepping stone on must be able to verify it too, or phones on that version stop updating.
+  const missing = R.tagsNotPinning(spki);
+  if (missing.length) fail(`MAGLEV_UPDATE_KEY's public half is not pinned by ${missing.join(', ')}; phones on those versions could never verify this release. Sign with a key every one of them pins.`);
   const bytes = fs.readFileSync(manifestFile);
   const sig = R.signBytes(bytes, pem);
   if (!R.verifyBytes(bytes, sig, [spki])) fail('the new signature does not verify');
@@ -177,11 +204,20 @@ function sign(opts) {
 function verifyLocal(manifestFile, sigFile, tag, dir) {
   const bytes = fs.readFileSync(manifestFile);
   const { keys, source } = R.pinnedKeys();
-  if (keys.length === 0) fail('no public update key is configured (UpdateKeys.kt or MAGLEV_UPDATE_PUBLIC_KEYS)');
+  if (keys.length === 0) fail(`${R.UPDATE_KEYS_KT} pins no update key`);
+  const signer = R.verifyBytes(bytes, fs.readFileSync(sigFile, 'utf8'), keys);
+  if (signer) {
+    const missing = R.tagsNotPinning(signer);
+    if (missing.length) fail(`${manifestFile} is signed with a key ${missing.join(', ')} do not pin`);
+  }
   if (!R.verifyBytes(bytes, fs.readFileSync(sigFile, 'utf8'), keys)) fail(`${manifestFile}: the signature does not verify with the keys from ${source}`);
   const m = JSON.parse(bytes.toString('utf8'));
   const problems = R.manifestProblems(m);
   if (problems.length) fail(`${manifestFile}: ${problems.join('; ')}`);
+  // The stepping stone's parser can never be changed on the phones that run it, so every manifest must still read
+  // the same way through its rules.
+  const stoneProblems = stoneReads(bytes, m);
+  if (stoneProblems.length) fail(`${manifestFile}: the stepping stone's parser would read it differently: ${stoneProblems.join('; ')}`);
   if (tag && m.tag !== tag) fail(`${manifestFile} is for ${m.tag}, not ${tag}`);
   if (dir) {
     for (const a of m.assets) {
@@ -262,6 +298,10 @@ async function main() {
       return undefined;
     }
     case 'keys': {
+      if (opts.require) {
+        const problem = R.keysProblem();
+        if (problem) fail(problem);
+      }
       const { keys, source } = R.pinnedKeys();
       console.log(`source: ${source}`);
       for (const k of keys) console.log(k);

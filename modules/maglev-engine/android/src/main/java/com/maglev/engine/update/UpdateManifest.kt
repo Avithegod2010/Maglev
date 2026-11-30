@@ -20,9 +20,14 @@ import org.json.JSONObject
  * ```
  * `versionCode` at the top is the base code (major × 10,000 + minor × 100 + patch); each asset's is the APK's own,
  * base × 10 + ABI digit. `requiresFromVersionCode` is a base code too. `pulled` lists every release ever pulled and
- * only grows. Fields are only ever added: unknown ones are ignored, and a file whose `schema` isn't 1 is skipped.
+ * only grows.
  *
- * [parse] never throws. A malformed or hostile file gives null, so the picker skips that release and reads the next.
+ * This parser ships in the stepping stone and can never change on the phones that run it, so the format only ever
+ * grows: `schema` stays 1 for good (a file with any other value is skipped), new fields are ignored, and an asset or
+ * pulled entry this version can't read is skipped on its own, never the whole file. The release workflow checks every
+ * new manifest against the same rules (scripts/lib/stone-manifest.js).
+ *
+ * [parse] never throws. A file this version can't read gives null, so the picker skips that release and reads the next.
  */
 object UpdateManifest {
     const val SCHEMA = 1
@@ -101,15 +106,16 @@ object UpdateManifest {
         val requires = if (o.has("requiresFromVersionCode")) whole(o, "requiresFromVersionCode", 0, MAX_VERSION_CODE / 10) ?: return null else 0L
         val rawAssets = o.opt("assets") as? JSONArray ?: return null
         val assets = ArrayList<Asset>()
+        // An entry this version can't read is skipped alone, so a later kind of asset never hides the release.
         for (k in 0 until rawAssets.length()) {
-            val a = rawAssets.opt(k) as? JSONObject ?: return null
-            val abi = text(a, "abi") ?: return null
-            val name = text(a, "name")?.takeIf { NAME_RE.matches(it) } ?: return null
-            val vc = whole(a, "versionCode", 1, MAX_VERSION_CODE) ?: return null
+            val a = rawAssets.opt(k) as? JSONObject ?: continue
+            val abi = text(a, "abi") ?: continue
+            val name = text(a, "name")?.takeIf { NAME_RE.matches(it) } ?: continue
+            val vc = whole(a, "versionCode", 1, MAX_VERSION_CODE) ?: continue
             // Every APK belongs to this release: its code is the base code with one ABI digit added.
-            if (vc / 10 != base) return null
-            val sha = (a.opt("sha256") as? String)?.lowercase()?.takeIf { SHA_RE.matches(it) } ?: return null
-            val size = whole(a, "size", 1, MAX_APK_BYTES - 1) ?: return null
+            if (vc / 10 != base) continue
+            val sha = (a.opt("sha256") as? String)?.lowercase()?.takeIf { SHA_RE.matches(it) } ?: continue
+            val size = whole(a, "size", 1, MAX_APK_BYTES - 1) ?: continue
             assets.add(Asset(abi, name, vc, sha, size))
         }
         val pulled = ArrayList<Pulled>()
@@ -117,8 +123,8 @@ object UpdateManifest {
         if (rawPulled != null && rawPulled != JSONObject.NULL) {
             if (rawPulled !is JSONArray) return null
             for (k in 0 until rawPulled.length()) {
-                val p = rawPulled.opt(k) as? JSONObject ?: return null
-                val vc = whole(p, "versionCode", 1, MAX_VERSION_CODE / 10) ?: return null
+                val p = rawPulled.opt(k) as? JSONObject ?: continue
+                val vc = whole(p, "versionCode", 1, MAX_VERSION_CODE / 10) ?: continue
                 pulled.add(Pulled(vc, text(p, "tag") ?: ""))
             }
         }

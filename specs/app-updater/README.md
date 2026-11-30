@@ -20,7 +20,7 @@ Check them all:
 node scripts/check-models.js specs/app-updater
 ```
 
-34 of 34 give their expected result, in about 35 seconds. The full table is under [All results](#all-results).
+38 of 38 give their expected result, in about 35 seconds. The full table is under [All results](#all-results).
 
 Liveness rules are written as "if the network keeps coming back, then ...", and only the daily check is assumed fair (strongly: WorkManager runs it again when the network returns). TLC's liveness counterexamples are not always the shortest, so liveness rows give no step count. Rules that hold by construction are left out and said so: Android's own refusal of a foreign signer or a lower versionCode (every design), and `NeverInstallUnverified` in `UpdateLifecycle.tla` (every install path runs `verify()` there; `AppUpdater.tla` and `UpdateTrust.tla` check it where it can fail).
 
@@ -127,7 +127,7 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 
 ### Goal
 
-Every generation reaches the stepping stone and is never offered a release its updater or Android will refuse, whatever later releases do, as long as the release workflow's legacy guards are absolute, the latest mark stays on plain releases, and 1.1.2's window always holds a release it can install, counting the place the rolling `beta` prerelease always takes.
+Every generation reaches the stepping stone and is never offered a release its updater or Android will refuse, whatever later releases do, as long as the release workflow's legacy guards are absolute, the latest mark stays on plain `v<major>.<minor>` releases even when GitHub moves it on its own, and 1.1.2's window always holds a release it can install, counting the place the rolling `beta` prerelease always takes.
 
 ### States
 
@@ -157,17 +157,18 @@ stateDiagram-v2
 
 ### Designs tried
 
-Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, or be over 150 MB, two of those at once; any but the stone can be pulled. The window is 3, standing for 20; the rolling `beta` prerelease (`BETA = TRUE`) takes one place in every design, at the newest end, which is the worst case, leaving 2 for versioned releases, standing for 19. The beta release is never a draft, never offered and never marked latest, so it is not one of the model's releases. With `BETA = TRUE` and `WINDOW = 3` the phone sees exactly what it saw before with `WINDOW = 2`, so every earlier result and state count is unchanged. The phone starts below the stone, on any generation.
+Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, be over 150 MB, or (in the passing designs and `MigMarkAfter.cfg`) carry a fix-release tag `v<major>.<minor>.<patch>` that 1.1 to 1.1.2 read and 0.23 to 1.0 don't; two of those at once. Any release can be pulled, the stone only with a replacement. The latest mark is a release GitHub holds: when its holder is pulled or drafted GitHub moves it to a normal release of its own choosing, and the workflow puts it back on the newest plain `v<major>.<minor>` release. The window is 3, standing for 20; the rolling `beta` prerelease (`BETA = TRUE`) takes one place in every design, at the newest end, which is the worst case, leaving 2 for versioned releases, standing for 19. The beta release is never a draft, never offered and never marked latest, so it is not one of the model's releases. With `BETA = TRUE` and `WINDOW = 3` the phone sees exactly what it saw before with `WINDOW = 2`, so every earlier result and state count is unchanged. The phone starts below the stone, on any generation.
 
 | Design | What it did | Result |
 |---|---|---|
-| `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull. | All rules hold in all 30,104 reachable states. |
-| `MigWindowOnly.cfg` | As proposed, but nothing goes back to drafts: the window check alone guards 1.1.2. This is the release workflow until drafting is switched on after the fork test. | All rules hold in all 19,766 reachable states. The cost is not a stranded phone: the window check refuses a release once 18 releases 1.1.2 can't use sit above the newest one it can. |
+| `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull, and a pull or a drafting refused before it changes anything when no release would be left for the latest mark. | All rules hold in all 71,066 reachable states. |
+| `MigWindowOnly.cfg` | As proposed, but nothing goes back to drafts: the window check alone guards 1.1.2. This is the release workflow until drafting is switched on after the fork test. | All rules hold in all 53,454 reachable states. The cost is not a stranded phone: the window check refuses a release once 18 releases 1.1.2 can't use sit above the newest one it can. |
 | `MigRelative.cfg` | The guards compare with the previous release. | `NeverOfferUninstallable` breaks in 3 steps: a new-tag release raises minSdk, then a plain-tagged one with the same minSdk passes "didn't go up", and a 1.1.2 phone on Android 7 is offered it. |
 | `MigNoDrafts.cfg` | Nothing goes back to drafts and nothing checks 1.1.2's window. | `NeverStranded` breaks in 3 steps: two new-tag releases after the stone, and a 1.1.2 phone's window holds only releases it can't read. |
 | `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 3 steps: a normal release, then a prerelease; the normal one goes to drafts though nothing replaced it, and the new updater is offered only the stone. |
 | `MigUiLatest.cfg` | The latest mark can land on a new-tag release (ticked by hand). | `NeverStranded` breaks in 2 steps: a new-tag release takes the mark, and 0.23 to 1.0 are offered nothing. |
 | `MigBetaUncounted.cfg` | The window check forgets the beta release and counts all 20 places as free. | `NeverStranded` breaks in 3 steps: a new-tag release, then a prerelease; the check still finds the stone in 3 places, but with beta in one of them a 1.1.2 phone sees only the two it can't use. |
+| `MigMarkAfter.cfg` | A pull sets the prerelease flag first and only then looks for the release that should hold the latest mark (the first version of "Pull a release"). | `NeverStranded` breaks in 3 steps: a fix release `v<major>.<minor>.<patch>`, then the stone is pulled with it as the replacement; no plain `v<major>.<minor>` is left, so GitHub moves the mark to the fix release, which 0.23 to 1.0 can't read, and they are offered nothing. The window check passes, since 1.1.2 reads fix releases. |
 
 The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes to drafts), 3 is pulled, and the new updater is offered only the stone. A pull now brings back from draft the release it had superseded.
 
@@ -176,7 +177,7 @@ The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes
 | Action | Code |
 |---|---|
 | `ReleasePublished` | `release-apk.yml` with `scripts/check-updater-reach.js`: the legacy guards on the real APKs (`--manifest`), `make_latest` passed on every publish, the `/releases/latest` assertion (`latest`), the window check with 19 places before and after publishing (`window`), and drafting superseded releases (`plan-drafts`, never the stone or `beta`), off until the fork test passes (repository variable `UPDATER_DRAFT_SUPERSEDED`). |
-| `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement (`pull-check`); checks the window first (`window --assume-pulled`); sets the prerelease flag, puts the latest mark back, un-drafts what it superseded (`plan-undrafts`, only while drafting is on), and checks again. |
+| `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement, and any pull that would leave no plain `v<major>.<minor>` release 0.23 to 1.0 can install (`pull-check`); checks the window first (`window --assume-pulled`); finds the release for the latest mark with the pull applied (`latest --print-intended --assume-pulled`) before changing anything; then sets the prerelease flag, puts the mark on that release, un-drafts what it superseded (`plan-undrafts`, only while drafting is on), and checks again. `plan-drafts` refuses a drafting that would leave no release for the mark the same way. |
 | `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: `UpdatePicker.check` (`modules/maglev-engine/android/.../update/UpdatePicker.kt`), reached from `runCheck` in `utils/update/index.ts` and from `UpdateSchedule.runOnce`. |
 | `YouInstall` | `AppUpdater.install`; Android has the last word. |
 
@@ -316,12 +317,13 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 | `TrustAutoFallback.cfg` | When no verified manifest offers anything, the check falls back to tags and digests on its own. | `NeverInstallUnverified` breaks in 7 steps: a release, the attack deletes its manifest, the check falls back, a second release comes out, the first's address serves the second's APK, and it installs. |
 | `TrustFirstCheckFallback.cfg` | The automatic fallback is allowed until the first signed manifest is accepted. | `NeverInstallUnverified` breaks in 7 steps, the same way: the attack only has to delete the manifests before the phone's first check. |
 | `TrustNoBackupKey.cfg` | One update key, no backup. | `NeverStrandedAfterRepair` breaks in 3 steps: the key is lost, a release comes out unsigned, and the check offers nothing. |
+| `TrustUnpinnedKey.cfg` | The workflow signs with whatever key it holds and checks it only against the keys the new release pins or a repository variable, never against the keys the installed apps pin (the first version of the release side: a stone with placeholder keys passed with keys from a variable). | `NeverStrandedAfterRepair` breaks in 2 steps: a release comes out signed with a key no installed phone pins, and the check offers nothing. |
 
 ### Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. |
+| `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. The signing key: the keys come only from `UpdateKeys.kt` in the tagged tree (no variable); `keys --require` refuses a tree with the new updater that pins fewer than two keys; `sign` refuses a key this tree doesn't pin or any earlier tag with the new updater doesn't pin (`tagsNotPinning` in `scripts/lib/releases.js`). |
 | `KeyLost` | No code: the backup key's public half is already pinned; the workflow switches to it. |
 | `AttackStarts`, `DeleteManifest`, `ClearFlag`, `AttackEndsAndRepaired` | No Maglev code: whoever can change what GitHub serves, and the maintainer putting things back. |
 | `MaglevChecks` | `UpdatePicker.check`. It reads tags and GitHub's digests (`checkUnsigned`, 1.1.2's list reader in `ReleasePicker`) only when `checkSigned` throws, never when it finds nothing; a build with no update key in `UpdateKeys` finds nothing and says so. The manual "Check GitHub without the update signature" (`checkUpdateUnsigned`) is not modelled as a check, since it is something you choose; neither unsigned path writes the pulled list or "can't install here", and neither installs without a tap. |
@@ -332,7 +334,9 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 - Both keys lost: phones then find nothing on their own until the manual path is used.
 - Withholding a pull the phone has never seen: the attacker can clear the flag and delete every later manifest. The design accepts it.
 - Signer rotation: Android enforces the lineage; the design keeps the original key while any supported Android is below 13.
-- The manual unsigned path: you choose it, after a warning.
+- The manual unsigned path: you choose it, after a warning. `AppUpdater.verify` still refuses there an APK whose versionCode isn't the tag's, or that belongs to a release the phone knows was pulled, in every mode.
+- The manifest format: the stone's parser skips an asset or pulled entry it can't read instead of the whole file, and the release workflow reads every new manifest with a port of those rules (`scripts/lib/stone-manifest.js`). Parsing is not a state.
+- A failed manifest download for a release at or below the installed version: it is skipped rather than failing the check, since it can't be the offer and newer manifests carry the whole pulled list.
 
 ## Update lifecycle
 
@@ -424,7 +428,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 35 of 35 as expected:
+`node scripts/check-models.js specs/app-updater`, 38 of 38 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
@@ -432,12 +436,14 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | AppUpdater | `Today.cfg` | fail | `ForeignNeverDownloads`, 4 steps |
 | AppUpdater | `NaiveWorker.cfg` | fail | `OneDownloadAtATime`, 3 steps |
 | AppUpdater | `TrustRestore.cfg` | fail | `RestoreNeverSkipsVerify`, 4 steps |
-| Migration | `Migration.cfg` | pass | 30,104 states |
+| Migration | `Migration.cfg` | pass | 71,066 states |
+| Migration | `MigWindowOnly.cfg` | pass | 53,454 states |
 | Migration | `MigRelative.cfg` | fail | `NeverOfferUninstallable`, 3 steps |
 | Migration | `MigNoDrafts.cfg` | fail | `NeverStranded`, 3 steps |
 | Migration | `MigDraftAll.cfg` | fail | `NeverStranded`, 3 steps |
 | Migration | `MigUiLatest.cfg` | fail | `NeverStranded`, 2 steps |
 | Migration | `MigBetaUncounted.cfg` | fail | `NeverStranded`, 3 steps |
+| Migration | `MigMarkAfter.cfg` | fail | `NeverStranded`, 3 steps |
 | ReleasePicking | `ReleasePicking.cfg` | pass | 140,522 states |
 | ReleasePicking | `PickLive.cfg` | pass (liveness) | 5,076 states |
 | ReleasePicking | `PickWeakCheck.cfg` | fail | `EventuallyOffered` |
@@ -452,6 +458,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | UpdateTrust | `TrustAutoFallback.cfg` | fail | `NeverInstallUnverified`, 7 steps |
 | UpdateTrust | `TrustFirstCheckFallback.cfg` | fail | `NeverInstallUnverified`, 7 steps |
 | UpdateTrust | `TrustNoBackupKey.cfg` | fail | `NeverStrandedAfterRepair`, 3 steps |
+| UpdateTrust | `TrustUnpinnedKey.cfg` | fail | `NeverStrandedAfterRepair`, 2 steps |
 | UpdateLifecycle | `UpdateLifecycle.cfg` | pass | 7,992 states |
 | UpdateLifecycle | `LifecycleOffered.cfg` | pass (liveness) | 7,992 states |
 | UpdateLifecycle | `LifecycleDownloaded.cfg` | pass (liveness) | 7,992 states |
@@ -469,7 +476,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 - Store installs (F-Droid, Obtainium, Accrescent, Play): Maglev never updates itself there (`ManagedNeverDownloads` in `AppUpdater.tla`). The self-hosted F-Droid repo's contents are a script, covered in the design.
 - Android's developer verification: not researched yet; its refusals are handled by their `PackageInstaller` status.
 - A stolen APK signing key; both update keys lost.
-- The release workflow's own steps (signing, draft then publish, the assertions). They are scripts with one order, checked by CI, not states that interleave.
+- The release workflow's own steps (signing, draft then publish, the assertions). They are scripts with one order, checked by CI, not states that interleave. Two runs never interleave either: publishing and pulling share the `releases` lock, and the window is checked again under it.
 
 ## On a phone
 

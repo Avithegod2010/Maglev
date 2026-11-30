@@ -264,7 +264,15 @@ object UpdatePicker {
             for (row in page) {
                 rows.add(row)
                 if (row.draft) continue
-                val m = try { manifestOf(c, row, keys, seen) } catch (e: IOException) { return Result.Failed("NETWORK") } ?: continue
+                val m = try {
+                    manifestOf(c, row, keys, seen)
+                } catch (e: IOException) {
+                    // A release at or below the installed version can't be the offer, and every newer manifest
+                    // carries the whole pulled list, so its failed download doesn't stop the check.
+                    val tagBase = ReleasePicker.baseCode(row.tag)
+                    if (tagBase != null && tagBase <= installedBase) continue
+                    return Result.Failed("NETWORK")
+                } ?: continue
                 manifests[row.id] = m
                 if (m.versionCode > installedBase) holdsNewer = true
             }

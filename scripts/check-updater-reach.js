@@ -21,8 +21,10 @@
  *       Prints true only for a plain v<major>.<minor> tag, false for anything else.
  *   node scripts/check-updater-reach.js window [--manifest <file>] [--assume-pulled <tag>]
  *       1.1.2's window, as GitHub serves it now, or with a release about to be published or pulled.
- *   node scripts/check-updater-reach.js latest [--expect <tag>] [--print-intended]
+ *   node scripts/check-updater-reach.js latest [--expect <tag>] [--print-intended [--assume-pulled <tag>]]
  *       Fails unless GET /releases/latest returns the newest v<major>.<minor> that 0.23 to 1.0 can install.
+ *       --print-intended prints "<release id> <tag>" of that release instead, with a pull applied when asked, and
+ *       fails when there is none.
  *   node scripts/check-updater-reach.js plan-drafts | plan-undrafts
  *       "<release id> <tag>" per line: superseded releases to draft, or drafts a pull made needed again.
  *   node scripts/check-updater-reach.js pull-check <tag> [--replacement <tag>]
@@ -299,8 +301,8 @@ function cap() {
 }
 
 /** State as GitHub serves it, optionally with a release about to be published or pulled. */
-async function stateWith(opts) {
-  const state = await R.loadState({ log: (l) => console.log(l) });
+async function stateWith(opts, log = (l) => console.log(l)) {
+  const state = await R.loadState({ log });
   if (typeof opts.manifest === 'string') {
     const m = JSON.parse(fs.readFileSync(opts.manifest, 'utf8'));
     state.releases = state.releases.filter((r) => r.tag_name !== m.tag);
@@ -335,10 +337,14 @@ async function windowCmd(opts) {
 
 async function latestCmd(opts) {
   requireFullHistory();
-  const state = await R.loadState({ log: (l) => console.log(l) });
+  if (opts['assume-pulled'] !== undefined && !opts['print-intended']) throw new Error('--assume-pulled goes with --print-intended');
+  // --print-intended is read by the workflows, so its log lines go to stderr.
+  const log = opts['print-intended'] ? (l) => console.error(l) : (l) => console.log(l);
+  const state = await stateWith({ 'assume-pulled': opts['assume-pulled'] }, log);
   const intended = R.intendedLatest(state, cap());
   if (!intended) {
-    console.error('::error::No published v<major>.<minor> release is installable by 0.23 to 1.0, so none can hold the latest mark.');
+    const after = typeof opts['assume-pulled'] === 'string' ? ` once ${opts['assume-pulled']} is pulled` : '';
+    console.error(`::error::No published v<major>.<minor> release would be installable by 0.23 to 1.0${after}, so none could hold the latest mark and GitHub would pick one they may not read.`);
     process.exit(1);
   }
   if (opts['print-intended']) {
@@ -364,6 +370,15 @@ async function planCmd(kind) {
   }
   const state = await R.loadState({ log: (l) => console.error(l) });
   const plan = kind === 'draft' ? R.draftPlan(state, STONE) : R.undraftPlan(state, STONE);
+  if (kind === 'draft' && plan.length) {
+    // Drafting the release that holds the latest mark makes GitHub move it. Refuse before anything is drafted when no
+    // release 0.23 to 1.0 can install would be left to put it back on.
+    requireFullHistory();
+    for (const r of plan) r.draft = true;
+    const intended = R.intendedLatest(state, cap());
+    for (const r of plan) r.draft = false;
+    if (!intended) throw new Error(`drafting ${plan.map((r) => r.tag_name).join(', ')} would leave no v<major>.<minor> release 0.23 to 1.0 can install for the latest mark`);
+  }
   for (const r of plan) console.log(`${r.id} ${r.tag_name}`);
 }
 
@@ -379,6 +394,17 @@ async function pullCheck(tag, opts) {
   const others = state.releases.filter((o) => o !== r && !o.draft && !o.prerelease && o.tag_name !== R.BETA_TAG && !R.isPulled(state, o));
   const newerForSameAndroid = others.find((o) => (R.baseCodeOf(o) || 0) > R.baseCodeOf(r) && R.minSdkOf(o) <= R.minSdkOf(r));
   const reasons = [];
+  // The latest mark must have somewhere to go: GitHub moves it on its own when its holder is pulled.
+  const r0 = r.prerelease;
+  r.prerelease = true;
+  const code = R.baseCodeOf(r);
+  const hadCode = state.pulled.has(code);
+  state.pulled.set(code, tag);
+  requireFullHistory();
+  const intendedAfter = R.intendedLatest(state, cap());
+  r.prerelease = r0;
+  if (!hadCode) state.pulled.delete(code);
+  if (!intendedAfter) throw new Error(`after pulling ${tag}, no v<major>.<minor> release 0.23 to 1.0 can install would be left for the latest mark. Release a fixed v<major>.<minor> first, then pull.`);
   if (STONE && tag === STONE) reasons.push(`${tag} is the stepping stone`);
   if (!newerForSameAndroid) reasons.push(`${tag} is the newest release for Android at minSdk ${R.minSdkOf(r)}`);
   if (reasons.length === 0) {

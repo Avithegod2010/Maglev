@@ -37,6 +37,8 @@ const ABIS = [
   { abi: 'universal', digit: 0 },
 ];
 const UPDATE_KEYS_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateKeys.kt';
+/** The new updater's picker: a tree or tag that holds it verifies manifests with the keys in UpdateKeys.kt. */
+const UPDATE_PICKER_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdatePicker.kt';
 const KEY_PLACEHOLDER = 'UPDATE_PUBLIC_KEY_NOT_SET';
 
 /** v<major>.<minor> or v<major>.<minor>.<patch>, minor and patch at most 99: the only tags 0.23 to 1.1.2 read. */
@@ -82,18 +84,64 @@ function baseCodeAtTag(tag) {
 // Keys
 
 /**
- * The public update keys a manifest may be signed with, as base64 SPKI DER (ECDSA P-256), main first.
- * The keys the app pins in UpdateKeys.kt win once that file holds real values. Until then the release workflow reads
- * the repository variable MAGLEV_UPDATE_PUBLIC_KEYS (comma or whitespace separated).
+ * The public update keys a manifest may be signed with, as base64 SPKI DER (ECDSA P-256), main first: only the keys
+ * this checkout's UpdateKeys.kt pins, the same ones the app built from it verifies with. There is no other source on
+ * purpose: a key read from anywhere else could sign a release no phone can verify.
  */
 function pinnedKeys() {
   const file = path.join(ROOT, UPDATE_KEYS_KT);
-  if (fs.existsSync(file)) {
-    const keys = keysFromUpdateKeysKt(fs.readFileSync(file, 'utf8'));
-    if (keys.length > 0) return { keys, source: UPDATE_KEYS_KT };
+  if (!fs.existsSync(file)) return { keys: [], source: 'none' };
+  const keys = keysFromUpdateKeysKt(fs.readFileSync(file, 'utf8'));
+  return { keys, source: keys.length ? UPDATE_KEYS_KT : 'none' };
+}
+
+/** True when this checkout holds the new updater, which verifies every manifest with the keys in UpdateKeys.kt. */
+function hasNewUpdater() {
+  return fs.existsSync(path.join(ROOT, UPDATE_PICKER_KT));
+}
+
+/**
+ * Why this checkout can't be released with the new updater, or null. A build that carries UpdatePicker.kt but pins
+ * fewer than two real keys (main and backup) would verify nothing, or nothing once the main key is lost: every phone
+ * on it would be offered no update for good.
+ */
+function keysProblem() {
+  if (!hasNewUpdater()) return null;
+  const { keys } = pinnedKeys();
+  if (keys.length < 2) return `${UPDATE_KEYS_KT} pins ${keys.length} real update key(s); a release with the new updater needs both the main and the backup key`;
+  if (new Set(keys).size !== keys.length) return `${UPDATE_KEYS_KT} pins the same key twice; the backup must be its own key`;
+  return null;
+}
+
+/**
+ * Every tag whose app verifies manifests (it holds UpdatePicker.kt), with the keys it pins. The rolling beta is not a
+ * version and is left out. Needs the tags (fetch-depth 0).
+ */
+function updaterTags() {
+  const out = [];
+  for (const raw of git(['tag', '--list']).split('\n')) {
+    const tag = raw.trim();
+    if (!tag || tag === BETA_TAG) continue;
+    let src;
+    try {
+      git(['cat-file', '-e', `${tag}:${UPDATE_PICKER_KT}`]);
+      src = git(['show', `${tag}:${UPDATE_KEYS_KT}`]);
+    } catch {
+      continue;
+    }
+    out.push({ tag, keys: keysFromUpdateKeysKt(src) });
   }
-  const fromEnv = (process.env.MAGLEV_UPDATE_PUBLIC_KEYS || '').split(/[\s,]+/).filter(Boolean);
-  return { keys: fromEnv, source: fromEnv.length ? 'MAGLEV_UPDATE_PUBLIC_KEYS' : 'none' };
+  return out;
+}
+
+/**
+ * Key continuity: the signing key must be pinned by every tag from the stepping stone on, or the phones on that tag
+ * skip the new manifest and are never offered this release. Returns the tags that pin keys but not this one. A tag
+ * that pins no key at all is never released (keysProblem refuses it), so it is left out rather than blocking every
+ * later release.
+ */
+function tagsNotPinning(spki) {
+  return updaterTags().filter((t) => t.keys.length > 0 && !t.keys.includes(spki)).map((t) => t.tag);
 }
 
 /**
@@ -453,6 +501,7 @@ module.exports = {
   SCHEMA,
   SIG_FILE,
   UPDATE_KEYS_KT,
+  UPDATE_PICKER_KT,
   USABLE_WINDOW,
   baseCodeAtTag,
   baseCodeFromTag,
@@ -461,10 +510,12 @@ module.exports = {
   downloadAsset,
   draftPlan,
   git,
+  hasNewUpdater,
   intendedLatest,
   keysFromUpdateKeysKt,
   isLatestShape,
   isPulled,
+  keysProblem,
   latestRelease,
   legacyMaxBytes,
   legacyProblem,
@@ -481,7 +532,9 @@ module.exports = {
   signBytes,
   spkiOf,
   supersededBy,
+  tagsNotPinning,
   undraftPlan,
+  updaterTags,
   verifyBytes,
   windowCheck,
 };

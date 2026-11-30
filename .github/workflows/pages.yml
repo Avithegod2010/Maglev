@@ -73,8 +73,6 @@ jobs:
           FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
           FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
           GH_TOKEN: ${{ github.token }}
-          # Checks the release manifests' signatures before trusting their pulled lists.
-          MAGLEV_UPDATE_PUBLIC_KEYS: ${{ vars.MAGLEV_UPDATE_PUBLIC_KEYS }}
         if: env.FDROID_KEYSTORE_B64 != ''
         run: scripts/build-fdroid-repo.sh _site/fdroid/repo
 
