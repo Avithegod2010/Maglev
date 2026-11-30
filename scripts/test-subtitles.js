@@ -267,7 +267,7 @@ const utf8 = (s) => Uint8Array.from(Buffer.from(s, 'utf8'));
   check('file, folder, space, verify', EC('missing').message === "The video isn't there any more." && EC('CANT_WRITE').action === 'Open folder' && EC('NO_SPACE').message === 'Not enough space.' && EC('VERIFY_FAILED').message === "The subtitle didn't save correctly.");
   check('archive and text errors', EC('unsupported_archive').message === "This subtitle's file type isn't supported." && EC('unsupported_archive').action === 'Pick another' && EC('unreadable_text').message === "Maglev can't read this subtitle's text." && EC('ambiguous_pack').message.startsWith('This file has subtitles for several episodes'));
   check('notice text', copy.privacyNotice(['A', 'B']) === "Finding subtitles sends this video's file name and a fingerprint of the file to the sources you have on (A, B). They can see what you're watching.");
-  check('privacy line and sheet strings', copy.PRIVACY_LINE.endsWith('Nothing is sent until you tap Find subtitles.') && copy.NOTHING_FITS_TITLE === 'Nothing fits this file' && copy.DOWNLOAD_BUTTON === 'Download subtitle');
+  check('privacy line and sheet strings', copy.PRIVACY_LINE.endsWith('Nothing is sent until you tap Find subtitles.') && copy.NOTHING_FITS_TITLE === 'Nothing fits this file' && copy.downloadButton('French') === 'Download French subtitle');
   const jargon = Object.values(copy).filter((v) => typeof v === 'string').join(' ');
   check('no cryptic words in the copy', !/\b(hash|http|429|api|md5)\b/i.test(jargon.replace(/fingerprint/g, '')));
 
