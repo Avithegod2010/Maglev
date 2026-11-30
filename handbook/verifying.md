@@ -103,13 +103,13 @@ Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search):
 
 ## 9. Get the APK
 
-Open the CI run from the PR's checks, scroll to **Artifacts**, and download `apks` (kept for 7 days). A pull request into `dev` builds for arm64-v8a only, so it holds two files:
+Open the CI run from the PR's checks, scroll to **Artifacts**, and download `apks` (kept for 7 days), or run `scripts/device/fetch-apk.sh --pr <number>`. A pull request into `dev` builds for arm64-v8a only, so it holds two files:
 - `app-arm64-v8a-release.apk`;
 - `app-universal-release.apk`, which here also holds arm64-v8a code only.
 
 Either one installs on a 64-bit ARM phone or an arm64 emulator. Builds for armeabi-v7a and x86_64 are made only for pull requests into `main` and for releases.
 
-**Before you install:** a pull request from a fork can't read the repository's signing secrets, so its APKs carry a debug key. Release builds carry Maglev's key. Android won't install one over the other, so remove an installed release build first. Its downloads and settings go with it unless you back them up (Settings → Backup and restore). An emulator, or a second user on the phone, avoids this.
+**Pull request builds install next to Maglev.** Every pull request build (forks included) is the app `com.maglev.pr`, called "Maglev PR" in the launcher and signed with a public test key. It installs beside the real Maglev, with its own data and settings, so never uninstall `com.maglev` to test one. With both installed, Android asks which app opens a `magnet:` or `maglev://` link. In adb commands, use `com.maglev.pr` (for example `adb shell am kill com.maglev.pr`). A pull request into `main` has no `apks` artifact: its build waits for `main` to re-sign it, so test that change with the build of `dev`.
 
 ## 10. Test it on a real device
 

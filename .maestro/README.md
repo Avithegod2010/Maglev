@@ -44,7 +44,7 @@ Use an emulator, never a phone you care about: flows clear app data (`onboarding
 
 1. Install Maestro: `curl -fsSL "https://get.maestro.mobile.dev" | bash`
 2. Start an x86_64 Android emulator (API 34 recommended) with network.
-3. Install a build that has the x86_64 ABI: the `apks` artifact of a CI run on `main` (`app-x86_64-release.apk`), then `adb install -r app-x86_64-release.apk`.
+3. Install a build that has the x86_64 ABI: the `apks` artifact of a CI run on `main` (`app-x86_64-release.apk`), then `adb install -r app-x86_64-release.apk`. The flows use `appId: com.maglev`, which is what `main` builds. Pull request builds are `com.maglev.pr` and have no x86_64 APK, so the flows don't run against them.
 4. From the repo root: `maestro test .maestro/` or one flow: `maestro test .maestro/pause-resume.yaml`.
 
 The transfers list must be empty before a run (flows tap the only card on screen). The search flow needs at least one source enabled and reachable.
