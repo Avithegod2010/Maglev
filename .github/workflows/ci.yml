@@ -500,19 +500,37 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download the build from this run
+      # Each artifact is downloaded by name into its own folder. A `pattern` that matches only one artifact (dev has no
+      # app bundle) unpacks it straight into `path` with no folder of its own, so the paths below would not exist.
+      - name: Download the APKs from this run
         if: env.REUSED != 'true'
         uses: actions/download-artifact@v8
         with:
-          pattern: '*-to-sign'
-          path: to-sign
+          name: apks-to-sign
+          path: to-sign/apks-to-sign
 
-      - name: Download the build from the pull request's run
+      - name: Download the app bundle from this run
+        if: env.REUSED != 'true' && env.IS_MAIN == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: aab-to-sign
+          path: to-sign/aab-to-sign
+
+      - name: Download the APKs from the pull request's run
         if: env.REUSED == 'true'
         uses: actions/download-artifact@v8
         with:
-          pattern: '*-to-sign'
-          path: to-sign
+          name: apks-to-sign
+          path: to-sign/apks-to-sign
+          run-id: ${{ needs.reuse.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the app bundle from the pull request's run
+        if: env.REUSED == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: aab-to-sign
+          path: to-sign/aab-to-sign
           run-id: ${{ needs.reuse.outputs.run_id }}
           github-token: ${{ github.token }}
 
