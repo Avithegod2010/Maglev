@@ -20,6 +20,7 @@ object StreamLinkRefresh {
     const val MIN_READ_MS = 10_000
     private const val MAX_BYTES = 2 * 1024 * 1024
     private const val MAX_REDIRECTS = 3
+    private const val MAX_IFRAMES = 3
 
     private val urlRe = Regex("""https?://[^\s"'<>\\()]+""", RegexOption.IGNORE_CASE)
 
@@ -35,8 +36,30 @@ object StreamLinkRefresh {
         } catch (e: Exception) {
             return Json.failure("NETWORK", "Couldn't read the page.")
         }
-        val fresh = findFresh(foundUrl, html) ?: return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
-        return linkedMapOf("ok" to true, "url" to fresh, "userAgent" to userAgent)
+        findFresh(foundUrl, html)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
+        // The referer is often the outer page and the player an iframe of it: read those too, a few at most.
+        for (src in iframeSources(html, frameUrl).take(MAX_IFRAMES)) {
+            val inner = try {
+                fetch(src, userAgent, if (RegistrableHost.same(hostOf(src), hostOf(frameUrl))) cookie else null, frameUrl, readMs)
+            } catch (e: Exception) {
+                continue
+            }
+            findFresh(foundUrl, inner)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
+        }
+        return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
+    }
+
+    private val iframeRe = Regex("""<iframe[^>]+?src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    /** Absolute http(s) addresses of the iframes in [html] on the same site as [base]. */
+    fun iframeSources(html: String, base: String): List<String> {
+        val baseUrl = try { URL(base) } catch (_: Exception) { return emptyList() }
+        return iframeRe.findAll(html).mapNotNull { m ->
+            try {
+                val u = URL(baseUrl, unescape(m.groupValues[1]).trim())
+                if ((u.protocol == "http" || u.protocol == "https") && RegistrableHost.same(u.host, baseUrl.host)) u.toString() else null
+            } catch (_: Exception) { null }
+        }.distinct().toList()
     }
 
     /** A link in [page] (or in a script it packs) whose path equals [foundUrl]'s, preferring a changed one on the same host. */

@@ -8,7 +8,8 @@
  * MAX_USER_AGENTS probes, one page read and one more probe.
  * The engine and the header builder are passed in so the function runs without React or native modules.
  */
-import type { DownloadOptions, EngineResult, FoundItem, StreamProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import type { DownloadOptions, EngineResult, StreamProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 
 /** The most User-Agent candidates tried in one round. */
 export const MAX_STREAM_UAS = 3;
