@@ -102,8 +102,10 @@ pub fn carry_resolving_since(existing: Option<i64>, now_ms: i64, timeout_ms: Opt
 
 /// How a magnet without metadata shows up in a snapshot: `(state, paused_by, resolving_secs)`.
 /// After it gave up (`no_peers`) it is PAUSED with `paused_by = no_peers`, which is what the card and
-/// the detail screen read to show "No one is sharing this yet" and Keep trying. While it looks it is
-/// INITIALIZING with the seconds so far.
+/// the detail screen read to show "No one is sharing this yet" and Keep trying. A magnet the user paused is
+/// PAUSED with `paused_by = user`: it is not running work, and Resume all (which resumes PAUSED torrents paused
+/// by the user) must find it. The lookup goes on, and the torrent is added paused once metadata arrives. While it
+/// looks it is INITIALIZING with the seconds so far.
 pub fn pending_view(
     health: Option<&str>,
     paused_by: Option<&str>,
@@ -113,6 +115,9 @@ pub fn pending_view(
 ) -> (TorrentState, Option<String>, Option<i64>) {
     if !has_error && health == Some(HEALTH_NO_PEERS) {
         return (TorrentState::Paused, Some(HEALTH_NO_PEERS.to_string()), None);
+    }
+    if !has_error && paused_by == Some(PAUSED_BY_USER) {
+        return (TorrentState::Paused, Some(PAUSED_BY_USER.to_string()), None);
     }
     let state = if has_error {
         TorrentState::Error
@@ -901,8 +906,8 @@ mod tests {
         assert_eq!((s, by, secs), (S::Initializing, None, Some(60)));
         let (s, _, _) = pending_view(None, None, true, Some(1_000), 61_000);
         assert_eq!(s, S::Error);
-        let (s, by, _) = pending_view(None, Some("user"), false, None, 0);
-        assert_eq!((s, by.as_deref()), (S::Initializing, Some("user")));
+        let (s, by, secs) = pending_view(None, Some("user"), false, Some(1_000), 61_000);
+        assert_eq!((s, by.as_deref(), secs), (S::Paused, Some("user"), None));
     }
 
     fn waiting() -> StallInputs<'static> {

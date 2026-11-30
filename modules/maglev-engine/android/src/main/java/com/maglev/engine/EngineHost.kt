@@ -1190,7 +1190,7 @@ object EngineHost {
         if (!isOk(list)) return list
         var n = 0
         for (t in Json.list(list["torrents"])) {
-            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t)) {
+            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t) || parkedSeed(t)) {
                 val id = t["id"] as? String ?: continue
                 if (isOk(call { NativeCore.nativePause(id) })) n++
             }
@@ -1223,6 +1223,13 @@ object EngineHost {
     }
 
     /**
+     * A finished torrent parked without a seed slot (COMPLETED, no tag). Pausing the seeders frees their slots, and
+     * the planner would start this one in their place, so Pause all marks it paused by the user too. A seed-limit
+     * stop is also COMPLETED, but it carries its tag and keeps it, so Resume all does not seed past the limit.
+     */
+    private fun parkedSeed(t: Map<String, Any?>): Boolean = t["state"] == "COMPLETED" && t["paused_by"] == null
+
+    /**
      * Resumes user-paused torrents, including the rule-paused ones Pause all took over. A rule that still blocks
      * pauses them again on Rust's next tick. Torrents paused by a rule since stay paused until their gate opens,
      * and so do torrents held by a file health tag.
@@ -1238,7 +1245,18 @@ object EngineHost {
             val heldByFiles = health == "files_changed" || health == "files_missing"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
-                if (health == "storage_unavailable" || health == "storage_full") {
+                val folder = t["output_folder"] as? String
+                val storageBack = when (health) {
+                    // The card may have come back while no receiver listened: clear the tag, then resume.
+                    "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
+                        isOk(call { NativeCore.nativeSetHealth(id, "") })
+                    // Resume takes a full disk as freed, so it is right only when there is room again.
+                    "storage_full" -> StorageHealthDriver.hasRoomFor(
+                        folder, Json.long(t["included_bytes"]), Json.long(t["progress_bytes"]),
+                    )
+                    else -> true
+                }
+                if (!storageBack) {
                     // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
                     // back to its storage tag instead, so it starts by itself when the card or the space is back.
                     call { NativeCore.nativeReleaseToHealth(id) }

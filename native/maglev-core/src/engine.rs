@@ -987,7 +987,8 @@ impl MaglevEngine {
 
     fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
         let (down_limit_bps, up_limit_bps) = self.limit_pair(id);
-        // A magnet that gave up shows as PAUSED with `no_peers`; one that still looks is INITIALIZING.
+        // A magnet that gave up shows as PAUSED with `no_peers`, one the user paused as PAUSED with `user`,
+        // and one that still looks as INITIALIZING.
         let (state, paused_by, resolving) = pending_view(
             m.health.as_deref(),
             m.paused_by.as_deref(),
