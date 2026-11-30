@@ -269,6 +269,7 @@ jobs:
 
       - name: Verify APK signing (the test key) and package name
         # Every APK must carry the test key: not the debug key (the plugin fell back), and never the release key.
+        # The digest is read from every signer line apksigner prints; more than one distinct certificate fails.
         shell: bash
         run: |
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
@@ -278,9 +279,10 @@ jobs:
           [ "$MAGLEV_APP_VARIANT" = pr ] && WANT_PKG=com.maglev.pr
           for apk in android/app/build/outputs/apk/release/*.apk; do
             CERTS=$("$APKSIGNER" verify --print-certs "$apk") || { echo "::error::apksigner rejected $apk"; exit 1; }
-            GOT=$(echo "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            GOT=$(echo "$CERTS" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             PKG=$("$AAPT2" dump packagename "$apk")
             echo "$(basename "$apk"): $PKG, signer $GOT"
+            echo "$CERTS" | grep 'certificate SHA-256 digest' || true
             [ "$GOT" = "$TEST_CERT" ] || { echo "::error::$(basename "$apk") is not signed with the test key"; exit 1; }
             [ "$PKG" = "$WANT_PKG" ] || { echo "::error::$(basename "$apk") is $PKG, expected $WANT_PKG"; exit 1; }
           done
@@ -531,7 +533,7 @@ jobs:
           # Only bytes CI built with the test key, as com.maglev with this commit's versionCodes, get the release key.
           for apk in to-sign/apks-to-sign/*.apk; do
             NAME=$(basename "$apk" -release.apk); ABI=${NAME#app-}
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             PKG=$("$AAPT2" dump packagename "$apk")
             CODE=$("$AAPT2" dump badging "$apk" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
             echo "$NAME: $PKG, versionCode $CODE, signer $CERT"
@@ -583,7 +585,7 @@ jobs:
           for apk in signed/*.apk; do
             NAME=$(basename "$apk")
             OUT=$("$APKSIGNER" verify -v --print-certs "$apk")
-            CERT=$(echo "$OUT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$(echo "$OUT" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             echo "$NAME: signer $CERT"
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$NAME is not signed with the pinned release certificate"; exit 1; }
             echo "$OUT" | grep -q 'Number of signers: 1' || { echo "::error::$NAME has more than one signer"; exit 1; }
@@ -647,7 +649,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/set" && unzip -q -o apkset/maglev.apks -d "$RUNNER_TEMP/set"
           N=0
           while IFS= read -r apk; do
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$apk in the APK set is not signed with the pinned release certificate"; exit 1; }
             N=$((N + 1))
           done < <(find "$RUNNER_TEMP/set" -name '*.apk')

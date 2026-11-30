@@ -110,7 +110,7 @@ jobs:
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
           for apk in reuse-apks/*.apk; do
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             PKG=$("$AAPT2" dump packagename "$apk")
             echo "$(basename "$apk"): $PKG, signer $CERT"
             if ! echo "$RELEASE_CERTS" | grep -qx "$CERT" || [ "$PKG" != com.maglev ]; then
@@ -124,7 +124,7 @@ jobs:
             BAD=0
             mkdir -p "$RUNNER_TEMP/set" && unzip -q -o reuse-apkset/maglev.apks -d "$RUNNER_TEMP/set"
             while IFS= read -r apk; do
-              CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+              CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
               echo "$RELEASE_CERTS" | grep -qx "$CERT" || BAD=1
             done < <(find "$RUNNER_TEMP/set" -name '*.apk')
             if [ "$BAD" = 0 ]; then
@@ -266,7 +266,7 @@ jobs:
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
           for apk in android/app/build/outputs/apk/release/*.apk; do
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             echo "$(basename "$apk"): signer $CERT"
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$(basename "$apk") is not signed with the pinned release certificate"; exit 1; }
           done
@@ -304,7 +304,7 @@ jobs:
           RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
           mkdir -p "$RUNNER_TEMP/set" && unzip -q -o apkset/maglev.apks -d "$RUNNER_TEMP/set"
           while IFS= read -r apk; do
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$apk in the APK set is not signed with the pinned release certificate"; exit 1; }
           done < <(find "$RUNNER_TEMP/set" -name '*.apk')
 

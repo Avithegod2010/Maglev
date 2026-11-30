@@ -103,7 +103,7 @@ jobs:
           set +x -uo pipefail
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           PINNED=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
-          CERT=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/keycheck/signed.apk" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          CERT=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/keycheck/signed.apk" 2>/dev/null | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
           echo "Certificate SHA-256 (public): ${CERT:-none}"
           if [ -n "$CERT" ] && echo "$PINNED" | grep -qx "$CERT"; then
             echo "| (d) Certificate is the pinned release certificate | PASS: \`$CERT\` |" >> "$RUNNER_TEMP/results.txt"; echo PASS
