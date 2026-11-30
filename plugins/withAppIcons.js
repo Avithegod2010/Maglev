@@ -104,6 +104,9 @@ function withAppIcons(config) {
           if (!ok) throw new Error(`withAppIcons: ${mip} uses @${m[1]}/${m[2]}, which was not copied`);
         }
       }
+      // Maglev Beta marks every icon. Done here, right after the copy, so it can't run before it.
+      const beta = require('./withBetaBuild');
+      if (beta.isBetaBuild()) beta.markLauncherIcons(res);
       return c;
     },
   ]);

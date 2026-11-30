@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Values the Maglev Beta build overrides with app resources of the same name (plugins/withBetaBuild.js). -->
+<resources>
+    <!-- The default download folder inside Download. -->
+    <string name="maglev_default_folder" translatable="false">Maglev</string>
+    <!-- The quick settings tile's label. -->
+    <string name="maglev_tile_label" translatable="false">Maglev</string>
+</resources>

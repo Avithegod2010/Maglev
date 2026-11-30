@@ -42,6 +42,13 @@ object StorageManager {
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
+    /**
+     * The default folder's name inside Download: "Maglev", or "Maglev Beta" in the beta app, so the two apps never
+     * write the same files when both are installed. A string resource the beta build overrides (plugins/withBetaBuild.js).
+     */
+    fun defaultFolderName(context: Context): String =
+        try { context.getString(com.maglev.engine.R.string.maglev_default_folder) } catch (_: Exception) { "Maglev" }
+
     /** Public `Download/Maglev`, only when it exists or can be created, and a write probe passes. */
     fun resolveDefaultDownloadDir(context: Context): Pair<File, Boolean> {
         val canTryPublic = Build.VERSION.SDK_INT > Build.VERSION_CODES.P ||
@@ -50,7 +57,7 @@ object StorageManager {
         if (canTryPublic) {
             try {
                 @Suppress("DEPRECATION")
-                val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Maglev")
+                val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), defaultFolderName(context))
                 pub.mkdirs()
                 if (probeWritable(pub)) return pub to false
             } catch (_: Exception) {
@@ -59,7 +66,7 @@ object StorageManager {
         }
         val fallbackDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
-            "Maglev",
+            defaultFolderName(context),
         )
         fallbackDir.mkdirs()
         return fallbackDir to true

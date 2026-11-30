@@ -213,6 +213,7 @@
       "./plugins/withCleartextLan.js",
       "./plugins/withReleaseSigning.js",
       "./plugins/withPrBuild.js",
+      "./plugins/withBetaBuild.js",
       "./plugins/withSelfUpdate.js"
     ],
     "experiments": {
