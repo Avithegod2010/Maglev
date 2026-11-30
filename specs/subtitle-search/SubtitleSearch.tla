@@ -11,6 +11,12 @@
    closes with a toast), a name question (Replace, Keep both, Cancel) or an
    error with the list still there.
 
+   The name field ("Searching for", opened by the pencil or by the end line's
+   "Search another name") sits above the list. Back leaves the field first and
+   closes the sheet only from the list. The Download bar shows only once a row
+   is chosen, and when every source has answered, a line says so and offers a
+   search with another name.
+
    Two sources, two videos and two searches are enough: the bugs come from a
    late answer, a new search or a close landing in the middle of a pick, not
    from many sources. *)
@@ -21,7 +27,8 @@ CONSTANTS
   Sources,      \* the sources one search asks, e.g. {"s1", "s2"}
   Videos,       \* videos the sheet can open for, e.g. {"A", "B"}
   MaxSearches,  \* how many searches TLC lets you start (opening the sheet starts one)
-  DESIGN        \* "streams" (SubtitleSearch.cfg), "today", "waitsForAll", "byIndex" or "pickSurvives"
+  DESIGN        \* "streams" (SubtitleSearch.cfg), "today", "waitsForAll", "byIndex", "pickSurvives",
+                \* "backCloses" or "barAlways"
 
 None == "none"
 \* No selection, in the form the design stores it.
@@ -47,9 +54,10 @@ VARIABLES
   pickVideo,    \* the video the pick was made for
   lateSaves,    \* set of <<video, search>>: saves already handed to the phone when the sheet closed;
                 \* they finish on their own and mark the video's card
-  saved         \* set of <<video, search>>: subtitles written next to a video
+  saved,        \* set of <<video, search>>: subtitles written next to a video
+  editing       \* TRUE while the name field is open above the list
 
-vars == <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved>>
+vars == <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved, editing>>
 
 SourceStates == {"asking", "row", "nothing", "stopped"}
 Range(q) == {q[i] : i \in 1..Len(q)}
@@ -71,6 +79,7 @@ TypeOK ==
   /\ pickVideo \in Videos \cup {None}
   /\ lateSaves \subseteq (Videos \X Searches)
   /\ saved \subseteq (Videos \X Searches)
+  /\ editing \in BOOLEAN
 
 \* The row the sheet would download now. "byIndex" keeps a position, so the row
 \* at that position may have changed since you tapped.
@@ -92,6 +101,20 @@ Listening == sheet = "open" /\ (DESIGN = "today" => pick \in {"idle", "failed"})
 
 \* The asking sources of the current search are cancelled.
 StopAsking == [s \in Sources |-> IF src[s] = "asking" THEN "stopped" ELSE src[s]]
+
+\* What the sheet draws, from what it knows (seen), not from the sources themselves.
+\* The Download bar. "barAlways" is the 1.1.2 sheet: the button is always there,
+\* greyed out until a row is chosen.
+DownloadBar == IF DESIGN = "barAlways" THEN Free ELSE Free /\ SelRow # None
+
+\* Every source the sheet has heard from has answered ("searchDone" in the code).
+SheetDone == \A s \in Sources : seen[s] # "asking"
+
+\* The end line: "Searched all N sources · k found · Search another name".
+EndLine == Free /\ ~editing /\ SheetDone /\ Len(shown) > 0
+
+\* "No subtitles found", with its own ways to search again.
+NothingFound == Free /\ ~editing /\ SheetDone /\ Len(shown) = 0
 
 \* A fresh search: every source asked, nothing on screen, nothing chosen.
 FreshSearch(v) ==
@@ -119,14 +142,17 @@ Init ==
   /\ pickVideo = None
   /\ lateSaves = {}
   /\ saved = {}
+  /\ editing = FALSE
 
-\* You open Find subtitles for a video. The sheet searches at once.
+\* You open Find subtitles for a video. The sheet searches at once. The
+\* Subtitles row's Edit name opens it with the name field already open (edit).
 \* "pickSurvives" keeps a pick that was running when the sheet last closed.
-YouOpen(v) ==
+YouOpen(v, edit) ==
   /\ sheet = "closed"
   /\ search < MaxSearches
   /\ sheet' = "open"
   /\ video' = v
+  /\ editing' = edit
   /\ FreshSearch(v)
   /\ IF DESIGN = "pickSurvives"
        THEN UNCHANGED <<pick, pickRow, pickSearch, pickVideo>>
@@ -146,22 +172,25 @@ SourceAnswers(s, hasRow, above) ==
                         ELSE IF above THEN <<s>> \o shown ELSE Append(shown, s)
        ELSE UNCHANGED <<seen, shown>>
   \* "byIndex" keeps the position, so nothing else moves; by name, nothing moves either.
-  /\ UNCHANGED <<sheet, video, search, searchVideo, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved>>
+  /\ UNCHANGED <<sheet, video, search, searchVideo, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved, editing>>
 
 \* You tap a row on screen. A tap after a failed pick clears its error line.
+\* Rows can be tapped with the name field open too: the list is under it.
 YouTapRow(r) ==
   /\ TapAllowed
   /\ r \in Range(shown)
   /\ tapped' = r
   /\ sel' = IF DESIGN = "byIndex" THEN IndexOf(shown, r) ELSE r
   /\ pick' = "idle"
-  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, pickRow, pickSearch, pickVideo, lateSaves, saved>>
+  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, pickRow, pickSearch, pickVideo, lateSaves, saved, editing>>
 
-\* You tap Download subtitle. The pick belongs to this search and this video.
-\* The search goes on: the sources still asking keep answering.
+\* You tap the Download bar. The pick belongs to this search and this video.
+\* The search goes on: the sources still asking keep answering. If the name
+\* field was open, the download closes it: a pick runs with the field shut.
 YouTapDownload ==
-  /\ Free
+  /\ DownloadBar
   /\ SelRow # None
+  /\ editing' = FALSE
   /\ pick' = "downloading"
   /\ pickRow' = SelRow
   /\ pickSearch' = search
@@ -173,7 +202,7 @@ DownloadEnds(ok) ==
   /\ pick = "downloading"
   /\ pick' = IF ok THEN "saving" ELSE "failed"
   /\ pickRow' = IF ok THEN pickRow ELSE None
-  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pickSearch, pickVideo, lateSaves, saved>>
+  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pickSearch, pickVideo, lateSaves, saved, editing>>
 
 \* The phone writes the subtitle next to the video: saved, the name is taken, or
 \* the write fails. A save closes the sheet with a toast. The shipped sheet then
@@ -188,13 +217,14 @@ SaveEnds(result) ==
             /\ src' = IF DESIGN = "today" THEN src ELSE StopAsking
             /\ pick' = "idle"
             /\ pickRow' = None
+            /\ editing' = FALSE
        [] result = "taken" ->
             /\ pick' = "nameQuestion"
-            /\ UNCHANGED <<saved, sheet, video, src, pickRow>>
+            /\ UNCHANGED <<saved, sheet, video, src, pickRow, editing>>
        [] OTHER ->
             /\ pick' = "failed"
             /\ pickRow' = None
-            /\ UNCHANGED <<saved, sheet, video, src>>
+            /\ UNCHANGED <<saved, sheet, video, src, editing>>
   /\ UNCHANGED <<search, searchVideo, seen, shown, tapped, sel, pickSearch, pickVideo, lateSaves>>
 
 \* The name is taken: Replace or Keep both writes again; Cancel goes back to the list.
@@ -202,23 +232,35 @@ YouAnswerNameQuestion(write) ==
   /\ pick = "nameQuestion"
   /\ pick' = IF write THEN "saving" ELSE "idle"
   /\ pickRow' = IF write THEN pickRow ELSE None
-  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pickSearch, pickVideo, lateSaves, saved>>
+  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pickSearch, pickVideo, lateSaves, saved, editing>>
+
+\* You open the name field: the pencil, or "Search another name" on the end
+\* line. Allowed whenever the list shows and no pick runs. The chosen row stays
+\* chosen; only a new search drops it.
+YouOpenField ==
+  /\ Free
+  /\ ~editing
+  /\ editing' = TRUE
+  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved>>
 
 \* You start a new search: a typed name, Use file name, Retry, or coming back
 \* from Settings with other sources on. The old search is cancelled. The
 \* shipped sheet allows it only while no pick runs (the pencil and the tabs are
 \* off during a pick). "pickSurvives" allows it any time and keeps the pick.
+\* The name field closes.
 YouSearchAgain ==
   /\ sheet = "open"
   /\ search < MaxSearches
   /\ DESIGN = "pickSurvives" \/ Free
   /\ FreshSearch(video)
+  /\ editing' = FALSE
   /\ IF DESIGN = "pickSurvives"
        THEN UNCHANGED <<pick, pickRow>>
        ELSE pick' = "idle" /\ pickRow' = None
   /\ UNCHANGED <<sheet, video, pickSearch, pickVideo, lateSaves, saved>>
 
-\* You close the sheet: the X, Back, a swipe down, a tap outside, Not now.
+\* You close the sheet: the X, a swipe down, a tap outside, Not now, or Back
+\* from the list (YouBack).
 \* The search is cancelled. A download still on the network is dropped; a save
 \* already handed to the phone can't be stopped, so it finishes for its own
 \* video. "pickSurvives" keeps the pick as it is.
@@ -232,14 +274,26 @@ YouClose ==
        ELSE /\ lateSaves' = IF pick = "saving" THEN lateSaves \cup {<<pickVideo, pickSearch>>} ELSE lateSaves
             /\ pick' = "idle"
             /\ pickRow' = None
+  /\ editing' = FALSE
   /\ UNCHANGED <<search, searchVideo, seen, shown, tapped, sel, pickSearch, pickVideo, saved>>
+
+\* You press Back (the phone's, or the gesture). With the name field open it
+\* closes the field and the list is back as it was: the search keeps running
+\* and the chosen row stays. From the list it closes the sheet.
+\* "backCloses" is the 1.1.2 sheet: nothing leaves the field but a search, so
+\* Back closes the whole sheet.
+YouBack ==
+  IF editing /\ DESIGN # "backCloses"
+    THEN /\ editing' = FALSE
+         /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo, lateSaves, saved>>
+    ELSE YouClose
 
 \* A save that outlived its sheet ends: written, or not.
 LateSaveEnds(x, ok) ==
   /\ x \in lateSaves
   /\ lateSaves' = lateSaves \ {x}
   /\ saved' = IF ok THEN saved \cup {x} ELSE saved
-  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo>>
+  /\ UNCHANGED <<sheet, video, search, searchVideo, src, seen, shown, tapped, sel, pick, pickRow, pickSearch, pickVideo, editing>>
 
 \* Nothing more is allowed to happen (every search used up).
 Done ==
@@ -248,15 +302,17 @@ Done ==
   /\ UNCHANGED vars
 
 Next ==
-  \/ \E v \in Videos : YouOpen(v)
+  \/ \E v \in Videos, edit \in BOOLEAN : YouOpen(v, edit)
   \/ \E s \in Sources, hasRow \in BOOLEAN, above \in BOOLEAN : SourceAnswers(s, hasRow, above)
   \/ \E r \in Sources : YouTapRow(r)
   \/ YouTapDownload
   \/ \E ok \in BOOLEAN : DownloadEnds(ok)
   \/ \E result \in {"saved", "taken", "failed"} : SaveEnds(result)
   \/ \E write \in BOOLEAN : YouAnswerNameQuestion(write)
+  \/ YouOpenField
   \/ YouSearchAgain
   \/ YouClose
+  \/ YouBack
   \/ \E x \in lateSaves, ok \in BOOLEAN : LateSaveEnds(x, ok)
   \/ Done
 
@@ -295,4 +351,20 @@ SearchGoesOnDuringPick == (sheet = "open" /\ pick \in InFlight) => \A s \in Sour
 
 \* A closed sheet asks no source, so it costs no data and no late answer can reach the next sheet.
 QuietAfterClose == sheet = "closed" => \A s \in Sources : src[s] # "asking"
+
+\* Whenever the list shows and no pick runs, the name field is open or can be opened (the pencil,
+\* or the end line's "Search another name"), and opening it leads to the field.
+EditableWhenListShows == Free => (editing \/ ENABLED (YouOpenField /\ editing'))
+
+\* From the name field, Back gives the list back. It never closes the sheet. Checked on every step.
+BackLeavesEditFirst == [][(YouBack /\ editing) => (sheet' = "open" /\ ~editing')]_vars
+
+\* The Download bar is there only while a row on screen is chosen and no pick runs.
+DownloadOnlyWhenChosen == DownloadBar => (Free /\ SelRow \in Range(shown))
+
+\* Once every source has answered, no pick runs and the name field is shut, the sheet says so: the
+\* end line with its offer of a new search, or the nothing-found state.
+EndIsSaid ==
+  (Free /\ ~editing /\ \A s \in Sources : src[s] # "asking")
+    => (NothingFound \/ (EndLine /\ ENABLED YouOpenField))
 =============================================================================
