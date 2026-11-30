@@ -37,6 +37,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
+          # Same rule as the Gradle cache: only dev and main pushes write it.
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Run tests
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
@@ -204,8 +206,10 @@ jobs:
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Feature branches write the cache too; the default is read-only off main.
-          cache-read-only: false
+          # Only pushes to dev and main write it. A pull request or feature branch saves 1 to 2.5 GB that nothing
+          # else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap and got
+          # the useful entries evicted within hours.
+          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
 
       - name: Accept Android SDK licenses
         run: |
