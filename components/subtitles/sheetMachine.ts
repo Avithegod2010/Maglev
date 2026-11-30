@@ -151,9 +151,9 @@ export function selectedRow(s: Pick<SheetState, 'ranked' | 'language' | 'selecte
   return rowsOf(s).find((r) => rowKey(r) === s.selectedKey) ?? null;
 }
 
-/** True while the Download button is on screen: a row is chosen, or the download of it is running. */
+/** True while the Download button is on screen: the list shows (off until a row is chosen), or a download runs. */
 export function showsDownload(s: SheetState): boolean {
-  return selectedRow(s) !== null && (showsList(s.phase) || s.phase === 'downloading');
+  return showsList(s.phase) || s.phase === 'downloading';
 }
 
 /** Download is enabled only on the list with a row chosen (and shows a spinner while a download runs). */

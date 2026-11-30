@@ -37,6 +37,10 @@ export const SEARCH_ANOTHER_NAME = 'Search another name';
 export const NOTE_MATCHED_BY_NAME = 'Matched by name. Exact matching works once the file finishes.';
 export const NOTE_MATCHED_BY_TYPED = 'Matched by the name you typed.';
 // Progress while sources are still being asked. Shown under the rows too, which can be picked meanwhile.
+/** The Download bar's label while it is off and a subtitle has to be chosen first. */
+export const DOWNLOAD_PICK = 'Pick a subtitle';
+/** The Download bar's label while it is off and there is nothing to download. */
+export const DOWNLOAD_NONE = 'No subtitles found';
 export const askedSources = (asked: number, total: number): string => `Asked ${asked} of ${total} sources`;
 export const OTHER_LANGUAGE_TAB = 'Other…';
 export const HEARING_IMPAIRED_TAG = 'Hearing impaired';

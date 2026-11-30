@@ -6,11 +6,11 @@ With automatic subtitles on, a new video is searched on its own, and the Subtitl
 
 Find subtitles asks every subtitle source at once, and rows show as each source answers. You can pick any row that is on screen and download it while the other sources are still being asked. The line under the rows, "Asked 5 of 21 sources", says more may come. Rows that arrive while your pick downloads are kept, so if the pick fails you go back to a complete list.
 
-The name field above the list ("Searching for", opened by the pencil) is a step you can step back from. Back closes the field and gives the list back as it was: the search keeps running and a chosen row stays chosen. Only Back from the list closes the sheet. There is no Download bar while you only look: it shows once you tap a row, as "Download <Language> subtitle". When every source has answered, a line under the rows says "Searched all N sources · k found · Search another name", and the link opens the name field. If nothing was found, the "No subtitles found" state shows as before.
+The name field above the list ("Searching for", opened by the pencil) is a step you can step back from. Back closes the field and gives the list back as it was: the search keeps running and a chosen row stays chosen. Only Back from the list closes the sheet. The Download bar is always at the bottom of the list. Until a row is chosen it is greyed out and its label says why: "Asked n of N sources" while sources are still answering, "Pick a subtitle" once they are done, "No subtitles found" when there is nothing to pick. Once a row is chosen it turns on and reads "Download <Language> subtitle". When every source has answered, a line under the rows says "Searched all N sources · k found · Search another name", and the link opens the name field. If nothing was found, the "No subtitles found" state shows as before.
 
 For a season pack, Use best match shows as soon as one episode has a sure match. It never waits for the other episodes, and it never saves an episode you skipped or already picked by hand.
 
-The models check that the row always offers the sheet while the automatic search runs, that the automatic search and the sheet never both write a subtitle for one video, that a row on screen can always be picked, that nothing a source found goes missing, that the row downloaded is the row you tapped, that a pick never carries over into a new search or a reopened sheet, that Back leaves the name field before it closes the sheet, that the name field can always be opened from the list, that the Download bar shows only for a chosen row, and that the end of the search is always said.
+The models check that the row always offers the sheet while the automatic search runs, that the automatic search and the sheet never both write a subtitle for one video, that a row on screen can always be picked, that nothing a source found goes missing, that the row downloaded is the row you tapped, that a pick never carries over into a new search or a reopened sheet, that Back leaves the name field before it closes the sheet, that the name field can always be opened from the list, that the Download bar is always on the list and can be tapped only for a chosen row, and that the end of the search is always said.
 
 Check it:
 
@@ -29,7 +29,8 @@ The bug report: subtitles were already found, but none could be picked until eve
 - **Answers that landed during a pick were thrown away.** `sheetMachine.ts` ignored a search update unless the sheet was searching or showing results. The search sends each source's answer once. Any rows found while your pick downloaded, or while the name question was open, never reached the list. If the pick failed, or you chose Cancel at the name question, the list stayed incomplete. The sheet never learned the search had ended: "didn't respond" and "No subtitles found" never showed, and a tab with no rows kept its loading placeholders. `NothingFoundIsLost` breaks in 6 steps.
 - **Nothing said more rows were coming.** The "Asked n of N sources" line went away as soon as the first row showed. Meanwhile the list kept reordering as sources answered, because a late match can rank above the rows already there.
 - **Back from the name field closed the whole sheet** (1.1.2). The reducer has an `editing` flag, and only Search or Use file name cleared it. The sheet's `onRequestClose` is `close()`. So the first Back hid the keyboard, and the second closed the sheet with your search in it. `BackLeavesEditFirst` breaks in 2 steps in `BackClosesSheet.cfg`.
-- **The Download button was always there** (1.1.2), greyed out before any row existed. It looked like a step you had missed. `DownloadOnlyWhenChosen` breaks in 1 step in `DownloadAlwaysShown.cfg`.
+- **The Download button could be tapped before any row was chosen.** `DownloadOnlyWhenChosen` breaks in 1 step in `DownloadAlwaysShown.cfg`. The shipped bar is greyed out and not tappable until a row is chosen.
+- **The bottom of the sheet was blank while it searched** (1.1.2 to 1.1.3). The bar was only drawn once a row was chosen, so the sheet looked stuck. The first 1.1.2 version drew a bar with no reason on it, which looked like a step you had missed. The bar is now always drawn, and while it is off its label says why. `BarAlwaysOnList` breaks in 1 step in `BarHidden.cfg`.
 - **The end of a search said nothing.** Once every source had answered, the "Asked" line went away and nothing offered a search with another name.
 - **A save left the search running.** When a save closed the sheet, the sources still being asked carried on to the end, using data and parsing pages on the same thread that handles your taps. `QuietAfterClose` breaks in 6 steps in `Today.cfg` (TLC reports `NothingFoundIsLost` first, at the same depth).
 
@@ -65,9 +66,9 @@ The sheet on its own (`SubtitleSearch.cfg`):
 
 ```mermaid
 stateDiagram-v2
-  state "Searching: rows show as sources answer, no Download bar" as Searching
-  state "Done: Searched all N sources · k found · Search another name" as Done
-  state "No subtitles found" as Nothing
+  state "Searching: rows show as sources answer, Download bar greyed: Asked n of N sources" as Searching
+  state "Done: Searched all N sources · k found · Search another name, Download bar greyed: Pick a subtitle" as Done
+  state "No subtitles found, Download bar greyed" as Nothing
   state "Chosen: Download <Language> subtitle bar" as Chosen
   state "Editing: the name field and Search, the list under it" as Editing
   state "Downloading your pick" as Downloading
@@ -103,7 +104,7 @@ Editing goes back to whichever list state you left: Searching, Done or Chosen (t
 Two decisions for the name field:
 
 - **The chosen row stays while you edit.** Opening the field changes nothing in the list. Back gives the same list and the same choice. Only a new search drops the choice, because its rows are new.
-- **Download closes the field.** The Download bar stays while the field is open (the list is still under it). Tapping it starts the pick and closes the field, so a pick never runs with the field open.
+- **Download closes the field.** The Download bar stays while the field is open (the list is still under it), above the keyboard. Tapping it starts the pick and closes the field, so a pick never runs with the field open.
 
 Use best match (`BestMatch.cfg`): each episode's own search ends in saved (a result that fits), or in "waiting for you" with or without a sure best match. The button takes the sure ones of that moment. It checks each episode is still waiting before saving it.
 
@@ -134,7 +135,8 @@ Use best match (`BestMatch.cfg`): each episode's own search ends in saved (a res
 | `QuietAfterClose` | A closed sheet asks no source. It costs no data, and no late answer can reach the next sheet. |
 | `EditableWhenListShows` | Whenever the list shows and no pick runs, the name field is open or the pencil (and the end line's link) opens it. |
 | `BackLeavesEditFirst` | From the name field, Back gives the list back. It never closes the sheet. Checked on every step (a `PROPERTY`). |
-| `DownloadOnlyWhenChosen` | The Download bar is there only while a row on screen is chosen and no pick runs. |
+| `DownloadOnlyWhenChosen` | The Download bar can be tapped only while a row on screen is chosen and no pick runs. |
+| `BarAlwaysOnList` | Whenever the list shows and no pick runs, the Download bar is on screen (greyed out, with its reason, until a row is chosen), so the bottom of the sheet is never blank. |
 | `EndIsSaid` | Once every source has answered, no pick runs and the field is shut, the end line with "Search another name" shows, or "No subtitles found". |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -160,13 +162,14 @@ Two decisions are in the rules:
 | `AutoToday.cfg` | The row before this fix: a queued or searching run offers only Cancel. | `PickableWhileAuto` breaks in 1 step: automatic subtitles ask for a new video, and the row offers nothing but Cancel. |
 | `AutoNoAbort.cfg` | The sheet holds the video, so no new automatic run starts, but it leaves the running automatic search alone. | `NoAutoSaveUnderSheet` breaks in 4 steps: the video is asked for, the search starts, you tap Pick now, and the search finds a match that fits and starts saving under the open sheet. On the same path `OneWriter` breaks after 8 steps: you also pick a row, it downloads, and the two writes overlap. |
 | `AutoNoWait.cfg` | The sheet cancels the automatic search but doesn't wait for a write already under way. | `OneWriter` breaks in 7 steps: the automatic search finds a fit and its write starts, you tap Pick now, rows show, you tap Download subtitle, the download ends, and the sheet's write starts beside the automatic one. |
-| `SubtitleSearch.cfg` | Answers are kept during a pick. Rows are picked by their source and id. A pick is refused a new search, and a close detaches it. A save or a close cancels the search. Back leaves the name field first. The Download bar shows only for a chosen row. The end line says when every source has answered. | All rules hold in all 2,093 reachable states. |
+| `SubtitleSearch.cfg` | Answers are kept during a pick. Rows are picked by their source and id. A pick is refused a new search, and a close detaches it. A save or a close cancels the search. Back leaves the name field first. The Download bar is always on the list and can be tapped only for a chosen row. The end line says when every source has answered. | All rules hold in all 2,093 reachable states. |
 | `Today.cfg` | The sheet before this fix. Answers that land during a pick are dropped, and a save closes the sheet without cancelling the search. | `NothingFoundIsLost` breaks in 6 steps: you open the sheet, one source answers, you tap its row and Download, the other source answers, and the download fails. The second source's rows never show, and the sheet still says it is asking. `QuietAfterClose` also breaks in 6 steps: the same, but the save works, and the sheet closes with a source still being asked. |
 | `WaitsForAll.cfg` | The behaviour the bug report describes: rows show, but a tap counts only once every source is done. | `PickableWhenShown` breaks in 2 steps: you open the sheet and one source answers with a row while another is still asked. |
 | `ByIndex.cfg` | The sheet remembers the position you tapped, not the row. | `ResultsNeverDisappear` breaks in 4 steps: you open the sheet, one source answers, you tap its row, and a second source's row ranks above it. The chosen position now holds the other row. |
 | `PickSurvives.cfg` | A running pick carries on through a new search, or through closing and reopening the sheet. | `NoStalePick` breaks in 5 steps: you open the sheet, a source answers, you tap its row and Download, then search again with a typed name. The download still running belongs to the old search. |
 | `BackClosesSheet.cfg` | The 1.1.2 sheet's Back: nothing but a search leaves the name field, so Back from it closes the sheet. | `BackLeavesEditFirst` breaks in 2 steps: you open the sheet with the name field open (Edit name, or the pencil after opening), and Back closes the whole sheet. |
-| `DownloadAlwaysShown.cfg` | The 1.1.2 sheet's button: Download subtitle is always there, greyed out until a row is chosen. | `DownloadOnlyWhenChosen` breaks in 1 step: you open the sheet, and the button is there before any row. |
+| `BarHidden.cfg` | The sheet before this change: the Download bar is drawn only once a row is chosen. | `BarAlwaysOnList` breaks in 1 step: you open the sheet, and the bottom is blank while it searches. |
+| `DownloadAlwaysShown.cfg` | The Download subtitle button can be tapped before a row is chosen. | `DownloadOnlyWhenChosen` breaks in 1 step: you open the sheet, and the button is there before any row. |
 | `BestMatch.cfg` | The bulk checks each episode is still waiting before saving it, and skipping the pack cancels its downloads. | All rules hold in all 126 reachable states. |
 | `BestMatchNoRecheck.cfg` | The bulk saves every episode it took at the tap without looking again, and a skip leaves its downloads running. | `NothingSavedAfterSkip` breaks in 5 steps: an episode's search ends with a sure match, you tap Use best match, you skip the pack, and the bulk still downloads and writes the file. |
 
@@ -248,6 +251,7 @@ E. **Season pack.** In See all, tap an episode that says it is searching. Its sh
 
 Then the sheet on its own. The paths TLC found, turned into steps. Use a show or movie where some sources answer quickly and others are slow (many sources on in Settings → Subtitles → Sources).
 
+0. **Download is always there** (`BarHidden`, 1 step). Open Find subtitles. The bottom shows a greyed Download bar at once: "Asked n of N sources" while sources answer (it cannot be tapped), "Pick a subtitle" when they are done and nothing is chosen, "No subtitles found" if there is nothing. Tap a row: the bar turns on and reads "Download <Language> subtitle". Open the name field: the bar stays above the keyboard.
 1. **Pick while searching** (`WaitsForAll`, 2 steps). Open Find subtitles. As soon as the first rows show, and "Asked n of N sources" is still under them, tap a row. It is selected at once, and Download subtitle turns on. Tap it: the subtitle saves and the sheet closes with a toast.
 2. **Nothing found is lost** (`Today`, 6 steps). Open Find subtitles. Tap an early row and Download subtitle. While it downloads, let more sources answer: the line under the rows keeps counting. Make the download fail by turning on airplane mode right after tapping Download, then turn it off. The list comes back with the error line. It has the rows that arrived during the download, and once every source is done the "Asked" line goes away (and "n sources didn't respond" shows, if any didn't).
 3. **The name question mid-search.** Save an English subtitle for a video. Open Find subtitles again and, while sources are still asked, pick another English row. At "A subtitle with this name already exists", tap Cancel. The list is back, complete, and still counting.
