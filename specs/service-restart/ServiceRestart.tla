@@ -10,8 +10,9 @@
    After Android kills the process, a sticky restart, a schedule alarm, a
    Shut down tap, and a notification/tile Pause all or Resume all tap can race.
    The rules below ensure a user shutdown stays stopped headlessly, Pause all
-   stays stopped after process death, a schedule hold keeps the service down,
-   and no orphan foreground service stays up without an engine. *)
+   holds every transfer (including ones a rule or the schedule had paused) until
+   Resume all, Pause all stays stopped after process death, a schedule hold keeps
+   the service down, and no orphan foreground service stays up without an engine. *)
 
 CONSTANTS
   DESIGN  \* "fixed", "holdClearsPaused", "skipRulePaused", "noEpochGuard", or "noIntentFlags"
@@ -31,7 +32,7 @@ VARIABLES
   scheduleHeld,    \* persisted ScheduleManager.isHeld
   holdForPaused,   \* in-memory EngineHost.holdForPaused
   queuedHeadless,  \* pending headlessStart coroutine: "none", "fresh", "stale"
-  pausedAllIntent  \* ghost: user tapped Pause all and has not added or resumed work since
+  pausedAllIntent  \* ghost: user tapped Pause all and has not tapped Resume all or added work since
 
 vars == <<process, app, engine, service, hasActive, hasRulePaused,
           hasUserPaused, hasSchedPaused, wanted, userShutdown,
@@ -160,7 +161,12 @@ YouOpenApp ==
 \* The user taps "Pause all" on the foreground notification or Quick Settings tile.
 \* The momentary sticky-restart placeholder (engine = "stopped") has no Pause all button;
 \* after process death without shutdown, engineReadyForAction starts the engine first.
-\* In the fixed design, rule-paused and schedule-paused transfers are held too (issue #275).
+\* pauseAll marks active, rule-paused and schedule-paused transfers as paused by the user, so a rule
+\* or the schedule that clears later finds nothing of its own to resume. It does not touch the
+\* persisted schedule hold (ScheduleManager.isHeld). The rejected "skipRulePaused" design pauses
+\* active transfers only and leaves rule- and schedule-paused ones under their rule tag.
+\* The Pause all button only shows while something runs (Notifications.showPauseAll, the tile and the
+\* in-app header); the fixed design also allows it with only held work, which covers more states.
 YouPauseAllFromNotification ==
   /\ ((process = "alive" /\ service = "foreground" /\ engine = "running")
       \/ (process = "dead" /\ ~userShutdown))
@@ -172,13 +178,12 @@ YouPauseAllFromNotification ==
   /\ hasActive' = FALSE
   /\ hasRulePaused' = IF DESIGN = "skipRulePaused" THEN hasRulePaused ELSE FALSE
   /\ hasSchedPaused' = IF DESIGN = "skipRulePaused" THEN hasSchedPaused ELSE FALSE
-  /\ scheduleHeld' = IF DESIGN = "skipRulePaused" THEN scheduleHeld ELSE FALSE
   /\ hasUserPaused' = TRUE
   /\ wanted' = FALSE
   /\ userPausedAll' = TRUE
   /\ holdForPaused' = TRUE
   /\ pausedAllIntent' = TRUE
-  /\ UNCHANGED <<userShutdown, queuedHeadless>>
+  /\ UNCHANGED <<userShutdown, scheduleHeld, queuedHeadless>>
 
 \* The user taps "Resume all" on the foreground notification or Quick Settings tile.
 \* After process death, engineReadyForAction starts the engine first; poll then calls setWanted(true).
@@ -191,14 +196,19 @@ YouResumeAllFromNotification ==
   /\ engine' = "running"
   /\ service' = "foreground"
   /\ hasUserPaused' = FALSE
-  /\ hasActive' = TRUE
+  \* Released torrents start, or a torrent whose SD card is still gone or whose disk is still full
+  \* goes back to its storage tag (nativeReleaseToHealth) and starts by itself once storage is back.
+  /\ \/ /\ hasActive' = TRUE
+        /\ UNCHANGED hasRulePaused
+     \/ /\ hasRulePaused' = TRUE
+        /\ UNCHANGED hasActive
   /\ wanted' = TRUE
   /\ userPausedAll' = FALSE
   /\ userShutdown' = FALSE
   /\ scheduleHeld' = FALSE
   /\ holdForPaused' = FALSE
   /\ pausedAllIntent' = FALSE
-  /\ UNCHANGED <<hasRulePaused, hasSchedPaused, queuedHeadless>>
+  /\ UNCHANGED <<hasSchedPaused, queuedHeadless>>
 
 \* The 1 s telemetry poll calls EngineHost.driveService(summary).
 \* In the rejected "holdClearsPaused" design, holding the notification for a user
@@ -364,11 +374,11 @@ ShutdownStaysStopped ==
   (userShutdown /\ app = "closed") =>
     (engine = "stopped" /\ (queuedHeadless = "none" => service = "stopped"))
 
-\* After the user taps Pause all with no active, rule-paused or schedule-paused work left,
-\* once the notification hold is gone (e.g. after process death), service_wanted must stay FALSE,
-\* the service must stay stopped, and a headless restart must never start the engine.
+\* After the user taps Pause all, once the notification hold is gone (e.g. after process death),
+\* service_wanted must stay FALSE, the service must stay stopped, and a headless restart must
+\* never start the engine. Transfers a rule or the schedule had paused do not lift this.
 PausedAllStaysStopped ==
-  (hasUserPaused /\ ~hasActive /\ ~hasRulePaused /\ ~hasSchedPaused /\ app = "closed" /\ ~holdForPaused) =>
+  (pausedAllIntent /\ app = "closed" /\ ~holdForPaused) =>
     (~wanted /\ (queuedHeadless = "none" => service = "stopped") /\ (userPausedAll => engine = "stopped"))
 
 \* While the schedule holds transfers (and no other work or notification hold is active),
@@ -377,8 +387,8 @@ ScheduleHoldStopsService ==
   (scheduleHeld /\ ~RealWork /\ ~(holdForPaused /\ hasUserPaused)) =>
     (queuedHeadless = "none" => service = "stopped")
 
-\* After the user taps Pause all, nothing starts running (even when a rule or schedule clears)
-\* until the user adds or resumes work again.
+\* After the user taps Pause all, nothing runs until Resume all (or new work): not a transfer
+\* a rule or the schedule had paused before, when that rule clears or the schedule window opens.
 PauseAllHoldsEverything ==
   pausedAllIntent => ~hasActive
 
