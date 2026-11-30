@@ -31,6 +31,8 @@ import com.maglev.engine.update.ReleaseFeed
 import com.maglev.engine.update.ReleaseSigner
 import com.maglev.engine.update.UpdateSchedule
 import com.maglev.engine.update.UpdateNotices
+import com.maglev.engine.update.UpdatePicker
+import com.maglev.engine.update.UpdateStore
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.VideoSitesUpdater
 import com.maglev.engine.util.Json
@@ -884,6 +886,41 @@ class MaglevEngineModule : Module() {
                             linkedMapOf("ok" to false, "code" to r.code, "message" to "Couldn't check for updates.", "retryAt" to r.retryAt?.toDouble()),
                         )
                     }
+                }
+            }
+        }
+        // The picker: signed manifests first, 1.1.2's list reader only if that throws. `{ ok: true, info, reason,
+        // newerAndroid, pulled }`; errors NETWORK, HTTP_STATUS, RATE_LIMITED (with retryAt).
+        AsyncFunction("checkUpdate") { appVersion: String, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, appVersion).toMap() }) }
+            }
+        }
+        // Settings > Updates > "Check GitHub without the update signature": tags and GitHub's digests, after a warning.
+        // Same answer as checkUpdate. Writes nothing to the trusted memory.
+        AsyncFunction("checkUpdateUnsigned") { appVersion: String, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch {
+                    val r = try { UpdatePicker.checkUnsigned(c, appVersion, UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
+                    promise.resolve(with(UpdatePicker) { r.toMap() })
+                }
+            }
+        }
+        // What the updater remembers: `{ ok: true, pulled, cantInstall }` (base codes, APK codes), so a saved find can be dropped.
+        AsyncFunction("updateMemory") { promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch {
+                    UpdateStore.clearIfUpdated(c)
+                    promise.resolve(mapOf("ok" to true, "pulled" to UpdateStore.pulled(c).map { it.toDouble() }, "cantInstall" to UpdateStore.cantInstall(c).map { it.toDouble() }))
                 }
             }
         }

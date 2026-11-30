@@ -916,6 +916,15 @@ export interface MaglevEngineApi {
   fetchReleases(appVersion: string): Promise<EngineResult<{ body: string }>>;
   /** What the background check found since the last call (then forgotten). `path`: the downloaded, checked APK. */
   takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>>;
+  /**
+   * The picker: each release's signed manifest, 1.1.2's list reader only if that throws. Errors: NETWORK,
+   * HTTP_STATUS, RATE_LIMITED. `UNSUPPORTED` without the native module (dev, web).
+   */
+  checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /** "Check GitHub without the update signature": tags and GitHub's digests, after a warning. Writes nothing that sticks. */
+  checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
+  updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>>;
   // Lists that update themselves
   /** True only when `sigB64` is a valid ECDSA P-256 signature of `body` under the key embedded in the app. Never throws. */
   verifyListSignature(body: string, sigB64: string): Promise<boolean>;
@@ -997,6 +1006,21 @@ export interface BackgroundRelease {
   apkUrl: string;
   sha256: string;
   size: number;
+  /** The APK's versionCode. */
+  versionCode?: number;
+  /** 0 when unknown. */
+  minSdk?: number;
+  mode?: 'signed' | 'backup' | 'manual';
+}
+/** What `checkUpdate` answers. */
+export interface UpdateCheck {
+  info: BackgroundRelease | null;
+  /** `found`, `none`, `unverified` (the newest release's manifest doesn't check out) or `noKey` (no update key in this build). */
+  reason: 'found' | 'none' | 'unverified' | 'noKey';
+  /** The newest release this phone's Android is too old for, when it is newer than anything offered. */
+  newerAndroid: { version: string; minSdk: number } | null;
+  /** Base versionCodes of every release known to be pulled. */
+  pulled: number[];
 }
 export interface UpdateNetwork {
   connected: boolean;

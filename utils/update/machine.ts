@@ -15,7 +15,7 @@
  *   Any but Managed -> ForeignBuild (signed with another key: it never downloads)
  */
 import type { ManagedBy } from 'maglev-engine';
-import type { UpdateInfo } from './check.ts';
+import { skipKey, type UpdateInfo } from './check.ts';
 
 export type UpdateMode = 'ask' | 'download' | 'auto';
 
@@ -96,7 +96,7 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
     case 'checked':
       if (s.kind !== 'checking') return s;
       if (!e.info) return { kind: 'upToDate' };
-      if (!e.manual && e.skippedVersion === e.info.version) return { kind: 'skipped', version: e.info.version };
+      if (!e.manual && e.skippedVersion === skipKey(e.info)) return { kind: 'skipped', version: e.info.version };
       return { kind: 'available', info: e.info };
     case 'checkFailed':
       return s.kind === 'checking' ? { kind: 'checkFailed' } : s;
