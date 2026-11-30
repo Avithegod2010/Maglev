@@ -157,18 +157,19 @@ stateDiagram-v2
 
 ### Designs tried
 
-Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, be over 150 MB, or (in the passing designs and `MigMarkAfter.cfg`) carry a fix-release tag `v<major>.<minor>.<patch>` that 1.1 to 1.1.2 read and 0.23 to 1.0 don't; two of those at once. Any release can be pulled, the stone only with a replacement. The latest mark is a release GitHub holds: when its holder is pulled or drafted GitHub moves it to a normal release of its own choosing, and the workflow puts it back on the newest plain `v<major>.<minor>` release. The window is 3, standing for 20; the rolling `beta` prerelease (`BETA = TRUE`) takes one place in every design, at the newest end, which is the worst case, leaving 2 for versioned releases, standing for 19. The beta release is never a draft, never offered and never marked latest, so it is not one of the model's releases. With `BETA = TRUE` and `WINDOW = 3` the phone sees exactly what it saw before with `WINDOW = 2`, so every earlier result and state count is unchanged. The phone starts below the stone, on any generation.
+Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, be over 150 MB, or (in the passing designs and `MigMarkAfter.cfg`) carry a fix-release tag `v<major>.<minor>.<patch>` that 1.1 to 1.1.2 read and 0.23 to 1.0 don't; two of those at once. Any release can be pulled, the stone only with a replacement. The latest mark is a release GitHub holds: when its holder is pulled or drafted GitHub moves it to a normal release of its own choosing, and the workflow puts it back on the newest plain `v<major>.<minor>` release. A pull or a drafting checks everything first, then makes its GitHub calls one at a time (`todo`): a phone can check between two calls, and the run can stop after any of them and never make the rest. A publish checks the window with nothing drafted, and drafts afterwards only when the window and the mark still hold with the drafting applied. The window is 3, standing for 20; the rolling `beta` prerelease (`BETA = TRUE`) takes one place in every design, at the newest end, which is the worst case, leaving 2 for versioned releases, standing for 19. The beta release is never a draft, never offered and never marked latest, so it is not one of the model's releases. With `BETA = TRUE` and `WINDOW = 3` the phone sees exactly what it saw before with `WINDOW = 2`, so every earlier result and state count is unchanged. The phone starts below the stone, on any generation.
 
 | Design | What it did | Result |
 |---|---|---|
-| `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull, and a pull or a drafting refused before it changes anything when no release would be left for the latest mark. | All rules hold in all 71,066 reachable states. |
-| `MigWindowOnly.cfg` | As proposed, but nothing goes back to drafts: the window check alone guards 1.1.2. This is the release workflow until drafting is switched on after the fork test. | All rules hold in all 53,454 reachable states. The cost is not a stranded phone: the window check refuses a release once 18 releases 1.1.2 can't use sit above the newest one it can. |
-| `MigRelative.cfg` | The guards compare with the previous release. | `NeverOfferUninstallable` breaks in 3 steps: a new-tag release raises minSdk, then a plain-tagged one with the same minSdk passes "didn't go up", and a 1.1.2 phone on Android 7 is offered it. |
+| `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull, and a pull or a drafting refused before it changes anything when no release would be left for the latest mark. A pull brings back first, then moves the mark, then sets the flag; a drafting moves the mark first, then drafts. | All rules hold in all 678,670 reachable states. |
+| `MigWindowOnly.cfg` | As proposed, but nothing goes back to drafts: the window check alone guards 1.1.2. This is the release workflow until drafting is switched on after the fork test. | All rules hold in all 297,532 reachable states. The cost is not a stranded phone: the window check refuses a release once 18 releases 1.1.2 can't use sit above the newest one it can. |
+| `MigRelative.cfg` | The guards compare with the previous release. The window is 4 here (3 places): with 2 places the window check before publishing refuses the plain release that shows the bug. | `NeverOfferUninstallable` breaks in 3 steps: a new-tag release raises minSdk, then a plain-tagged one with the same minSdk passes "didn't go up", and a 1.1.2 phone on Android 7 is offered it. |
 | `MigNoDrafts.cfg` | Nothing goes back to drafts and nothing checks 1.1.2's window. | `NeverStranded` breaks in 3 steps: two new-tag releases after the stone, and a 1.1.2 phone's window holds only releases it can't read. |
-| `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 3 steps: a normal release, then a prerelease; the normal one goes to drafts though nothing replaced it, and the new updater is offered only the stone. |
+| `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 5 steps: a normal release, then a prerelease; the drafting moves the mark and drafts the normal one though nothing replaced it, and the new updater is offered only the stone. |
 | `MigUiLatest.cfg` | The latest mark can land on a new-tag release (ticked by hand). | `NeverStranded` breaks in 2 steps: a new-tag release takes the mark, and 0.23 to 1.0 are offered nothing. |
 | `MigBetaUncounted.cfg` | The window check forgets the beta release and counts all 20 places as free. | `NeverStranded` breaks in 3 steps: a new-tag release, then a prerelease; the check still finds the stone in 3 places, but with beta in one of them a 1.1.2 phone sees only the two it can't use. |
 | `MigMarkAfter.cfg` | A pull sets the prerelease flag first and only then looks for the release that should hold the latest mark (the first version of "Pull a release"). | `NeverStranded` breaks in 3 steps: a fix release `v<major>.<minor>.<patch>`, then the stone is pulled with it as the replacement; no plain `v<major>.<minor>` is left, so GitHub moves the mark to the fix release, which 0.23 to 1.0 can't read, and they are offered nothing. The window check passes, since 1.1.2 reads fix releases. |
+| `MigMarkLast.cfg` | Every check still comes first, but a run hides releases before it moves the mark: a pull sets the flag, then moves the mark, then brings back what it superseded; a drafting drafts, then moves the mark (the first version of both workflows). | `NeverStranded` breaks in 4 steps: a plain release takes the mark, a new-tag release supersedes it, the drafting drafts it, GitHub moves the mark to the new-tag release, and a 0.23 to 1.0 phone that checks before the mark is put back on the stone is offered nothing. If the run stops there, it stays that way. |
 
 The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes to drafts), 3 is pulled, and the new updater is offered only the stone. A pull now brings back from draft the release it had superseded.
 
@@ -176,18 +177,22 @@ The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes
 
 | Action | Code |
 |---|---|
-| `ReleasePublished` | `release-apk.yml` with `scripts/check-updater-reach.js`: the legacy guards on the real APKs (`--manifest`), `make_latest` passed on every publish, the `/releases/latest` assertion (`latest`), the window check with 19 places before and after publishing (`window`), and drafting superseded releases (`plan-drafts`, never the stone or `beta`), off until the fork test passes (repository variable `UPDATER_DRAFT_SUPERSEDED`). |
-| `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement, and any pull that would leave no plain `v<major>.<minor>` release 0.23 to 1.0 can install (`pull-check`); checks the window first (`window --assume-pulled`); finds the release for the latest mark with the pull applied (`latest --print-intended --assume-pulled`) before changing anything; then sets the prerelease flag, puts the mark on that release, un-drafts what it superseded (`plan-undrafts`, only while drafting is on), and checks again. `plan-drafts` refuses a drafting that would leave no release for the mark the same way. |
+| `ReleasePublished` | `release-apk.yml` with `scripts/check-updater-reach.js`: the legacy guards on the real APKs (`--manifest`), `make_latest` passed on every publish, the `/releases/latest` assertion (`latest`), the window check with 19 places before and after publishing (`window`). Then drafting superseded releases, off until the fork test passes (repository variable `UPDATER_DRAFT_SUPERSEDED`): `plan-drafts` (never the stone or `beta`) refuses, before anything is drafted, a drafting that leaves no release for the mark or no release from the stone on in the window; the step then moves the mark (`latest --print-intended --drafts`) and only then drafts. |
+| `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement, and any pull that would leave no plain `v<major>.<minor>` release 0.23 to 1.0 can install (`pull-check`); plans what comes back from draft with the pull applied (`plan-undrafts --assume-pulled`, only while drafting is on; only releases below the pulled one); checks the window and finds the release for the latest mark with both applied (`window` and `latest --print-intended`, `--assume-pulled --undrafts`) before changing anything. |
+| `GitHubCall` | The calls of those two steps, in order: a pull publishes the planned drafts again, puts the mark on the intended release, then sets the prerelease flag; a drafting puts the mark on the intended release, then drafts. `latest` and `window` check again at the end. |
+| `RunStops` | A failed or cancelled step. A release run that stops after creating its own draft deletes it (`if: failure() \|\| cancelled()`), so no unchecked draft is left for a pull to publish. |
 | `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: `UpdatePicker.check` (`modules/maglev-engine/android/.../update/UpdatePicker.kt`), reached from `runCheck` in `utils/update/index.ts` and from `UpdateSchedule.runOnce`. |
 | `YouInstall` | `AppUpdater.install`; Android has the last word. |
 
-`WindowOk` asks for any installable release in the window, because every model release is the stone or later and installing one moves the phone to the new updater. Before the stone that isn't true, so the code asks for more: the newest release 0.23 to 1.1.2 can install must be in the 19 places, whatever order GitHub lists releases in.
+`WindowOk` asks for any installable release in the window, because every model release is the stone or later and installing one moves the phone to the new updater. Before the stone that isn't true, so the code asks for more: the newest release 0.23 to 1.1.2 can install must be in the 19 places, whatever order GitHub lists releases in. `plan-drafts` also asks that this release is the stone or later: a release from before the stone would pass, but drafting the last one after it (the stone's replacement, once the stone is pulled) leaves 1.1.2 phones with nothing. A pull doesn't ask for that, because pulling a broken stone falls back to the release before it on purpose.
 
 ### What the model leaves out
 
 - Saved finds in 1.1 to 1.1.2: they install a pulled release without a recheck (`LifeTrustSaved.cfg` shows the shape). No release guard can fix that for them.
 - A release Android refuses on one phone for reasons no metadata shows still loops on 1.1.2, which has no memory. Nothing on our side can fix that.
 - versionCode: always up here, as the guard makes it.
+- Each call in `todo` stands for one GitHub call per release. A drafting of several releases is one call in the model; since the mark moves first, a run that stops half way through them leaves fewer drafts, which is safe.
+- Drafts a failed release run leaves: the run deletes its own draft when it fails, and `plan-undrafts` only brings back releases below the pulled one, so such a draft is never published by a pull.
 
 ## Release picking
 
@@ -323,7 +328,7 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 
 | Action | Code |
 |---|---|
-| `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. The signing key: the keys come only from `UpdateKeys.kt` in the tagged tree (no variable); `keys --require` refuses a tree with the new updater that pins fewer than two keys; `sign` refuses a key this tree doesn't pin or any earlier tag with the new updater doesn't pin (`tagsNotPinning` in `scripts/lib/releases.js`). |
+| `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. The signing key: the keys come only from `UpdateKeys.kt` in the tagged tree (no variable); `keys --require` refuses a tree with the new updater that pins fewer than two keys; `sign` refuses a key this tree doesn't pin or any earlier tag with the new updater doesn't pin (`tagsNotPinning` in `scripts/lib/releases.js`), and, while the main key signs, a tree whose backup differs from the one an earlier tag pins (`tagsWithOtherBackup`). `keys --require` also refuses a pinned key that isn't an ECDSA P-256 public key. |
 | `KeyLost` | No code: the backup key's public half is already pinned; the workflow switches to it. |
 | `AttackStarts`, `DeleteManifest`, `ClearFlag`, `AttackEndsAndRepaired` | No Maglev code: whoever can change what GitHub serves, and the maintainer putting things back. |
 | `MaglevChecks` | `UpdatePicker.check`. It reads tags and GitHub's digests (`checkUnsigned`, 1.1.2's list reader in `ReleasePicker`) only when `checkSigned` throws, never when it finds nothing; a build with no update key in `UpdateKeys` finds nothing and says so. The manual "Check GitHub without the update signature" (`checkUpdateUnsigned`) is not modelled as a check, since it is something you choose; neither unsigned path writes the pulled list or "can't install here", and neither installs without a tap. |
@@ -428,7 +433,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 38 of 38 as expected:
+`node scripts/check-models.js specs/app-updater`, 39 of 39 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
@@ -436,14 +441,15 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | AppUpdater | `Today.cfg` | fail | `ForeignNeverDownloads`, 4 steps |
 | AppUpdater | `NaiveWorker.cfg` | fail | `OneDownloadAtATime`, 3 steps |
 | AppUpdater | `TrustRestore.cfg` | fail | `RestoreNeverSkipsVerify`, 4 steps |
-| Migration | `Migration.cfg` | pass | 71,066 states |
-| Migration | `MigWindowOnly.cfg` | pass | 53,454 states |
+| Migration | `Migration.cfg` | pass | 678,670 states |
+| Migration | `MigWindowOnly.cfg` | pass | 297,532 states |
 | Migration | `MigRelative.cfg` | fail | `NeverOfferUninstallable`, 3 steps |
 | Migration | `MigNoDrafts.cfg` | fail | `NeverStranded`, 3 steps |
-| Migration | `MigDraftAll.cfg` | fail | `NeverStranded`, 3 steps |
+| Migration | `MigDraftAll.cfg` | fail | `NeverStranded`, 5 steps |
 | Migration | `MigUiLatest.cfg` | fail | `NeverStranded`, 2 steps |
 | Migration | `MigBetaUncounted.cfg` | fail | `NeverStranded`, 3 steps |
 | Migration | `MigMarkAfter.cfg` | fail | `NeverStranded`, 3 steps |
+| Migration | `MigMarkLast.cfg` | fail | `NeverStranded`, 4 steps |
 | ReleasePicking | `ReleasePicking.cfg` | pass | 140,522 states |
 | ReleasePicking | `PickLive.cfg` | pass (liveness) | 5,076 states |
 | ReleasePicking | `PickWeakCheck.cfg` | fail | `EventuallyOffered` |
@@ -493,3 +499,4 @@ When the new updater is built, on an Android 16 phone with a release build insta
 9. Fill storage until less than 2.5 times the release's size is free. No download starts; the card says there isn't enough space.
 10. Cancel Android's confirm screen. The card offers Install again, and the next day's check still offers the release.
 11. Rename the fork. The check still works.
+12. In the fork, with drafting on, pull the release that holds the latest mark while it supersedes an older one. The run publishes the older one again, moves the mark, and only then sets the prerelease flag: `GET /releases/latest` returns the old holder or the intended release at every point of the run, never one GitHub picked.
