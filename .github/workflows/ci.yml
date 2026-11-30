@@ -351,8 +351,112 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Build signed APK set for Accrescent (main, pull requests into main and tags, when signing secrets exist)
-        if: env.MAGLEV_KEYSTORE_PATH != '' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/'))
+      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
+      - name: Kotlin unit tests (schedule, feed rules, restart policy)
+        run: |
+          cd android
+          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
+
+  # The Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK build instead of
+  # following it. It must stay a separate Gradle run: bundleRelease in the same invocation as assembleRelease makes
+  # plugins/withAbiSplits.js drop the ABI splits. release-apk.yml and job `reuse` read the `accrescent-apks` artifact.
+  apk-set:
+    name: Build Accrescent APK set
+    needs: rust-android
+    # Job-level `if` cannot read secrets, so the steps below skip themselves when there is no keystore.
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
+      # Always all three ABIs: this job only runs for main, pull requests into main and tags.
+      MAGLEV_ABIS: arm64-v8a,armeabi-v7a,x86_64
+      HAS_KEYSTORE: ${{ secrets.MAGLEV_KEYSTORE_B64 != '' }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
+
+    steps:
+      - name: Checkout repository
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Gradle (dependency and build cache)
+        if: env.HAS_KEYSTORE == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # Reads only: the `apk` job writes the Gradle cache, and a second writer would store the same files twice.
+          cache-read-only: true
+
+      - name: Accept Android SDK licenses
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
+
+      - name: Install NDK (retries a corrupt download)
+        if: env.HAS_KEYSTORE == 'true'
+        # Must match the ndkVersion React Native pins; Gradle would otherwise fetch it mid-build with no retry.
+        run: |
+          NDK="ndk;27.1.12297006"
+          for i in 1 2 3; do
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "$NDK" >/dev/null && break
+            echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
+          done
+          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+
+      - name: Restore C++ compile cache (ccache)
+        if: env.HAS_KEYSTORE == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2.25
+        with:
+          # Shares the `apk` job's all-abis cache (same sources, same flags). Only `apk` saves it, so the two jobs
+          # never write the same key.
+          key: android-all-abis
+          max-size: 2G
+          save: false
+
+      - name: Download jniLibs
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: modules/maglev-engine/android/src/main/jniLibs
+
+      - name: Install dependencies
+        if: env.HAS_KEYSTORE == 'true'
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Prebuild Android project
+        if: env.HAS_KEYSTORE == 'true'
+        run: npx expo prebuild --platform android --clean
+
+      - name: Decode release keystore
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
+        run: |
+          (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
+          echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
+          echo "Release keystore decoded"
+
+      - name: Build signed APK set for Accrescent (when signing secrets exist)
+        if: env.MAGLEV_KEYSTORE_PATH != ''
         env:
           MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
           MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
@@ -363,6 +467,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd android && ./gradlew bundleRelease --stacktrace)
+          ccache --show-stats || true
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
           JAR="$RUNNER_TEMP/bundletool.jar"
@@ -385,7 +490,7 @@ jobs:
           ls -lh apkset/maglev.apks
 
       - name: Upload APK set
-        if: env.MAGLEV_KEYSTORE_PATH != '' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/'))
+        if: env.MAGLEV_KEYSTORE_PATH != ''
         uses: actions/upload-artifact@v7
         with:
           name: accrescent-apks
@@ -393,11 +498,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
-      - name: Kotlin unit tests (schedule, feed rules, restart policy)
-        run: |
-          cd android
-          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
 
   contracts:
     name: Contract tests
