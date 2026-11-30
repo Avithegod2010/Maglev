@@ -1,0 +1,560 @@
+name: Beta builds
+
+# Maglev Beta (com.maglev.beta, "Maglev Beta"): a nightly build of dev, and release candidates (RCs) before a release.
+# It installs next to the normal Maglev (plugins/withBetaBuild.js) and is signed with its own beta key, never the
+# release key.
+#
+# Every build goes onto ONE rolling prerelease on this repository, tag `beta`, whose files are replaced each time.
+# Apps 1.1 to 1.1.2 read only the 20 newest releases, so betas may take one of those places and never a second:
+# this workflow never creates another release. The release is always prerelease=true and make_latest=false, so
+# apps up to 1.0 (which read /releases/latest) never see it, and its title changes per build ("Maglev Beta
+# <versionName>") because Obtainium reads the version from the title when the tag never changes.
+#
+# The rules (one beta release; nightlies pause while an RC is up; versionCodes always grow, across rings; a feed
+# never names a missing file) are checked by the model in specs/beta-channel. scripts/beta/plan.js carries them out.
+#
+# Signing: as in ci.yml, the build job never sees a real key. It signs with the public test key; the job `sign`
+# re-signs with the beta key from the `beta-signing` environment and signs feed.json with the beta update key.
+# That environment must allow `main` (schedules always run from the default branch), `dev`, and `rc/*` tags. The
+# owner's setup steps are in handbook/maintaining.md under "Beta builds".
+
+on:
+  schedule:
+    # 03:30 UTC. Builds dev, from main's copy of this file. Skips when dev hasn't moved or an RC is up.
+    - cron: '30 3 * * *'
+  push:
+    # rc/<version>-<n>, for example rc/1.2-1, on the commit that will become the release.
+    tags: ['rc/*']
+  workflow_dispatch:
+    inputs:
+      ring:
+        description: nightly or rc
+        type: choice
+        options: [nightly, rc]
+        default: nightly
+      ref:
+        description: Branch, tag or commit to build
+        type: string
+        default: dev
+      rc_version:
+        description: "rc only: the version this is a candidate for (1.2 or 1.2.1)"
+        type: string
+        default: ''
+      rc_number:
+        description: "rc only, optional: the candidate's number (default: one more than the RC up now, else 1)"
+        type: string
+        default: ''
+      replace_rc:
+        description: "nightly only: withdraw the RC that is up and publish this nightly over it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One beta run at a time, never cancelled half way through a publish: runs queue instead.
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.ref.outputs.sha }}
+      ring: ${{ steps.ref.outputs.ring }}
+      abis: ${{ steps.ref.outputs.abis }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+      version_name: ${{ steps.plan.outputs.version_name }}
+      file_stem: ${{ steps.plan.outputs.file_stem }}
+      rc_version: ${{ steps.plan.outputs.rc_version }}
+      rc_number: ${{ steps.plan.outputs.rc_number }}
+      prev_sha: ${{ steps.plan.outputs.prev_sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Work out the ring and the commit
+        id: what
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_RING: ${{ inputs.ring }}
+          IN_REF: ${{ inputs.ref }}
+          IN_RC_VERSION: ${{ inputs.rc_version }}
+          IN_RC_NUMBER: ${{ inputs.rc_number }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            schedule) RING=nightly; REF=dev; RCV=""; RCN="" ;;
+            push)
+              # rc/<version>-<n>
+              [[ "$REF_NAME" =~ ^rc/([0-9]+\.[0-9]+(\.[0-9]+)?)-([1-9][0-9]{0,2})$ ]] \
+                || { echo "::error::RC tags look like rc/1.2-1, got $REF_NAME"; exit 1; }
+              RING=rc; REF="$GITHUB_SHA"; RCV="${BASH_REMATCH[1]}"; RCN="${BASH_REMATCH[3]}" ;;
+            workflow_dispatch) RING="$IN_RING"; REF="${IN_REF:-dev}"; RCV="$IN_RC_VERSION"; RCN="$IN_RC_NUMBER" ;;
+            *) echo "::error::Unexpected event $EVENT"; exit 1 ;;
+          esac
+          { echo "ring=$RING"; echo "ref=$REF"; echo "rc_version=$RCV"; echo "rc_number=$RCN"; } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the commit to build
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.what.outputs.ref }}
+          # The previous nightly's commit, for the notes, and the scripts at this commit.
+          fetch-depth: 0
+
+      - name: Resolve the commit and ABIs
+        id: ref
+        shell: bash
+        env:
+          RING: ${{ steps.what.outputs.ring }}
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "ring=$RING" >> "$GITHUB_OUTPUT"
+          # Nightlies: arm64 only (the phones testers use; a third of the build time). RCs: every ABI.
+          if [ "$RING" = rc ]; then echo "abis=arm64-v8a,armeabi-v7a,x86_64" >> "$GITHUB_OUTPUT"
+          else echo "abis=arm64-v8a" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Read feed.json on the beta release
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p feed
+          # No release or no feed yet means there is nothing to compare with.
+          gh release download beta --pattern feed.json --dir feed 2>/dev/null || echo "No feed.json on the beta release yet"
+          [ -f feed/feed.json ] && cat feed/feed.json || true
+
+      - name: Decide
+        id: plan
+        shell: bash
+        env:
+          RING: ${{ steps.what.outputs.ring }}
+          HEAD_SHA: ${{ steps.ref.outputs.sha }}
+          RC_VERSION: ${{ steps.what.outputs.rc_version }}
+          RC_NUMBER: ${{ steps.what.outputs.rc_number }}
+          REPLACE_RC: ${{ inputs.replace_rc && 'true' || 'false' }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          FEED: feed/feed.json
+        run: |
+          set -euo pipefail
+          BASE_VERSION=$(node -p "require('./app.json').expo.version") node scripts/beta/plan.js
+          grep '^reason=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
+
+  rust-android:
+    name: Rust Android
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/_rust-android.yml
+    with:
+      abis: ${{ needs.plan.outputs.abis }}
+      ref: ${{ needs.plan.outputs.sha }}
+      keep_symbols: true
+
+  apk:
+    name: Build Maglev Beta
+    needs: [plan, rust-android]
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
+      MAGLEV_ABIS: ${{ needs.plan.outputs.abis }}
+      MAGLEV_APP_VARIANT: beta
+      MAGLEV_BETA_VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+      MAGLEV_BETA_VERSION_NAME: ${{ needs.plan.outputs.version_name }}
+      # The public test key (android-test-key/), as in ci.yml: the job `sign` re-signs with the beta key.
+      MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
+      MAGLEV_KEYSTORE_PASSWORD: maglev-test
+      MAGLEV_KEY_ALIAS: maglev-test
+      MAGLEV_KEY_PASSWORD: maglev-test
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
+    steps:
+      - name: Checkout the commit to build
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Gradle (reads the dev and main caches, writes none)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
+
+      - name: Install NDK (retries a corrupt download)
+        run: |
+          NDK="ndk;27.1.12297006"
+          for i in 1 2 3; do
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "$NDK" >/dev/null && break
+            echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
+          done
+          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+
+      - name: Restore C++ compile cache (ccache)
+        uses: hendrikmuhs/ccache-action@v1.2.25
+        with:
+          key: android-${{ needs.plan.outputs.ring == 'rc' && 'all-abis' || 'arm64' }}
+          max-size: 2G
+          save: false
+
+      - name: Download jniLibs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: modules/maglev-engine/android/src/main/jniLibs
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Prebuild Android project (com.maglev.beta)
+        run: npx expo prebuild --platform android --clean
+
+      - name: Build release APKs
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - name: Check package, test key and versionCodes
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          TEST_CERT=$(keytool -exportcert -keystore "$MAGLEV_KEYSTORE_PATH" -storepass "$MAGLEV_KEYSTORE_PASSWORD" -alias "$MAGLEV_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            NAME=$(basename "$apk" -release.apk); ABI=${NAME#app-}
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            BADGING=$("$AAPT2" dump badging "$apk")
+            CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)
+            VNAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+            echo "$NAME: $PKG $VNAME ($CODE), signer $CERT"
+            [ "$CERT" = "$TEST_CERT" ] || { echo "::error::$NAME is not signed with the test key"; exit 1; }
+            [ "$PKG" = com.maglev.beta ] || { echo "::error::$NAME is $PKG, expected com.maglev.beta"; exit 1; }
+            [ "$CODE" = "$((MAGLEV_BETA_VERSION_CODE * 10 + ${DIGIT[$ABI]}))" ] || { echo "::error::$NAME has versionCode $CODE"; exit 1; }
+            [ "$VNAME" = "$MAGLEV_BETA_VERSION_NAME" ] || { echo "::error::$NAME has versionName $VNAME"; exit 1; }
+          done
+
+      - name: Collect the Hermes source map
+        shell: bash
+        run: |
+          mkdir -p symbols-js
+          MAP=$(ls android/app/build/generated/sourcemaps/react/release/*.map 2>/dev/null | head -n 1 || true)
+          if [ -n "$MAP" ]; then cp "$MAP" symbols-js/; else echo "::warning::No Hermes source map found; the symbols zip has the native library only"; fi
+
+      - name: Upload APKs for the beta key
+        uses: actions/upload-artifact@v7
+        with:
+          name: beta-apks-to-sign
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the source map
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-js
+          path: symbols-js
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # Holds the beta key and the beta update key. Runs none of the repository's build code: it checks out two
+  # scripts and the pinned release certificate, re-signs with apksigner, and signs feed.json with openssl.
+  sign:
+    name: Sign with the beta key
+    needs: [plan, apk]
+    runs-on: ubuntu-latest
+    environment: beta-signing
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      RING: ${{ needs.plan.outputs.ring }}
+      FILE_STEM: ${{ needs.plan.outputs.file_stem }}
+      VERSION_NAME: ${{ needs.plan.outputs.version_name }}
+      VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+      HEAD_SHA: ${{ needs.plan.outputs.sha }}
+      RC_VERSION: ${{ needs.plan.outputs.rc_version }}
+      RC_NUMBER: ${{ needs.plan.outputs.rc_number }}
+      # The beta certificate's SHA-256 (lowercase hex), an environment variable the owner sets with the key. A
+      # wrong secret then fails here instead of shipping a build testers can't update to.
+      BETA_CERT_SHA256: ${{ vars.MAGLEV_BETA_CERT_SHA256 }}
+    steps:
+      - name: Checkout the files this job reads
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            android-test-key/maglev-test.jks
+            scripts/beta/feed.js
+            modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download the test-signed APKs
+        uses: actions/download-artifact@v8
+        with:
+          name: beta-apks-to-sign
+          path: to-sign
+
+      - name: Decode the beta keystore
+        env:
+          MAGLEV_BETA_KEYSTORE_B64: ${{ secrets.MAGLEV_BETA_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$MAGLEV_BETA_KEYSTORE_B64" ]; then
+            echo "::error::The beta-signing environment has no MAGLEV_BETA_KEYSTORE_B64 secret (handbook/maintaining.md, Beta builds)."; exit 1
+          fi
+          [[ "$BETA_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Set the MAGLEV_BETA_CERT_SHA256 variable in the beta-signing environment."; exit 1; }
+          (umask 077; printf '%s' "$MAGLEV_BETA_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-beta.jks")
+
+      - name: Re-sign with the beta key and name the files
+        env:
+          MAGLEV_BETA_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_BETA_KEYSTORE_PASSWORD }}
+          MAGLEV_BETA_KEY_ALIAS: ${{ secrets.MAGLEV_BETA_KEY_ALIAS }}
+          MAGLEV_BETA_KEY_PASSWORD: ${{ secrets.MAGLEV_BETA_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          # Nightlies publish arm64 only; the build also makes a universal APK, which is left out.
+          WANT="arm64-v8a"
+          [ "$RING" = rc ] && WANT="arm64-v8a armeabi-v7a x86_64 universal"
+          mkdir -p out/apks
+          for abi in $WANT; do
+            IN="to-sign/app-${abi}-release.apk"
+            test -f "$IN" || { echo "::error::app-${abi}-release.apk missing"; ls to-sign; exit 1; }
+            "$APKSIGNER" sign --ks "$RUNNER_TEMP/maglev-beta.jks" --ks-key-alias "$MAGLEV_BETA_KEY_ALIAS" \
+              --ks-pass env:MAGLEV_BETA_KEYSTORE_PASSWORD --key-pass env:MAGLEV_BETA_KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+              --out "out/apks/${FILE_STEM}-${abi}.apk" "$IN"
+          done
+          rm -f "$RUNNER_TEMP/maglev-beta.jks"
+          ls -lh out/apks
+
+      - name: Verify the beta signature (never the release key, never the test key)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          ZIPALIGN=$(ls -d "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -n 1)
+          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
+          for apk in out/apks/*.apk; do
+            NAME=$(basename "$apk")
+            OUT=$("$APKSIGNER" verify -v --print-certs "$apk")
+            CERT=$(echo "$OUT" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            echo "$NAME: signer $CERT"
+            if echo "$RELEASE_CERTS" | grep -qx "$CERT"; then echo "::error::$NAME is signed with the RELEASE key"; exit 1; fi
+            [ "$CERT" != "$TEST_CERT" ] || { echo "::error::$NAME is still signed with the test key"; exit 1; }
+            [ "$CERT" = "$BETA_CERT_SHA256" ] || { echo "::error::$NAME is not signed with the beta certificate $BETA_CERT_SHA256"; exit 1; }
+            echo "$OUT" | grep -q 'Number of signers: 1' || { echo "::error::$NAME has more than one signer"; exit 1; }
+            "$ZIPALIGN" -c -P 16 4 "$apk" >/dev/null || { echo "::error::$NAME lost its alignment"; exit 1; }
+          done
+
+      - name: Write and sign feed.json, write SHA256SUMS
+        env:
+          MAGLEV_BETA_UPDATE_KEY_PEM: ${{ secrets.MAGLEV_BETA_UPDATE_KEY_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "$MAGLEV_BETA_UPDATE_KEY_PEM" ] || { echo "::error::The beta-signing environment has no MAGLEV_BETA_UPDATE_KEY_PEM secret."; exit 1; }
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          AAPT2="$AAPT2" node scripts/beta/feed.js out/apks out/feed.json
+          KEY="$RUNNER_TEMP/beta-update.pem"
+          (umask 077; printf '%s\n' "$MAGLEV_BETA_UPDATE_KEY_PEM" > "$KEY")
+          # ECDSA P-256 over the file's exact bytes, base64 of the DER signature: the same form as a stable
+          # release's update manifest, under a different key.
+          openssl pkey -in "$KEY" -noout -text 2>/dev/null | grep -q 'prime256v1\|P-256' || { echo "::error::The beta update key is not an ECDSA P-256 key"; rm -f "$KEY"; exit 1; }
+          openssl dgst -sha256 -sign "$KEY" -out "$RUNNER_TEMP/feed.der" out/feed.json
+          openssl pkey -in "$KEY" -pubout -out "$RUNNER_TEMP/beta-update.pub"
+          rm -f "$KEY"
+          base64 -w0 "$RUNNER_TEMP/feed.der" > out/feed.json.sig
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/beta-update.pub" -signature "$RUNNER_TEMP/feed.der" out/feed.json
+          (cd out/apks && sha256sum *.apk) > out/SHA256SUMS
+          cat out/SHA256SUMS
+
+      - name: Upload the signed build
+        uses: actions/upload-artifact@v7
+        with:
+          name: beta-signed
+          path: out
+          if-no-files-found: error
+          # Older builds stay here for the owner after the release moves on.
+          retention-days: 90
+
+  publish:
+    name: Update the beta release
+    needs: [plan, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RING: ${{ needs.plan.outputs.ring }}
+      HEAD_SHA: ${{ needs.plan.outputs.sha }}
+      PREV_SHA: ${{ needs.plan.outputs.prev_sha }}
+      FILE_STEM: ${{ needs.plan.outputs.file_stem }}
+      VERSION_NAME: ${{ needs.plan.outputs.version_name }}
+      VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+      RC_VERSION: ${{ needs.plan.outputs.rc_version }}
+      BETA_CERT_SHA256: ${{ vars.MAGLEV_BETA_CERT_SHA256 }}
+    steps:
+      - name: Checkout the built commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Download the signed build
+        uses: actions/download-artifact@v8
+        with:
+          name: beta-signed
+          path: out
+
+      - name: Download the symbols
+        uses: actions/download-artifact@v8
+        with:
+          pattern: symbols-*
+          path: symbols
+
+      - name: Zip the symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd symbols && zip -qr "../out/${FILE_STEM}-diagnostics-symbols.zip" .)
+          ls -lh out
+
+      - name: Check again that this build may replace what is up
+        # The release may have changed while this run built (an RC went up, or a stable tag came out).
+        shell: bash
+        env:
+          FEED: now/feed.json
+          RC_NUMBER: ${{ needs.plan.outputs.rc_number }}
+          REPLACE_RC: ${{ inputs.replace_rc && 'true' || 'false' }}
+          FORCE: 'true'
+          EXPECT_CODE: ${{ needs.plan.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          mkdir -p now
+          gh release download beta --pattern feed.json --dir now 2>/dev/null || true
+          node scripts/beta/plan.js > now/decision
+          cat now/decision
+          grep -qx 'build=true' now/decision || { echo "::error::$(grep '^reason=' now/decision | cut -d= -f2-)"; exit 1; }
+
+      - name: Write the notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "**Maglev Beta $VERSION_NAME**, built from \`${HEAD_SHA:0:7}\`."
+            echo
+            echo "Beta builds are built from unfinished code. They may break, lose their own data or fail to start. Keep using the normal Maglev for anything you care about. Maglev Beta installs next to it as a separate app."
+            echo
+            echo "Maglev keeps a record of its own crashes on the phone. Beta builds will keep a more detailed log. Neither is ever sent anywhere; you share it yourself if you want to."
+            echo
+            if [ -n "$BETA_CERT_SHA256" ]; then echo "Signing certificate SHA-256: \`$BETA_CERT_SHA256\`"; echo; fi
+            NOTES="release-notes/${RC_VERSION}.md"
+            if [ "$RING" = rc ] && [ -f "$NOTES" ]; then
+              echo "## Release candidate for $RC_VERSION"; echo; cat "$NOTES"
+            else
+              echo "## Changes"
+              echo
+              if [ -n "$PREV_SHA" ] && git cat-file -e "$PREV_SHA^{commit}" 2>/dev/null; then
+                RANGE="$PREV_SHA..$HEAD_SHA"
+                echo "Since \`${PREV_SHA:0:7}\`: https://github.com/$GH_REPO/compare/$PREV_SHA...$HEAD_SHA"
+              else
+                RANGE="-30 $HEAD_SHA"
+                echo "The last 30 commits."
+              fi
+              echo
+              # Grouped by Conventional Commit type; merge commits left out.
+              git log --no-merges --format='%s' $RANGE | awk '
+                { t = "Other"; if (match($0, /^[a-z]+(\([^)]*\))?!?:/)) { split($0, a, /[(:!]/); t = a[1] } lines[t] = lines[t] "- " $0 "\n" }
+                END { order = "feat fix perf refactor docs test ci chore build Other"; n = split(order, o, " ");
+                      for (i = 1; i <= n; i++) if (o[i] in lines) printf "### %s\n\n%s\n", o[i], lines[o[i]] }'
+            fi
+          } > out/notes.md
+          cat out/notes.md
+
+      # Order matters (FeedFirst in the model): the APKs and symbols go up under their new names first, then
+      # SHA256SUMS, then feed.json and its signature, then the previous build's files go, then the title. A check
+      # at any moment sees either the old feed, no feed (try again later), or the new feed with its APKs present.
+      - name: Create the beta release once, if it is missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GH_REPO/releases/tags/beta" --jq .id >/dev/null 2>&1; then
+            # Never deleted and created again afterwards: the release keeps its id and its one place in the list.
+            gh api -X POST "repos/$GH_REPO/releases" -f tag_name=beta -f target_commitish="$HEAD_SHA" \
+              -f name="Maglev Beta $VERSION_NAME" -F prerelease=true -F draft=false -f make_latest=false \
+              -F body=@out/notes.md --jq '.html_url'
+          fi
+
+      - name: Move the beta tag to the built commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The tag ruleset covers refs/tags/v* only, so this token may move `beta`.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/beta" -f sha="$HEAD_SHA" -F force=true --jq '.object.sha'
+
+      - name: Upload the APKs and symbols
+        run: gh release upload beta out/apks/*.apk "out/${FILE_STEM}-diagnostics-symbols.zip" --clobber
+
+      - name: Upload SHA256SUMS
+        run: gh release upload beta out/SHA256SUMS --clobber
+
+      - name: Replace feed.json and its signature
+        run: gh release upload beta out/feed.json out/feed.json.sig --clobber
+
+      - name: Delete the previous build's files
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEEP=$(cd out/apks && { printf '%s\n' *.apk; echo "${FILE_STEM}-diagnostics-symbols.zip"; echo SHA256SUMS; echo feed.json; echo feed.json.sig; })
+          gh release view beta --json assets --jq '.assets[].name' | while read -r name; do
+            if ! grep -qxF "$name" <<<"$KEEP"; then
+              echo "Deleting $name"
+              gh release delete-asset beta "$name" --yes
+            fi
+          done
+
+      - name: Set the title and notes (prerelease, never latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ID=$(gh api "repos/$GH_REPO/releases/tags/beta" --jq .id)
+          gh api -X PATCH "repos/$GH_REPO/releases/$ID" -f name="Maglev Beta $VERSION_NAME" \
+            -F prerelease=true -F draft=false -f make_latest=false -F body=@out/notes.md --jq '.html_url'
+          # A prerelease can never be the latest release; check it, since apps up to 1.0 read only that one.
+          LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
+          [ "$LATEST" != beta ] || { echo "::error::The beta release is marked latest"; exit 1; }
+          echo "Published Maglev Beta $VERSION_NAME" >> "$GITHUB_STEP_SUMMARY"

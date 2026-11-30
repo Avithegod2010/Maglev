@@ -65,8 +65,10 @@ IssueTracker: https://github.com/${REPO}/issues
 Changelog: https://github.com/${REPO}/releases
 EOF
 
-# Newest releases first; drafts excluded. Each must carry the three split APKs.
-gh release list --repo "$REPO" --exclude-drafts --limit "$KEEP_RELEASES" --json tagName -q '.[].tagName' |
+# Newest releases first; drafts and prereleases excluded. Prereleases are the rolling `beta` release (Maglev Beta,
+# another app id and key, whose APK names also end in -arm64-v8a.apk) and pulled releases; neither belongs here.
+# Each must carry the three split APKs.
+gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit "$KEEP_RELEASES" --json tagName -q '.[].tagName' |
   while read -r tag; do
     gh release download "$tag" --repo "$REPO" --dir repo \
       --pattern '*-arm64-v8a.apk' --pattern '*-armeabi-v7a.apk' --pattern '*-x86_64.apk' --skip-existing ||

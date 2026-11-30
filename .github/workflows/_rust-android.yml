@@ -12,6 +12,16 @@ on:
         type: string
         required: false
         default: 'arm64-v8a,armeabi-v7a,x86_64'
+      ref:
+        description: Commit or branch to build; empty builds the commit that started the run
+        type: string
+        required: false
+        default: ''
+      keep_symbols:
+        description: Also upload the unstripped library (symbols-<abi>), so a native stack can be read later
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +62,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # The beta workflow runs from main (schedules always do) but builds dev.
+          ref: ${{ inputs.ref }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -84,7 +97,13 @@ jobs:
         env:
           # Android 15 requires 16 KB ELF page alignment.
           RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+          KEEP_SYMBOLS: ${{ inputs.keep_symbols }}
         run: |
+          # With keep_symbols the linker keeps symbols and line tables; the copy that ships is stripped in the next
+          # step, so the APK is the same size as without it. Set only then: Cargo rejects an empty value.
+          if [ "$KEEP_SYMBOLS" = true ]; then
+            export CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+          fi
           # Use the committed Cargo.lock when it is tracked (reproducible builds). The first run has none.
           LOCKED=""
           if git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then LOCKED="--locked"; fi
@@ -98,6 +117,26 @@ jobs:
         with:
           name: cargo-lock
           path: native/maglev-core/Cargo.lock
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep the unstripped library, strip the one that ships
+        if: inputs.keep_symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          SO="native/maglev-core/target/${{ matrix.target }}/release/libmaglev_core.so"
+          mkdir -p symbols-stage/${{ matrix.abi }}
+          cp "$SO" symbols-stage/${{ matrix.abi }}/libmaglev_core.so
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all "$SO"
+          ls -l symbols-stage/${{ matrix.abi }}/libmaglev_core.so "$SO"
+
+      - name: Upload symbols artifact
+        if: inputs.keep_symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ matrix.abi }}
+          path: symbols-stage
           if-no-files-found: error
           retention-days: 90
 
