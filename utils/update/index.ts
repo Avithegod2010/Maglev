@@ -320,7 +320,9 @@ async function runDownload(info: UpdateInfo): Promise<void> {
     if (res.code === 'CANT_INSTALL_HERE') void checkNow({ manual: false });
     return;
   }
-  // An unsigned find is never kept for a restart: it was shown once, for this session.
+  // A manual unsigned find is never kept for a restart: it was shown once, for this session. A signed find and the
+  // crash backup's are kept; either way the install checks the release again first, and the backup's never installs
+  // without a tap.
   if (isSigned(info) || info.mode === 'backup') updateUpdatePrefs({ pending: { info, path: res.path } });
   dispatch({ type: 'downloaded', path: res.path });
   await routeReady();
@@ -347,9 +349,13 @@ export async function installNow(): Promise<void> {
   if (next.kind === 'installing') await sendInstall(next.path, false, next.info.sha256);
 }
 
-/** The release hash comes from `pending` (the verified download), falling back to the state's own info. */
+/**
+ * The release hash is the state's own: it is the find whose file is at `path`. A saved `pending` from an earlier
+ * download (a manual unsigned find is never saved) must not pair its hash with another file.
+ */
 async function sendInstall(path: string, silent: boolean, stateSha: string): Promise<void> {
-  const sha256 = getUpdatePrefs().pending?.info.sha256 ?? stateSha;
+  const pending = getUpdatePrefs().pending;
+  const sha256 = pending && pending.path === path ? pending.info.sha256 : stateSha;
   const res = await maglevEngine.installUpdate(path, silent, sha256).catch(
     () => ({ ok: false as const, code: 'INSTALL_FAILED', message: '' }),
   );
@@ -410,9 +416,41 @@ async function onActive(): Promise<void> {
   const due = autoCheckDue({ now: Date.now(), lastCheckAt: p.lastCheckAt, autoCheck: p.updateAutoCheck, managedBy });
   // A failed download or install waits for the next daily check, not for Maglev to restart.
   const settled = ['idle', 'upToDate', 'checkFailed', 'skipped', 'downloadFailed', 'installFailed'].includes(state.kind);
-  if (due && settled) {
-    if (networkAllows(await readNet(), rules())) await checkNow({ manual: false });
+  // A find nothing is happening to yet is checked again too, so a pull or a newer release reaches the card.
+  const holding = ['available', 'waiting', 'waitingForWifi', 'readyAsk'].includes(state.kind);
+  if (due && (settled || holding)) {
+    if (!networkAllows(await readNet(), rules())) return;
+    if (settled) await checkNow({ manual: false });
+    else await recheckFind();
   }
+}
+
+/**
+ * The daily check while a find waits on the card. The same release still the pick: nothing changes, and a file
+ * already downloaded stays Ready. Pulled, or something else is the pick now: the find is forgotten and the result is
+ * routed like any check. A failed check keeps the find; the install checks again anyway.
+ */
+async function recheckFind(): Promise<void> {
+  const kind = state.kind;
+  const held = 'info' in state ? state.info : null;
+  if (!held) return;
+  updateUpdatePrefs({ lastCheckAt: Date.now() });
+  let info: UpdateInfo | null;
+  try {
+    info = await runCheck();
+  } catch {
+    return;
+  }
+  if (state.kind !== kind || !('info' in state) || state.info.sha256 !== held.sha256) return;
+  if (info && info.sha256 === held.sha256) return;
+  updateUpdatePrefs({ pending: null, available: null });
+  if (kind === 'waitingForWifi') stopWifiWatch();
+  void maglevEngine.clearUpdateNotice('available').catch(() => {});
+  void maglevEngine.clearUpdateNotice('ready').catch(() => {});
+  dispatch({ type: 'stale' });
+  dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual: false });
+  updateUpdatePrefs({ available: state.kind === 'available' ? state.info : null });
+  await routeFound();
 }
 
 /**

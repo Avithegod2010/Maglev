@@ -179,12 +179,13 @@ On the Android 16 phone, with USB debugging, next to the real Maglev. The rehear
 | 4 | Install. | Android's confirm screen, then Maglev Rehearsal 1.2 (`adb shell dumpsys package com.maglev.rehearsal \| grep versionName` shows 1.2). |
 | 5 | Check. | "You're up to date": the signed check verified the 1.2 manifest. |
 | 6 | After step 6 (1.3): Check. Download, don't install. | 1.3 offered, downloaded, Install waiting. |
-| 7 | After step 7 (pull 1.3): open Maglev Rehearsal, or Check. | The 1.3 card goes away, its file is deleted, and 1.3 is never offered again. |
-| 8 | Clear the prerelease flag on `v1.3` in the web UI, Check, then put the flag back. | Still not offered: the pull is remembered. |
-| 9 | After step 9 (1.3.1): Check, install. | 1.3.1 offered and installed. |
-| 10 | Delete `maglev-update.json` from the newest release, Check. | It offers nothing newer and says it couldn't verify the update information. Settings → Updates → "Check GitHub without the update signature" finds it, says so, and still checks the file before installing. Upload the manifest again afterwards (`gh release upload --clobber`). |
-| 11 | Fill storage until less than 2.5 times the APK's size is free, then Check and Download. | No download starts; the card says there isn't enough space. |
-| 12 | Window: `adb uninstall com.maglev.rehearsal`, install the 1.1.2 rehearsal APK again, fill the window to 18 unusable releases, Check. | 1.1.2 still offers the newest release it can install. At 19 it offers nothing, which is what the window check exists to prevent. |
+| 7 | After step 7 (pull 1.3): tap Install on the 1.3 card. | Nothing installs: the check right before the install no longer picks 1.3 (only its prerelease flag says it is pulled so far), the file is deleted, the card goes and the check says up to date. Left alone instead, the next daily background check deletes the file and the "ready" notice, and the app drops the card at its next daily check. |
+| 8 | After step 9 (1.3.1): Check. Tap "Skip this version" on the 1.3.1 card. | 1.3.1 offered; its signed list names 1.3 as pulled, and the phone keeps that. |
+| 9 | Delete `maglev-update.json` and `.sig` from `v1.3.1`, clear the prerelease flag on `v1.3` in the web UI, Check. Then upload the two files again (`gh release upload --clobber`) and put the flag back. | Nothing offered, and it says it couldn't verify the update information: 1.3 stays hidden although GitHub now shows it as a normal release, because the pull is remembered. Before step 9 of the release sequence this can't pass: until a signed list names the pull, the flag is all the phone has. |
+| 10 | Check, install. | 1.3.1 offered (a Check you tap ignores the skip) and installed. |
+| 11 | Delete `maglev-update.json` from the newest release, Check. | It offers nothing newer and says it couldn't verify the update information. Settings → Updates → "Check GitHub without the update signature" finds it, says so, and still checks the file before installing. Upload the manifest again afterwards (`gh release upload --clobber`). |
+| 12 | Fill storage until less than 2.5 times the APK's size is free, then Check and Download. | No download starts; the card says there isn't enough space. |
+| 13 | Window: `adb uninstall com.maglev.rehearsal`, install the 1.1.2 rehearsal APK again, fill the window to 18 unusable releases, Check. | 1.1.2 still offers the newest release it can install. At 19 it offers nothing, which is what the window check exists to prevent. |
 
 ## Clean up
 

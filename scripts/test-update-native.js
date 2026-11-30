@@ -95,7 +95,7 @@ check('install takes the release sha and verifies against it, not the file name'
 check('every catch after createSession abandons the session', (install.match(/abandon\(installer, sessionId\)/g) || []).length === 2 && install.indexOf('sessionId = id') > install.indexOf('createSession') && /abandonSession\(id\)/.test(upd));
 check('MODE_FULL_INSTALL session', /SessionParams\.MODE_FULL_INSTALL/.test(install));
 const silentUse = [...install.matchAll(/USER_ACTION_NOT_REQUIRED/g)].length;
-check('USER_ACTION_NOT_REQUIRED only with silent, API 31+', silentUse === 1 && /if \(silent && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.S\) \{\s*params\.setRequireUserAction\(PackageInstaller\.SessionParams\.USER_ACTION_NOT_REQUIRED\)/.test(install));
+check('USER_ACTION_NOT_REQUIRED only with silent on a signed offer, API 31+', silentUse === 1 && /val quiet = silent && offer\?\.mode == UpdatePicker\.MODE_SIGNED/.test(install) && /if \(quiet && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.S\) \{\s*params\.setRequireUserAction\(PackageInstaller\.SessionParams\.USER_ACTION_NOT_REQUIRED\)/.test(install));
 check('setRequestUpdateOwnership only on API 34+', /if \(Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.UPSIDE_DOWN_CAKE\) \{[^}]*setRequestUpdateOwnership\(true\)/.test(install));
 check('the status PendingIntent goes to UpdateInstallReceiver and is FLAG_MUTABLE on API 31+', /Intent\(context, UpdateInstallReceiver::class\.java\)/.test(install) && /FLAG_MUTABLE/.test(install) && /PendingIntent\.getBroadcast/.test(install) && /session\.commit\(pi\.intentSender\)/.test(install));
 check('canRequestPackageInstalls() false returns needs_permission', /canRequestPackageInstalls\(\)/.test(install) && /"status" to "needs_permission"/.test(install));
@@ -153,7 +153,7 @@ console.log('\n[wiring: network rules, restore, notices, player, check flag]');
 check('downloadNow checks readNet and networkAllows, and fails with BLOCKED', /async function downloadNow[\s\S]*?networkAllows\(await readNet\(\), rules\(\)\)[\s\S]*?code: 'BLOCKED'/.test(idx));
 check('the download carries the VPN-only rule to Kotlin', /downloadUpdate\(info\.apkUrl, info\.sha256, info\.size, rules\(\)\.vpnOnly\)/.test(idx));
 check('the card says the BLOCKED sentence', /Your network settings block this download right now\./.test(read('constants/copy.ts')));
-check('install passes the sha from pending', /getUpdatePrefs\(\)\.pending\?\.info\.sha256 \?\? stateSha/.test(idx) && /installUpdate\(path, silent, sha256\)/.test(idx));
+check('install passes the sha of the file at that path', /pending && pending\.path === path \? pending\.info\.sha256 : stateSha/.test(idx) && /installUpdate\(path, silent, sha256\)/.test(idx));
 check('available is persisted on check, restored and re-routed at startup', /available: state\.kind === 'available' \? state\.info : null/.test(idx) && /async function restoreAvailable/.test(idx) && /await restoreAvailable\(\)/.test(idx));
 check('startup cleanup keeps the pending or available sha', /cleanupUpdates\(keep\.pending\?\.path \?\? null, \(keep\.pending\?\.info \?\? keep\.available\)\?\.sha256 \?\? null\)/.test(idx));
 check('notifiedVersion stops a restored update from posting again', /notifiedVersion === key\) return/.test(idx) && /updateUpdatePrefs\(\{ notifiedVersion: key \}\)/.test(idx));

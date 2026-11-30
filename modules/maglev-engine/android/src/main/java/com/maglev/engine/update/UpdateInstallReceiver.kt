@@ -91,7 +91,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 val res = AppUpdater.install(app, path, false, sha)
                 if (res["ok"] != true) {
                     emit(res)
-                    UpdateNotices.show(app, "ready", version)
+                    // After these the file is gone and the release is no longer offered: no notice to tap again.
+                    if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
                 } else if (res["status"] == "needs_permission") {
                     UpdateNotices.show(app, "ready", version)
                 }
@@ -122,5 +123,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         const val EXTRA_PATH = "path"
         const val EXTRA_SHA = "sha256"
         const val EXTRA_VERSION = "version"
+        /** Install refusals after which the file is deleted: the same list as DROPS_FIND in utils/update/index.ts. */
+        private val DROPS_FILE = setOf("UPDATE_INVALID", "CANT_INSTALL_HERE", "UPDATE_PULLED", "UPDATE_SUPERSEDED")
     }
 }
