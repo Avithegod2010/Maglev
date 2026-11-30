@@ -27,8 +27,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  models:
+    name: Models
+    runs-on: ubuntu-latest
+    # The first job: every other job in this file waits for it, directly or through another job, so a failing
+    # model stops the run here.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Setup Java
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        # check-models.js downloads tla2tools.jar into .cache/tla and checks its sha256. The key is the jar's
+        # version (TLA_VERSION in that script); change both together.
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Check every model
+        run: node scripts/check-models.js
+
   rust-test:
     name: Rust tests (no JNI feature)
+    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -59,6 +93,7 @@ jobs:
 
   js:
     name: JS checks (typecheck, tests, assistant eval)
+    needs: models
     runs-on: ubuntu-latest
     # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
     steps:
@@ -93,6 +128,7 @@ jobs:
   # instead of building them again. Otherwise main builds. This job only looks; it downloads nothing.
   reuse:
     name: Reuse pull request APKs
+    needs: models
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -137,9 +173,10 @@ jobs:
 
   rust-android:
     name: Rust Android
-    needs: reuse
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing).
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    needs: [models, reuse]
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), but never after a failed
+    # model: reuse is skipped then too, so the models result has to be checked here.
+    if: ${{ !cancelled() && needs.models.result == 'success' && needs.reuse.outputs.found != 'true' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
       # Release builds (main, and pull requests into main) build all three ABIs; everything else builds arm64 only.
@@ -471,8 +508,9 @@ jobs:
   # and v3 signatures and keeps native libraries 16 KB aligned, exactly as Gradle signs them.
   sign:
     name: Sign with the release key
-    needs: [reuse, apk, apk-set]
-    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    needs: [models, reuse, apk, apk-set]
+    # models is listed so a failing model blocks signing even if the other jobs' conditions change.
+    if: ${{ !cancelled() && needs.models.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -687,8 +725,61 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/maglev-release.jks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"
 
+  updater-reach:
+    name: Legacy updaters still reach the next release
+    # Every updater from 0.23 to 1.1.2 is installed somewhere and can't be changed. On a pull request that touches
+    # versioning, the ABI split, the updater or the release scripts, simulate the next releases against all of them.
+    needs: models
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The guard loads every earlier tag's updater.
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Does this pull request touch the updater or the release?
+        id: touched
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing the updater guards depend on changed."
+          fi
+
+      - name: Install TypeScript for the updater guard
+        if: steps.touched.outputs.run == 'true'
+        run: |
+          TS=$(node -p "require('./package-lock.json').packages['node_modules/typescript'].version")
+          npm install --prefix "$RUNNER_TEMP/ts" --no-save --no-audit --no-fund "typescript@$TS"
+
+      - name: Simulate this version, the next patch and the next minor release
+        if: steps.touched.outputs.run == 'true'
+        env:
+          NODE_PATH: ${{ runner.temp }}/ts/node_modules
+        run: |
+          set -euo pipefail
+          read -r V P N < <(node -e "
+            const v = require('./app.json').expo.version.split('.').map(Number);
+            const [a, b, c = 0] = v;
+            console.log('v' + v.join('.'), 'v' + a + '.' + b + '.' + (c + 1), 'v' + a + '.' + (b + 1));")
+          for tag in "$V" "$P" "$N"; do
+            node scripts/check-updater-reach.js --simulate "$tag" --min-sdk 24
+          done
+
   contracts:
     name: Contract tests
+    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

@@ -1,6 +1,6 @@
 # Never strand an installed app
 
-Status: proposed, round 3. Phase 2, the app side, is built (`update/UpdatePicker.kt` and its neighbours); phases 0 and 1, the release side, are not yet. The owner approved the simpler design (one signed manifest per release, no feed); the models check it. The open questions were decided on 2026-11-30 (see [Decisions](#decisions)). Drafting superseded releases is approved but switched on only after the fork test passes.
+Status: built for 1.2, the stepping stone. The release side (phases 0 and 1) is built: the guards, the signed manifest, "Pull a release" and the F-Droid repo changes; drafting superseded releases is in the workflow but off. The app side (phase 2) is built too (`update/UpdatePicker.kt` and its neighbours). The owner approved the simpler design (one signed manifest per release, no feed); the models check it. The open questions were decided on 2026-11-30 (see [Decisions](#decisions)). Drafting superseded releases is approved but switched on only after the fork test passes.
 
 Goal: every version of Maglev we ship from now on keeps finding an update it can install, whatever we change later: the tag shape, the version scheme, the latest mark, the APK names and sizes, the minimum Android version, the signing key, or the repository's name. A release we pull because it is broken stops being offered, everywhere. Nobody who can change what GitHub serves, but holds none of our keys, can make a phone install bytes we didn't release, install a release it knows we pulled, or leave it stuck after they stop.
 
