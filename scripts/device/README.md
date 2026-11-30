@@ -3,6 +3,10 @@
 Scripts that run against a real phone over adb. They never install, uninstall, clear data or change settings,
 and they delete only the files they created.
 
+They test `com.maglev` by default. A pull request build is `com.maglev.pr` ("Maglev PR"), which installs next to the
+real app; pass `--package com.maglev.pr` to test it (`MAGLEV_PACKAGE=com.maglev.pr` for `scripts/perf/measure.sh`).
+Never uninstall `com.maglev` to make room for a test build: nothing needs it.
+
 ## test-link-faults.sh
 
 Checks link downloads against `faultserver.py`, a small server on this Mac that breaks downloads on purpose.
@@ -42,4 +46,7 @@ Runs from before that artifact existed fall back to the `apks` zip and keep only
     scripts/device/fetch-apk.sh --pr 311          # newest green CI run on the PR's head commit
     scripts/device/fetch-apk.sh --run 46301547286 --abi universal
 
-It prints the APK's path and never installs; `adb install -r <path>` keeps the app's data.
+It prints the APK's path and never installs; `adb install -r <path>` keeps the app's data. It also says which app the
+APK is when the Android SDK is installed: a pull request or branch build is `com.maglev.pr` and installs next to the real
+app; a build of `dev` or `main` is `com.maglev` with the release key and updates it. A pull request into `main` has no
+APK to fetch, because `main` re-signs it; it says so.
