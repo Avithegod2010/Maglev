@@ -104,7 +104,13 @@ The public keys live only in `update/UpdateKeys.kt` (`MAIN_SPKI_B64`, `BACKUP_SP
 
 **Public key format** (what the app pins): standard base64, one line with `=` padding, of the DER SubjectPublicKeyInfo of an ECDSA P-256 (prime256v1) key. It is 124 characters and starts with `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE`, the same shape as the source list key in `lists/ListKeys.kt`. The signature file is base64 of the DER ECDSA signature (SHA-256) over the manifest's exact bytes; the app checks it with `SHA256withECDSA`.
 
-**Make the keys** (once, on your own computer, never in CI):
+**Make the keys** (once, on your own computer, never in CI). The easy way, from the repository root in a normal Terminal:
+
+```sh
+bash scripts/create-update-keys.sh
+```
+
+It makes both pairs, sets `MAGLEV_UPDATE_KEY` on `release-signing` from the main key, fills both public keys into `update/UpdateKeys.kt` for you to commit, and leaves the two private keys, encrypted with one password it prints once, in `~/maglev-update-keys/`. Save the files and the password in your password manager and on an offline drive, then delete the folder. It refuses to run if `UpdateKeys.kt` already pins keys or the secret is already set. The same by hand:
 
 ```sh
 umask 077

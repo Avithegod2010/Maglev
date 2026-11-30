@@ -14,6 +14,7 @@ This is the checklist. Design: [designs/updater-never-strand.md](designs/updater
 
 The update keys are new and separate from the APK signing key. Follow [maintaining.md → Update key](maintaining.md#update-key):
 
+- [ ] Run `bash scripts/create-update-keys.sh` yourself in a normal Terminal. It does the next three steps for you (secret, `UpdateKeys.kt`, encrypted key files); the steps below are what to check, or to do by hand instead.
 - [ ] Make the main and backup P-256 key pairs (`openssl ecparam -name prime256v1 …`).
 - [ ] Put the **main private key** in the `MAGLEV_UPDATE_KEY` secret of the `release-signing` environment: `gh secret set MAGLEV_UPDATE_KEY --env release-signing --repo Kaos599/Maglev < maglev-update-main.pem`.
 - [ ] Pin **both public keys** in `modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateKeys.kt` (`MAIN_SPKI_B64`, `BACKUP_SPKI_B64`), one line of base64 each, in a small PR into `dev`. This is the only place the scripts read the public keys; there is no repository variable for them.
