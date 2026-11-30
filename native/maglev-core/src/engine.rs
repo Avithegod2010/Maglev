@@ -1794,6 +1794,16 @@ impl MaglevEngine {
     fn resume_with(&self, id: &str, allow: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
+        let h = self.find(hash);
+        // A torrent in librqbit's error state is restarted below. Hold the tick lock from clearing
+        // its health until the restart: a tick in between still sees the disk-full error, tags it
+        // storage_full again and then pauses it, so the user would have to resume twice.
+        let restart_lock = match &h {
+            Some(hh) if rq_state(&hh.stats()) == RqState::Error => {
+                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
+            }
+            _ => None,
+        };
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: the user freed space, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
@@ -1827,7 +1837,6 @@ impl MaglevEngine {
                 ))
             }
         }
-        let h = self.find(hash);
         if let Some(hh) = &h {
             if let Some(err) = self.files_missing(&id, hh) {
                 self.meta.lock().update(&id, |m| {
@@ -1880,6 +1889,8 @@ impl MaglevEngine {
                 }
                 Ok(())
             })??;
+            // tick_soon takes the tick lock itself.
+            drop(restart_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
         }
         Ok(())
@@ -3710,6 +3721,15 @@ impl MaglevEngine {
                 }
             }
         }
+        // Clearing a full disk restarts a torrent in librqbit's error state. Hold the tick lock from
+        // clearing the tag until that restart: a tick in between still sees the disk-full error and
+        // tags the torrent storage_full again, and the restart would be undone.
+        let restart_lock = match &h {
+            Some(hh) if tag.is_empty() && rq_state(&hh.stats()) == RqState::Error => {
+                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
+            }
+            _ => None,
+        };
         let previous: Option<String> = self
             .meta
             .lock()
@@ -3749,6 +3769,8 @@ impl MaglevEngine {
             }
         }
         self.save_meta();
+        // tick_soon takes the tick lock itself.
+        drop(restart_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
     }
