@@ -50,6 +50,7 @@ import type {
   UpdateResultEvent,
   UpdateScheduleConfig,
   BackgroundRelease,
+  UpdateCheck,
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
@@ -881,6 +882,15 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>> {
     return this.updateCall('takeBackgroundUpdate');
+  }
+  public checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdate', appVersion);
+  }
+  public checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdateUnsigned', appVersion);
+  }
+  public updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>> {
+    return this.updateCall('updateMemory');
   }
   public onUpdateProgress(listener: (e: UpdateProgressEvent) => void): Unsubscribe {
     if (!NativeModule) return () => {};

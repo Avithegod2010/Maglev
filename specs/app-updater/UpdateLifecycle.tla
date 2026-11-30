@@ -1,6 +1,6 @@
 ---------------------------- MODULE UpdateLifecycle ----------------------------
 (* One release, from the check to the install and after, in the proposed
-   design. AppUpdater.tla is the same journey as Maglev 1.1.2 ships it, with
+   design, which the stepping stone's code builds. AppUpdater.tla is the same journey as Maglev 1.1.2 ships it, with
    the screens; this model drops the screens and adds what the proposal
    changes: the free-space check, resuming a download, the checks before an
    install, every PackageInstaller outcome, pulled releases reaching saved

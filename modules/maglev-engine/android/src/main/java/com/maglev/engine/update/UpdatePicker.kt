@@ -1,0 +1,462 @@
+package com.maglev.engine.update
+
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Which release to offer. One picker for the app (through the native module) and the background job.
+ *
+ * The signed check:
+ *  1. `GET /repositories/<id>/releases?per_page=100` (the id survives renames and transfers), following
+ *     `Link: rel="next"` while a page still holds a release newer than the installed one.
+ *  2. For every release that has them, `maglev-update.json` and its `.sig` from the release's own download URLs
+ *     (github.com, not counted against the API limit), verified with a pinned update key ([UpdateKeys]). A missing,
+ *     unsigned, malformed or mismatched manifest only skips that release: the next one is read.
+ *  3. Every verified manifest's `pulled` list joins the saved union ([UpdateStore.addPulled]), for good.
+ *  4. [pick]: not a draft or a prerelease (the unsigned flag can only skip), not pulled, minSdk at most this phone's,
+ *     an APK for one of its ABIs (else universal) whose versionCode is above the installed one and not marked "can't
+ *     install here", and `requiresFromVersionCode` at most the installed base code. The highest base code wins.
+ *
+ * Nothing found through GitHub's tags and digests alone is ever offered on its own. Two unsigned paths exist, and
+ * both run every APK check and write nothing to the trusted memory:
+ *  - the crash backup: 1.1.2's list reader ([ReleasePicker]), used only when the signed check throws (a bug in it),
+ *    never when it simply finds nothing;
+ *  - the manual check, Settings > Updates > "Check GitHub without the update signature".
+ */
+object UpdatePicker {
+    private const val TAG = "MaglevUpdatePicker"
+    /** Kaos599/Maglev's repository id. GitHub keeps it through renames and transfers. */
+    const val REPO_ID = 1441873455L
+    const val LIST_URL = "https://api.github.com/repositories/$REPO_ID/releases?per_page=100"
+    /** Ten pages of 100 releases is far more than will ever be newer than an installed copy. */
+    private const val MAX_PAGES = 10
+    private const val NOTES_MAX_CHARS = 4000
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 15_000
+    private const val MAX_REDIRECTS = 5
+    /** Verified manifests kept on disk, so a daily check fetches only the new ones. */
+    private const val MAX_CACHED = 400
+
+    const val MODE_SIGNED = "signed"
+    const val MODE_BACKUP = "backup"
+    const val MODE_MANUAL = "manual"
+
+    /** What a check offers: the same fields as `UpdateInfo` in utils/update/check.ts. */
+    data class Offer(
+        val version: String,
+        val tag: String,
+        val notes: String,
+        val pageUrl: String,
+        val apkUrl: String,
+        val sha256: String,
+        val size: Long,
+        /** The APK's own versionCode (base × 10 + ABI digit). */
+        val versionCode: Long,
+        /** 0 when unknown (the unsigned paths). */
+        val minSdk: Int,
+        /** [MODE_SIGNED], [MODE_BACKUP] or [MODE_MANUAL]. */
+        val mode: String,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("version", version).put("tag", tag).put("notes", notes).put("pageUrl", pageUrl)
+            .put("apkUrl", apkUrl).put("sha256", sha256).put("size", size)
+            .put("versionCode", versionCode).put("minSdk", minSdk).put("mode", mode)
+
+        fun toMap(): Map<String, Any?> = linkedMapOf(
+            "version" to version, "tag" to tag, "notes" to notes, "pageUrl" to pageUrl,
+            "apkUrl" to apkUrl, "sha256" to sha256, "size" to size.toDouble(),
+            "versionCode" to versionCode.toDouble(), "minSdk" to minSdk.toDouble(), "mode" to mode,
+        )
+
+        companion object {
+            fun fromJson(o: JSONObject?): Offer? {
+                if (o == null) return null
+                val sha = o.optString("sha256")
+                if (!Regex("^[0-9a-f]{64}$").matches(sha)) return null
+                val version = o.optString("version").ifEmpty { return null }
+                val tag = o.optString("tag").ifEmpty { return null }
+                val apkUrl = o.optString("apkUrl").ifEmpty { return null }
+                val pageUrl = o.optString("pageUrl").ifEmpty { return null }
+                val mode = o.optString("mode").takeIf { it == MODE_SIGNED || it == MODE_BACKUP || it == MODE_MANUAL } ?: MODE_BACKUP
+                return Offer(
+                    version, tag, o.optString("notes"), pageUrl, apkUrl, sha,
+                    o.optLong("size", 0L).coerceAtLeast(0L), o.optLong("versionCode", 0L).coerceAtLeast(0L),
+                    o.optInt("minSdk", 0).coerceAtLeast(0), mode,
+                )
+            }
+        }
+    }
+
+    /** The newest release this phone's Android is too old for: "Maglev [version] needs Android [minSdk]". */
+    class NewerAndroid(val version: String, val minSdk: Int)
+
+    sealed class Result {
+        /**
+         * [reason]: `found`; `none` (nothing newer that installs here); `unverified` (the newest release has no
+         * manifest that checks out, so nothing is offered); `noKey` (this build pins no update key).
+         * [pulled]: base versionCodes of every pulled release known so far, so the app can drop a saved find.
+         */
+        class Found(val offer: Offer?, val reason: String, val newerAndroid: NewerAndroid?, val pulled: Set<Long>) : Result()
+        class Failed(val code: String, val retryAt: Long? = null) : Result()
+    }
+
+    fun Result.toMap(): Map<String, Any?> = when (this) {
+        is Result.Found -> linkedMapOf(
+            "ok" to true,
+            "info" to offer?.toMap(),
+            "reason" to reason,
+            "newerAndroid" to newerAndroid?.let { mapOf("version" to it.version, "minSdk" to it.minSdk.toDouble()) },
+            "pulled" to pulled.map { it.toDouble() },
+        )
+        is Result.Failed -> linkedMapOf("ok" to false, "code" to code, "message" to "Couldn't check for updates.", "retryAt" to retryAt?.toDouble())
+    }
+
+    // region model: the pure pick
+
+    class Asset(val id: Long, val name: String, val url: String)
+
+    /** One entry of GitHub's release list, as far as the picker reads it. */
+    class Row(
+        val id: Long,
+        val tag: String,
+        val draft: Boolean,
+        val prerelease: Boolean,
+        val pageUrl: String,
+        val notes: String,
+        val assets: List<Asset>,
+    )
+
+    class Pick(val offer: Offer?, val newerAndroid: NewerAndroid?)
+
+    /**
+     * The pick, from the rows and their verified manifests. Pure: everything it reads is an argument.
+     * [installed] is the installed APK's versionCode; [abis] is `Build.SUPPORTED_ABIS`, preferred first.
+     */
+    fun pick(
+        rows: List<Row>,
+        manifests: Map<Long, UpdateManifest.Manifest>,
+        pulled: Set<Long>,
+        cantInstall: Set<Long>,
+        sdk: Int,
+        abis: List<String>,
+        installed: Long,
+    ): Pick {
+        val installedBase = installed / 10
+        var best: Offer? = null
+        var newer: UpdateManifest.Manifest? = null
+        for (row in rows) {
+            // GitHub's flag is not signed, so it only ever skips a release.
+            if (row.draft || row.prerelease) continue
+            val m = manifests[row.id] ?: continue
+            if (m.tag != row.tag) continue
+            if (m.versionCode in pulled) continue
+            if (m.versionCode <= installedBase) continue
+            if (m.minSdk > sdk) {
+                if (newer == null || m.versionCode > newer.versionCode) newer = m
+                continue
+            }
+            // A stepping stone later on: this release installs only over a recent enough version.
+            if (m.requiresFromVersionCode > installedBase) continue
+            val asset = chooseAsset(m, abis, installed, cantInstall) ?: continue
+            val file = row.assets.firstOrNull { it.name == asset.name } ?: continue
+            if (best != null && m.versionCode <= best.versionCode / 10) continue
+            best = Offer(
+                version = m.versionName, tag = m.tag, notes = row.notes, pageUrl = row.pageUrl, apkUrl = file.url,
+                sha256 = asset.sha256, size = asset.size, versionCode = asset.versionCode, minSdk = m.minSdk, mode = MODE_SIGNED,
+            )
+        }
+        val bestBase = best?.versionCode?.div(10) ?: installedBase
+        val tooNew = newer?.takeIf { it.versionCode > bestBase }?.let { NewerAndroid(it.versionName, it.minSdk) }
+        return Pick(best, tooNew)
+    }
+
+    /** This phone's ABIs in order, then universal: the first APK that is newer and not refused here. */
+    private fun chooseAsset(m: UpdateManifest.Manifest, abis: List<String>, installed: Long, cant: Set<Long>): UpdateManifest.Asset? {
+        for (abi in abis + "universal") {
+            val a = m.assets.firstOrNull { it.abi == abi } ?: continue
+            if (a.versionCode > installed && a.versionCode !in cant) return a
+        }
+        return null
+    }
+
+    /** Release list JSON to rows. A body that isn't a list of objects gives null. */
+    fun parseRows(body: String): List<Row>? {
+        val arr = try { JSONArray(body) } catch (_: Exception) { return null }
+        val rows = ArrayList<Row>()
+        for (k in 0 until arr.length()) {
+            val r = arr.opt(k) as? JSONObject ?: continue
+            val id = (r.opt("id") as? Number)?.toLong() ?: continue
+            val tag = r.opt("tag_name") as? String ?: continue
+            val assets = ArrayList<Asset>()
+            val raw = r.opt("assets") as? JSONArray
+            if (raw != null) {
+                for (j in 0 until raw.length()) {
+                    val a = raw.opt(j) as? JSONObject ?: continue
+                    val aid = (a.opt("id") as? Number)?.toLong() ?: continue
+                    val name = a.opt("name") as? String ?: continue
+                    val url = a.opt("browser_download_url") as? String ?: continue
+                    assets.add(Asset(aid, name, url))
+                }
+            }
+            val page = r.opt("html_url") as? String ?: "https://github.com/Kaos599/Maglev/releases/tag/$tag"
+            val notes = (r.opt("body") as? String)?.take(NOTES_MAX_CHARS) ?: ""
+            rows.add(Row(id, tag, r.opt("draft") == true, r.opt("prerelease") == true, page, notes, assets))
+        }
+        return rows
+    }
+
+    // endregion
+
+    // region the signed check
+
+    /** The installed app's versionName, which GitHub sees in the User-Agent. */
+    fun versionName(c: Context): String = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0L)).versionName
+        } else {
+            @Suppress("DEPRECATION")
+            c.packageManager.getPackageInfo(c.packageName, 0).versionName
+        }
+    } catch (_: Exception) {
+        null
+    } ?: "0"
+
+    /**
+     * The check every caller uses: the signed picker, and 1.1.2's list reader only if the signed picker throws.
+     * Blocking; call off the main thread. Never throws.
+     */
+    fun check(context: Context, appVersion: String = versionName(context)): Result {
+        val c = context.applicationContext
+        return try {
+            checkSigned(c, appVersion)
+        } catch (t: Throwable) {
+            Log.w(TAG, "the signed check failed, reading the release list without signatures: ${t.javaClass.simpleName}")
+            try { checkUnsigned(c, appVersion, MODE_BACKUP) } catch (_: Throwable) { Result.Failed("NETWORK") }
+        }
+    }
+
+    /** Network and status failures come back as [Result.Failed]; only a bug throws. */
+    private fun checkSigned(c: Context, appVersion: String): Result {
+        UpdateStore.clearIfUpdated(c)
+        val installed = AppUpdater.installedVersionCode(c) ?: return Result.Failed("NETWORK")
+        val keys = UpdateKeys.pinned()
+        if (keys.isEmpty()) return Result.Found(null, "noKey", null, UpdateStore.pulled(c))
+        val installedBase = installed / 10
+        val rows = ArrayList<Row>()
+        val manifests = HashMap<Long, UpdateManifest.Manifest>()
+        val seen = HashSet<String>()
+        var url: String? = LIST_URL
+        var pages = 0
+        while (url != null && pages < MAX_PAGES) {
+            val res = ReleaseFeed.fetchUrl(c, appVersion, url)
+            if (res is ReleaseFeed.Result.Failed) return Result.Failed(res.code, res.retryAt)
+            val ok = res as ReleaseFeed.Result.Ok
+            val page = parseRows(ok.body) ?: return Result.Failed("HTTP_STATUS")
+            var holdsNewer = false
+            for (row in page) {
+                rows.add(row)
+                if (row.draft) continue
+                val m = try { manifestOf(c, row, keys, seen) } catch (e: IOException) { return Result.Failed("NETWORK") } ?: continue
+                manifests[row.id] = m
+                if (m.versionCode > installedBase) holdsNewer = true
+            }
+            pages++
+            url = if (holdsNewer) ok.next else null
+        }
+        pruneCache(c, seen)
+        val learned = HashMap<Long, String>()
+        for (m in manifests.values) for (p in m.pulled) learned[p.versionCode] = p.tag
+        UpdateStore.addPulled(c, learned)
+        val pulled = UpdateStore.pulled(c)
+        dropPulled(c, pulled)
+        val p = pick(rows, manifests, pulled, UpdateStore.cantInstall(c), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList(), installed)
+        p.offer?.let { UpdateStore.rememberOffer(c, it) }
+        val newest = rows.firstOrNull { !it.draft && !it.prerelease }
+        val reason = when {
+            p.offer != null -> "found"
+            newest != null && manifests[newest.id] == null -> "unverified"
+            else -> "none"
+        }
+        return Result.Found(p.offer, reason, p.newerAndroid, pulled)
+    }
+
+    private fun cacheDir(c: Context) = File(c.filesDir, "update-manifests").also { it.mkdirs() }
+
+    /**
+     * The release's verified manifest, or null when it has none, its signature doesn't check out, it can't be read,
+     * or it names another release. Throws IOException only when the network failed, so the check is retried rather
+     * than offering an older release because a newer manifest didn't arrive.
+     */
+    private fun manifestOf(c: Context, row: Row, keys: List<String>, seen: MutableSet<String>): UpdateManifest.Manifest? {
+        val file = row.assets.firstOrNull { it.name == UpdateManifest.FILE } ?: return null
+        val sig = row.assets.firstOrNull { it.name == UpdateManifest.SIG_FILE } ?: return null
+        // A replaced file gets a new asset id, so a cached copy never outlives what GitHub serves.
+        val key = "${row.id}-${file.id}-${sig.id}"
+        seen.add(key)
+        val dir = cacheDir(c)
+        val cachedBody = File(dir, "$key.json")
+        val cachedSig = File(dir, "$key.sig")
+        var bytes: ByteArray? = null
+        var sigText: String? = null
+        if (cachedBody.isFile && cachedSig.isFile) {
+            bytes = try { cachedBody.readBytes() } catch (_: IOException) { null }
+            sigText = try { cachedSig.readText() } catch (_: IOException) { null }
+        }
+        val fromCache = bytes != null && sigText != null && UpdateManifest.verify(bytes, sigText, keys)
+        if (!fromCache) {
+            bytes = getSmall(file.url, UpdateManifest.MAX_BYTES) ?: return null
+            sigText = getSmall(sig.url, UpdateManifest.MAX_SIG_BYTES)?.toString(Charsets.US_ASCII) ?: return null
+            if (!UpdateManifest.verify(bytes, sigText, keys)) return null
+            try {
+                cachedBody.writeBytes(bytes)
+                cachedSig.writeText(sigText)
+            } catch (_: IOException) {
+                // Read again next time.
+            }
+        }
+        val m = UpdateManifest.parse(bytes!!) ?: return null
+        // A manifest copied onto another release says so by its tag, and is skipped.
+        if (m.tag != row.tag) return null
+        return m
+    }
+
+    private fun pruneCache(c: Context, seen: Set<String>) {
+        val files = cacheDir(c).listFiles() ?: return
+        if (files.size <= MAX_CACHED) return
+        for (f in files) if (f.name.substringBeforeLast('.') !in seen) f.delete()
+    }
+
+    /**
+     * A small file from a release's download URL: https on an allowed host on every hop. Null on 404 or 410 (the file
+     * is gone) and for anything over [max] bytes. IOException on a network failure or any other status.
+     */
+    private fun getSmall(start: String, max: Int): ByteArray? {
+        var current = URL(start)
+        var hops = 0
+        while (true) {
+            if (!AppUpdater.isAllowedUrl(current.toString())) return null
+            val conn = current.openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = CONNECT_TIMEOUT_MS
+                conn.readTimeout = READ_TIMEOUT_MS
+                conn.useCaches = false
+                conn.setRequestProperty("User-Agent", "Maglev")
+                conn.setRequestProperty("Accept", "application/octet-stream")
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location") ?: throw IOException("redirect without a location")
+                    if (++hops > MAX_REDIRECTS) throw IOException("too many redirects")
+                    current = URL(current, loc)
+                    continue
+                }
+                if (code == 404 || code == 410) return null
+                if (code != 200) throw IOException("status $code")
+                if (conn.contentLengthLong > max) return null
+                conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > max) return null
+                    }
+                    return out.toByteArray()
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    /**
+     * A check that sees a release pulled: the confirm screen waiting with it is abandoned, its downloaded files are
+     * deleted, and the background job forgets it found it. The app drops its own saved find from [Result.Found.pulled].
+     */
+    private fun dropPulled(c: Context, pulled: Set<Long>) {
+        if (pulled.isEmpty()) return
+        UpdateStore.session(c)?.let { (id, vc) ->
+            if (vc / 10 in pulled) {
+                try { c.packageManager.packageInstaller.abandonSession(id) } catch (_: Exception) { /* already gone */ }
+                UpdateStore.clearSession(c)
+                UpdateNotices.clear(c, "ready")
+            }
+        }
+        UpdateStore.installing(c)?.let { i ->
+            if (i.versionCode / 10 in pulled) {
+                AppUpdater.deleteRelease(c, i.sha256)
+                UpdateStore.setInstalling(c, null)
+                AppUpdater.clearInstalling(c)
+            }
+        }
+        // Any file of a pulled release goes, unless it is downloading right now; the recheck before any install still refuses it.
+        for (o in UpdateStore.offers(c)) if (o.versionCode / 10 in pulled) AppUpdater.deleteRelease(c, o.sha256)
+        UpdateSchedule.foundCode(c)?.let { if (it / 10 in pulled) UpdateSchedule.clearFound(c) }
+    }
+
+    // endregion
+
+    // region the unsigned paths
+
+    /**
+     * 1.1.2's 20-release list, read by tag with GitHub's digests: the crash backup ([MODE_BACKUP]) and the manual
+     * check ([MODE_MANUAL]). Skips a release the saved pulled list names, writes nothing to the trusted memory, and
+     * leaves every APK check to `verify`.
+     */
+    fun checkUnsigned(context: Context, appVersion: String, mode: String): Result {
+        val c = context.applicationContext
+        UpdateStore.clearIfUpdated(c)
+        val installed = AppUpdater.installedVersionCode(c) ?: return Result.Failed("NETWORK")
+        val res = ReleaseFeed.fetch(c, appVersion)
+        if (res is ReleaseFeed.Result.Failed) return Result.Failed(res.code, res.retryAt)
+        val list = try { JSONArray((res as ReleaseFeed.Result.Ok).body) } catch (_: Exception) { return Result.Failed("HTTP_STATUS") }
+        val pulled = UpdateStore.pulled(c)
+        val digit = installed % 10
+        var best: ReleasePicker.Release? = null
+        for (k in 0 until list.length()) {
+            val r = ReleasePicker.parseRelease(list.opt(k), appVersion, installed) ?: continue
+            val base = ReleasePicker.baseCode(r.tag) ?: continue
+            if (base in pulled) continue
+            if (best == null || ReleasePicker.isNewer(r.tag, best.version)) best = r
+        }
+        val offer = best?.let { r ->
+            Offer(r.version, r.tag, r.notes, r.pageUrl, r.apkUrl, r.sha256, r.size, (ReleasePicker.baseCode(r.tag) ?: 0L) * 10 + digit, 0, mode)
+        }
+        offer?.let { UpdateStore.rememberOffer(c, it) }
+        return Result.Found(offer, if (offer != null) "found" else "none", null, pulled)
+    }
+
+    // endregion
+
+    // region the recheck before an install
+
+    /**
+     * Right before a session opens: the release behind [sha256] is still what a fresh check offers, the same way it
+     * was found, and not pulled. Null when it is; otherwise a code: `UPDATE_PULLED`, `UPDATE_SUPERSEDED` (something
+     * else is the pick now), or the check's own failure (`NETWORK`, `RATE_LIMITED`, …), which means wait.
+     */
+    fun recheck(context: Context, sha256: String): String? {
+        val c = context.applicationContext
+        val was = UpdateStore.offerFor(c, sha256) ?: return "UPDATE_SUPERSEDED"
+        val res = if (was.mode == MODE_MANUAL) checkUnsigned(c, versionName(c), MODE_MANUAL) else check(c)
+        return when (res) {
+            is Result.Failed -> res.code
+            is Result.Found -> when {
+                was.versionCode / 10 in res.pulled -> "UPDATE_PULLED"
+                res.offer?.sha256 == sha256.lowercase() -> null
+                else -> "UPDATE_SUPERSEDED"
+            }
+        }
+    }
+
+    // endregion
+}

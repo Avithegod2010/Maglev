@@ -748,7 +748,27 @@ export const watchCopy = {
 /** In-app updates and Report a bug. Screens: Settings > About. */
 export const updateCopy = {
   versionBadge: 'Update available',
-  check: { title: 'Check for updates', checking: 'Checking…', upToDate: "You're up to date", failed: "Couldn't check. Try again." },
+  check: {
+    title: 'Check for updates',
+    checking: 'Checking…',
+    upToDate: "You're up to date",
+    failed: "Couldn't check. Try again.",
+    unverified: "Couldn't verify the update information",
+    noKey: "This build can't check for updates",
+  },
+  /** The newest release needs a newer Android than this phone has. */
+  newerAndroid: (version: string, needs: string, stays: string, here: string) =>
+    `Maglev ${version} needs Android ${needs}. This phone stays on ${stays}, the last version for Android ${here}.`,
+  /** Settings > Updates: the manual check that reads GitHub's tags and digests, not the signed update information. */
+  unsigned: {
+    title: 'Check GitHub without the update signature',
+    subtitle: 'Only when Maglev says it couldn\'t verify the update information.',
+    dialogTitle: 'Check without the signature?',
+    dialogBody:
+      "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
+    confirm: 'Check GitHub',
+    cancel: 'Cancel',
+  },
   available: (version: string) => `Maglev ${version} is available`,
   managedBy: (by: 'fdroid' | 'obtainium' | 'play' | 'accrescent' | 'store') =>
     by === 'accrescent'
@@ -767,6 +787,8 @@ export const updateCopy = {
     whatsNew: "What's new",
     noNotes: 'No release notes.',
     download: 'Download',
+    downloadSize: (size: string) => `Download · ${size}`,
+    unsigned: "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
     later: 'Later',
     skip: 'Skip this version',
     install: 'Install',
@@ -786,6 +808,10 @@ export const updateCopy = {
     blocked: 'Your network settings block this download right now.',
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",
+    cantInstallHere: "This update can't install on this phone.",
+    notOffered: 'This update is no longer offered. Checking again.',
+    androidBlocked: 'Android blocked the update. Tap to try again.',
+    checkFirst: "Couldn't check the update again. Try again later.",
   },
   hints: {
     firstUpdate: 'Android asks you to confirm the first update. After that, updates can install on their own.',

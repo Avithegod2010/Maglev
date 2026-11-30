@@ -1,0 +1,174 @@
+package com.maglev.engine.update
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * What the updater remembers across checks, in one SharedPreferences file.
+ *
+ * Only two things are trusted memory, and both are written only from signed facts:
+ *  - **pulled**: the union of the `pulled` lists of every verified manifest ever read. It only grows, so deleting the
+ *    newest manifest and clearing GitHub's prerelease flag can't bring a pulled release back.
+ *  - **can't install here**: APK versionCodes that `verify` or Android refused for a reason that doesn't change, with
+ *    bytes that matched the signed manifest. Cleared when Maglev itself is updated.
+ *
+ * The rest is bookkeeping for one release on its way in: the offer the last check made (so an install knows how it
+ * was found and what it expects), the session waiting on Android's confirm screen, the `FAILURE_BLOCKED` count, and
+ * what is being installed right now. The unsigned paths write none of the trusted memory.
+ */
+object UpdateStore {
+    private const val PREFS = "maglev_update_trust"
+    private const val KEY_PULLED = "pulled"
+    private const val KEY_CANT = "cant_install"
+    private const val KEY_BLOCKED = "blocked"
+    private const val KEY_FOR_CODE = "for_version_code"
+    private const val KEY_OFFERS = "offers"
+    private const val KEY_SESSION = "session"
+    private const val KEY_INSTALLING = "installing"
+    /** "Install automatically" stops trying after this many FAILURE_BLOCKED answers; a tap still installs. */
+    const val RETRY_LIMIT = 2
+    /** Offers kept for installs still to come: the newest few are plenty (a check makes one). */
+    private const val MAX_OFFERS = 4
+
+    private val lock = Any()
+
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun obj(c: Context, key: String): JSONObject =
+        prefs(c).getString(key, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: JSONObject()
+
+    private fun put(c: Context, key: String, o: JSONObject?) {
+        prefs(c).edit().apply { if (o == null) remove(key) else putString(key, o.toString()) }.apply()
+    }
+
+    /**
+     * Forgets "can't install here", the blocked count and the install in flight once Maglev's own versionCode changed:
+     * an update (or a version installed by hand) may install what the old one couldn't. Called at the start of every
+     * check and install. Never forgets pulled releases.
+     */
+    fun clearIfUpdated(c: Context) {
+        val now = AppUpdater.installedVersionCode(c) ?: return
+        synchronized(lock) {
+            val p = prefs(c)
+            if (p.getLong(KEY_FOR_CODE, -1L) == now) return
+            p.edit().remove(KEY_CANT).remove(KEY_BLOCKED).remove(KEY_SESSION).remove(KEY_INSTALLING).remove(KEY_OFFERS)
+                .putLong(KEY_FOR_CODE, now).apply()
+        }
+    }
+
+    // region pulled
+
+    /** Base versionCodes of every release a verified manifest said was pulled. */
+    fun pulled(c: Context): Set<Long> = synchronized(lock) { obj(c, KEY_PULLED).keys().asSequence().mapNotNull { it.toLongOrNull() }.toSet() }
+
+    /** Adds to the pulled union. Only ever called with lists from manifests whose signature checked out. */
+    fun addPulled(c: Context, entries: Map<Long, String>) {
+        if (entries.isEmpty()) return
+        synchronized(lock) { addPulledLocked(c, entries) }
+    }
+
+    private fun addPulledLocked(c: Context, entries: Map<Long, String>) {
+        val o = obj(c, KEY_PULLED)
+        var changed = false
+        for ((code, tag) in entries) {
+            if (!o.has(code.toString())) {
+                o.put(code.toString(), tag)
+                changed = true
+            }
+        }
+        if (changed) put(c, KEY_PULLED, o)
+    }
+
+    // endregion
+
+    // region can't install here
+
+    fun cantInstall(c: Context): Set<Long> = synchronized(lock) { obj(c, KEY_CANT).keys().asSequence().mapNotNull { it.toLongOrNull() }.toSet() }
+
+    /** [versionCode] is the APK's own code. [why] is for the debug log only. */
+    fun rememberCantInstall(c: Context, versionCode: Long, why: String) = synchronized(lock) {
+        val o = obj(c, KEY_CANT)
+        o.put(versionCode.toString(), why)
+        put(c, KEY_CANT, o)
+    }
+
+    // endregion
+
+    // region FAILURE_BLOCKED
+
+    fun blockedCount(c: Context, versionCode: Long): Int = synchronized(lock) { obj(c, KEY_BLOCKED).optInt(versionCode.toString(), 0) }
+
+    fun addBlocked(c: Context, versionCode: Long) = synchronized(lock) {
+        val o = obj(c, KEY_BLOCKED)
+        val n = o.optInt(versionCode.toString(), 0)
+        o.put(versionCode.toString(), (n + 1).coerceAtMost(RETRY_LIMIT))
+        put(c, KEY_BLOCKED, o)
+    }
+
+    // endregion
+
+    // region offers
+
+    /** Remembers what a check offered, by the APK's SHA-256, so the install can recheck the same way. */
+    fun rememberOffer(c: Context, offer: UpdatePicker.Offer) = synchronized(lock) {
+        val o = obj(c, KEY_OFFERS)
+        o.put(offer.sha256, offer.toJson().put("at", System.currentTimeMillis()))
+        while (o.length() > MAX_OFFERS) {
+            var oldest: String? = null
+            var at = Long.MAX_VALUE
+            for (k in o.keys()) {
+                val t = o.optJSONObject(k)?.optLong("at", 0L) ?: 0L
+                if (t < at) { at = t; oldest = k }
+            }
+            o.remove(oldest ?: break)
+        }
+        put(c, KEY_OFFERS, o)
+    }
+
+    /** Every offer still remembered. */
+    fun offers(c: Context): List<UpdatePicker.Offer> = synchronized(lock) {
+        val o = obj(c, KEY_OFFERS)
+        o.keys().asSequence().mapNotNull { UpdatePicker.Offer.fromJson(o.optJSONObject(it)) }.toList()
+    }
+
+    fun offerFor(c: Context, sha256: String): UpdatePicker.Offer? = synchronized(lock) {
+        UpdatePicker.Offer.fromJson(obj(c, KEY_OFFERS).optJSONObject(sha256.lowercase()))
+    }
+
+    // endregion
+
+    // region the install in flight
+
+    /** What was committed to PackageInstaller: the APK's versionCode and SHA-256, and how it was found. */
+    class Installing(val versionCode: Long, val sha256: String, val mode: String, val path: String)
+
+    fun setInstalling(c: Context, i: Installing?) = synchronized(lock) {
+        put(c, KEY_INSTALLING, i?.let { JSONObject().put("versionCode", it.versionCode).put("sha256", it.sha256).put("mode", it.mode).put("path", it.path) })
+    }
+
+    fun installing(c: Context): Installing? {
+        synchronized(lock) {
+        val o = prefs(c).getString(KEY_INSTALLING, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
+        val sha = o.optString("sha256").ifEmpty { return null }
+        return Installing(o.optLong("versionCode", 0L), sha, o.optString("mode", UpdatePicker.MODE_SIGNED), o.optString("path"))
+        }
+    }
+
+    /** The session waiting on Android's confirm screen, so a check that sees its release pulled can abandon it. */
+    fun setSession(c: Context, sessionId: Int, versionCode: Long) = synchronized(lock) {
+        put(c, KEY_SESSION, JSONObject().put("id", sessionId).put("versionCode", versionCode))
+    }
+
+    fun clearSession(c: Context) = synchronized(lock) { put(c, KEY_SESSION, null) }
+
+    /** (session id, APK versionCode) or null. */
+    fun session(c: Context): Pair<Int, Long>? {
+        synchronized(lock) {
+        val o = prefs(c).getString(KEY_SESSION, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
+        val id = o.optInt("id", -1)
+        return if (id < 0) null else id to o.optLong("versionCode", 0L)
+        }
+    }
+
+    // endregion
+}

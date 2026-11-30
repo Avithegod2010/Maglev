@@ -1,19 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import Constants from 'expo-constants';
 import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { Button, ExperimentalTag, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, Dialog, ExperimentalTag, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
 import { updateInfoOf, useHasUpdate } from '../../components/settings/updates/useHasUpdate';
-import { plainNotes } from '../../utils/update/check';
+import { androidName, isSigned, plainNotes } from '../../utils/update/check';
+import { formatBytes } from '../../constants/format';
 import type { UpdateState } from '../../utils/update/machine';
 import {
   checkNow,
+  checkUnsignedNow,
   dismissDownloadFailure,
   downloadNow,
   firstUpdateAsks,
@@ -26,6 +28,7 @@ import {
   RELEASES_PAGE_URL,
   skipThisVersion,
   syncUpdateSchedule,
+  useCheckNote,
 } from '../../utils/update';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
@@ -82,6 +85,10 @@ function failureText(code: string): string {
   if (code === 'UPDATE_INVALID') return n.invalid;
   if (code === 'STORAGE_FULL') return n.storageFull;
   if (code === 'BLOCKED') return n.blocked;
+  if (code === 'CANT_INSTALL_HERE') return n.cantInstallHere;
+  if (code === 'UPDATE_PULLED' || code === 'UPDATE_SUPERSEDED') return n.notOffered;
+  if (code === 'INSTALL_BLOCKED') return n.androidBlocked;
+  if (code === 'CHECK_FIRST') return n.checkFirst;
   return code === 'INSTALL_FAILED' || code === 'INSTALL_CANCELLED' ? n.installFailed : n.downloadFailed;
 }
 
@@ -196,6 +203,8 @@ export default function UpdatesSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [cardOpen, setCardOpen] = useState(false);
+  const [unsignedAsk, setUnsignedAsk] = useState(false);
+  const note = useCheckNote();
   const appVersion = Constants.expoConfig?.version ?? '—';
   const { update, managedCheck, info, newerManaged, hasUpdate } = useHasUpdate();
   const [prefs, setPrefs] = useUpdatePrefs();
@@ -234,11 +243,30 @@ export default function UpdatesSettings() {
 
   const checkValue = checking
     ? updateCopy.check.checking
-    : update.kind === 'upToDate' || managedCheck.status === 'upToDate'
-      ? updateCopy.check.upToDate
-      : update.kind === 'checkFailed' || managedCheck.status === 'failed'
-        ? updateCopy.check.failed
-        : undefined;
+    : update.kind === 'upToDate' && note.reason === 'unverified'
+      ? updateCopy.check.unverified
+      : update.kind === 'upToDate' && note.reason === 'noKey'
+        ? updateCopy.check.noKey
+        : update.kind === 'upToDate' || managedCheck.status === 'upToDate'
+          ? updateCopy.check.upToDate
+          : update.kind === 'checkFailed' || managedCheck.status === 'failed'
+            ? updateCopy.check.failed
+            : undefined;
+  // The newest release needs a newer Android: say which version this phone stays on.
+  const phoneApi = Platform.OS === 'android' && typeof Platform.Version === 'number' ? Platform.Version : null;
+  const androidLine =
+    note.newerAndroid && phoneApi !== null
+      ? updateCopy.newerAndroid(note.newerAndroid.version, androidName(note.newerAndroid.minSdk), info?.version ?? appVersion, androidName(phoneApi))
+      : undefined;
+
+  const runUnsignedCheck = () => {
+    setUnsignedAsk(false);
+    void checkUnsignedNow().then((started) => {
+      if (!started) return;
+      const st = getUpdateState();
+      if (updateInfoOf(st) && st.kind !== 'done') setCardOpen(true);
+    });
+  };
 
   // Only a check this tap started opens the card (a check that was already running, or an automatic one, doesn't).
   const runCheck = () => {
@@ -278,10 +306,19 @@ export default function UpdatesSettings() {
         ) : (
           <ListRow
             title={updateCopy.check.title}
+            subtitle={androidLine}
             icon="retry"
             value={checkValue}
             disabled={checking}
             onPress={runCheck}
+          />
+        )}
+        {foreign || managedBy || hasUpdate ? null : (
+          <ListRow
+            title={updateCopy.unsigned.title}
+            subtitle={updateCopy.unsigned.subtitle}
+            disabled={checking}
+            onPress={() => setUnsignedAsk(true)}
           />
         )}
         {managedBy ? (
@@ -392,6 +429,19 @@ export default function UpdatesSettings() {
       >
         {info ? <UpdateCard state={update} notes={info.notes} onClose={() => setCardOpen(false)} /> : null}
       </Sheet>
+      <Dialog
+        visible={unsignedAsk}
+        onClose={() => setUnsignedAsk(false)}
+        title={updateCopy.unsigned.dialogTitle}
+        actions={
+          <>
+            <Button label={updateCopy.unsigned.confirm} fullWidth onPress={runUnsignedCheck} />
+            <Button label={updateCopy.unsigned.cancel} variant="secondary" fullWidth onPress={() => setUnsignedAsk(false)} />
+          </>
+        }
+      >
+        <Text style={s.dialogBody}>{updateCopy.unsigned.dialogBody}</Text>
+      </Dialog>
     </SettingsPage>
   );
 }
@@ -427,7 +477,12 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const canInstall =
     state.kind === 'ready' || state.kind === 'readyAsk' || state.kind === 'installFailed' || state.kind === 'needsUser' || state.kind === 'needsPermission';
   const canDownload = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi';
-  const canSkip = canDownload || canInstall;
+  const info = 'info' in state ? state.info : null;
+  const signed = info ? isSigned(info) : false;
+  // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
+  const canSkip = (canDownload || canInstall) && signed;
+  // The size is on the button, so a download on mobile data starts only after a tap that showed it.
+  const downloadLabel = info && info.size > 0 ? c.downloadSize(formatBytes(info.size)) : c.download;
 
   return (
     <View style={s.cardBody}>
@@ -438,12 +493,13 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
       {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
+      {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
       <View style={s.actions}>
         {state.kind === 'needsPermission' ? (
           <Button label={c.allowInstalls} onPress={() => void openInstallPermission()} />
         ) : null}
         {canInstall ? <Button label={state.kind === 'installFailed' ? c.retry : c.install} onPress={() => void installNow()} /> : null}
-        {canDownload ? <Button label={c.download} onPress={() => void downloadNow()} /> : null}
+        {canDownload ? <Button label={downloadLabel} onPress={() => void downloadNow()} /> : null}
         {state.kind === 'downloadFailed' ? (
           <Button
             label={c.retry}
@@ -488,4 +544,5 @@ const makeStyles = (c: ThemeColors) =>
     notesText: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     status: { ...type.body, fontSize: type.size.base, color: c.text },
     actions: { gap: spacing.sm },
+    dialogBody: { ...type.body, color: c.textMuted },
   });

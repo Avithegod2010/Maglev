@@ -12,11 +12,10 @@ import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { maglevEngine, settingsStore } from 'maglev-engine';
 import type { ManagedBy } from 'maglev-engine';
-import { checkForUpdate, type UpdateInfo } from './check.ts';
+import { baseCodeOf, checkForUpdate, isNewerFind, isSigned, skipKey, type UpdateInfo } from './check.ts';
 import { autoCheckDue, initialState, reduce, type UpdateEvent, type UpdateState } from './machine.ts';
 import { autoDownloadAllowed, isUploading, networkAllows, safeToInstall, type UpdateNet } from './rules.ts';
 import { getUpdatePrefs, updateUpdatePrefs } from '../prefs/update.ts';
-import { isNewer } from './check.ts';
 import { startListUpdates } from '../lists/index.ts';
 
 let state: UpdateState = initialState;
@@ -38,6 +37,23 @@ export function setPlayerOpen(open: boolean): void {
 
 /** Where a copy that can't update itself gets the release build. */
 export const RELEASES_PAGE_URL = 'https://github.com/Kaos599/Maglev/releases/latest';
+
+/**
+ * What the last check said besides its find: why it offered nothing (`unverified`: the newest release's signed
+ * information didn't check out; `noKey`: this build pins no update key), and the newest release this phone's Android
+ * is too old for. Shown on the Updates screen.
+ */
+export type CheckNote = {
+  reason: 'found' | 'none' | 'unverified' | 'noKey' | null;
+  newerAndroid: { version: string; minSdk: number } | null;
+};
+let checkNote: CheckNote = { reason: null, newerAndroid: null };
+export function getCheckNote(): CheckNote {
+  return checkNote;
+}
+export function useCheckNote(): CheckNote {
+  return useSyncExternalStore(subscribe, getCheckNote, getCheckNote);
+}
 
 /** A manual check while another app owns updates can still say a newer version exists. */
 export type ManagedCheck = { status: 'idle' | 'checking' | 'upToDate' | 'failed' } | { status: 'newer'; info: UpdateInfo };
@@ -155,6 +171,24 @@ export async function checkNow(opts: { manual: boolean }): Promise<boolean> {
   return true;
 }
 
+/**
+ * Settings > Updates > "Check GitHub without the update signature", after its warning. Reads tags and GitHub's own
+ * digests; every APK check still runs before an install. What it finds is shown, never kept for a restart, never
+ * installed on its own and can't be skipped: nothing it reads sticks.
+ */
+export async function checkUnsignedNow(): Promise<boolean> {
+  if (managedBy || signer === 'foreign') return false;
+  if (dispatch({ type: 'check' }).kind !== 'checking') return false;
+  const res = await maglevEngine.checkUpdateUnsigned(installedVersion()).catch(() => null);
+  if (!res || !res.ok) {
+    dispatch({ type: 'checkFailed' });
+    return true;
+  }
+  checkNote = { reason: res.reason, newerAndroid: null };
+  dispatch({ type: 'checked', info: res.info, skippedVersion: null, manual: true });
+  return true;
+}
+
 type FetchImpl = Parameters<typeof checkForUpdate>[0];
 
 /**
@@ -172,9 +206,37 @@ const releasesFetch: FetchImpl = async (url, init) => {
   return fetch(url, init) as unknown as ReturnType<FetchImpl>;
 };
 
+/**
+ * The native picker (signed manifests; 1.1.2's list reader only if it crashes). Only where there is no native module
+ * at all (dev, web) does the app read the list itself. A failed native check throws: it never falls back to an
+ * unsigned read on its own.
+ */
 async function runCheck(): Promise<UpdateInfo | null> {
   if (installedVersionCode === null) await loadSource();
+  const res = await maglevEngine.checkUpdate(installedVersion());
+  if (res.ok) {
+    checkNote = { reason: res.reason, newerAndroid: res.newerAndroid };
+    dropPulled(res.pulled);
+    emit();
+    return res.info;
+  }
+  if (res.code !== 'UNSUPPORTED' && res.code !== 'ENGINE_UNAVAILABLE') throw new Error(res.code);
   return checkForUpdate(releasesFetch, { version: installedVersion(), versionCode: installedVersionCode ?? -1 });
+}
+
+/** A saved find or file whose release is now known to be pulled is forgotten and its file deleted. */
+function dropPulled(pulled: readonly number[]): void {
+  if (pulled.length === 0) return;
+  const gone = (info: UpdateInfo | null | undefined) => {
+    const base = info ? baseCodeOf(info) : null;
+    return base !== null && pulled.includes(base);
+  };
+  const p = getUpdatePrefs();
+  if (gone(p.pending?.info) || gone(p.available)) {
+    updateUpdatePrefs({ pending: gone(p.pending?.info) ? null : p.pending, available: gone(p.available) ? null : p.available });
+    const keep = getUpdatePrefs();
+    void maglevEngine.cleanupUpdates(keep.pending?.path ?? null, (keep.pending?.info ?? keep.available)?.sha256 ?? null).catch(() => {});
+  }
 }
 
 /** After an automatic check found a version: route it by mode and network. */
@@ -243,17 +305,23 @@ export async function syncUpdateSchedule(): Promise<void> {
     .catch(() => {});
 }
 
+/** Codes after which the file and the find are gone, and the next check picks again. */
+const DROPS_FIND = ['UPDATE_INVALID', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'];
+
 async function runDownload(info: UpdateInfo): Promise<void> {
   const res = await maglevEngine.downloadUpdate(info.apkUrl, info.sha256, info.size, rules().vpnOnly).catch(
     () => ({ ok: false as const, code: 'NETWORK', message: '' }),
   );
   if (state.kind !== 'downloading') return;
   if (!res.ok) {
-    if (res.code === 'UPDATE_INVALID') updateUpdatePrefs({ pending: null, available: null });
+    if (DROPS_FIND.includes(res.code)) updateUpdatePrefs({ pending: null, available: null });
     dispatch({ type: 'downloadFailed', code: res.code });
+    // The signed bytes arrived and can't install here: that release is now skipped, so pick again at once.
+    if (res.code === 'CANT_INSTALL_HERE') void checkNow({ manual: false });
     return;
   }
-  updateUpdatePrefs({ pending: { info, path: res.path } });
+  // An unsigned find is never kept for a restart: it was shown once, for this session.
+  if (isSigned(info) || info.mode === 'backup') updateUpdatePrefs({ pending: { info, path: res.path } });
   dispatch({ type: 'downloaded', path: res.path });
   await routeReady();
 }
@@ -261,7 +329,8 @@ async function runDownload(info: UpdateInfo): Promise<void> {
 /** Ready -> Installing (auto, safe) or ReadyAsk. */
 async function routeReady(): Promise<void> {
   if (state.kind !== 'ready' && state.kind !== 'readyAsk') return;
-  const mode = getUpdatePrefs().updateMode;
+  // Only a release found through a verified manifest installs without a tap.
+  const mode = getUpdatePrefs().updateMode === 'auto' && !isSigned(state.info) ? 'download' : getUpdatePrefs().updateMode;
   const safe = safeToInstall({ now: Date.now(), lastUploadAt, playerOpen, ...telemetry });
   const next = dispatch({ type: 'readyRoute', mode, safe });
   if (next.kind === 'installing') {
@@ -286,11 +355,21 @@ async function sendInstall(path: string, silent: boolean, stateSha: string): Pro
   );
   if (state.kind !== 'installing') return;
   if (!res.ok) {
-    if (res.code === 'UPDATE_INVALID') updateUpdatePrefs({ pending: null, available: null });
     dispatch({ type: 'installFailed', code: res.code });
+    afterInstallFailed(res.code);
     return;
   }
   dispatch({ type: 'installStatus', status: res.status });
+}
+
+/**
+ * A refusal that drops the find (pulled, superseded, can't install here, failed checks) forgets it and checks again,
+ * so the next release this phone can take is offered without waiting a day.
+ */
+function afterInstallFailed(code: string): void {
+  if (!DROPS_FIND.includes(code)) return;
+  updateUpdatePrefs({ pending: null, available: null });
+  void checkNow({ manual: false });
 }
 
 /** The card's "allow installs" button: opens the system screen. The install retries once on return. */
@@ -302,8 +381,10 @@ export async function openInstallPermission(): Promise<void> {
 export function skipThisVersion(): void {
   const info = 'info' in state ? state.info : null;
   if (!info) return;
+  // A find without a signed manifest wrote nothing that sticks, so it can't be skipped either.
+  if (!isSigned(info)) return;
   if (dispatch({ type: 'skip' }).kind === 'skipped') {
-    updateUpdatePrefs({ skippedVersion: info.version, pending: null, available: null });
+    updateUpdatePrefs({ skippedVersion: skipKey(info), pending: null, available: null });
     stopWifiWatch();
     void syncUpdateSchedule();
     void maglevEngine.cleanupUpdates(null).catch(() => {});
@@ -342,13 +423,29 @@ async function onActive(): Promise<void> {
 async function adoptBackgroundUpdate(): Promise<void> {
   const res = await maglevEngine.takeBackgroundUpdate().catch(() => null);
   if (!res || !res.ok || !res.info) return;
-  const info: UpdateInfo = res.info;
+  const info: UpdateInfo = res.info as UpdateInfo;
   const p = getUpdatePrefs();
-  if (!isNewer(info.tag, installedVersion()) || p.skippedVersion === info.version) return;
+  if (!isNewerFind(info, installed()) || p.skippedVersion === skipKey(info)) return;
   const kept = p.pending?.info ?? p.available;
-  if (kept && kept.version !== info.version && !isNewer(info.tag, kept.version)) return;
+  if (kept && kept.sha256 !== info.sha256 && !isNewerFind(info, { version: kept.version, versionCode: kept.versionCode ?? null })) return;
   if (res.path) updateUpdatePrefs({ pending: { info, path: res.path }, available: null });
-  else if (!p.pending || p.pending.info.version !== info.version) updateUpdatePrefs({ available: info, pending: null });
+  else if (!p.pending || p.pending.info.sha256 !== info.sha256) updateUpdatePrefs({ available: info, pending: null });
+}
+
+const installed = () => ({ version: installedVersion(), versionCode: installedVersionCode });
+
+/**
+ * At start, before anything saved is restored: a find whose release is now pulled, or that Android refused here for
+ * good, is dropped. The install rechecks anyway; this keeps the card from offering it in between.
+ */
+async function forgetRefused(): Promise<void> {
+  const mem = await maglevEngine.updateMemory().catch(() => null);
+  if (!mem || !mem.ok) return;
+  dropPulled(mem.pulled);
+  const p = getUpdatePrefs();
+  const refused = (i: UpdateInfo | null | undefined) => !!i && typeof i.versionCode === 'number' && mem.cantInstall.includes(i.versionCode);
+  if (refused(p.pending?.info)) updateUpdatePrefs({ pending: null });
+  if (refused(p.available)) updateUpdatePrefs({ available: null });
 }
 
 /**
@@ -381,14 +478,15 @@ export function startUpdates(): () => void {
     }
     if (!managedBy) {
       await adoptBackgroundUpdate();
+      await forgetRefused();
       const pending = getUpdatePrefs().pending;
-      if (pending && isNewer(pending.info.tag, installedVersion())) {
+      if (pending && isNewerFind(pending.info, installed())) {
         dispatch({ type: 'restore', info: pending.info, path: pending.path });
       } else if (pending) {
         updateUpdatePrefs({ pending: null });
       }
       const found = getUpdatePrefs().available;
-      if (found && !isNewer(found.tag, installedVersion())) updateUpdatePrefs({ available: null });
+      if (found && !isNewerFind(found, installed())) updateUpdatePrefs({ available: null });
       const keep = getUpdatePrefs();
       await maglevEngine.cleanupUpdates(keep.pending?.path ?? null, (keep.pending?.info ?? keep.available)?.sha256 ?? null).catch(() => {});
       await restoreAvailable();
@@ -402,6 +500,7 @@ export function startUpdates(): () => void {
       if (!e.ok) {
         if (e.code === 'MANAGED') return;
         dispatch({ type: 'installFailed', code: e.code });
+        afterInstallFailed(e.code);
       } else if (e.status === 'needs_user') {
         dispatch({ type: 'installStatus', status: 'needs_user' });
       } else {

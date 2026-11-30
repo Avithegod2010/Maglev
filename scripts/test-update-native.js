@@ -62,7 +62,8 @@ check('host allow-list is exactly the three GitHub hosts', /"github\.com"/.test(
 check('only https URLs pass', /u\.protocol == "https"/.test(upd) && /u\.host\.lowercase\(\) in ALLOWED_HOSTS/.test(upd));
 check('the URL is checked before downloading and on every redirect hop', /if \(!isAllowedUrl\(url\)\) return failure\("UPDATE_INVALID"/.test(upd) && /if \(!isAllowedUrl\(current\.toString\(\)\)\)/.test(upd));
 check('redirects are followed by hand, at most 5', /instanceFollowRedirects = false/.test(upd) && /MAX_REDIRECTS = 5/.test(upd) && /\+\+hops > MAX_REDIRECTS/.test(upd));
-check('60 s read timeout and 150 MB cap', /READ_TIMEOUT_MS = 60_000/.test(upd) && /MAX_BYTES = 150L \* 1024 \* 1024/.test(upd) && /bytes > MAX_BYTES/.test(upd));
+check('60 s read timeout, no fixed cap below GitHub\'s 2 GiB per file, and a download stops at the signed size', /READ_TIMEOUT_MS = 60_000/.test(upd) && /MAX_BYTES = 2048L \* 1024 \* 1024/.test(upd) && /bytes > MAX_BYTES \|\| bytes > limit/.test(upd) && /expectedSize > 0 && total != expectedSize/.test(upd));
+check('a download needs 2.5 times its size free (getAllocatableBytes on API 26+) and resumes with If-Range on the ETag', /SPACE_FACTOR = 2\.5/.test(upd) && /getAllocatableBytes/.test(upd) && /"If-Range", ifRange/.test(upd) && /startsWith\("W\/"\)/.test(upd));
 check('writes <sha256>.apk.part, then renames', /"\$sha256\.apk\.part"/.test(upd) && /part\.renameTo\(done\)/.test(upd) && /File\(context\.cacheDir, "updates"\)/.test(upd));
 check('resumable with Range', /"Range", "bytes=\$from-"/.test(upd) && /206 ->/.test(upd) && /416/.test(upd));
 check('progress is throttled to 4 a second', /PROGRESS_EVERY_MS = 250L/.test(upd) && /"onUpdateProgress"/.test(upd));
@@ -74,15 +75,15 @@ check('cleanup deletes everything but the pending file', /fun cleanup\(context: 
 
 console.log('\n[verify before every install]');
 const verify = body(upd, /fun verify\(/);
-check('SHA-256 of the file equals the expected one', /sha256Hex\(file\) != sha256\.lowercase\(\)/.test(verify) && /MessageDigest\.getInstance\("SHA-256"\)/.test(upd));
+check('SHA-256 and size of the file equal the offer\'s', /sha256Hex\(file\) != expect\.sha256\.lowercase\(\)/.test(verify) && /file\.length\(\) != expect\.size/.test(verify) && /MessageDigest\.getInstance\("SHA-256"\)/.test(upd));
 check('package name is com.maglev', /PACKAGE = "com\.maglev"/.test(upd) && /archive\.packageName != PACKAGE/.test(verify));
-check('versionCode is greater than the installed one', /versionOf\(archive\) <= versionOf\(installed\)/.test(verify) && /longVersionCode/.test(upd));
-check('signers equal the installed app (SHA-256 sets of apkContentsSigners)', /apkContentsSigners/.test(upd) && /a != own/.test(verify) && /own = signers\(installed\)/.test(verify) && /a\.isEmpty\(\)/.test(verify));
-check('a rotated key is accepted when signingCertificateHistory holds the installed signer (API 28+ guard)', /signingCertificateHistory/.test(upd) && /SDK_INT < Build\.VERSION_CODES\.P\) return emptySet\(\)/.test(upd) && /own\.intersect\(signerHistory\(archive\)\)\.isEmpty\(\)/.test(verify));
+check('versionCode equals the manifest\'s and is greater than the installed one; minSdk and ABI suit this phone', /code <= versionOf\(installed\)/.test(verify) && /code != expect\.versionCode/.test(verify) && /longVersionCode/.test(upd) && /minSdk > Build\.VERSION\.SDK_INT/.test(verify) && /Build\.SUPPORTED_ABIS/.test(verify));
+check('the archive\'s signer lineage holds the installed signer, a pinned release copy', /apkContentsSigners/.test(upd) && /own = signers\(installed\)/.test(verify) && /own\.intersect\(lineage\)\.isEmpty\(\)/.test(verify) && /lineage\.isEmpty\(\)/.test(verify) && /ReleaseSigner\.check\(context\) != ReleaseSigner\.RELEASE/.test(verify));
+check('lineage: signingCertificateHistory, else apkContentsSigners, else GET_SIGNATURES (below API 28 or a null signingInfo)', /signingCertificateHistory/.test(upd) && /fun archiveLineage/.test(upd) && /archiveInfo\(pm, path, PackageManager\.GET_SIGNATURES\)/.test(upd));
 check('getPackageArchiveInfo with GET_SIGNING_CERTIFICATES and the API 33 overload', /GET_SIGNING_CERTIFICATES/.test(upd) && /PackageInfoFlags\.of\(flags\(\)\.toLong\(\)\)/.test(upd) && /getPackageArchiveInfo/.test(upd));
-check('download verifies after the rename and deletes a bad file', /val bad = verify\(context, done, sha256\)/.test(upd) && /done\.delete\(\)/.test(upd));
+check('download verifies after the rename and deletes a bad file', /val bad = verify\(context, done, expect\)/.test(upd) && /done\.delete\(\)/.test(upd));
 const install = body(upd, /fun install\(/);
-check('install verifies again, before opening a session', install.indexOf('verify(context, file, sha) != null') > -1 && install.indexOf('verify(context, file, sha) != null') < install.indexOf('createSession'));
+check('install rechecks the release, then verifies again, before opening a session', install.indexOf('UpdatePicker.recheck(context, sha)') > -1 && install.indexOf('UpdatePicker.recheck(context, sha)') < install.indexOf('verify(context, file, expect)') && install.indexOf('verify(context, file, expect)') < install.indexOf('createSession'));
 check('install only reads files inside cacheDir/updates', /inUpdatesDir\(context, path\) \?: return failure\("UPDATE_INVALID"/.test(install));
 check('the message for a failed check is the contract one', /This update didn't pass Maglev's checks, so it wasn't installed\./.test(upd));
 
@@ -111,7 +112,7 @@ check('MY_PACKAGE_REPLACED posts the updated notice only for an install Maglev s
 const notices = read(dir + 'UpdateNotices.kt');
 check('the ready notice Install action broadcasts to the receiver, which starts the install', /ACTION_INSTALL/.test(notices) && /PendingIntent\.getBroadcast/.test(notices) && /intent\.action == ACTION_INSTALL/.test(rcv) && /AppUpdater\.install\(app, path, false, sha\)/.test(rcv) && /goAsync\(\)/.test(rcv));
 check('the Install action falls back to About when the install did not start', /UpdateNotices\.show\(app, "ready", version\)/.test(rcv) && /val action = if \(path != null && sha256 != null\) installAction\(context, version, path, sha256\) else about/.test(notices));
-check('installing_version is cleared on failure, cancel and a different installed version', (rcv.match(/AppUpdater\.clearInstalling\(app\)/g) || []).length === 3 && /AppUpdater\.clearInstalling\(app\)/.test(rep) && /installed == version/.test(rep));
+check('installing_version is cleared on failure, cancel and a different installed version', (rcv.match(/AppUpdater\.clearInstalling\(app\)/g) || []).length === 5 && /AppUpdater\.clearInstalling\(app\)/.test(rep) && /installed == version/.test(rep));
 check('the module passes path and sha to the ready notice', /path: String\?, sha256: String\?, promise/.test(mod) && /UpdateNotices\.show\(c, kind, version, path, sha256\)/.test(mod));
 check('foreground flag follows the activity', /AppUpdater\.inForeground = true/.test(mod) && /AppUpdater\.inForeground = false/.test(mod));
 check('an Updates notification channel exists', /CH_UPDATES = "maglev_updates"/.test(read(dir + 'UpdateNotices.kt')) && /"Updates"/.test(read(dir + 'UpdateNotices.kt')));

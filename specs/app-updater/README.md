@@ -6,13 +6,13 @@ This folder holds five models:
 
 | Model | What it checks | Status |
 |---|---|---|
-| `AppUpdater.tla` | One newer version and its screens, as Maglev 1.1.2 ships it. | what the code does |
-| `Migration.tla` | A phone on any installed generation (0.23 to 1.0, 1.1 to 1.1.2, the new updater) reaching the stepping stone and moving on, while later releases use new tags, raise minSdk or cross 150 MB. | proposed |
-| `ReleasePicking.tla` | Which release the new updater offers, reading signed manifests that may be missing, with pulls from the manifests and GitHub's prerelease flag. | proposed |
-| `UpdateTrust.tla` | Deleted manifests, cleared flags, swapped APKs, a lost key, and when the unsigned fallback may run. | proposed |
-| `UpdateLifecycle.tla` | One release from the check to the install: free space, resume, verify, every PackageInstaller outcome, pulls reaching saved finds, retries after `FAILURE_BLOCKED`, both liveness rules. | proposed |
+| `AppUpdater.tla` | One newer version and its screens. The screens are still these; the check under them is the picker below. | what the code does |
+| `Migration.tla` | A phone on any installed generation (0.23 to 1.0, 1.1 to 1.1.2, the new updater) reaching the stepping stone and moving on, while later releases use new tags, raise minSdk or cross 150 MB. | what the code does, from the stepping stone |
+| `ReleasePicking.tla` | Which release the new updater offers, reading signed manifests that may be missing, with pulls from the manifests and GitHub's prerelease flag. | what the code does, from the stepping stone |
+| `UpdateTrust.tla` | Deleted manifests, cleared flags, swapped APKs, a lost key, and when the unsigned fallback may run. | what the code does, from the stepping stone |
+| `UpdateLifecycle.tla` | One release from the check to the install: free space, resume, verify, every PackageInstaller outcome, pulls reaching saved finds, retries after `FAILURE_BLOCKED`, both liveness rules. | what the code does, from the stepping stone |
 
-The proposed design is [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md). Until it ships, `AppUpdater.cfg` is what the code does.
+The design is [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md). The stepping stone release carries the code these four models check: the design each calls "proposed" is the one built (`DESIGN = "proposed"` in their passing `.cfg` files). `AppUpdater.tla` still models the screens; its check, download and install actions now reach the code named under [Update lifecycle](#update-lifecycle).
 
 Check them all:
 
@@ -100,7 +100,7 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 | Action | Code |
 |---|---|
 | `YouOpenMaglev` | `utils/update/index.ts` `startUpdates`: `loadSource` (`getInstallSource`, whose `signer` comes from `ReleaseSigner.check`) dispatches `managed` or `foreign`; then `adoptBackgroundUpdate` (`takeBackgroundUpdate`), the `restore` of `pending`, `cleanupUpdates` and `restoreAvailable`. A foreign copy clears `pending` and `available` and deletes the folder. |
-| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`); `runCheck` asks `fetchReleases` (`ReleaseFeed.fetch`: ETag, rate-limit wait) and picks with `pickRelease` in `check.ts`. |
+| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`); `runCheck` asks the native picker (`checkUpdate`, `UpdatePicker.check`). Only without a native module (dev, web) does it read the list itself with `pickRelease` in `check.ts`. |
 | `AppRoutes` | `routeFound`: `route` with `autoDownloadAllowed` from `rules.ts`. |
 | `WifiReturns` | `startWifiWatch` listens to `onNetworkChanged` and calls `pollWifi`; `syncUpdateSchedule` also asks the job for one run on the next unmetered network (`UpdateSchedule.apply`, `UNIQUE_WIFI`). |
 | `YouTapDownload` | `downloadNow` (network rules, then `runDownload`). |
@@ -110,7 +110,7 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 | `YouTapInstall`, `PermissionReturned`, `InstallerAnswers` | `installNow`, `onActive`'s `permissionReturned`, the `onUpdateResult` listener; all go through `AppUpdater.install`, which runs `verify` before it opens a session. |
 | `YouTapInstallOnNotice` | `UpdateInstallReceiver.startInstall` → `AppUpdater.install`. |
 | `YouSkip`, `YouDismissFailure` | `skipThisVersion`, `dismissDownloadFailure`. |
-| `JobRuns` | `UpdateCheckWorker` → `UpdateSchedule.runOnce`: stops for a store install, a foreign copy, checking turned off or the network rules; `ReleaseFeed.fetch`, `ReleasePicker.pick` (a copy of `pickRelease`), then a notice, a wait for Wi-Fi, or `AppUpdater.download` and a "ready" notice. |
+| `JobRuns` | `UpdateCheckWorker` → `UpdateSchedule.runOnce`: stops for a store install, a foreign copy, checking turned off or the network rules; `UpdatePicker.check` (the same picker as the app), then a notice, a wait for Wi-Fi, or `AppUpdater.download` and a "ready" notice. |
 | `NetworkChanges`, `ReleasePublished`, `FileGoesStale`, `AndroidKillsMaglev` | No Maglev code: the network, the maintainer, you installing a version by hand, and Android. They are what the code has to survive. |
 
 ## What the model leaves out
@@ -177,7 +177,7 @@ The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes
 |---|---|
 | `ReleasePublished` | `release-apk.yml` with `scripts/check-updater-reach.js`: the legacy guards on the real APKs (`--manifest`), `make_latest` passed on every publish, the `/releases/latest` assertion (`latest`), the window check with 19 places before and after publishing (`window`), and drafting superseded releases (`plan-drafts`, never the stone or `beta`), off until the fork test passes (repository variable `UPDATER_DRAFT_SUPERSEDED`). |
 | `ReleasePulled` | `pull-release.yml`: refuses `beta`, and the stone or the newest release for an Android without a replacement (`pull-check`); checks the window first (`window --assume-pulled`); sets the prerelease flag, puts the latest mark back, un-drafts what it superseded (`plan-undrafts`, only while drafting is on), and checks again. |
-| `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: the native picker. |
+| `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: `UpdatePicker.check` (`modules/maglev-engine/android/.../update/UpdatePicker.kt`), reached from `runCheck` in `utils/update/index.ts` and from `UpdateSchedule.runOnce`. |
 | `YouInstall` | `AppUpdater.install`; Android has the last word. |
 
 `WindowOk` asks for any installable release in the window, because every model release is the stone or later and installing one moves the phone to the new updater. Before the stone that isn't true, so the code asks for more: the newest release 0.23 to 1.1.2 can install must be in the 19 places, whatever order GitHub lists releases in.
@@ -251,14 +251,15 @@ Up to 3 releases, each normal, needing a newer Android, or refused here for a re
 | `ReleasePublished` | `release-apk.yml`, job "Build and sign the update manifest": `scripts/update-manifest.js build` (every field from the release-signed APKs, the cumulative pulled list from every verified manifest plus every versioned prerelease), `sign`, `verify`; the publish job uploads it to a draft, `check-release` compares GitHub's digests and bytes, then publishes and checks the manifest downloads and verifies without a token. |
 | `ReleasePulled` | `pull-release.yml`: the prerelease flag now; the next `update-manifest.js build` adds the release to `pulled`. |
 | `ManifestLost`, `ManifestRestored` | No Maglev code: a failed upload, a deletion, a re-upload. |
-| `MaglevChecks` | The native picker: `GET /repositories/1441873455/releases`, manifests verified with `ListSignature.verifyWith`, the pulled union saved. |
-| `YouInstall` | `AppUpdater.install` after the recheck. |
+| `MaglevChecks` | `UpdatePicker.checkSigned`: `ReleaseFeed.fetchUrl` on `GET /repositories/1441873455/releases?per_page=100`, following `Link: rel="next"` while a page holds a newer release; `manifestOf` fetches `maglev-update.json` and `.sig` from the release's download URLs and checks them with `UpdateManifest.verify` (`SHA256withECDSA` over the file's exact bytes, the keys in `UpdateKeys.pinned()`); `UpdateStore.addPulled` saves the union; `UpdatePicker.pick` skips drafts, prereleases, pulled releases, a higher minSdk, `requiresFromVersionCode`, and APK versionCodes in `UpdateStore.cantInstall`. |
+| `YouInstall` | `AppUpdater.install`: `UpdatePicker.recheck` (a fresh check), then `verify`. A refusal for good with the signed bytes is `UpdateStore.rememberCantInstall`, from `verify` or from `UpdateInstallReceiver` on `FAILURE_INCOMPATIBLE` and `FAILURE_INVALID`; a cancel (`FAILURE_ABORTED`) is never remembered. |
 | `NetworkChanges` | No Maglev code. |
 
 ### What the model leaves out
 
 - Older generations: `Migration.tla`. Tampering: `UpdateTrust.tla`.
-- The parsers, the ABI choice and stepping stones: pure functions and one more filter each.
+- The parsers, the ABI choice and stepping stones: pure functions and one more filter each. The code tries the phone's ABIs in order, then universal, so a refusal remembered for one APK doesn't hide the release's other APKs.
+- Paging. The model reads every manifest; the code reads 100 releases a page, newest first, and stops at the first page with nothing newer than the installed version. A newer release is missed only behind a full page of 100 older releases published after it.
 - More than 3 releases: every counterexample above needs at most 3.
 
 ## Update trust
@@ -323,8 +324,8 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 | `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. |
 | `KeyLost` | No code: the backup key's public half is already pinned; the workflow switches to it. |
 | `AttackStarts`, `DeleteManifest`, `ClearFlag`, `AttackEndsAndRepaired` | No Maglev code: whoever can change what GitHub serves, and the maintainer putting things back. |
-| `MaglevChecks` | The native picker; the manual "Check GitHub without the update signature" is not modelled as a check, since it is something you choose. |
-| `Download`, `YouInstall` | `AppUpdater.download`, `AppUpdater.verify`, `AppUpdater.install`. |
+| `MaglevChecks` | `UpdatePicker.check`. It reads tags and GitHub's digests (`checkUnsigned`, 1.1.2's list reader in `ReleasePicker`) only when `checkSigned` throws, never when it finds nothing; a build with no update key in `UpdateKeys` finds nothing and says so. The manual "Check GitHub without the update signature" (`checkUpdateUnsigned`) is not modelled as a check, since it is something you choose; neither unsigned path writes the pulled list or "can't install here", and neither installs without a tap. |
+| `Download`, `YouInstall` | `AppUpdater.download` (stops at the signed size), `AppUpdater.verify` (SHA-256 and size from the offer the picker remembered for that hash, `UpdateStore.offerFor`), `AppUpdater.install` (the recheck first). |
 
 ### What the model leaves out
 
@@ -335,7 +336,7 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 
 ## Update lifecycle
 
-`UpdateLifecycle.tla` follows one release from the check to the install and after, in the proposed design. The app's check (while Maglev is open) and the daily background job (any time) both run; both download through one native call.
+`UpdateLifecycle.tla` follows one release from the check to the install and after, as the stepping stone's code does it. The app's check (while Maglev is open) and the daily background job (any time) both run; both download through one native call.
 
 ### Goal
 
@@ -407,10 +408,10 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 | Action | Code |
 |---|---|
-| `AppChecks`, `JobChecks` | The native picker, from `utils/update/index.ts` and `UpdateSchedule.runOnce`. A pull seen deletes the file (`AppUpdater.cleanup`) and abandons a waiting session (`PackageInstaller.abandonSession`). |
-| `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`, with the free-space check and the shared `FutureTask` lock. |
-| `Progress`, `DownloadStops` | `AppUpdater.fetch`: `Range` from the `.part` file, `If-Range` on the ETag. |
-| `YouInstall`, `MaglevAutoInstalls` | `installNow` and `routeReady` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: recheck, `verify`, `createSession`, `commit`. The `FAILURE_BLOCKED` count is saved next to the pending file. |
+| `AppChecks`, `JobChecks` | `UpdatePicker.check`, from `runCheck` in `utils/update/index.ts` and from `UpdateSchedule.runOnce`. A pull seen: `UpdatePicker.dropPulled` abandons a session waiting on the confirm screen (`PackageInstaller.abandonSession`, the id saved by `UpdateStore.setSession`), deletes that release's files unless they are downloading (`AppUpdater.deleteRelease`) and drops the job's find; `dropPulled` in `index.ts` drops the app's saved `pending` and `available`. |
+| `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`: 2.5 times the signed size free (`freeBytes`, `StorageManager.getAllocatableBytes` on API 26+), the shared `FutureTask` lock. Automatic only on an unmetered network (`autoDownloadAllowed`); the card's Download button shows the size. |
+| `Progress`, `DownloadStops` | `AppUpdater.fetch`: `Range` from the `.part` file, `If-Range` on the ETag saved next to it (`.part.etag`; a weak or missing ETag starts over), stopping at the signed size. |
+| `YouInstall`, `MaglevAutoInstalls` | `installNow` and `routeReady` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: `UpdatePicker.recheck`, `verify`, `createSession`, `commit`. `UpdateInstallReceiver` counts `FAILURE_BLOCKED` per release (`UpdateStore.addBlocked`); `install` with `silent` refuses once it reaches `UpdateStore.RETRY_LIMIT` (2), and a tap still installs. Only a signed find installs without a tap. |
 | `YouAnswerConfirm` | Android's confirm screen; `UpdateInstallReceiver` gets the status. |
 | `ReleasePublished`, `ReleasePulled`, `YouOpenMaglev`, `AndroidClosesMaglev`, `NetworkChanges`, `SpaceChanges`, `FileGoesBad` | No Maglev code: the maintainer, you, Android, the network, other apps filling storage. |
 

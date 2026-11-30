@@ -13,7 +13,10 @@ export interface UpdatePrefs {
   updateAutoCheck: boolean;
   /** Epoch ms of the last automatic or manual check, or null. */
   lastCheckAt: number | null;
-  /** A version the automatic check ignores. The manual check still shows it. */
+  /**
+   * The release the automatic check ignores, as `skipKey` gives it (the base versionCode, or a version name for an
+   * older find). The manual check still shows it.
+   */
   skippedVersion: string | null;
   pending: { info: UpdateInfo; path: string } | null;
   /** The release the last check found, kept so a restart re-routes it instead of waiting 24 h. */
@@ -45,7 +48,7 @@ function normalizeInfo(raw: unknown): UpdateInfo | null {
   const pageUrl = str(o.pageUrl);
   const sha256 = typeof o.sha256 === 'string' && /^[0-9a-f]{64}$/.test(o.sha256) ? o.sha256 : null;
   if (!version || !tag || !apkUrl || !pageUrl || !sha256) return null;
-  return {
+  const info: UpdateInfo = {
     version,
     tag,
     notes: typeof o.notes === 'string' ? o.notes : '',
@@ -54,6 +57,10 @@ function normalizeInfo(raw: unknown): UpdateInfo | null {
     sha256,
     size: typeof o.size === 'number' && o.size > 0 ? o.size : 0,
   };
+  if (typeof o.versionCode === 'number' && Number.isInteger(o.versionCode) && o.versionCode > 0) info.versionCode = o.versionCode;
+  if (typeof o.minSdk === 'number' && Number.isInteger(o.minSdk) && o.minSdk > 0) info.minSdk = o.minSdk;
+  if (o.mode === 'signed' || o.mode === 'backup' || o.mode === 'manual') info.mode = o.mode;
+  return info;
 }
 
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
