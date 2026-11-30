@@ -90,10 +90,10 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 | `audit.yml` | Mondays 04:17 UTC, manual, and pull requests that change a lockfile | **cargo audit**, **npm audit** | Known advisories in Rust and npm dependencies. npm fails on high severity, production dependencies only |
 | `release-apk.yml` | a `v*` tag, manual | **Reuse CI APKs**, **Build Android APK**, **Publish release** | Checks the tag against `app.json` (`bump-version.js check`), that the release notes build, and runs `npm run models`, then reuses or builds the APKs and publishes. Reused APKs must carry the pinned release certificate and `com.maglev`; the fallback build runs in the `release-signing` environment |
 | `check-signing-key.yml` | manual | **Check the release signing key** | That the `release-signing` secrets decode, open, sign a test APK, and give the pinned certificate. PASS or FAIL only, never a value |
-| `checks.yml` | pull requests, pushes to `dev` and `main`, manual | **No private references** | Checks added lines on PRs into `dev` for references to private notes |
+| `checks.yml` | pull requests, pushes to `dev` and `main`, manual | **No private references** | Maintainers' own guard: checks added lines on PRs into `dev` from this repository's branches, not forks, for references to private notes |
 | `pr-evidence.yml` | every pull request: opened, edited, new commits, ready for review | **PR evidence** | Warns, never blocks, when the description leaves an evidence section empty. See [the PR evidence check](#the-pr-evidence-check) |
 
-**Models** installs Java and runs `npm run models` first in every CI run. `rust-test`, `js`, `reuse` and `contracts` wait for it, and the Android build, the APKs and **Sign with the release key** wait on those, so a failing model skips all of them. It takes under a minute. The check's name on GitHub is `CI / Models`. **No private references** runs only on pull requests into `dev`. It runs `scripts/check-private-refs.js` over the lines your PR adds, and fails if a comment, doc or label cites a private design document. A file you only moved adds no lines. Run `npm run check:refs` before you push. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
+**Models** installs Java and runs `npm run models` first in every CI run. `rust-test`, `js`, `reuse` and `contracts` wait for it, and the Android build, the APKs and **Sign with the release key** wait on those, so a failing model skips all of them. It takes under a minute. The check's name on GitHub is `CI / Models`. **No private references** is the maintainers' own guard and runs only on manual runs and on pull requests into `dev` from a branch of this repository, never from a fork. It runs `scripts/check-private-refs.js` over the lines the PR adds, and fails if a comment, doc or label cites a private design document. A file you only moved adds no lines. Contributors don't need to run it. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 
@@ -175,11 +175,11 @@ A PR that changes something on screen should list the steps a reviewer can repea
 | `npm run test:version`, `test:feeds`, `test:rates`, `test:format`, `test:trackers`, `test:error-actions`, `test:admission`, `test:remove-files`, `test:tracker-edit`, `test:follow`, `test:done-actions`, `test:url-download`, `test:font-style`, `test:search-title-lines` | One check each, for a quick loop while you work |
 | `npm run models` | TLA+ model checks (needs Java) |
 | `npm run check` | `scripts/run-checks.js` |
-| `npm run check:refs` | No private references in the lines your PR adds |
+| `npm run check:refs` | Maintainers only: no private references in the lines a branch adds |
 | `npm run eval:assistant` | The Assistant eval above |
 | `npm run e2e:phone` | The Maestro flows on a phone |
 
-Before you push, run `npm run check`, `npx tsc --noEmit` and `npm run check:refs`, plus `npm run models` when you touched a model or a feature's states. CI runs the models first; nothing else runs if they fail.
+Before you push, run `npm run check` and `npx tsc --noEmit`, plus `npm run models` when you touched a model or a feature's states. CI runs the models first; nothing else runs if they fail.
 
 ## The PR evidence check
 

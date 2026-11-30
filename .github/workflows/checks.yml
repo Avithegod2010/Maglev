@@ -19,9 +19,14 @@ concurrency:
 jobs:
   private-refs:
     name: No private references
-    # Only pull requests into dev: that is where contributions land. A release pull request from dev to main
-    # carries lines this job already checked, and older lines it would wrongly blame on the release.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'dev')
+    # The maintainers' own guard, not a contributor check: contributors don't have the private notes, so it only
+    # runs on manual runs and on pull requests into dev from a branch of this repository, never from a fork.
+    # A release pull request from dev to main carries lines this job already checked, and older lines it would
+    # wrongly blame on the release, so it is left out too.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
