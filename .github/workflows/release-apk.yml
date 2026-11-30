@@ -61,6 +61,25 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.js build "${{ github.ref_name }}" > /dev/null
 
+      - name: Setup Java
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        # Same key as ci.yml; change both with TLA_VERSION in scripts/check-models.js.
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Every state-machine model passes
+        # Same check as the Models job in ci.yml. Every later job needs this one, so a failing model builds and
+        # publishes no release. It also runs on a manual run, which can publish too.
+        run: npm run models
+
       - name: Find and download the CI APKs for this commit
         id: find
         # Never fail the release because reuse was not possible; the build job is the fallback.

@@ -41,7 +41,7 @@ plugins/                 Expo config plugins (ABI splits, share intents, signing
 specs/                   TLA+ state machines, one folder per feature, checked by `npm run models`
 handbook/                how Maglev works and how to contribute (start at handbook/README.md)
 scripts/                 checks (`npm run check` explains each one), icon and licence generators
-.github/workflows/       ci.yml (every push), checks.yml (models, private references), release-apk.yml (tags), check-signing-key.yml (manual)
+.github/workflows/       ci.yml (every push, models first), release-apk.yml (tags), check-signing-key.yml (manual)
 android-test-key/        the public test signing key for CI builds (not a secret)
 ```
 
@@ -80,7 +80,7 @@ These rules exist because an early phase was once marked "complete" while the en
 8. **Never close silently on what another app sends.** A share, link or file handed to Maglev ends on something the user can see: a card, an add, the app, or at worst the "No link" card with Copy details. Only a `maglev://` route Maglev can't read may close without a word. Every known hand-off shape is a row in `scripts/device/test-share-handoffs.sh`; run it before a release, and add a row for each new shape a report brings.
 9. **Errors are plain English and recoverable.** Each error code in [handbook/engine-boundary.md](handbook/engine-boundary.md) maps to a message and an action (Retry, Recheck, Pick folder again, Open settings).
 10. **State machines first.** A new feature, or a change to how one moves between states, starts with a model in `specs/<feature>/` (copy `specs/_template/`). Its rules (invariants) are the PR's acceptance rules, and `npm run models` must pass. Layout, copy and pure functions need no model.
-11. **Comments stand on their own.** Explain why in the comment itself. `npm run check:refs` fails on new lines that point at private notes.
+11. **Comments stand on their own.** Explain why in the comment itself. Don't cite planning documents outside this repository.
 
 ---
 
@@ -133,8 +133,7 @@ If you split work across several AI agents:
 ```bash
 npm run check        # every check, one line each, with what it covers
 npx tsc --noEmit     # types
-npm run check:refs   # no new references to private notes
 npm run models       # when you touched a model or a feature's states (needs Java 11+)
 ```
 
-The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models always) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.
+The whole process, from spec sheet to device test and evidence, is [handbook/verifying.md](handbook/verifying.md). CI runs these (the models first; nothing else runs if they fail) plus the Rust tests and an APK build. [handbook/testing.md](handbook/testing.md) explains each one and how to read a failure.
