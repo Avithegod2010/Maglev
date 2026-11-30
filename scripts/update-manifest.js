@@ -16,8 +16,9 @@
  *   node scripts/update-manifest.js check-release --tag <tag> --manifest <file> --sig <file> [--public]
  *       Compares what GitHub serves for the release with the local files. --public downloads the manifest the way a
  *       phone does, from the release's download URL with no token (only works once the release is published).
- *   node scripts/update-manifest.js pulled [--tags]
- *       The cumulative pulled list as JSON, or one tag per line with --tags.
+ *   node scripts/update-manifest.js pulled [--tags] [--matches <manifest>]
+ *       The cumulative pulled list as JSON, or one tag per line with --tags. --matches fails when a release was
+ *       pulled that the manifest's signed list doesn't hold (a pull that finished after the manifest was built).
  *   node scripts/update-manifest.js public-key <pem file>
  *       Prints the base64 SPKI of a key, the value to paste into UpdateKeys.kt.
  *   node scripts/update-manifest.js keys [--require]
@@ -194,6 +195,12 @@ function sign(opts) {
   // Every app from the stepping stone on must be able to verify it too, or phones on that version stop updating.
   const missing = R.tagsNotPinning(spki);
   if (missing.length) fail(`MAGLEV_UPDATE_KEY's public half is not pinned by ${missing.join(', ')}; phones on those versions could never verify this release. Sign with a key every one of them pins.`);
+  // While the main key signs, the backup must be the one every earlier release pins too, or losing the main key
+  // would leave some of them with no key that still signs.
+  if (spki === keys[0] && keys.length > 1) {
+    const drift = R.tagsWithOtherBackup(spki, keys[1]);
+    if (drift.length) fail(`${R.UPDATE_KEYS_KT} pins another backup key than ${drift.join(', ')}; once the main key is lost, no key could sign for phones on both. Keep the backup every release pins.`);
+  }
   const bytes = fs.readFileSync(manifestFile);
   const sig = R.signBytes(bytes, pem);
   if (!R.verifyBytes(bytes, sig, [spki])) fail('the new signature does not verify');
@@ -287,6 +294,14 @@ async function main() {
     case 'pulled': {
       const state = await R.loadState({ log: (l) => console.error(l) });
       const list = [...state.pulled.entries()].map(([versionCode, tag]) => ({ versionCode, tag })).sort((a, b) => a.versionCode - b.versionCode);
+      if (typeof opts.matches === 'string') {
+        const m = JSON.parse(fs.readFileSync(opts.matches, 'utf8'));
+        const signed = new Set((m.pulled || []).map((e) => e.versionCode));
+        const late = list.filter((e) => e.versionCode !== m.versionCode && !signed.has(e.versionCode));
+        if (late.length) fail(`${late.map((e) => e.tag).join(', ')} was pulled after ${opts.matches} was built, so its signed pulled list misses it. Run the release again to rebuild the manifest.`);
+        console.error(`${opts.matches} lists every release pulled so far.`);
+        return undefined;
+      }
       if (opts.tags) for (const e of list) console.log(e.tag);
       else console.log(JSON.stringify(list, null, 2));
       return undefined;

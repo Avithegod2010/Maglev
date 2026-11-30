@@ -536,6 +536,11 @@ jobs:
           node scripts/update-manifest.js verify --tag "${{ github.ref_name }}" --apks build-artifacts \
             --manifest build-artifacts/maglev-update.json --sig build-artifacts/maglev-update.json.sig
 
+      # The manifest job built the pulled list before this job took the releases lock. A pull that finished in
+      # between would be missing from this release's signed list.
+      - name: The signed pulled list holds every release pulled so far, checked under the releases lock
+        run: node scripts/update-manifest.js pulled --matches build-artifacts/maglev-update.json
+
       - name: Download APK set (optional)
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -569,14 +574,17 @@ jobs:
         run: echo "make_latest=$(node scripts/check-updater-reach.js make-latest "${{ github.ref_name }}")" >> "$GITHUB_OUTPUT"
 
       # A run that failed after creating the draft left it behind; start again from nothing. A published release
-      # is never turned back into a draft here.
+      # is never turned back into a draft here, and neither is a release drafting made a draft because a newer one
+      # supersedes it: publishing that one again would take the latest mark back.
       - name: Refuse to replace a published release
         run: |
           set -euo pipefail
           STATE=$(gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
           case "$STATE" in
             none) ;;
-            true) echo "Deleting the draft a failed run left"; gh release delete "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --yes ;;
+            true)
+              node scripts/check-updater-reach.js leftover-draft "${{ github.ref_name }}"
+              echo "Deleting the draft a failed run left"; gh release delete "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --yes ;;
             *) echo "::error::${{ github.ref_name }} is already published. Release a new version instead."; exit 1 ;;
           esac
 
@@ -641,19 +649,33 @@ jobs:
       # OFF until the fork test in handbook/designs/updater-never-strand.md passes: it needs GitHub to accept a
       # published release going back to draft, hide it from unauthenticated lists and downloads, and keep the tag.
       # Switch on with the repository variable UPDATER_DRAFT_SUPERSEDED=true, and only after that test.
-      # Never drafts the stepping stone, the last release for some Android, or the beta prerelease.
+      # Never drafts the stepping stone, the last release for some Android, or the beta prerelease. plan-drafts
+      # refuses, before anything is drafted, a drafting that would leave no release for the latest mark or break
+      # 1.1.2's window. The latest mark moves first, onto the release that holds it once the drafting is done, so
+      # GitHub never has to pick one of its own when the release holding it becomes a draft.
       - name: Draft superseded releases (off until the fork test passes)
         if: vars.UPDATER_DRAFT_SUPERSEDED == 'true'
         run: |
           set -euo pipefail
           node scripts/check-updater-reach.js plan-drafts > drafts.txt
+          if [ ! -s drafts.txt ]; then echo "Nothing is superseded"; exit 0; fi
+          read -r id tag < <(node scripts/check-updater-reach.js latest --print-intended --drafts drafts.txt)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f make_latest=true --jq '"Latest: " + .tag_name'
           while read -r id tag; do
             [ -n "$id" ] || continue
             echo "Drafting $tag, superseded for every Android"
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=true -f make_latest=false --jq .tag_name
           done < drafts.txt
-          # Drafting the release that held the latest mark moves it; put it back on the intended release.
-          read -r id tag < <(node scripts/check-updater-reach.js latest --print-intended)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f make_latest=true --jq '"Latest: " + .tag_name'
           node scripts/check-updater-reach.js latest
           node scripts/check-updater-reach.js window
+
+      # A run that stops after creating its draft must not leave it: "Pull a release" could otherwise publish a
+      # release that never passed the checks above. Only this run's own release, and only while it is a draft.
+      - name: Delete this run's draft when the run did not publish it
+        if: (failure() || cancelled()) && steps.draft.outputs.id != ''
+        run: |
+          DRAFT=$(gh api "repos/$GITHUB_REPOSITORY/releases/${{ steps.draft.outputs.id }}" --jq .draft 2>/dev/null || echo gone)
+          if [ "$DRAFT" = "true" ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/${{ steps.draft.outputs.id }}"
+            echo "Deleted the draft of ${{ github.ref_name }}; run the release again"
+          fi

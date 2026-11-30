@@ -110,18 +110,38 @@ function keysProblem() {
   const { keys } = pinnedKeys();
   if (keys.length < 2) return `${UPDATE_KEYS_KT} pins ${keys.length} real update key(s); a release with the new updater needs both the main and the backup key`;
   if (new Set(keys).size !== keys.length) return `${UPDATE_KEYS_KT} pins the same key twice; the backup must be its own key`;
+  // The app skips a pinned key it can't parse, so a pasted key with a typo or the wrong curve would only show up
+  // the day the main key is lost and nothing verifies with the backup.
+  for (const [i, k] of keys.entries()) {
+    let ok = false;
+    try {
+      ok = isP256(crypto.createPublicKey({ key: Buffer.from(k, 'base64'), format: 'der', type: 'spki' }));
+    } catch {
+      ok = false;
+    }
+    if (!ok) return `${UPDATE_KEYS_KT}: the ${i === 0 ? 'main' : 'backup'} key is not an ECDSA P-256 public key (base64 SPKI DER)`;
+  }
   return null;
 }
 
+/** Fails in a shallow clone: it has no earlier tags, so every check over them would pass having checked nothing. */
+function requireTags() {
+  if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    throw new Error('this clone is shallow, so the earlier release tags are missing. Check out with fetch-depth: 0.');
+  }
+}
+
 /**
- * Every tag whose app verifies manifests (it holds UpdatePicker.kt), with the keys it pins. The rolling beta is not a
- * version and is left out. Needs the tags (fetch-depth 0).
+ * Every release tag (v*) whose app verifies manifests (it holds UpdatePicker.kt), with the keys it pins. Only v* tags
+ * are releases phones run: the rolling beta and the beta channel's rc/* tags build another app id and are left out.
+ * Needs the tags (fetch-depth 0).
  */
 function updaterTags() {
+  requireTags();
   const out = [];
-  for (const raw of git(['tag', '--list']).split('\n')) {
+  for (const raw of git(['tag', '--list', 'v*']).split('\n')) {
     const tag = raw.trim();
-    if (!tag || tag === BETA_TAG) continue;
+    if (!tag) continue;
     let src;
     try {
       git(['cat-file', '-e', `${tag}:${UPDATE_PICKER_KT}`]);
@@ -142,6 +162,27 @@ function updaterTags() {
  */
 function tagsNotPinning(spki) {
   return updaterTags().filter((t) => t.keys.length > 0 && !t.keys.includes(spki)).map((t) => t.tag);
+}
+
+/**
+ * Tags that pin `main` as their main key but another backup than `backup`. While the main key is in use, every
+ * release must keep the same backup: if two releases pinned different backups, losing the main key would leave no key
+ * that phones on both can verify. After a loss the backup signs and is the main key of no earlier tag, so this
+ * returns nothing then.
+ */
+function tagsWithOtherBackup(main, backup) {
+  return updaterTags().filter((t) => t.keys[0] === main && t.keys.length > 1 && t.keys[1] !== backup).map((t) => t.tag);
+}
+
+/**
+ * The keys a published manifest may be checked with: the ones this checkout pins and every key an earlier release
+ * pinned. A manifest signed with a key a later release stopped pinning was still signed by us, and its pulled list
+ * must keep counting: the list never shrinks.
+ */
+function trustedKeys() {
+  const keys = [...pinnedKeys().keys];
+  for (const t of updaterTags()) for (const k of t.keys) if (!keys.includes(k)) keys.push(k);
+  return keys;
 }
 
 /**
@@ -319,7 +360,7 @@ async function readManifest(release, keys) {
  * ever publishes normal releases, so the flag on a versioned release means "pull a release" set it.
  * Prereleases with other tags (the early v0.x-beta builds, the rolling beta) are not versions and are left alone.
  */
-async function loadState({ keys = pinnedKeys().keys, log = () => {} } = {}) {
+async function loadState({ keys = trustedKeys(), log = () => {} } = {}) {
   const releases = await listReleases();
   const pulled = new Map();
   for (const r of releases) {
@@ -358,6 +399,19 @@ function minSdkOf(r) {
   return r.verified ? r.verified.minSdk : LEGACY_MIN_SDK;
 }
 
+/** The lowest base code a phone must be on to install the release; releases from before manifests need none. */
+function requiresOf(r) {
+  return r.verified ? r.verified.requiresFromVersionCode || 0 : 0;
+}
+
+/**
+ * True when every phone that can install `r` can install `o` instead: `o` needs no newer Android and no newer
+ * installed version (a later stepping stone's requiresFromVersionCode) than `r` does.
+ */
+function servesEveryPhoneOf(o, r) {
+  return minSdkOf(o) <= minSdkOf(r) && requiresOf(o) <= requiresOf(r);
+}
+
 /**
  * Why a 0.23 to 1.1.2 phone could not install this release, or null when it can: plain tag, not a draft, not a
  * prerelease, not pulled, minSdk at most 24, the four APKs present with a GitHub digest and within the cap.
@@ -387,13 +441,20 @@ function publicList(state) {
  * 1.1.2's window: of the 20 newest releases an unauthenticated list shows, the beta prerelease always takes one, so
  * 19 are left. The newest release a legacy phone can install must be among them, or phones that check rarely only
  * see releases they can't use and stay where they are.
+ *
+ * With `stoneCode` (the stepping stone's base code), that release must also be the stone or later: a release from
+ * before the stone moves no phone onto the new updater, and phones already on it are offered nothing. Drafting asks
+ * for this; a pull doesn't, since pulling a broken stone falls back to the release before it on purpose.
  */
-function windowCheck(state, maxBytes) {
+function windowCheck(state, maxBytes, stoneCode = null) {
   const visible = publicList(state).filter((r) => r.tag_name !== BETA_TAG);
   const places = visible.slice(0, USABLE_WINDOW);
   const installable = visible.filter((r) => legacyProblem(state, r, maxBytes) === null);
   if (installable.length === 0) return { ok: false, message: 'no published release is installable by 0.23 to 1.1.2' };
   const best = installable.reduce((a, b) => (compareVersions(parsePlainTag(b.tag_name), parsePlainTag(a.tag_name)) > 0 ? b : a));
+  if (stoneCode !== null && (baseCodeOf(best) || 0) < stoneCode) {
+    return { ok: false, message: `the newest release 0.23 to 1.1.2 can install is ${best.tag_name}, from before the stepping stone; none from the stone on is published, normal, unpulled and within their limits` };
+  }
   const at = places.indexOf(best);
   if (at < 0) {
     return {
@@ -413,8 +474,8 @@ function intendedLatest(state, maxBytes) {
 
 /**
  * A release is superseded for every Android when a newer, unpulled, normal, published release with a verified
- * manifest needs no newer Android than it does. Only releases with a verified manifest take part: their minSdk is
- * signed. The beta prerelease is not a version, so it never supersedes anything.
+ * manifest needs no newer Android and no newer installed version than it does. Only releases with a verified
+ * manifest take part: their minSdk is signed. The beta prerelease is not a version, so it never supersedes anything.
  */
 function supersededBy(state, r) {
   if (!r.verified) return null;
@@ -428,7 +489,7 @@ function supersededBy(state, r) {
         o.tag_name !== BETA_TAG &&
         !isPulled(state, o) &&
         o.verified.versionCode > r.verified.versionCode &&
-        o.verified.minSdk <= r.verified.minSdk,
+        servesEveryPhoneOf(o, r),
     ) || null
   );
 }
@@ -452,10 +513,14 @@ function draftPlan(state, stoneTag) {
   );
 }
 
-/** Drafts that drafting made and that nothing supersedes any more (after a pull): publish them again. */
-function undraftPlan(state, stoneTag) {
+/**
+ * Drafts that drafting made and that nothing supersedes once `pulledCode` is pulled: publish them again. Only
+ * releases below the pulled one: a pull can only bring back what that release superseded, and a newer draft is one a
+ * failed release run left behind, which must never be published.
+ */
+function undraftPlan(state, stoneTag, pulledCode) {
   const stone = state.releases.find((r) => r.tag_name === stoneTag && r.verified);
-  if (!stone) return [];
+  if (!stone || !pulledCode) return [];
   return state.releases.filter(
     (r) =>
       r.draft &&
@@ -463,6 +528,7 @@ function undraftPlan(state, stoneTag) {
       r.tag_name !== BETA_TAG &&
       !isPulled(state, r) &&
       r.verified.versionCode > stone.verified.versionCode &&
+      r.verified.versionCode < pulledCode &&
       !supersededBy(state, r),
   );
 }
@@ -527,12 +593,17 @@ module.exports = {
   pinnedKeys,
   publicList,
   readManifest,
+  requireTags,
+  requiresOf,
   serializeManifest,
+  servesEveryPhoneOf,
   sha256File,
   signBytes,
   spkiOf,
   supersededBy,
   tagsNotPinning,
+  tagsWithOtherBackup,
+  trustedKeys,
   undraftPlan,
   updaterTags,
   verifyBytes,

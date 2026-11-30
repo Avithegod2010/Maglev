@@ -65,25 +65,45 @@ jobs:
       - name: This pull is allowed (never beta; the stone or the newest release for an Android only with a replacement)
         run: node scripts/check-updater-reach.js pull-check "$TAG" --replacement "$REPLACEMENT"
 
+      # Only drafting makes drafts a pull may publish again, so nothing is brought back while drafting is off.
+      # See "Draft superseded releases" in release-apk.yml. Planned with the pull applied, before anything changes.
+      - name: What the pull brings back from draft (only while drafting is on)
+        env:
+          DRAFTING: ${{ vars.UPDATER_DRAFT_SUPERSEDED }}
+        run: |
+          set -euo pipefail
+          if [ "$DRAFTING" = "true" ]; then
+            node scripts/check-updater-reach.js plan-undrafts --assume-pulled "$TAG" > undrafts.txt
+          else
+            : > undrafts.txt
+          fi
+          cat undrafts.txt
+
       - name: 1.1.2's window still holds a release it can install after the pull
-        run: node scripts/check-updater-reach.js window --assume-pulled "$TAG"
+        run: node scripts/check-updater-reach.js window --assume-pulled "$TAG" --undrafts undrafts.txt
 
       # Pulling the release that holds the latest mark makes GitHub pick another, which may be a tag 0.23 to 1.0
-      # can't read. Find where the mark goes with the pull applied, and refuse now, before anything changes, when
-      # there is no such release.
+      # can't read. Find where the mark goes with the pull and the un-drafting applied, and refuse now, before
+      # anything changes, when there is no such release.
       - name: The latest mark has a release to go to after the pull
         id: intended
         run: |
           set -euo pipefail
-          read -r ID INTENDED < <(node scripts/check-updater-reach.js latest --print-intended --assume-pulled "$TAG")
+          read -r ID INTENDED < <(node scripts/check-updater-reach.js latest --print-intended --assume-pulled "$TAG" --undrafts undrafts.txt)
           echo "Latest after the pull: $INTENDED"
           echo "id=$ID" >> "$GITHUB_OUTPUT"
 
-      - name: Mark the release a prerelease
+      # The calls below go in this order so a run that stops after any of them leaves nothing hidden that a phone
+      # needs: bring back first, then move the latest mark off the release, then pull it, so GitHub never has to
+      # pick a latest release of its own.
+      - name: Publish again what this release had superseded
         run: |
           set -euo pipefail
-          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F prerelease=true -f make_latest=false --jq '"Pulled " + .tag_name'
+          while read -r id tag; do
+            [ -n "$id" ] || continue
+            echo "Publishing $tag again: nothing supersedes it once $TAG is pulled"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=false --jq .tag_name
+          done < undrafts.txt
 
       - name: Put the latest mark on the newest v<major>.<minor> 0.23 to 1.0 can install
         env:
@@ -91,18 +111,11 @@ jobs:
         run: |
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$INTENDED_ID" -f make_latest=true --jq '"Latest: " + .tag_name'
 
-      # Only drafting makes drafts this run may publish again, so it is off whenever drafting is.
-      # See "Draft superseded releases" in release-apk.yml.
-      - name: Publish again what this release had superseded (off until the fork test passes)
-        if: vars.UPDATER_DRAFT_SUPERSEDED == 'true'
+      - name: Mark the release a prerelease
         run: |
           set -euo pipefail
-          node scripts/check-updater-reach.js plan-undrafts > undrafts.txt
-          while read -r id tag; do
-            [ -n "$id" ] || continue
-            echo "Publishing $tag again: nothing supersedes it now"
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=false --jq .tag_name
-          done < undrafts.txt
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F prerelease=true -f make_latest=false --jq '"Pulled " + .tag_name'
 
       - name: GET /releases/latest returns the newest v<major>.<minor> 0.23 to 1.0 can install
         run: node scripts/check-updater-reach.js latest
