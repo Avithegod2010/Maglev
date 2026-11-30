@@ -5,7 +5,7 @@ import { ProviderError, httpText, parseJson } from '../../search/http.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { languageRank, normalizeLanguage } from '../languages.ts';
 import { httpBytes, httpPage, toPayload } from '../http.ts';
-import { absUrl, hasAllWords, isEpisodeQuery, looksHearingImpaired, tokens, withoutYear } from '../match.ts';
+import { absUrl, hasAllWords, isEpisodeQuery, looksHearingImpaired, matchTags, tokens, withoutYear } from '../match.ts';
 
 export const ID = 'yifysubtitles';
 
@@ -30,7 +30,8 @@ export interface YifyRow {
 /** The subtitle rows of a movie page (/movie-imdb/<id>). Rows in a language we don't list are skipped. */
 export function parseMovieRows(html: string): YifyRow[] {
   const out: YifyRow[] = [];
-  for (const m of html.matchAll(/<tr\b[^>]*\bdata-id="(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi)) {
+  // The page is about 700 KB: parsed row by row, see `matchTags`.
+  for (const m of matchTags(html, '<tr', '</tr>', /<tr\b[^>]*\bdata-id="(\d+)"[^>]*>([\s\S]*?)<\/tr>/i)) {
     const body = m[2];
     const label = /<span\b[^>]*class=['"][^'"]*sub-lang[^'"]*['"][^>]*>([\s\S]*?)<\/span>/i.exec(body);
     const link = /<a\b[^>]*href="(\/subtitles\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(body);

@@ -100,6 +100,44 @@ export function yearOf(text: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+// ---------------------------------------------------------------- big pages
+
+/** The first place at or after `from` where `tag` (lower case, starting with "<") is written, in any case; -1 if none. */
+function findTag(body: string, tag: string, from: number): number {
+  for (let i = body.indexOf('<', from); i >= 0; i = body.indexOf('<', i + 1)) {
+    let k = 1;
+    for (; k < tag.length; k++) {
+      const c = body.charCodeAt(i + k);
+      // Tag names are ASCII: A-Z compare as a-z, nothing else changes.
+      if ((c >= 65 && c <= 90 ? c + 32 : c) !== tag.charCodeAt(k)) break;
+    }
+    if (k === tag.length) return i;
+  }
+  return -1;
+}
+
+/**
+ * The matches a global `re` would find in `body`, for a pattern whose every match starts with the tag `open` and ends
+ * with the first `close` after that start (for example `<tr` and `</tr>` around a lazy `[\s\S]*?`). Both are lower
+ * case and start with "<"; the page may write them in any case. Each regex run sees only the text from one `open` to
+ * the next `close`. In Hermes (Android) each `exec` costs time in proportion to the whole subject string, so a global
+ * regex over a 550 KB page with 2,500 matches kept the JS thread busy for over 8 seconds and every tap waited; on short
+ * pieces the same parse is quick. `re` must not have the g or y flag. A match's `index` is within its piece.
+ */
+export function matchTags(body: string, open: string, close: string, re: RegExp): RegExpExecArray[] {
+  const out: RegExpExecArray[] = [];
+  let at = findTag(body, open, 0);
+  while (at >= 0) {
+    const end = findTag(body, close, at + open.length);
+    if (end < 0) break;
+    // Every match that starts in this piece ends at its `close`, so a piece holds one match at most.
+    const m = re.exec(body.slice(at, end + close.length));
+    if (m) out.push(m);
+    at = findTag(body, open, m ? end + close.length : end);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- episodes and releases
 
 export function isEpisodeQuery(q: SubtitleQuery): q is SubtitleQuery & { season: number; episode: number } {

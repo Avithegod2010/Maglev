@@ -1,7 +1,7 @@
 // Ported from LavX/bazarr-provider-catalog, providers/kitsunekko (MIT), https://github.com/LavX/bazarr-provider-catalog/blob/main/providers/kitsunekko/provider.py
 import { httpText, ProviderError } from '../../search/http.ts';
 import { httpBytes, yieldToEvents } from '../http.ts';
-import { foldAccents } from '../match.ts';
+import { foldAccents, matchTags } from '../match.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { archiveKind, decodeSubtitleText, detectFormat } from '../payload.ts';
 import type { SubFormat, SubtitleCandidate, SubtitleContext, SubtitlePayload, SubtitleProvider, SubtitleQuery } from '../types.ts';
@@ -32,8 +32,9 @@ export interface KkFile {
 export function parseIndex(body: string): KkDirectory[] {
   if (!/id="flisttable"/i.test(body)) throw new ProviderError('parse', 'Unexpected response');
   const out: KkDirectory[] = [];
-  const re = /<a\b[^>]*href=["']([^"']*dirlist\.php\?dir=[^"']+)["'][^>]*>\s*<strong>([\s\S]*?)<\/strong>/gi;
-  for (let m = re.exec(body); m; m = re.exec(body)) {
+  // Over 2,000 folders on one page: parsed link by link, see `matchTags`.
+  const re = /<a\b[^>]*href=["']([^"']*dirlist\.php\?dir=[^"']+)["'][^>]*>\s*<strong>([\s\S]*?)<\/strong>/i;
+  for (const m of matchTags(body, '<a', '</strong>', re)) {
     const dir = /[?&]dir=([^&"']+)/.exec(decodeEntities(m[1]))?.[1];
     const title = stripTags(m[2]);
     if (!dir || !title) continue;
