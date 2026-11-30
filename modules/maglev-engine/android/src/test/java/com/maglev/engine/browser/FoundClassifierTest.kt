@@ -235,4 +235,48 @@ class FoundClassifierTest {
         assertEquals(0, t.size())
         assertTrue(t.add(it(1)))
     }
+
+    @Test fun itemStoresHttpRefererAndUserAgent() {
+        val c = Classified("video", "m3u8", "hls", false)
+        val item = FoundClassifier.item(
+            "https://cdn.test/master.m3u8", c, "network", "https://site.test/watch", "Watch",
+            referer = "https://player.test/embed", userAgent = "Mozilla/5.0 Test",
+        )!!
+        assertEquals("https://player.test/embed", item.referer)
+        assertEquals("Mozilla/5.0 Test", item.userAgent)
+        val map = item.toMap()
+        assertEquals("https://player.test/embed", map["referer"])
+        assertEquals("Mozilla/5.0 Test", map["userAgent"])
+
+        val blankRef = FoundClassifier.item(
+            "https://cdn.test/master.m3u8", c, "network", "https://site.test/watch", "Watch",
+            referer = "about:blank", userAgent = "  ",
+        )!!
+        assertNull(blankRef.referer)
+        assertNull(blankRef.userAgent)
+    }
+
+    @Test fun trackerMergesRefererFromLaterNetworkHit() {
+        val t = FoundTracker()
+        val c = Classified("video", "m3u8", "hls", false)
+        val fromScan = FoundClassifier.item("https://cdn.test/master.m3u8", c, "page", "https://site.test/watch", "Watch")!!
+        val fromNet = FoundClassifier.item(
+            "https://cdn.test/master.m3u8", c, "network", "https://site.test/watch", "Watch",
+            referer = "https://player.test/", userAgent = "Mozilla/5.0 Test",
+        )!!
+
+        assertTrue(t.add(fromScan))
+        assertEquals(1, t.drain().size)
+
+        // Same URL from network brings Referer and User-Agent: merged and queued for flush.
+        assertTrue(t.add(fromNet))
+        assertEquals(1, t.size())
+        val flushed = t.drain()
+        assertEquals(1, flushed.size)
+        assertEquals("https://player.test/", flushed[0].referer)
+        assertEquals("Mozilla/5.0 Test", flushed[0].userAgent)
+
+        // A repeat with no new header info is still deduped.
+        assertFalse(t.add(fromNet))
+    }
 }

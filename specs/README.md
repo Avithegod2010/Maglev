@@ -45,10 +45,13 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 
 | Folder | Feature |
 |---|---|
+| [`app-updater/`](app-updater/) | The in-app updater and its daily background check: one download at a time, none on mobile data unasked, none for a copy signed with another key, and every install checked. |
+| [`self-updating-parts/`](self-updating-parts/) | yt-dlp and the ad block list updating themselves: checksum, swap under a lock, test run and rollback; the list in use and its update time. |
 | [`share-handoff/`](share-handoff/) | How a shared link, a magnet or a notification tap reaches the right screen when Android closes, rebuilds or updates Maglev in between. |
 | [`service-restart/`](service-restart/) | How the foreground service, `EngineHost` and `RestartPolicy` behave across process death, **Shut down**, **Pause all**, **Resume all**, and schedule holds. |
 | [`transfer-rules/`](transfer-rules/) | How governance rule tags (Wi-Fi, VPN, battery, schedule, storage) pause and resume transfers alongside user pauses and "Resume anyway". |
 | [`torrents/`](torrents/) | How Rust's scheduler assigns download and seed slots, parks finished torrents, enforces seed limits and file-health tags, and skips moving torrents. |
 | [`download-files/`](download-files/) | How a finished link download behaves when its file is deleted outside Maglev, comes back, or can't be reached: "File deleted outside Maglev", Download again and Remove from list. |
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
+| [`subtitle-search/`](subtitle-search/) | Picking a subtitle while sources are still being asked, the sheet taking a video over from automatic subtitles, and Use best match for a season pack. |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |

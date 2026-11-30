@@ -37,6 +37,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
+          # Same rule as the Gradle cache: only dev and main pushes write it.
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Run tests
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
@@ -133,6 +135,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The arm64 APK again, unzipped, so testing on a phone downloads one file instead of the whole zip of four
+      # (scripts/device/fetch-apk.sh). With archive: false the artifact takes the file's name; `name` is ignored.
+      - name: Upload arm64 APK for testing on a phone
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: pr-apks/app-arm64-v8a-release.apk
+          archive: false
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Upload APK set
         if: steps.find.outputs.found == 'true' && hashFiles('pr-set/maglev.apks') != ''
         uses: actions/upload-artifact@v7
@@ -163,6 +176,16 @@ jobs:
       # Everyday CI builds arm64 only (plugins/withAbiSplits.js). main and pull requests into main build all three;
       # main reuses a pull request's set when nothing changed (job reuse), and release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
       MAGLEV_ABIS: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, expo-modules-core, the app).
+      # NDK r27 reads NDK_CCACHE only as a CMake variable, not from the environment; CMake (3.17+) reads these two
+      # environment variables for every module, including third-party ones.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      # The NDK is installed fresh each run, so the default mtime check would miss every time.
+      CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      # Codegen and prefab headers are regenerated each run with new mtimes but the same contents.
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
 
     steps:
       - name: Checkout repository
@@ -183,8 +206,10 @@ jobs:
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Feature branches write the cache too; the default is read-only off main.
-          cache-read-only: false
+          # Only pushes to dev and main write it. A pull request or feature branch saves 1 to 2.5 GB that nothing
+          # else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap and got
+          # the useful entries evicted within hours.
+          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
 
       - name: Accept Android SDK licenses
         run: |
@@ -199,6 +224,17 @@ jobs:
             echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
           done
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+
+      - name: Restore C++ compile cache (ccache)
+        uses: hendrikmuhs/ccache-action@v1.2.25
+        with:
+          # One cache per ABI set: arm64-only branch builds and three-ABI release builds don't evict each other.
+          key: android-${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'all-abis' || 'arm64' }}
+          max-size: 2G
+          # GitHub scopes caches by ref, and a pull request can read only its base branch's. So the arm64 cache is
+          # written by pushes to dev (what pull requests into dev read). The all-abis cache is written by main and by
+          # pull requests into main, because main reuses that pull request's APKs and rarely builds itself.
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
 
       - name: Download jniLibs
         uses: actions/download-artifact@v8
@@ -244,7 +280,10 @@ jobs:
           cd android
           chmod +x gradlew
           # --profile writes per-task timings to android/build/reports/profile (uploaded below).
+          # bundleRelease stays a separate run: plugins/withAbiSplits.js turns ABI splits off whenever a
+          # bundle task is in the same invocation (AGP refuses splits with a bundle), which would leave one APK.
           ./gradlew assembleRelease --stacktrace --profile
+          ccache --show-stats || true
 
       - name: Upload Gradle profile (per-task build times)
         if: always()
@@ -302,8 +341,122 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Build signed APK set for Accrescent (main, pull requests into main and tags, when signing secrets exist)
-        if: env.MAGLEV_KEYSTORE_PATH != '' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/'))
+      # The arm64 APK again, unzipped, so testing on a phone downloads one file instead of the whole zip of four
+      # (scripts/device/fetch-apk.sh). With archive: false the artifact takes the file's name; `name` is ignored.
+      - name: Upload arm64 APK for testing on a phone
+        uses: actions/upload-artifact@v7
+        with:
+          path: android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          archive: false
+          if-no-files-found: warn
+          retention-days: 7
+
+      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
+      - name: Kotlin unit tests (schedule, feed rules, restart policy)
+        run: |
+          cd android
+          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
+
+  # The Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK build instead of
+  # following it. It must stay a separate Gradle run: bundleRelease in the same invocation as assembleRelease makes
+  # plugins/withAbiSplits.js drop the ABI splits. release-apk.yml and job `reuse` read the `accrescent-apks` artifact.
+  apk-set:
+    name: Build Accrescent APK set
+    needs: rust-android
+    # Job-level `if` cannot read secrets, so the steps below skip themselves when there is no keystore.
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
+      # Always all three ABIs: this job only runs for main, pull requests into main and tags.
+      MAGLEV_ABIS: arm64-v8a,armeabi-v7a,x86_64
+      HAS_KEYSTORE: ${{ secrets.MAGLEV_KEYSTORE_B64 != '' }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
+
+    steps:
+      - name: Checkout repository
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Gradle (dependency and build cache)
+        if: env.HAS_KEYSTORE == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          # Reads only: the `apk` job writes the Gradle cache, and a second writer would store the same files twice.
+          cache-read-only: true
+
+      - name: Accept Android SDK licenses
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
+
+      - name: Install NDK (retries a corrupt download)
+        if: env.HAS_KEYSTORE == 'true'
+        # Must match the ndkVersion React Native pins; Gradle would otherwise fetch it mid-build with no retry.
+        run: |
+          NDK="ndk;27.1.12297006"
+          for i in 1 2 3; do
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "$NDK" >/dev/null && break
+            echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
+          done
+          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+
+      - name: Restore C++ compile cache (ccache)
+        if: env.HAS_KEYSTORE == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2.25
+        with:
+          # Shares the `apk` job's all-abis cache (same sources, same flags). Only `apk` saves it, so the two jobs
+          # never write the same key.
+          key: android-all-abis
+          max-size: 2G
+          save: false
+
+      - name: Download jniLibs
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: modules/maglev-engine/android/src/main/jniLibs
+
+      - name: Install dependencies
+        if: env.HAS_KEYSTORE == 'true'
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Prebuild Android project
+        if: env.HAS_KEYSTORE == 'true'
+        run: npx expo prebuild --platform android --clean
+
+      - name: Decode release keystore
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
+        run: |
+          (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks")
+          echo "MAGLEV_KEYSTORE_PATH=$RUNNER_TEMP/maglev-release.jks" >> "$GITHUB_ENV"
+          echo "Release keystore decoded"
+
+      - name: Build signed APK set for Accrescent (when signing secrets exist)
+        if: env.MAGLEV_KEYSTORE_PATH != ''
         env:
           MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
           MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
@@ -314,6 +467,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd android && ./gradlew bundleRelease --stacktrace)
+          ccache --show-stats || true
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
           JAR="$RUNNER_TEMP/bundletool.jar"
@@ -336,7 +490,7 @@ jobs:
           ls -lh apkset/maglev.apks
 
       - name: Upload APK set
-        if: env.MAGLEV_KEYSTORE_PATH != '' && (github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/'))
+        if: env.MAGLEV_KEYSTORE_PATH != ''
         uses: actions/upload-artifact@v7
         with:
           name: accrescent-apks
@@ -344,11 +498,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
-      - name: Kotlin unit tests (schedule, feed rules, restart policy)
-        run: |
-          cd android
-          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
 
   contracts:
     name: Contract tests

@@ -736,6 +736,11 @@ export const watchCopy = {
   noneNew: 'Nothing new yet',
   every: 'Check every',
   backgroundNote: 'Android decides the exact time, so a check can come later than you chose. It does not run after you force-stop Maglev, until you open it again.',
+  riskyRow: 'Download from risky sources',
+  riskyHint: 'Off: a new copy only on a source known for fakes or malware opens Search, where you see the warning.',
+  riskyHintNoWarnings: 'Turn on "Warn about risky sources" in Settings, Search sources first.',
+  /** The Add screen banner for a copy a watch found only on risky sources. Same words as the Search row. */
+  riskyBanner: (names: string) => `Risky source: ${names}`,
 } as const;
 // endregion watch
 
@@ -784,6 +789,12 @@ export const updateCopy = {
   },
   hints: {
     firstUpdate: 'Android asks you to confirm the first update. After that, updates can install on their own.',
+  },
+  /** A copy signed with another key than the releases: Android refuses every update over it. */
+  foreign: {
+    body: "This copy of Maglev was built by someone else, so it can't update itself. Install the version from GitHub once, and updates work from then on.",
+    button: 'Open GitHub',
+    devBuild: "This is a debug build, so it doesn't update itself.",
   },
   report: {
     title: 'Report a bug',
@@ -978,4 +989,28 @@ export const siteSheetCopy = {
 export const timeRowsCopy = {
   started: 'Started',
   finished: 'Finished',
+} as const;
+
+/** Search: the Custom size sheet under the size slider. */
+export const customSizeCopy = {
+  button: 'Custom size',
+  title: 'Custom size',
+  subtitle: 'Files of unknown size always show.',
+  smallest: 'Smallest',
+  largest: 'Largest',
+  noMinimum: 'No minimum',
+  noMaximum: 'No maximum',
+  clearSmallest: 'Clear smallest',
+  clearLargest: 'Clear largest',
+  smallestUnit: 'Smallest unit',
+  largestUnit: 'Largest unit',
+  apply: 'Apply',
+  cancel: 'Cancel',
+  removeChip: 'Remove size filter',
+  errors: {
+    bad: 'Enter a number, like 1.5',
+    over: "That's more than 1024 TB",
+    zero: 'Largest must be more than 0',
+    order: 'Smallest must be less than largest',
+  },
 } as const;

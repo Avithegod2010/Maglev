@@ -21,13 +21,23 @@ export const FILTER_LABEL: Record<FoundFilter, string> = {
 const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
-/** Adds new items to the list (newest last), skipping ids already there, keeping the newest MAX_FOUND. */
+/** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
 export function mergeFound(existing: readonly FoundItem[], incoming: readonly FoundItem[]): FoundItem[] {
-  const seen = new Set(existing.map((i) => i.id));
+  const indexById = new Map<string, number>();
+  existing.forEach((i, idx) => indexById.set(i.id, idx));
   const next = [...existing];
   for (const item of incoming) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
+    const idx = indexById.get(item.id);
+    if (idx !== undefined) {
+      const prev = next[idx];
+      const referer = prev.referer ?? item.referer;
+      const userAgent = prev.userAgent ?? item.userAgent;
+      if (referer !== prev.referer || userAgent !== prev.userAgent) {
+        next[idx] = { ...prev, ...(referer !== undefined ? { referer } : {}), ...(userAgent !== undefined ? { userAgent } : {}) };
+      }
+      continue;
+    }
+    indexById.set(item.id, next.length);
     next.push(item);
   }
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;

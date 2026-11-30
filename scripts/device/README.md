@@ -32,3 +32,14 @@ first; the script only opens the card and presses Back, so nothing is added.
 
 Every row must end on a card except an unreadable `maglev://` route, the only hand-off allowed to close without a
 word. When a report's Copy details shows a new shape, add it as a row. Run it before a release; it takes under a minute.
+
+## fetch-apk.sh
+
+Downloads the APK a CI run built, for testing on a phone. It takes the unzipped arm64 artifact (one file, about a quarter
+of the zip) and fetches it in 8 parallel byte ranges, because GitHub's artifact storage throttles a single connection.
+Runs from before that artifact existed fall back to the `apks` zip and keep only the APK asked for.
+
+    scripts/device/fetch-apk.sh --pr 311          # newest green CI run on the PR's head commit
+    scripts/device/fetch-apk.sh --run 46301547286 --abi universal
+
+It prints the APK's path and never installs; `adb install -r <path>` keeps the app's data.
