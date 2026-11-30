@@ -15,9 +15,10 @@
 
 /** The 20 icons, in picker order. Must match constants/appIcons.ts. */
 const ICON_IDS = [
-  'teal', 'all-dark', 'lime', 'cyan', 'mono', 'mono-black', 'mono-white', 'mono-gray',
+  'teal', 'all-dark', 'lime', 'cyan',
   'm-keycap-teal', 'm-keycap-lime', 'm-keycap-light', 'm-keycap-mono', 'm-keycap-cyan',
   'm-bare-lime', 'm-bare-teal', 'm-bare-mono', 'nose', 'dash', 'crt', 'amber',
+  'mono', 'mono-black', 'mono-white', 'mono-gray',
 ];
 const DEFAULT_ICON = 'teal';
 const PACKAGE = 'com.maglev';

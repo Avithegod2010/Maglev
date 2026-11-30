@@ -23,9 +23,10 @@ function check(name, cond, extra) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const OWNER_IDS = [
-  'teal', 'all-dark', 'lime', 'cyan', 'mono', 'mono-black', 'mono-white', 'mono-gray',
+  'teal', 'all-dark', 'lime', 'cyan',
   'm-keycap-teal', 'm-keycap-lime', 'm-keycap-light', 'm-keycap-mono', 'm-keycap-cyan',
   'm-bare-lime', 'm-bare-teal', 'm-bare-mono', 'nose', 'dash', 'crt', 'amber',
+  'mono', 'mono-black', 'mono-white', 'mono-gray',
 ];
 const rid = (id) => id.replace(/-/g, '_');
 
@@ -151,7 +152,7 @@ async function main() {
   check('the transform throws when MainActivity is missing', threw);
   for (const id of OWNER_IDS) {
     const r = `ic_launcher_alt_${rid(id)}`;
-    const refs = aliases.find((a) => a.$['android:name'].endsWith(`_${rid(id)}`)).$['android:icon'];
+    const refs = aliases.find((a) => a.$['android:name'] === `com.maglev.MaglevIcon_${rid(id)}`).$['android:icon'];
     check(`${id}: the alias icon resolves to a generated mipmap`, refs === `@mipmap/${r}` && have(`mipmap-anydpi-v26/${r}.xml`) && have(`mipmap-anydpi/${r}.xml`));
   }
 

@@ -16,7 +16,7 @@ draws the pixel M from the cell grids below, and writes text only into assets/ap
 
 Size work: pixel staircases are traced into outlines and written in the shortest M/H/V form (relative or
 absolute per command). Files with identical content are written once: every train colourway shares one
-mono drawable, every keycap shares another, and fg drawables that match (teal/all-dark, mono-white/mono-gray)
+mono drawable, every keycap shares another, and fg drawables that match (teal/all-dark)
 are one file. A solid tile is a colour resource, not a vector. previews.ts keeps each shape once.
 
 <rid> is the icon id with "-" turned into "_" (Android resource names cannot contain "-").
@@ -53,9 +53,9 @@ def blend(fg, bg, o):
 def verts(d):
     """Vertices of an absolute M/H/V/Z path."""
     pts, x, y = [], 0.0, 0.0
-    for cmd, nums in re.findall(r"([MHVZ])([^MHVZ]*)", d):
+    for cmd, nums in re.findall(r"([MHVLZ])([^MHVLZ]*)", d):
         n = [float(v) for v in nums.replace(",", " ").split()]
-        if cmd == "M": x, y = n[0], n[1]
+        if cmd in "ML": x, y = n[0], n[1]
         elif cmd == "H": x = n[-1]
         elif cmd == "V": y = n[-1]
         if cmd != "Z": pts.append((x, y))
@@ -94,12 +94,13 @@ def fnum(v):
     return t
 
 def polygons(d):
-    """Absolute M/H/V/Z path -> list of vertex lists (one per subpath)."""
+    """Absolute M/H/V/L/Z path -> list of vertex lists (one per subpath)."""
     polys, cur, x, y = [], None, 0.0, 0.0
-    for cmd, nums in re.findall(r"([MHVZ])([^MHVZ]*)", d):
+    for cmd, nums in re.findall(r"([MHVLZ])([^MHVLZ]*)", d):
         n = [float(v) for v in nums.replace(",", " ").split()]
         if cmd == "M":
             cur = []; polys.append(cur); x, y = n[0], n[1]; cur.append((x, y))
+        elif cmd == "L": x, y = n[0], n[1]; cur.append((x, y))
         elif cmd == "H": x = n[-1]; cur.append((x, y))
         elif cmd == "V": y = n[-1]; cur.append((x, y))
     return polys
@@ -227,6 +228,70 @@ def train_dash(tile, body, lines):
     layers += [(body, BODY, True, tf), (lines, RAILS, False, tf)]
     return layers, [(BODY, True, tf), (RAILS, False, tf), (" ".join(core), False, tf)], "dash"
 
+def erode(d, r):
+    """Shrink an axis-aligned even-odd path by r on every side (the points whose r-square fits inside).
+
+    Works on a compressed grid: the shape is constant between its own x and y values, and the shrunk
+    shape's edges can only sit at those values plus or minus r. A prefix sum over the original grid
+    answers "is this whole square inside" for each cell. Returns an absolute M/H/V/Z path ("" if nothing is left)."""
+    import bisect
+    polys = polygons(d)
+    edges = [(a, b) for p in polys for a, b in zip(p, p[1:] + p[:1])]
+    vert = [(a[0], min(a[1], b[1]), max(a[1], b[1])) for a, b in edges if a[0] == b[0] and a[1] != b[1]]
+    X0 = sorted({v[0] for p in polys for v in p}); Y0 = sorted({v[1] for p in polys for v in p})
+    W, H = len(X0) - 1, len(Y0) - 1
+    pre = [[0] * (W + 1) for _ in range(H + 1)]
+    for j in range(H):
+        cy = (Y0[j] + Y0[j + 1]) / 2
+        xs = sorted(vx for vx, y0, y1 in vert if y0 < cy < y1)
+        runs = list(zip(xs[0::2], xs[1::2]))
+        for i in range(W):
+            cx = (X0[i] + X0[i + 1]) / 2
+            v = 1 if any(a < cx < b for a, b in runs) else 0
+            pre[j + 1][i + 1] = v + pre[j][i + 1] + pre[j + 1][i] - pre[j][i]
+    def full(x0, x1, y0, y1):
+        if x0 < X0[0] or x1 > X0[-1] or y0 < Y0[0] or y1 > Y0[-1]: return False
+        i0, i1 = bisect.bisect_right(X0, x0) - 1, bisect.bisect_left(X0, x1)
+        j0, j1 = bisect.bisect_right(Y0, y0) - 1, bisect.bisect_left(Y0, y1)
+        return pre[j1][i1] - pre[j0][i1] - pre[j1][i0] + pre[j0][i0] == (i1 - i0) * (j1 - j0)
+    e = 1e-6
+    X = sorted({round(v + k, 6) for v in X0 for k in (-r, 0, r)})
+    Y = sorted({round(v + k, 6) for v in Y0 for k in (-r, 0, r)})
+    cells = set()
+    for j in range(len(Y) - 1):
+        cy = (Y[j] + Y[j + 1]) / 2
+        for i in range(len(X) - 1):
+            cx = (X[i] + X[i + 1]) / 2
+            if full(cx - r + e, cx + r - e, cy - r + e, cy + r - e): cells.add((i, j))
+    return abs_path([[(X[c], Y[k]) for c, k in poly] for poly in trace(cells)]) if cells else ""
+
+def train_outline(tile, outline, lines, width, radius=32.0):
+    # The train as a drawing: a frame `width` train units thick, filled with the tile colour.
+    # The window gets the same frame. Parts thinner than two frames stay solid.
+    s, tx, ty = fit([BODY, LINES_D, RAILS], radius)
+    tf = f"translate({tx:.3f} {ty:.3f}) scale({s:.4f})"
+    inner = erode(BODY, width)
+    # The inside is painted with the tile so the backdrop (Blueprint's grid) does not run through the train.
+    layers = [(tile, inner, False, tf), (outline, BODY + " " + inner, True, tf),
+              (lines, LINES_D, False, tf), (lines, RAILS, False, tf)]
+    return layers, [(BODY, True, tf), (RAILS, False, tf)], "train"
+
+def train_plus(extra, body, lines):
+    """train() with more foreground pieces drawn on top: extra -> layers in 108 coords."""
+    def build(tile):
+        layers, mono, key = train(tile, body, lines)
+        return layers + extra, mono, key
+    return build
+
+# Night Train's pixel crescent, opening to the right, above the train and inside the safe circle.
+MOON_ROWS = ["..XXX.",
+             ".XXX..",
+             "XXX...",
+             "XXX...",
+             "XXX...",
+             ".XXX..",
+             "..XXX."]
+
 def m_bare(tile, m, radius=29.0):
     d = cells_path(M_ROWS, 1)
     s, tx, ty = fit([d], radius)
@@ -253,16 +318,13 @@ def m_keycap(tile, outline, side, face, m):
 # ---- the catalogue: the 20 icons offered, in picker order -----------------------------
 TEAL, VOID, CARD, BORDER, MUTED = "#0B2A30", "#05070A", "#0D1117", "#1F2937", "#8B949E"
 LIME, CYAN = "#A5FB48", "#01E5EF"
+NIGHT, AMBER = "#140C33", "#FFB020"
 ICONS = [
     # id, tile, builder
     ("teal", TEAL, lambda t: train(t, LIME, CYAN)),
     ("all-dark", VOID, lambda t: train(t, LIME, CYAN)),
     ("lime", LIME, lambda t: train(t, TEAL, "#00626B")),
     ("cyan", CYAN, lambda t: train(t, TEAL, "#05070A")),
-    ("mono", CARD, lambda t: train(t, MUTED, MUTED)),
-    ("mono-black", VOID, lambda t: train(t, "#E9EEF2", "#E9EEF2")),
-    ("mono-white", "#F3F4F1", lambda t: train(t, VOID, VOID)),
-    ("mono-gray", MUTED, lambda t: train(t, VOID, VOID)),
     ("m-keycap-teal", TEAL, lambda t: m_keycap(t, None, "#5E9A1F", LIME, TEAL)),
     ("m-keycap-lime", LIME, lambda t: m_keycap(t, VOID, "#123B42", TEAL, LIME)),
     ("m-keycap-light", "#E7ECE3", lambda t: m_keycap(t, TEAL, "#B9C6B6", "#FFFFFF", TEAL)),
@@ -275,9 +337,42 @@ ICONS = [
     ("dash", VOID, lambda t: train_dash(t, LIME, CYAN)),
     ("crt", "#06140B", lambda t: train(t, "#4DFF7C", "#22B455")),
     ("amber", "#1A1206", lambda t: train(t, "#FFB000", "#FF7A1A")),
+    # The ids below are older ("mono", ...): a user who picked one keeps its launcher alias, so they
+    # stay; only the artwork changed.
+    ("mono", NIGHT, train_plus([(AMBER, cells_path(MOON_ROWS, 1.75, 61, 25), False, "")], AMBER, "#B79CFF")),
+    ("mono-black", "#16161A", lambda t: train(t, AMBER, "#F2F2F2")),
+    ("mono-white", "#0F3F8C", lambda t: train_outline(t, "#FFFFFF", "#9EC5FF", 4.0)),
+    ("mono-gray", AMBER, lambda t: train(t, "#1A1205", "#7A3E00")),
 ]
 IDS = [i[0] for i in ICONS]
-SCANLINES = {"crt": "#0B2214"}
+def scanlines(tile):
+    return [("#0B2214", " ".join(rect(0, y, 108, 1.5) for y in range(0, 108, 4)))]
+
+STARS = [(26, 33, 2), (35, 24.5, 1.5), (44, 34, 1.5), (50, 23, 2), (58, 30.5, 1.5), (78, 24, 2), (82, 36, 1.5), (22, 42, 1.5)]
+def night_sky(tile):
+    # Square pixel stars, two strengths. Background only, so a mask may clip the outer ones.
+    bright = [rect(x, y, w, w) for x, y, w in STARS if w >= 2]
+    dim = [rect(x, y, w, w) for x, y, w in STARS if w < 2]
+    return [(blend("#FFE3A3", tile, 0.9), " ".join(bright)), (blend("#FFE3A3", tile, 0.65), " ".join(dim))]
+
+def hazard_band(tile):
+    # Amber stripes leaning right along the bottom, under the rails, running out to the bleed edge.
+    top, pitch, w, lean = 77.0, 8.4, 4.2, 0.28
+    h = 108 - top
+    parts = []
+    for k in range(-2, 15):
+        x = k * pitch
+        parts.append(f"M{x + lean * h:g} {top:g} L{x + lean * h + w:g} {top:g} L{x + w:g} 108 L{x:g} 108 Z")
+    return [("#FFB020", " ".join(parts))]
+
+def drafting_grid(tile):
+    # A coarse grid (half the density of a real drafting sheet) with lines thick enough to survive 48dp.
+    line = blend("#3E7BD6", tile, 0.45)
+    ks = [54 + 9 * k for k in range(-6, 7) if 0 <= 54 + 9 * k <= 108]
+    d = " ".join([rect(k - 0.4, 0, 0.8, 108) for k in ks] + [rect(0, k - 0.4, 108, 0.8) for k in ks])
+    return [(line, d)]
+
+BACKDROPS = {"crt": scanlines, "mono": night_sky, "mono-black": hazard_band, "mono-white": drafting_grid}
 
 def rid(icon_id):
     return icon_id.replace("-", "_")
@@ -285,10 +380,10 @@ def name(icon_id):
     return f"ic_launcher_alt_{rid(icon_id)}"
 
 def tile_layers(icon_id, tile):
-    """Background layers: the 108 tile (and for CRT its scanlines) as (fill, d, evenodd, transform)."""
+    """Background layers: the 108 tile plus any backdrop (scanlines, stars, ...) as (fill, d, evenodd, transform)."""
     out = [(tile, "M0 0H108V108H0Z", False, "")]
-    if icon_id in SCANLINES:
-        out.append((SCANLINES[icon_id], " ".join(rect(0, y, 108, 1.5) for y in range(0, 108, 4)), False, ""))
+    if icon_id in BACKDROPS:
+        out += [(fill, d, False, "") for fill, d in BACKDROPS[icon_id](tile)]
     return out
 
 # ---- VectorDrawable writers ------------------------------------------------------------------
