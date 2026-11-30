@@ -1,6 +1,7 @@
 // Ported from LavX/bazarr-provider-catalog, providers/kitsunekko (MIT), https://github.com/LavX/bazarr-provider-catalog/blob/main/providers/kitsunekko/provider.py
 import { httpText, ProviderError } from '../../search/http.ts';
-import { httpBytes } from '../http.ts';
+import { httpBytes, yieldToEvents } from '../http.ts';
+import { foldAccents } from '../match.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { archiveKind, decodeSubtitleText, detectFormat } from '../payload.ts';
 import type { SubFormat, SubtitleCandidate, SubtitleContext, SubtitlePayload, SubtitleProvider, SubtitleQuery } from '../types.ts';
@@ -80,9 +81,7 @@ export function parseDirectory(body: string): KkFile[] {
 }
 
 function tokens(s: string): string[] {
-  return s
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+  return foldAccents(s)
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
@@ -94,8 +93,10 @@ function tokens(s: string): string[] {
  * "Cowboy Bebop The Movie"). A closer length scores higher.
  */
 export function directoryScore(title: string, dirTitle: string): number {
-  const want = tokens(title);
-  const have = tokens(dirTitle);
+  return scoreWords(tokens(title), tokens(dirTitle));
+}
+
+function scoreWords(want: string[], have: string[]): number {
   if (want.length === 0 || have.length === 0) return 0;
   const wantSet = new Set(want);
   const haveSet = new Set(have);
@@ -107,8 +108,10 @@ export function directoryScore(title: string, dirTitle: string): number {
 
 /** Folders to open, best first. */
 export function rankDirectories(title: string, dirs: KkDirectory[], max = MAX_DIRS): KkDirectory[] {
+  // The index lists thousands of folders: read the title's words once, not once per folder.
+  const want = tokens(title);
   return dirs
-    .map((d) => ({ d, s: directoryScore(title, d.title) }))
+    .map((d) => ({ d, s: scoreWords(want, tokens(d.title)) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s)
     .slice(0, max)
@@ -200,7 +203,12 @@ async function fetchBytes(url: string, signal: AbortSignal): Promise<Uint8Array>
 async function searchLanguage(language: string, q: SubtitleQuery, ctx: SubtitleContext): Promise<SubtitleCandidate[]> {
   const url = indexUrl(ctx.baseUrl, language);
   if (!url) return [];
-  const dirs = rankDirectories(q.title, parseIndex(await httpText(url, { signal: ctx.signal, accept: 'text/html' })));
+  const page = await httpText(url, { signal: ctx.signal, accept: 'text/html' });
+  // The index is over half a megabyte: let a tap or a timer run between reading it and ranking its folders.
+  await yieldToEvents();
+  const index = parseIndex(page);
+  await yieldToEvents();
+  const dirs = rankDirectories(q.title, index);
   const listings = await Promise.all(
     dirs.map(async (d) => {
       try {

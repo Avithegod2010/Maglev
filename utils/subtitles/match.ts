@@ -8,12 +8,24 @@ import type { SubtitleCandidate, SubtitleQuery } from './types.ts';
 
 // ---------------------------------------------------------------- words and titles
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/**
+ * `s` with accents dropped (normalised to `form`, combining marks removed). Plain ASCII comes back as is without calling
+ * `normalize`: the result would be the same, and on Android each `normalize` call crosses from Hermes into Java, which
+ * adds up to seconds when a source lists thousands of titles.
+ */
+export function foldAccents(s: string, form: 'NFD' | 'NFKD' = 'NFKD'): string {
+  if (!NON_ASCII.test(s)) return s;
+  return s.normalize(form).replace(/[\u0300-\u036f]/g, '');
+}
+
 /** Lowercase words with accents folded: "Amélie, 2001" gives ["amelie", "2001"]. */
 export function tokens(s: string | undefined | null): string[] {
   if (!s) return [];
   let t = String(s);
   try {
-    t = t.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+    t = foldAccents(t);
   } catch {
     // keep as is
   }
@@ -40,7 +52,7 @@ export const titleMatches = hasAllWords;
 
 /** Lowercase words and digits only (Latin, Cyrillic, Greek), for comparing titles word for word. */
 export function words(s: string | undefined | null): string[] {
-  return (s ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9Ѐ-ӿͰ-Ͽ]+/).filter(Boolean);
+  return foldAccents((s ?? '').toLowerCase()).split(/[^a-z0-9Ѐ-ӿͰ-Ͽ]+/).filter(Boolean);
 }
 
 /** Two titles with the same words in the same order. */
@@ -54,9 +66,7 @@ const FOLD: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', đ
 
 /** Lower case, accents folded, "&" as "and", everything but letters and digits turned into single spaces. */
 export function normTitle(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+  return foldAccents(s, 'NFD')
     .toLowerCase()
     .replace(/[ßæœøđłı]/g, (c) => FOLD[c] ?? c)
     .replace(/&/g, ' and ')
