@@ -113,7 +113,7 @@ It prints `OK` for each file that matches. On Windows, `Get-FileHash <file> -Alg
 > [!WARNING]
 > Beta builds are built from unfinished code every night. They may break, lose their own data or fail to start. Keep using the normal Maglev for anything you care about.
 
-Maglev Beta is a separate app, "Maglev Beta" with a marked icon, that installs next to the normal Maglev. It has its own downloads (in `Download/Maglev Beta`), settings and history, and uninstalling it leaves the normal app as it was. It carries a nightly build of the code in progress and, before a release, the release candidate. The newest build is always on the [`beta` release](https://github.com/Kaos599/Maglev/releases/tag/beta), with its own signing certificate fingerprint in the notes.
+Maglev Beta is a separate app, "Maglev Beta" with the Night Train icon (amber train on indigo), that installs next to the normal Maglev. It has its own downloads (in `Download/Maglev Beta`), settings and history, and uninstalling it leaves the normal app as it was. It carries a nightly build of the code in progress and, before a release, the release candidate. The newest build is always on the [`beta` release](https://github.com/Kaos599/Maglev/releases/tag/beta), with its own signing certificate fingerprint in the notes.
 
 To get updates with Obtainium, add `https://github.com/Kaos599/Maglev` as a new app, turn on "Include prereleases", set "Filter release titles by regular expression" to `^Maglev Beta `, and turn on "Use release title as version string". For release candidates only, use `^Maglev Beta .*-rc\.` instead.
 

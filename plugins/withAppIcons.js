@@ -6,7 +6,8 @@
 //      android/app/src/main/res/, and
 //   2. moves MainActivity's MAIN/LAUNCHER intent filter onto one alias per icon. MainActivity keeps every
 //      other filter (maglev:// links, magnet:, .torrent, share), so deep links and shares are unaffected.
-//      Only the default icon (teal) starts enabled.
+//      Only the default icon starts enabled: teal, or Night Train ("mono") in Maglev Beta (plugins/withBetaBuild.js),
+//      which also uses it as the application's own icon (app info, recent apps).
 // The Kotlin side (modules/maglev-engine/.../appicon/AppIconManager.kt) carries the same id list and the same
 // alias names. scripts/test-app-icons.js fails when the two drift.
 // Docs: https://developer.android.com/guide/topics/manifest/activity-alias-element
@@ -33,12 +34,12 @@ const isLauncherFilter = (f) =>
   (f.action || []).some((a) => a.$ && a.$['android:name'] === 'android.intent.action.MAIN') &&
   (f.category || []).some((c) => c.$ && c.$['android:name'] === 'android.intent.category.LAUNCHER');
 
-function buildAlias(id) {
+function buildAlias(id, enabledId) {
   return {
     $: {
       'android:name': aliasName(id),
       'android:targetActivity': '.MainActivity',
-      'android:enabled': id === DEFAULT_ICON ? 'true' : 'false',
+      'android:enabled': id === enabledId ? 'true' : 'false',
       'android:exported': 'true',
       'android:icon': `@mipmap/${resName(id)}`,
       'android:roundIcon': `@mipmap/${resName(id)}`,
@@ -53,15 +54,26 @@ function buildAlias(id) {
   };
 }
 
+/** The icon a fresh install shows: teal, or the beta build's own default. */
+function defaultIcon(env = process.env) {
+  const beta = require('./withBetaBuild');
+  return beta.isBetaBuild(env) ? beta.DEFAULT_ICON : DEFAULT_ICON;
+}
+
 /** Pure transform for the parsed manifest (`modResults`). Idempotent. Throws when MainActivity is missing. */
-function applyManifest(manifest) {
+function applyManifest(manifest, enabledId = DEFAULT_ICON) {
+  if (!ICON_IDS.includes(enabledId)) throw new Error(`withAppIcons: unknown default icon "${enabledId}"`);
   const app = manifest.manifest.application[0];
   const main = (app.activity || []).find((a) => a.$ && a.$['android:name'] === '.MainActivity');
   if (!main) throw new Error('withAppIcons: .MainActivity not found in the manifest');
   main['intent-filter'] = (main['intent-filter'] || []).filter((f) => !isLauncherFilter(f));
   const mine = new Set(ICON_IDS.map(aliasName));
   const others = (app['activity-alias'] || []).filter((a) => !(a.$ && mine.has(a.$['android:name'])));
-  app['activity-alias'] = [...others, ...ICON_IDS.map(buildAlias)];
+  app['activity-alias'] = [...others, ...ICON_IDS.map((id) => buildAlias(id, enabledId))];
+  if (enabledId !== DEFAULT_ICON) {
+    // Settings > Apps and the recent apps list show the application's icon, not the alias's.
+    app.$ = { ...(app.$ || {}), 'android:icon': `@mipmap/${resName(enabledId)}`, 'android:roundIcon': `@mipmap/${resName(enabledId)}` };
+  }
   return manifest;
 }
 
@@ -70,7 +82,7 @@ function withAppIcons(config) {
   const fs = require('fs');
   const path = require('path');
   config = withAndroidManifest(config, (c) => {
-    c.modResults = applyManifest(c.modResults);
+    c.modResults = applyManifest(c.modResults, defaultIcon());
     return c;
   });
   config = withDangerousMod(config, [
@@ -105,9 +117,6 @@ function withAppIcons(config) {
           if (!ok) throw new Error(`withAppIcons: ${mip} uses @${m[1]}/${m[2]}, which was not copied`);
         }
       }
-      // Maglev Beta marks every icon. Done here, right after the copy, so it can't run before it.
-      const beta = require('./withBetaBuild');
-      if (beta.isBetaBuild()) beta.markLauncherIcons(res);
       return c;
     },
   ]);
@@ -118,6 +127,7 @@ module.exports = withAppIcons;
 module.exports.applyManifest = applyManifest;
 module.exports.ICON_IDS = ICON_IDS;
 module.exports.DEFAULT_ICON = DEFAULT_ICON;
+module.exports.defaultIcon = defaultIcon;
 module.exports.aliasName = aliasName;
 module.exports.resName = resName;
 module.exports.RES_DIRS = RES_DIRS;

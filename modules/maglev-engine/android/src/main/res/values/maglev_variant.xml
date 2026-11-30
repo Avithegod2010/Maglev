@@ -5,4 +5,6 @@
     <string name="maglev_default_folder" translatable="false">Maglev</string>
     <!-- The quick settings tile's label. -->
     <string name="maglev_tile_label" translatable="false">Maglev</string>
+    <!-- The launcher icon whose alias the manifest enables (an id from AppIconManager.IDS). -->
+    <string name="maglev_default_app_icon" translatable="false">teal</string>
 </resources>

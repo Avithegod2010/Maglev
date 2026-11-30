@@ -89,7 +89,7 @@ The window side of `OneBetaSlot` (that 1.1 to 1.1.2 still reach the stepping-sto
 
 These are the counterexamples above, repeated against what ships. Use a phone with the normal Maglev installed.
 
-1. Install Maglev Beta from the `beta` release (or Obtainium with the settings in the README). Check the launcher shows "Maglev Beta" with the marked icon next to "Maglev", and that a download in the beta lands in `Download/Maglev Beta`.
+1. Install Maglev Beta from the `beta` release (or Obtainium with the settings in the README). Check the launcher shows "Maglev Beta" with the Night Train icon next to "Maglev", and that Settings > Appearance > App icon lists Night Train first and selected, and that a download in the beta lands in `Download/Maglev Beta`.
 2. Uninstall Maglev Beta. Open Maglev: every download, setting and the updater's state are as before.
 3. While an RC is on the `beta` release, run the workflow by hand with ring `nightly`: it stops with "Skipped: RC … is up" and the release is unchanged. Run it again with `replace_rc`: the nightly replaces the RC.
 4. During a publish (watch the run's `publish` job), fetch `feed.json` from the release a few times: each time it is either the old feed, missing, or the new feed whose APK is already listed on the release.

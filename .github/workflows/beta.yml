@@ -434,6 +434,11 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
 
+      - name: Read the beta app's name
+        # One place for it: APP_NAME in plugins/withBetaBuild.js, which also sets the launcher label and folder.
+        shell: bash
+        run: echo "APP_NAME=$(node -p "require('./plugins/withBetaBuild').APP_NAME")" >> "$GITHUB_ENV"
+
       - name: Download the signed build
         uses: actions/download-artifact@v8
         with:
@@ -475,9 +480,9 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "**Maglev Beta $VERSION_NAME**, built from \`${HEAD_SHA:0:7}\`."
+            echo "**$APP_NAME $VERSION_NAME**, built from \`${HEAD_SHA:0:7}\`."
             echo
-            echo "Beta builds are built from unfinished code. They may break, lose their own data or fail to start. Keep using the normal Maglev for anything you care about. Maglev Beta installs next to it as a separate app."
+            echo "Beta builds are built from unfinished code. They may break, lose their own data or fail to start. Keep using the normal Maglev for anything you care about. $APP_NAME installs next to it as a separate app."
             echo
             echo "Maglev keeps a record of its own crashes on the phone. Beta builds will keep a more detailed log. Neither is ever sent anywhere; you share it yourself if you want to."
             echo
@@ -515,7 +520,7 @@ jobs:
           if ! gh api "repos/$GH_REPO/releases/tags/beta" --jq .id >/dev/null 2>&1; then
             # Never deleted and created again afterwards: the release keeps its id and its one place in the list.
             gh api -X POST "repos/$GH_REPO/releases" -f tag_name=beta -f target_commitish="$HEAD_SHA" \
-              -f name="Maglev Beta $VERSION_NAME" -F prerelease=true -F draft=false -f make_latest=false \
+              -f name="$APP_NAME $VERSION_NAME" -F prerelease=true -F draft=false -f make_latest=false \
               -F body=@out/notes.md --jq '.html_url'
           fi
 
@@ -552,9 +557,9 @@ jobs:
         run: |
           set -euo pipefail
           ID=$(gh api "repos/$GH_REPO/releases/tags/beta" --jq .id)
-          gh api -X PATCH "repos/$GH_REPO/releases/$ID" -f name="Maglev Beta $VERSION_NAME" \
+          gh api -X PATCH "repos/$GH_REPO/releases/$ID" -f name="$APP_NAME $VERSION_NAME" \
             -F prerelease=true -F draft=false -f make_latest=false -F body=@out/notes.md --jq '.html_url'
           # A prerelease can never be the latest release; check it, since apps up to 1.0 read only that one.
           LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || echo none)
           [ "$LATEST" != beta ] || { echo "::error::The beta release is marked latest"; exit 1; }
-          echo "Published Maglev Beta $VERSION_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $APP_NAME $VERSION_NAME" >> "$GITHUB_STEP_SUMMARY"

@@ -147,6 +147,13 @@ async function main() {
   const enabled = aliases.filter((a) => a.$['android:enabled'] === 'true').map((a) => a.$['android:name']);
   check('exactly one alias is enabled, and it is teal', same(enabled, ['com.maglev.MaglevIcon_teal']), enabled.join(','));
   check('the manifest transform is idempotent', same(plugin.applyManifest(JSON.parse(JSON.stringify(out))), out));
+  check('the normal app keeps its own application icon', !('android:icon' in app.$));
+  const betaOut = plugin.applyManifest(fixture(), 'mono');
+  const betaApp = betaOut.manifest.application[0];
+  const betaOn = betaApp['activity-alias'].filter((a) => a.$['android:enabled'] === 'true').map((a) => a.$['android:name']);
+  check('a beta default enables only its alias (Night Train)', same(betaOn, ['com.maglev.MaglevIcon_mono']), betaOn.join(','));
+  check('a beta default is also the application icon', betaApp.$['android:icon'] === '@mipmap/ic_launcher_alt_mono' && betaApp.$['android:roundIcon'] === '@mipmap/ic_launcher_alt_mono');
+  check('the plugin picks the default from the build variant', plugin.defaultIcon({}) === 'teal' && plugin.defaultIcon({ MAGLEV_APP_VARIANT: 'beta' }) === 'mono');
   let threw = false;
   try { plugin.applyManifest({ manifest: { application: [{ activity: [] }] } }); } catch (e) { threw = /MainActivity/.test(e.message); }
   check('the transform throws when MainActivity is missing', threw);
@@ -186,7 +193,8 @@ async function main() {
   check('accessibility label reads "Teal app icon, selected"', copy.appIconCopy.a11y('Teal', true) === 'Teal app icon, selected' && copy.appIconCopy.a11y('Teal', false) === 'Teal app icon');
   const ui = read('components/settings/AppIconSection.tsx');
   check('picker is Android only', /Platform\.OS !== 'android'\) return null/.test(ui));
-  check('picker lists every icon from constants', ui.includes('APP_ICONS.map') && ui.includes('APP_ICON_PREVIEWS'));
+  check('picker lists every icon from constants, the build default first', ui.includes('appIconsFor(DEFAULT_APP_ICON_ID).map') && ui.includes('APP_ICON_PREVIEWS'));
+  check('the build default goes first and nothing is lost', consts.appIconsFor('mono')[0].id === 'mono' && consts.appIconsFor('mono').length === 20 && same(consts.appIconsFor('teal'), consts.APP_ICONS));
   check('picker targets are at least 44px', ui.includes('touch.min'));
   check('picker has no hex colours and no font file names', !/#[0-9A-Fa-f]{3,8}\b/.test(ui) && !/Inter_|Silkscreen|SpaceMono/.test(ui));
   check('picker uses theme colours for the ring', ui.includes('colors.accent') && ui.includes('useTheme()'));

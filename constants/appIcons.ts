@@ -11,6 +11,7 @@ export interface AppIconInfo {
   group: AppIconGroup;
 }
 
+/** The normal app's default. Maglev Beta starts on its own (utils/appVariant.ts DEFAULT_APP_ICON_ID). */
 export const DEFAULT_APP_ICON = 'teal';
 
 export const APP_ICONS: readonly AppIconInfo[] = [
@@ -36,3 +37,9 @@ export const APP_ICONS: readonly AppIconInfo[] = [
   { id: 'mono-white', name: 'Blueprint', group: 'extra' },
   { id: 'mono-gray', name: 'Amber Inverse', group: 'extra' },
 ];
+
+/** The picker's order for a build whose default icon is `defaultId`: that icon first, the rest as listed. */
+export function appIconsFor(defaultId: string): readonly AppIconInfo[] {
+  const first = APP_ICONS.find((i) => i.id === defaultId);
+  return first ? [first, ...APP_ICONS.filter((i) => i !== first)] : APP_ICONS;
+}

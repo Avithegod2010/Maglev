@@ -122,7 +122,7 @@ Android only installs an update signed with the same key as the installed app. L
 
 ## Beta builds
 
-Maglev Beta (`com.maglev.beta`, `plugins/withBetaBuild.js`, `MAGLEV_APP_VARIANT=beta`) installs next to the real app with its own data, its own default folder (`Download/Maglev Beta`), a marked launcher icon and its own key. `.github/workflows/beta.yml` builds it:
+Maglev Beta (`com.maglev.beta`, `plugins/withBetaBuild.js`, `MAGLEV_APP_VARIANT=beta`) installs next to the real app with its own data, its own default folder (`Download/Maglev Beta`), the Night Train launcher icon by default (`plugins/withAppIcons.js` enables that alias; the name lives in `APP_NAME` in `plugins/withBetaBuild.js`) and its own key. `.github/workflows/beta.yml` builds it:
 
 - **Nightly**: every day at 03:30 UTC (and by hand), from `dev`, arm64 only. It builds nothing when `dev` hasn't moved since the last nightly, or while a release candidate is up.
 - **Release candidate**: push a tag `rc/<version>-<n>` (for example `rc/1.2-1`) on the commit that will become the release, or run the workflow by hand with ring `rc` and a version. Every ABI. It refuses a version whose `v<version>` tag already exists.

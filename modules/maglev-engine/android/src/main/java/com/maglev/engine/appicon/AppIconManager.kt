@@ -42,21 +42,36 @@ object AppIconManager {
 
     private fun component(context: Context, id: String) = ComponentName(context.packageName, aliasClass(id))
 
-    /** Whether the alias for [id] is enabled, given the raw PackageManager state. DEFAULT means the manifest value. */
-    fun isEnabledState(id: String, state: Int): Boolean =
-        state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && id == DEFAULT)
+    /**
+     * The icon whose alias the manifest enables: [DEFAULT], or the build's own (Maglev Beta starts on Night Train).
+     * plugins/withBetaBuild.js overrides the maglev_default_app_icon resource for that build.
+     */
+    fun defaultId(context: Context): String =
+        try {
+            context.getString(com.maglev.engine.R.string.maglev_default_app_icon).takeIf { isValid(it) } ?: DEFAULT
+        } catch (_: Exception) {
+            DEFAULT
+        }
 
-    /** The icon the launcher shows now (the enabled alias), or [DEFAULT] when none can be read. */
+    /**
+     * Whether the alias for [id] is enabled, given the raw PackageManager state. The DEFAULT state means the manifest
+     * value, which is true only for [defaultId].
+     */
+    fun isEnabledState(id: String, state: Int, defaultId: String = DEFAULT): Boolean =
+        state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && id == defaultId)
+
+    /** The icon the launcher shows now (the enabled alias), or the build's default when none can be read. */
     fun applied(context: Context): String {
         val pm = context.packageManager
+        val fallback = defaultId(context)
         return IDS.firstOrNull { id ->
             try {
-                isEnabledState(id, pm.getComponentEnabledSetting(component(context, id)))
+                isEnabledState(id, pm.getComponentEnabledSetting(component(context, id)), fallback)
             } catch (e: IllegalArgumentException) {
                 false // alias missing from this build
             }
-        } ?: DEFAULT
+        } ?: fallback
     }
 
     /** What the picker should show: the pending choice if there is one, else what is applied. */
@@ -86,7 +101,7 @@ object AppIconManager {
         val pm = context.packageManager
         var changed = false
         val target = component(context, id)
-        if (!isEnabledState(id, pm.getComponentEnabledSetting(target))) {
+        if (!isEnabledState(id, pm.getComponentEnabledSetting(target), defaultId(context))) {
             pm.setComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
             changed = true
         }

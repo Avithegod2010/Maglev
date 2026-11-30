@@ -4,7 +4,8 @@ import Svg, { Path } from 'react-native-svg';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
-import { APP_ICONS, DEFAULT_APP_ICON } from '../../constants/appIcons';
+import { appIconsFor } from '../../constants/appIcons';
+import { DEFAULT_APP_ICON_ID } from '../../utils/appVariant';
 import { appIconCopy } from '../../constants/copy';
 import { APP_ICON_PREVIEWS, APP_ICON_PREVIEW_VIEWBOX } from '../../assets/app-icons/previews';
 import { PressableScale } from '../ui';
@@ -28,14 +29,15 @@ function IconPreview({ id }: { id: string }) {
 }
 
 /**
- * Settings > Appearance > App icon. A grid of the launcher icons; the chosen one has an accent ring.
+ * Settings > Appearance > App icon. A grid of the launcher icons, this build's default first; the chosen one has an
+ * accent ring.
  * Android only: it renders nothing elsewhere. The change reaches the launcher when the user leaves the app,
  * which the caption says.
  */
 export function AppIconSection() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  const [current, setCurrent] = useState(DEFAULT_APP_ICON);
+  const [current, setCurrent] = useState(DEFAULT_APP_ICON_ID);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -67,7 +69,7 @@ export function AppIconSection() {
     <View style={s.root}>
       <Text style={s.label}>{appIconCopy.label}</Text>
       <View style={s.grid} accessibilityRole="radiogroup" accessibilityLabel={appIconCopy.label}>
-        {APP_ICONS.map(({ id, name }) => {
+        {appIconsFor(DEFAULT_APP_ICON_ID).map(({ id, name }) => {
           const selected = id === current;
           return (
             <PressableScale
