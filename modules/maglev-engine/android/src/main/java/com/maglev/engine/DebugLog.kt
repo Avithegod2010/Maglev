@@ -91,6 +91,8 @@ object DebugLog {
         val head = StringBuilder()
         head.append(header(c)).append("\n\n== Settings (secrets removed) ==\n")
         head.append(configText(effectiveConfigJson))
+        head.append("\n\n== Crashes and exits (kept on this phone, secrets removed) ==\n")
+        head.append(CrashStore.reportSection(c))
         head.append("\n\n== Log (last ").append(MAX_LOGCAT_LINES).append(" lines) ==\n")
         val headText = DebugLogRedactor.redact(head.toString())
         // Only the logcat part is trimmed, so the version, device and settings always stay at the top.

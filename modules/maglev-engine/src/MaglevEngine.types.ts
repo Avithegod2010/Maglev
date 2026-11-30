@@ -837,6 +837,11 @@ export interface MaglevEngineApi {
    * the last 2,000 log lines, URL queries removed) and resolves with its content:// uri. Share it with `shareDebugLog`.
    */
   exportDebugLog(): Promise<EngineResult<{ uri: string }>>;
+  /**
+   * The crash records kept on the phone (uncaught Kotlin exceptions, Rust panics, process exit reasons) as redacted
+   * text, for "Copy details". Read only; nothing is sent anywhere. `text` is "" when nothing was recorded.
+   */
+  getCrashRecords(): Promise<EngineResult<{ text: string }>>;
   /** Opens the system share sheet for a uri `exportDebugLog` returned. */
   shareDebugLog(uri: string): Promise<EngineResult>;
   /**

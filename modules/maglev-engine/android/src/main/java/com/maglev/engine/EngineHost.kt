@@ -1849,6 +1849,13 @@ object EngineHost {
         }
     }
 
+    /** JS getCrashRecords: the stored crash and exit records as redacted text, "" when none were recorded. */
+    fun crashRecords(): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val text = CrashStore.reportSection(c).takeIf { it != "(none recorded)" } ?: ""
+        return linkedMapOf("ok" to true, "text" to DebugLogRedactor.redact(text))
+    }
+
     /** JS shareDebugLog: only a uri from [exportDebugLog] (our FileProvider, cache/debug) is accepted. */
     fun shareDebugLog(uri: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")

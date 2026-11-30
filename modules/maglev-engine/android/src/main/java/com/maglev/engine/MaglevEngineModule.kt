@@ -361,6 +361,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("exportDebugLog") { promise: Promise ->
             io(promise) { EngineHost.exportDebugLog() }
         }
+        // Crash records for "Copy details": reads small local files, so off the serialized engine thread.
+        AsyncFunction("getCrashRecords") { promise: Promise ->
+            io(promise) { EngineHost.crashRecords() }
+        }
         AsyncFunction("shareDebugLog") { uri: String, promise: Promise ->
             io(promise) { EngineHost.shareDebugLog(uri) }
         }

@@ -138,11 +138,37 @@ function buildCrashReport(entries: CrashEntry[] = getCrashLog()): string {
   return formatReport(entries);
 }
 
+const NATIVE_RECORDS_WAIT_MS = 1500;
+
+/**
+ * Crashes the JS log cannot see (a Kotlin exception, a Rust panic, Android ending the app), kept on the phone by
+ * the native side. Empty when there are none or the engine is not reachable: a crash screen must still copy.
+ */
+async function nativeCrashRecords(): Promise<string> {
+  try {
+    const { maglevEngine } = require('maglev-engine');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), NATIVE_RECORDS_WAIT_MS);
+    });
+    try {
+      const res = await Promise.race([maglevEngine.getCrashRecords(), timeout]);
+      return res && res.ok && typeof res.text === 'string' ? res.text.trim() : '';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return '';
+  }
+}
+
 /** Copies the report to the clipboard. Resolves false when the clipboard is unavailable. */
 export async function copyCrashReport(entries: CrashEntry[] = getCrashLog()): Promise<boolean> {
   try {
     const Clipboard = require('expo-clipboard');
-    await Clipboard.setStringAsync(buildCrashReport(entries));
+    const native = await nativeCrashRecords();
+    const report = buildCrashReport(entries);
+    await Clipboard.setStringAsync(native ? redact(`${report}\n\nNative crash records\n${native}`) : report);
     return true;
   } catch {
     return false;

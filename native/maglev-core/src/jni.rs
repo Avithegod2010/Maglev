@@ -64,6 +64,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     );
     let out = match args {
         (Some(cfg), Some(dir), Some(dl)) => guarded(|| {
+            // Panics from here on are written to the crashes folder next to the session folder.
+            if let Some(crashes) = crate::crash::crash_dir_for_session(&dir) {
+                crate::crash::install(crashes);
+            }
             let _init = INIT_LOCK.lock();
             if let Some(existing) = ENGINE.lock().clone() {
                 return ok_envelope(&existing.init_result());

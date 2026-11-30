@@ -45,7 +45,7 @@
             android:name=".service.MaglevTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_maglev"
-            android:label="Maglev"
+            android:label="@string/maglev_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -93,6 +93,13 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Runs before Application.onCreate in every process start: installs the uncaught-exception recorder. Local files only. -->
+        <provider
+            android:name=".CrashInitProvider"
+            android:authorities="${applicationId}.maglev.crashinit"
+            android:exported="false"
+            android:initOrder="1000" />
 
         <provider
             android:name=".storage.MaglevFileProvider"

@@ -755,6 +755,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { ok: true, uri: 'content://maglev.mock/debug/maglev-log-mock.txt' };
   }
 
+  /** Crash records: dev and web only. Nothing is recorded. */
+  public async getCrashRecords(): Promise<EngineResult<{ text: string }>> {
+    return { ok: true, text: '' };
+  }
+
   public async shareDebugLog(_uri: string): Promise<EngineResult> {
     return ok();
   }

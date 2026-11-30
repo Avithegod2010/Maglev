@@ -159,7 +159,7 @@ const USER_ACTION_METHODS: readonly string[] = [
 ];
 export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
-  'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
+  'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getCrashRecords', 'getPieceBitfield', 'streamUrl',
   'version', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
@@ -577,6 +577,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public exportDebugLog(): Promise<EngineResult<{ uri: string }>> {
     return this.route('exportDebugLog');
+  }
+  public getCrashRecords(): Promise<EngineResult<{ text: string }>> {
+    return this.route('getCrashRecords');
   }
   public shareDebugLog(uri: string): Promise<EngineResult> {
     return this.route('shareDebugLog', uri);
