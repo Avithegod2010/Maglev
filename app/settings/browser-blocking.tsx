@@ -96,6 +96,11 @@ export default function BrowserBlockingSettings() {
             value={countText(prefs.popupAllowHosts.length)}
             onPress={() => router.push('/settings/browser-popup-sites' as never)}
           />
+          <ListRow
+            title={copy.redirectSites}
+            value={countText(prefs.redirectBlockHosts.length)}
+            onPress={() => router.push('/settings/browser-redirect-sites')}
+          />
         </Card>
       </Section>
     </SettingsPage>

@@ -109,7 +109,7 @@ const view = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/
 const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BlocklistStore.kt'));
 const screen = read('app/browser.tsx');
 check('kotlin: download event carries tapped, from the rule', /"tapped" to tapped/.test(view) && /DownloadRules\.tapped\(tapAge\(\), dlTapUses, pendingUserNav, /.test(view));
-check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), webView\.copyBackForwardList\(\)\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
+check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), backForward\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
 check('kotlin: history is recorded from doUpdateVisitedHistory, not for reloads', /if \(url != null && !isReload\) recordHistory\(url\)/.test(view));
 check('kotlin: canGoBack still comes from the WebView', /"canGoBack" to \(customView != null \|\| w\.canGoBack\(\)\)/.test(view));
 check('kotlin: https-first on typed loads and link or redirect navigations', /httpsTryFor\(url\)/.test(view) && /httpsTryFor\(url, request\.method/.test(view) && /if \(httpsFirst\) HttpsFirst\.upgrade\(url, fallbackHostsInUse\(\), method\)/.test(view));
@@ -124,6 +124,17 @@ check('kotlin: the crash rebuild resets history and the upgrade', /history\.clea
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(found\.length, data\.hint, trayOpen\)/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('event type has tapped', /tapped: boolean;/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
+const browserPrefs = read('utils/prefs/browser.ts');
+const browserProps = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+const tab = read('components/browser/TabWebView.tsx');
+const browserModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+check('redirect switch: saved preferences tolerate older data and reach the native view',
+  /redirectBlockHosts: normalizeSiteList\(o.redirectBlockHosts\)/.test(browserPrefs) &&
+  /redirectBlockHosts=\{prefs.redirectBlockHosts\}/.test(screen) && /redirectBlockHosts=\{redirectBlockHosts\}/.test(tab) &&
+  /redirectBlockHosts\?: string\[\]/.test(browserProps) && browserModule.includes('Prop("redirectBlockHosts")'));
+check('redirect switch: Kotlin checks the policy in the main-frame callback and emits the blocked event',
+  /override fun shouldOverrideUrlLoading[\s\S]+?NavRules\.blocksRedirect/.test(view) &&
+  /NavRules\.blocksRedirect[\s\S]{0,600}emitBlocked\([^\n]+"redirect"/.test(view));
 check('no mock browser engine emits download requests', !/onDownloadRequest|BrowserDownloadRequest/.test(read('modules/maglev-engine/src/MaglevMockEngine.ts')));
 
 // ---- 4. mining list ----

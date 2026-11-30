@@ -190,6 +190,7 @@ function AppNavigation() {
           <Stack.Screen name="settings/browser-media" />
           <Stack.Screen name="settings/browser-popup-sites" />
           <Stack.Screen name="settings/browser-privacy" />
+          <Stack.Screen name="settings/browser-redirect-sites" />
           <Stack.Screen name="settings/browser-start" />
           <Stack.Screen name="settings/downloads" />
           <Stack.Screen name="settings/feeds" />

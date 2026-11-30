@@ -120,6 +120,8 @@ export type MaglevBrowserProps = {
   popupAllowHosts?: string[];
   /** Sites whose untapped pop-ups, redirects and app hand-offs are always refused. A tapped window still opens. */
   popupBlockHosts?: string[];
+  /** Sites blocked from sending automatic redirects to other sites. */
+  redirectBlockHosts?: string[];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
@@ -195,6 +197,7 @@ type NativeProps = {
   popupPolicy?: 'ask' | 'block' | 'allow';
   popupAllowHosts?: string[];
   popupBlockHosts?: string[];
+  redirectBlockHosts?: string[];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;

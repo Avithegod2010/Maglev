@@ -145,6 +145,12 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 | `MaglevQuickShare` | `open` | Quick share card |
 | `MaglevBrowserView` (view inside `MaglevEngine`) | Commands `goBack`, `goForward`, `reload`, `stop`, `loadUrl`, `scan`, `findInPage`, … Events `onPage`, `onFound`, `onDownloadRequest`, `onMagnet`, `onPopupRequest`, `onPopupBlocked`, `onMediaHit`, … | `modules/maglev-engine/src/MaglevBrowser.tsx` |
 
+### Browser redirect rules
+
+The browser view takes an optional `redirectBlockHosts: string[]` prop, defaulting to an empty list. The browser stores the configured hosts in its own preferences and sends the current list to every open tab. The setting refers to the site sending the redirect. The same host with a leading `www.` or `m.` shares one switch.
+
+For top-level HTTP and HTTPS navigations reported by Android WebView, the switch blocks a move to another site when the configured site sends an HTTP redirect or starts the navigation without a trusted tap. The existing browser rules handle direct taps, same-site moves, and unlisted sites. When the switch stops a navigation, the view emits the existing `onPopupBlocked` event with `kind: redirect` and the sending page as its source. Turning the switch off returns that site to the existing rules immediately.
+
 ## Events
 
 | Event | Payload | When |

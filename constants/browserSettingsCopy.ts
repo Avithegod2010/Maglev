@@ -77,6 +77,14 @@ export const browserSettingsCopy = {
     blocklists: 'Block lists',
     blocklistsSubtitle: 'Where the ad and tracker lists come from, and when they were updated.',
     adSites: 'Sites allowed to show ads',
+    redirectSites: 'Sites with redirects blocked',
+  },
+  redirects: {
+    addSite: 'Add site',
+    addHint: 'Enter the address of the site sending you elsewhere.',
+    invalidSite: 'Enter a website address.',
+    empty: { title: 'No sites added', body: 'Sites where you block automatic redirects show up here.' },
+    remove: (host: string) => `Stop blocking redirects from ${host}`,
   },
   blocklists: {
     unavailable: "The block list isn't available in this build.",

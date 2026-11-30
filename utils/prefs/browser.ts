@@ -38,6 +38,8 @@ export interface BrowserPrefs {
    * policy (utils/browser/popups.ts `decideNewWindow`). Set by the card's Block button and Settings › Blocked pop-ups.
    */
   popupBlockHosts: string[];
+  /** Sites blocked from sending automatic redirects to other sites, matched by normalized host. */
+  redirectBlockHosts: string[];
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
@@ -98,6 +100,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupPolicy: 'ask',
     popupAllowHosts: [],
     popupBlockHosts: [],
+    redirectBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
     darkPages: true,
@@ -136,6 +139,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
+    redirectBlockHosts: normalizeSiteList(o.redirectBlockHosts),
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
     darkPages: o.darkPages !== false,

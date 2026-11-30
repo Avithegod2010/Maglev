@@ -21,6 +21,27 @@ class BrowserHardeningTest {
         assertTrue(DownloadRules.tapped(100L, 1, true))
     }
 
+    @Test fun redirectSwitchBlocksServerHopsAndUntappedCrossSiteJumps() {
+        val blocked = setOf("example.com")
+        assertTrue(NavRules.blocksRedirect("m.example.com", "elsewhere.test", blocked, true) {
+            error("A server hop must not spend the tap")
+        })
+        assertTrue(NavRules.blocksRedirect("www.example.com", "elsewhere.test", blocked, false) { false })
+        assertTrue(NavRules.blocksRedirect("www.m.example.com", "elsewhere.test", blocked, false) { false })
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", blocked, false) { true })
+    }
+
+    @Test fun redirectSwitchAppliesOnlyToTheSendingHostAndAnotherSite() {
+        val blocked = setOf("example.com")
+        val unexpectedTapCheck: () -> Boolean = { error("No redirect check for this navigation") }
+        assertFalse(NavRules.blocksRedirect("example.com", "m.example.com", blocked, false, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("other.example.com", "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("elsewhere.test", "example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", emptySet(), true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect(null, "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect(HttpsFirst.hostOf("http://[::1]/"), "elsewhere.test", setOf("::1"), true, unexpectedTapCheck))
+    }
+
     // ---- back ----
     @Test fun backLandsOnTheNearestUserEntry() {
         assertEquals(2, BackRules.steps(listOf(true, true, false, false), 3))

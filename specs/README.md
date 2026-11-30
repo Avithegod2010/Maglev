@@ -56,4 +56,5 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
 | [`subtitle-search/`](subtitle-search/) | Picking a subtitle while sources are still being asked, the name field and Back, the Download bar and the end-of-search line, the sheet taking a video over from automatic subtitles, and Use best match for a season pack. |
 | [`found-stream-headers/`](found-stream-headers/) | Which User-Agent a stream found in the browser is probed and downloaded with: each captured one once on 401/403, one native re-read of the player frame last, and the download uses the pair that worked. |
+| [`browser-redirects/`](browser-redirects/) | Which automatic cross-site redirects the browser blocks for a configured site. |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |

@@ -854,6 +854,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
+  const redirectHost = popupsApi.normalizeSiteHost(pageHost);
+  const redirectsBlockedHere = prefs.redirectBlockHosts.includes(redirectHost);
   const popupsAllowedHere = hostAllowed(pageHost, prefs.popupAllowHosts);
   const popupsBlockedAtSite = hostAllowed(pageHost, prefs.popupBlockHosts);
   const popupsBlockedHere = popupsApi.blockedOnPage(popups, activeId);
@@ -878,6 +880,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     setSiteOpen(false);
     showNotice({ message: nowAllowed ? notices.browser.adsAllowed(key) : notices.browser.adsBlocked(key) }, 3000);
     view()?.reload();
+  };
+
+  const setRedirectsBlocked = (blocked: boolean) => {
+    if (!redirectHost) return;
+    updateBrowserPrefs((p) => ({
+      redirectBlockHosts: blocked
+        ? popupsApi.addSiteHost(p.redirectBlockHosts, redirectHost)
+        : popupsApi.removeSiteHost(p.redirectBlockHosts, redirectHost),
+    }));
   };
 
   // The site's pop-up choice. A site is in at most one of the two lists.
@@ -1089,6 +1100,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
+                    redirectBlockHosts={prefs.redirectBlockHosts}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
                     pullToRefresh
@@ -1360,6 +1372,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         popupMode={popupSiteMode}
         onPopupMode={setPopupSite}
         popupsBlockedCount={popupsBlockedHere}
+        redirectsBlocked={redirectsBlockedHere}
+        onToggleRedirects={redirectHost ? setRedirectsBlocked : undefined}
         onClear={
           isWebPage
             ? () => {

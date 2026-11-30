@@ -23,6 +23,8 @@ export interface SiteSettingsSheetProps {
   popupMode: SitePopupMode;
   onPopupMode: (mode: SitePopupMode) => void;
   popupsBlockedCount: number;
+  redirectsBlocked: boolean;
+  onToggleRedirects?: (blocked: boolean) => void;
   /** Opens the confirm dialog for clearing this site's data. Only passed for http(s) pages. */
   onClear?: () => void;
 }
@@ -43,6 +45,8 @@ export function SiteSettingsSheet({
   popupMode,
   onPopupMode,
   popupsBlockedCount,
+  redirectsBlocked,
+  onToggleRedirects,
   onClear,
 }: SiteSettingsSheetProps) {
   const { colors } = useTheme();
@@ -99,6 +103,14 @@ export function SiteSettingsSheet({
           />
         ))}
       </View>
+
+      {onToggleRedirects ? (
+        <ListRow
+          title={c.redirectToggle}
+          subtitle={c.redirectHint}
+          accessory={<Toggle value={redirectsBlocked} onValueChange={onToggleRedirects} accessibilityLabel={c.redirectToggle} />}
+        />
+      ) : null}
 
       {onClear ? (
         <View style={styles.clear}>

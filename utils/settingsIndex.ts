@@ -753,6 +753,21 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Pop-ups and redirects",
   ),
   e(
+    "browser-redirect-sites",
+    "Sites with redirects blocked",
+    "browser-blocking",
+    "Browser · Blocking",
+    ["redirect", "automatic redirects", "block redirects", "stop redirecting", "site settings", "redirect block list"],
+    "Pop-ups and redirects",
+  ),
+  e(
+    "browser-redirect-add-site",
+    "Add site",
+    "browser-redirect-sites",
+    "Browser · Sites with redirects blocked",
+    ["redirect", "block redirects", "website", "domain", "host"],
+  ),
+  e(
     "browser-clear-data",
     "Clear browsing data",
     "browser-privacy",
