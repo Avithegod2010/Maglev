@@ -49,6 +49,8 @@ pub struct StreamSpec {
     pub variant_id: String,
     #[serde(default, alias = "audioId")]
     pub audio_id: Option<String>,
+    #[serde(default, alias = "remuxToMp4")]
+    pub remux_to_mp4: bool,
 }
 
 /// One file of `options.parts`: its link and, when the site states it exactly, its size in bytes.
@@ -76,6 +78,8 @@ pub struct StreamRec {
     pub variant_id: String,
     pub audio_id: Option<String>,
     #[serde(default)]
+    pub remux_to_mp4: bool,
+    #[serde(default)]
     pub segments_done: usize,
     #[serde(default)]
     pub segments_total: usize,
@@ -83,7 +87,7 @@ pub struct StreamRec {
 
 impl StreamRec {
     pub fn spec(&self) -> StreamSpec {
-        StreamSpec { kind: self.kind, variant_id: self.variant_id.clone(), audio_id: self.audio_id.clone() }
+        StreamSpec { kind: self.kind, variant_id: self.variant_id.clone(), audio_id: self.audio_id.clone(), remux_to_mp4: self.remux_to_mp4 }
     }
 }
 
@@ -185,9 +189,22 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Separate video and audio parts that Kotlin joins.
+    /// Only an opted-in combined MPEG-TS HLS stream needs the single-input MP4 join.
+    pub fn with_mp4_output(mut self, spec: &StreamSpec) -> Self {
+        if spec.remux_to_mp4 && spec.kind == StreamKind::Hls && self.tracks.len() == 1
+            && self.tracks[0].role == TrackRole::Main && !self.tracks[0].fmp4 {
+            self.tracks[0].role = TrackRole::Video;
+        }
+        self
+    }
+
+    pub fn mux_combined(&self) -> bool {
+        self.tracks.len() == 1 && self.tracks[0].role == TrackRole::Video && !self.tracks[0].fmp4
+    }
+
+    /// Kotlin needs to write the staged media into an MP4.
     pub fn mux_needed(&self) -> bool {
-        self.tracks.len() > 1
+        self.tracks.len() > 1 || self.mux_combined()
     }
 
     /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
@@ -434,6 +451,35 @@ mod tests {
         assert_eq!(two.extension(), "mp4");
         assert!(two.mux_needed());
         assert_eq!(two.total_items(), 2);
+    }
+
+    #[test]
+    fn mp4_output_is_opt_in_and_only_replans_combined_ts_hls() {
+        let legacy: StreamSpec = serde_json::from_str(r#"{"kind":"hls","variantId":"v0"}"#).unwrap();
+        assert!(!legacy.remux_to_mp4);
+        let requested: StreamSpec = serde_json::from_str(r#"{"kind":"hls","variantId":"v0","remuxToMp4":true}"#).unwrap();
+        let main = Resolved {
+            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
+            duration_sec: 1.0, est_bytes: None, height: None,
+        };
+        let ordinary = main.clone().with_mp4_output(&legacy);
+        assert_eq!(ordinary.extension(), "ts");
+        assert!(!ordinary.mux_needed());
+        let combined = main.clone().with_mp4_output(&requested);
+        assert!(combined.mux_combined() && combined.mux_needed());
+        assert_eq!(combined.extension(), "mp4");
+        assert_eq!(plan::part_file_name("Film.mp4", combined.tracks[0].role), "Film.mp4.video.part");
+        let mut fmp4 = main.clone();
+        fmp4.tracks[0].fmp4 = true;
+        assert!(!fmp4.with_mp4_output(&requested).mux_needed());
+        let dash = StreamSpec { kind: StreamKind::Dash, ..requested.clone() };
+        assert!(!main.clone().with_mp4_output(&dash).mux_needed());
+        let mut separate = main;
+        separate.tracks[0].role = TrackRole::Video;
+        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false });
+        let separate = separate.with_mp4_output(&requested);
+        assert!(separate.mux_needed());
+        assert!(!separate.mux_combined());
     }
 
     #[test]

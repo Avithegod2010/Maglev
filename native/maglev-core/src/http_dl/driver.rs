@@ -220,8 +220,11 @@ pub struct DlRecord {
     pub page_url: Option<String>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// All bytes of a stream with separate video and audio parts are in, and the join has not finished yet.
+    /// The staged stream is complete and still needs MP4 finalization.
     pub mux_needed: bool,
+    /// The mux job reads a single file containing the video and any audio.
+    #[serde(default)]
+    pub mux_combined: bool,
     /// "Resume anyway": the exemptable rule tags do not pause this download.
     /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
     pub allowed_anyway: bool,
@@ -260,6 +263,7 @@ impl Default for DlRecord {
             page_url: None,
             stream: None,
             mux_needed: false,
+            mux_combined: false,
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
@@ -1433,11 +1437,20 @@ impl Downloads {
     }
 
     fn dispatch_tagged(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>) -> (State, Vec<Effect>) {
+        self.dispatch_guarded(id, ev, tag, |_| true)
+    }
+
+    fn dispatch_guarded(
+        self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>, predicate: impl FnOnce(&DlRecord) -> bool,
+    ) -> (State, Vec<Effect>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let Some(rec) = inner.records.get_mut(id) else {
             return (State::Gone, vec![]);
         };
+        if !predicate(rec) {
+            return (rec.state, vec![]);
+        }
         let before = rec.state;
         let (next, effects) = step(before, ev);
         rec.state = next;
@@ -1573,7 +1586,7 @@ impl Downloads {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
             }
             parse_http_url(&p.audio.url)?;
-            opts.stream = Some(StreamSpec { kind: StreamKind::Parts, variant_id: "parts".to_string(), audio_id: None });
+            opts.stream = Some(StreamSpec { kind: StreamKind::Parts, variant_id: "parts".to_string(), audio_id: None, remux_to_mp4: false });
         }
         let folder = opts
             .folder
@@ -1630,6 +1643,7 @@ impl Downloads {
                     kind: s.kind,
                     variant_id: s.variant_id.clone(),
                     audio_id: s.audio_id.clone(),
+                    remux_to_mp4: s.remux_to_mp4,
                     segments_done: 0,
                     segments_total: 0,
                 }),
@@ -1984,6 +1998,7 @@ impl Downloads {
                         "segments_total": s.segments_total,
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
+                    "mux_combined": r.mux_combined && r.mux_needed && r.state == State::Verifying,
                     "folder": r.folder,
                     "added_at": r.added_at,
                     "error": r.error,
@@ -3054,6 +3069,7 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         remove_stream_parts(&folder, &rec.name);
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
+        rec.mux_combined = false;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());

@@ -590,6 +590,8 @@ export interface StreamSelection {
   kind: StreamKind;
   variantId: string;
   audioId?: string | null;
+  /** Remux a combined MPEG-TS HLS stream to MP4 after downloading. */
+  remuxToMp4?: boolean;
 }
 
 export interface StreamVariant {

@@ -1,11 +1,11 @@
 ------------------------------ MODULE StreamJoin ------------------------------
-(* Joining a video download's separate video and audio parts into one file.
+(* Writing a video download's staged media into one MP4.
 
-   Most video-site downloads come as two parts. When both are in, the engine
+   The staged media is either a combined stream or separate video and audio. When it is ready, the engine
    waits ("Finishing") until the app has joined them into one mp4 and says so.
    Then the engine marks the download done and deletes the parts.
 
-   The join writes a file of the same size as the two parts together, sample
+   The join writes a file about the size of the staged media, sample
    by sample. Writing that straight into a shared folder such as
    Download/Maglev is slow, so the design joins into the app's own storage
    first and moves the finished file over. That adds files and steps, and
@@ -24,7 +24,7 @@ CONSTANTS
 VARIABLES
   app,      \* "up" or "closed"
   engine,   \* the engine's record, saved on disk: "finishing", "done" or "failed"
-  parts,    \* the video and audio parts in the save folder: "present" or "gone"
+  parts,    \* the staged media inputs that are still in the save folder
   work,     \* the join file in the app's own storage: "none", "partial" or "complete"
   destTmp,  \* the temporary name in the save folder (<name>.mux.tmp): "none", "partial" or "complete"
   final,    \* the file under its real name in the save folder: "none", "partial" or "complete"
@@ -36,21 +36,23 @@ vars == <<app, engine, parts, work, destTmp, final, job, route>>
 
 Files == {"none", "partial", "complete"}
 
+ReadyInputs == {{"combined"}, {"video", "audio"}}
+
 TypeOK ==
   /\ app \in {"up", "closed"}
   /\ engine \in {"finishing", "done", "failed"}
-  /\ parts \in {"present", "gone"}
+  /\ parts \in ReadyInputs \cup {{}}
   /\ work \in Files
   /\ destTmp \in Files
   /\ final \in Files
   /\ job \in {"idle", "claimed", "muxing", "copying", "placing", "telling"}
   /\ route \in {"work", "direct"}
 
-\* Both parts are in and the engine waits for the join.
+\* All required inputs are in and the engine waits for the join.
 Init ==
   /\ app = "up"
   /\ engine = "finishing"
-  /\ parts = "present"
+  /\ parts \in ReadyInputs
   /\ work = "none"
   /\ destTmp = "none"
   /\ final = "none"
@@ -107,7 +109,7 @@ MuxEnds ==
        ELSE /\ destTmp' = "complete"
             /\ job' = "placing"
             /\ UNCHANGED <<work, final>>
-  /\ parts' = IF DESIGN = "deletePartsEarly" /\ route = "work" THEN "gone" ELSE parts
+  /\ parts' = IF DESIGN = "deletePartsEarly" /\ route = "work" THEN {} ELSE parts
   /\ UNCHANGED <<app, engine, route>>
 
 \* The joined file is copied from app storage to the temporary name in the save folder.
@@ -144,7 +146,7 @@ EngineHearsDone ==
   /\ job = "telling"
   /\ final # "none"
   /\ engine' = "done"
-  /\ parts' = "gone"
+  /\ parts' = {}
   /\ destTmp' = "none"
   /\ job' = "idle"
   /\ UNCHANGED <<app, work, final, route>>
@@ -202,7 +204,7 @@ Spec == Init /\ [][Next]_vars
 NoHalfFileVisible == final # "partial"
 
 \* The parts are deleted only once the joined file is in place under its real name.
-NoLostOutput == parts = "gone" => final = "complete"
+NoLostOutput == parts = {} => final = "complete"
 
 \* The engine never calls the download done without its file.
 DoneMeansFile == engine = "done" => final = "complete"

@@ -133,6 +133,16 @@ async function main() {
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
+  const combined = V('combined', 480, 640, 700000, 'muxed');
+  const h264Aac = { ...combined, codecs: 'avc1.4d401f, mp4a.40.2' };
+  check('MP4 is offered for known H.264 and AAC-LC', sc.canSaveAsMp4('hls', h264Aac));
+  check('MP4 is hidden for a known audio-only variant', !sc.canSaveAsMp4('hls', { ...combined, height: null, codecs: 'mp4a.40.2' }));
+  check('MP4 is hidden for out-of-scope codecs', !sc.canSaveAsMp4('hls', { ...combined, codecs: 'hvc1.1.6.L93.B0,mp4a.40.2' })
+    && !sc.canSaveAsMp4('hls', { ...combined, codecs: 'avc1.4d401f,mp4a.40.5' }));
+  check('MP4 output defaults off for a combined HLS variant', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)));
+  check('a combined HLS variant can opt in to MP4', sc.buildSelection('hls', { audioTracks: [] }, combined, null, true).remuxToMp4 === true);
+  check('DASH keeps its existing selection when MP4 is requested', !('remuxToMp4' in sc.buildSelection('dash', { audioTracks: [] }, combined, null, true)));
+  check('split HLS audio keeps its existing selection', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: tr }, V('split', 480, 640, 700000, 'separate'), 't2', true)));
 
   console.log('wiring');
   const exists = (p) => fs.existsSync(path.join(root, p));

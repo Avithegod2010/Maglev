@@ -1,6 +1,6 @@
 # Joining video and audio
 
-Most video-site downloads come as two files, one with the video and one with the sound. When both are in, the card says "Finishing" while Maglev joins them into one mp4 (no re-encoding). Then the download is done and the two parts are deleted.
+Maglev can join separate video and audio files or save a compatible combined HLS stream as MP4. When the staged media is ready, the card says "Finishing" while Maglev writes the MP4 using the original encoded samples. Then the download is done and the staged media is deleted.
 
 Writing the join straight into a shared folder such as `Download/Maglev` is slow: a 35 MB join took about 80 seconds. So Maglev now joins in its own storage and copies the finished file over. That adds a file and two steps, and Android can close Maglev between any two of them. The model checks that no order of events leaves a half-written file under the real name, deletes the parts too early, or calls a download done without its file.
 
@@ -27,7 +27,7 @@ stateDiagram-v2
   state "Renamed to its real name" as Placed
   state "Done, parts deleted" as Done
   state "Couldn't join (Retry)" as Failed
-  [*] --> Waiting: both parts are in
+  [*] --> Waiting: all required inputs are in
   Waiting --> JoinWork: Maglev claims it [room for a copy]
   Waiting --> JoinDirect: Maglev claims it [no room]
   Waiting --> Placed: Maglev claims it [the file is already there]
@@ -58,8 +58,8 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `StreamJoin.cfg` | When the save folder is shared storage and there is room for one more copy, join in app storage, copy to `<name>.mux.tmp` in the save folder, sync, rename. Otherwise join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 38 reachable states. |
-| `DirectOnly.cfg` | Maglev 1.1: always join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 16 reachable states. It was safe, only slow, which is why it stays as the fallback when there is no room. |
+| `StreamJoin.cfg` | When the save folder is shared storage and there is room for one more copy, join in app storage, copy to `<name>.mux.tmp` in the save folder, sync, rename. Otherwise join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 72 reachable states across both input layouts. |
+| `DirectOnly.cfg` | Maglev 1.1: always join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 30 reachable states. It was safe, only slow, which is why it stays as the fallback when there is no room. |
 | `MuxIntoFinal.cfg` | Join straight into the file under its real name. | `NoHalfFileVisible` breaks in 2 steps: Maglev claims the join, the muxer starts writing. If Android closes Maglev now, the next start sees a file under the real name and reports it as joined. |
 | `DeletePartsEarly.cfg` | Join in app storage, then delete the parts to free space before the copy. | `NoLostOutput` breaks in 3 steps: Maglev claims the join, the muxer starts, the muxer stops and the parts go. If Android closes Maglev during the copy, the leftover cleanup deletes the only copy. |
 

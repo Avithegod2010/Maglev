@@ -4,7 +4,7 @@ import com.maglev.engine.storage.StreamMuxer
 import java.io.File
 
 /** One stream download that waits for its video and audio parts to be joined. */
-internal data class MuxJob(val id: String, val folder: String, val name: String) {
+internal data class MuxJob(val id: String, val folder: String, val name: String, val combined: Boolean = false) {
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
     val output: File get() = File(folder, name)
@@ -30,7 +30,7 @@ internal class MuxTracker {
                     if (started.add(id)) {
                         val folder = d["folder"] as? String
                         val name = d["name"] as? String
-                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name))
+                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, combined = d["mux_combined"] == true))
                     }
                 }
             }
@@ -71,7 +71,7 @@ internal object MuxRunner {
      */
     fun run(
         job: MuxJob,
-        mux: (File, File, File) -> Unit,
+        mux: (File, File?, File) -> Unit,
         finish: (id: String, ok: Boolean, message: String) -> Boolean,
     ): MuxOutcome {
         val out = job.output
@@ -81,11 +81,11 @@ internal object MuxRunner {
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
-            } else if (!job.video.isFile || !job.audio.isFile) {
+            } else if (!job.video.isFile || (!job.combined && !job.audio.isFile)) {
                 message = "A downloaded part is missing"
             } else {
                 if (out.exists()) out.delete()
-                mux(job.video, job.audio, out)
+                mux(job.video, if (job.combined) null else job.audio, out)
                 ok = true
                 createdNow = true
             }

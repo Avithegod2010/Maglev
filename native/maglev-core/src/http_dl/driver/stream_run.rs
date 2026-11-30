@@ -146,7 +146,9 @@ impl Downloads {
     /// memory only, so after a restart it asks for a new link (404/410 handling, `LINK_EXPIRED`).
     async fn resolve_stream(&self, id: &str, ctx: &ReqCtx, url: &str, spec: &StreamSpec) -> Result<Resolved, ResolveFail> {
         if spec.kind != StreamKind::Parts {
-            return stream::resolve(ctx, url, spec).await;
+            let resolved = stream::resolve(ctx, url, spec).await?;
+            // remux_to_mp4 changes only the local staging layout, never the requested media.
+            return Ok(resolved.with_mp4_output(spec));
         }
         match self.update(id, |_, l| l.two_files.clone()).flatten() {
             Some(p) => Ok(stream::parts_resolved(url, &p)),
@@ -228,20 +230,26 @@ impl Downloads {
 
     /// Kotlin finished (or failed) joining `<name>.video.part` and `<name>.audio.part` into `<name>`.
     pub fn finish_mux(self: &Arc<Self>, id: &str, ok: bool, message: Option<&str>) -> Result<(), EngineError> {
-        let (state, needed) = self.update(id, |r, _| (r.state, r.mux_needed)).ok_or_else(EngineError::not_found)?;
-        if state != State::Verifying || !needed {
+        let event = if ok { Event::HashOk } else { Event::MuxFailed };
+        let (state, effects) = self.dispatch_guarded(id, event, None, |r| r.state == State::Verifying && r.mux_needed);
+        if state == State::Gone {
+            return Err(EngineError::not_found());
+        }
+        let accepted = if ok {
+            state == State::Finished && effects.contains(&Effect::RenamePart)
+        } else {
+            state == State::Error(DlError::MuxFailed) && effects.contains(&Effect::KeepPart)
+        };
+        if !accepted {
             return Err(EngineError::new(
                 ErrorCode::InvalidState,
                 "This download isn't waiting for its video and audio to be joined",
             ));
         }
-        if ok {
-            self.dispatch(id, Event::HashOk);
-        } else {
+        if !ok {
             if let Some(m) = message {
                 warn!("joining video and audio failed: {}", m.chars().take(200).collect::<String>());
             }
-            self.dispatch(id, Event::MuxFailed);
         }
         Ok(())
     }
@@ -580,6 +588,7 @@ impl Downloads {
             r.held = held;
             r.size = Some(held);
             r.mux_needed = mux;
+            r.mux_combined = resolved.mux_combined();
             if let Some(s) = r.stream.as_mut() {
                 s.segments_done = s.segments_total;
             }
@@ -871,6 +880,7 @@ mod tests {
                 kind: crate::http_dl::stream::StreamKind::Hls,
                 variant_id: "v1".into(),
                 audio_id: None,
+                remux_to_mp4: false,
                 segments_done: 9,
                 segments_total: 9,
             }),
@@ -938,6 +948,39 @@ mod tests {
     }
 
     #[test]
+    fn combined_mp4_staging_survives_failure_retry_and_restart_until_completion() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("combined-mp4-retry");
+        let mut rec = waiting_record("combined", &d);
+        rec.mux_combined = true;
+        rec.stream.as_mut().unwrap().remux_to_mp4 = true;
+        let m = manager_with(&rt, &d, vec![rec]);
+        let part = d.join("Film 1080p.mp4.video.part");
+        std::fs::write(&part, b"combined transport stream").unwrap();
+        assert_eq!(m.snapshots()[0]["mux_combined"], true);
+        assert!(!d.join("Film 1080p.mp4.audio.part").exists());
+        m.finish_mux("combined", false, None).unwrap();
+        assert!(part.exists());
+        assert_eq!(m.state_of("combined"), Some(State::Error(DlError::MuxFailed)));
+        assert_eq!(m.snapshots()[0]["mux_combined"], false);
+        m.retry("combined").unwrap();
+        assert_eq!(m.state_of("combined"), Some(State::Verifying));
+        m.shutdown();
+        drop(m);
+        let restored = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
+        assert_eq!(restored.snapshots()[0]["mux_combined"], true);
+        assert!(restored.update("combined", |r, _| r.stream.as_ref().unwrap().spec().remux_to_mp4).unwrap());
+        assert!(part.exists());
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4 output").unwrap();
+        restored.finish_mux("combined", true, None).unwrap();
+        assert_eq!(restored.state_of("combined"), Some(State::Finished));
+        assert!(!part.exists());
+        assert_eq!(restored.snapshots()[0]["mux_combined"], false);
+        assert!(!restored.update("combined", |r, _| r.mux_combined).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn finish_mux_refuses_a_download_that_is_not_waiting() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let d = dir("join-state");
@@ -947,6 +990,29 @@ mod tests {
         let m = manager_with(&rt, &d, vec![done]);
         assert_eq!(m.finish_mux("dl_s", true, None).unwrap_err().code, ErrorCode::InvalidState);
         assert_eq!(m.finish_mux("dl_nope", true, None).unwrap_err().code, ErrorCode::NotFound);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finish_mux_guards_pending_layout_and_rejects_a_removed_downloads_late_callback() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("join-guard");
+        let mut ordinary = waiting_record("ordinary", &d);
+        ordinary.mux_needed = false;
+        let m = manager_with(&rt, &d, vec![ordinary, waiting_record("removed", &d), waiting_record("pending", &d)]);
+        m.update("ordinary", |r, _| r.state = State::Verifying).unwrap();
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("ordinary", ok, None).unwrap_err().code, ErrorCode::InvalidState);
+            assert_eq!(m.state_of("ordinary"), Some(State::Verifying));
+        }
+        m.remove("removed", false).unwrap();
+        // Kotlin must receive failure for both late callbacks so a just-created output is cleaned up.
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("removed", ok, None).unwrap_err().code, ErrorCode::NotFound);
+        }
+        m.finish_mux("pending", false, None).unwrap();
+        assert_eq!(m.state_of("pending"), Some(State::Error(DlError::MuxFailed)));
+        assert_eq!(m.finish_mux("pending", false, None).unwrap_err().code, ErrorCode::InvalidState);
         let _ = std::fs::remove_dir_all(&d);
     }
 

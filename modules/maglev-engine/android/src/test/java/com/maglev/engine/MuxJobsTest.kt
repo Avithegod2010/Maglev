@@ -35,6 +35,43 @@ class MuxJobsTest {
         assertEquals(File("/dl", "clip 720p.mp4"), jobs[0].output)
     }
 
+    @Test fun combinedLayoutIsExplicitAndSurvivesAReclaimedWait() {
+        val row = dl("combined") + ("mux_combined" to true)
+        val tracker = MuxTracker()
+        assertTrue(tracker.claim(listOf(row)).single().combined)
+        assertTrue(tracker.claim(listOf(row)).isEmpty())
+        tracker.release("combined")
+        assertTrue(tracker.claim(listOf(row)).single().combined)
+        assertFalse(MuxTracker().claim(listOf(dl("legacy"))).single().combined)
+    }
+
+    @Test fun combinedJobRequiresVideoButPassesNullAudioOnlyForExplicitLayout() {
+        val j = MuxJob("combined", tmp.newFolder().path, "clip.mp4", combined = true)
+        j.video.writeText("combined ts")
+        val told = Told()
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { v, a, out ->
+            assertEquals(j.video, v)
+            assertEquals(null, a)
+            out.writeText("mp4")
+        }, told::finish))
+        j.output.delete()
+        j.video.delete()
+        assertEquals(MuxOutcome.FAILED_REPORTED, MuxRunner.run(j, { _, _, _ -> throw AssertionError("missing input") }, told::finish))
+    }
+
+    @Test fun failedCombinedJoinRetainsItsInputAndRetriesWithoutAudio() {
+        val j = MuxJob("combined", tmp.newFolder().path, "clip.mp4", combined = true)
+        j.video.writeText("combined ts")
+        val told = Told()
+        assertEquals(MuxOutcome.FAILED_REPORTED, MuxRunner.run(j, { _, _, _ -> throw StreamMuxer.MuxException("Unsupported track") }, told::finish))
+        assertTrue(j.video.isFile)
+        assertFalse(j.output.exists())
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { _, a, out ->
+            assertEquals(null, a)
+            out.writeText("mp4")
+        }, told::finish))
+    }
+
     @Test fun aWaitIsHandedOutOnceNotOnEveryPoll() {
         val t = MuxTracker()
         assertEquals(1, t.claim(listOf(dl("a"))).size)
@@ -92,7 +129,7 @@ class MuxJobsTest {
         return j
     }
 
-    private val writeOutput: (File, File, File) -> Unit = { _, _, o -> o.writeText("joined") }
+    private val writeOutput: (File, File?, File) -> Unit = { _, _, o -> o.writeText("joined") }
 
     @Test fun successWritesTheOutputAndReportsOk() {
         val j = job()

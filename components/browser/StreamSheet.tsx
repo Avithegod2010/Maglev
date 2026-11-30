@@ -9,13 +9,13 @@ import { banners, mobileDataLine, notices, streamSheet } from '../../constants/c
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { hostOf } from '../../utils/browserUrl';
-import { Banner, Button, LoadingDots, RadioCard, TextField } from '../ui';
+import { Banner, Button, ListRow, LoadingDots, RadioCard, TextField, Toggle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { downloadHeaders } from './FoundDownload';
 import { SaveToRow } from './SaveToRow';
 import { pageUrlOption } from './pageUrlOption';
-import { audioLabel, buildSelection, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, buildSelection, canSaveAsMp4, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
@@ -54,6 +54,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
   const [audioId, setAudioId] = useState<string | null>(null);
+  const [saveAsMp4, setSaveAsMp4] = useState(false);
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
@@ -62,6 +63,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
+  useEffect(() => { setSaveAsMp4(false); }, [url]);
   useEffect(() => {
     if (!url || !item) return;
     const mine = ++token.current;
@@ -106,7 +108,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {
-    if (!probe || !variant) return;
+    if (phase !== 'ready' || !probe || !variant) return;
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
@@ -115,7 +117,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
-      stream: buildSelection(probe.kind, probe, variant, audioId),
+      stream: buildSelection(probe.kind, probe, variant, audioId, saveAsMp4),
     });
     if (res.ok) {
       haptic('commit');
@@ -180,6 +182,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
                   ))}
                 </View>
               </>
+            ) : null}
+            {canSaveAsMp4(probe.kind, variant) ? (
+              <ListRow
+                title={streamSheet.mp4}
+                subtitle={streamSheet.mp4Detail}
+                accessory={<Toggle value={saveAsMp4} onValueChange={setSaveAsMp4} accessibilityLabel={streamSheet.mp4} disabled={adding} />}
+              />
             ) : null}
             <TextField
               onSurface
