@@ -1,0 +1,44 @@
+# Subtitles sheet: one tap on the pencil opens the "Searching for" field once rows are on screen, and Back leaves the
+# field before it closes the sheet. Needs a source that finds subtitles for the Sintel trailer, and the network.
+# Selectors: video card = components/transfers/DownloadCard.tsx:94 (label "<name>, <status>, ..."); the detail screen's
+#   Subtitles card has testID "subtitles-row" (components/subtitles/SubtitlesRow.tsx); a result row's label is
+#   "<release>, Fits|Probably|Out of sync, <source>" and the pencil's label is CHANGE_NAME_LABEL (utils/subtitles/copy.ts).
+# Manual only, like every flow here. Not part of any run until it has been checked on an emulator.
+appId: com.maglev
+name: subtitles-name-field
+---
+- runFlow: subflows/onboard-if-needed.yaml
+- runFlow: subflows/clear-leftovers.yaml
+- tapOn: "Add a link or torrent"
+- tapOn: "Type a link"
+- tapOn: "Link"
+- inputText: "https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4"
+- tapOn: "Get info"
+- extendedWaitUntil:
+    visible: "Start"
+    timeout: 60000
+- tapOn: "Start"
+# The 4 MB file finishes within seconds; the Subtitles card needs a finished video.
+- extendedWaitUntil:
+    visible: "Open sintel_trailer-480p\\.mp4"
+    timeout: 90000
+- tapOn: "sintel_trailer-480p\\.mp4, .*"
+- extendedWaitUntil:
+    visible:
+      id: "subtitles-row"
+    timeout: 30000
+- tapOn:
+    id: "subtitles-row"
+# Wait for a result row: the sheet has grown by now, which is when the pencil used to miss a tap.
+- extendedWaitUntil:
+    visible: ".*, (Fits|Probably|Out of sync), .*"
+    timeout: 90000
+- tapOn: "Change the name to search for"
+- assertVisible: "Searching for"
+- assertVisible: "Search"
+# Back 1 hides the keyboard, Back 2 leaves the field; the sheet stays.
+- back
+- back
+- assertVisible: "Change the name to search for"
+- assertNotVisible: "Search"
+- assertVisible: "Subtitles"
