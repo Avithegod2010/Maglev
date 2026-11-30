@@ -1237,7 +1237,13 @@ object EngineHost {
             val heldByFiles = health == "files_changed" || health == "files_missing"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
-                if (isOk(call { NativeCore.nativeResume(id) })) n++
+                if (health == "storage_unavailable" || health == "storage_full") {
+                    // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
+                    // back to its storage tag instead, so it starts by itself when the card or the space is back.
+                    call { NativeCore.nativeReleaseToHealth(id) }
+                } else if (isOk(call { NativeCore.nativeResume(id) })) {
+                    n++
+                }
             }
         }
         for (d in Json.list(list["downloads"])) {

@@ -193,14 +193,19 @@ YouResumeAllFromNotification ==
   /\ engine' = "running"
   /\ service' = "foreground"
   /\ hasUserPaused' = FALSE
-  /\ hasActive' = TRUE
+  \* Released torrents start, or a torrent whose SD card is still gone or whose disk is still full
+  \* goes back to its storage tag (nativeReleaseToHealth) and starts by itself once storage is back.
+  /\ \/ /\ hasActive' = TRUE
+        /\ UNCHANGED hasRulePaused
+     \/ /\ hasRulePaused' = TRUE
+        /\ UNCHANGED hasActive
   /\ wanted' = TRUE
   /\ userPausedAll' = FALSE
   /\ userShutdown' = FALSE
   /\ scheduleHeld' = FALSE
   /\ holdForPaused' = FALSE
   /\ pausedAll' = FALSE
-  /\ UNCHANGED <<hasRulePaused, hasSchedPaused, queuedHeadless>>
+  /\ UNCHANGED <<hasSchedPaused, queuedHeadless>>
 
 \* The 1 s telemetry poll calls EngineHost.driveService(summary).
 \* In the rejected "holdClearsPaused" design, holding the notification for a user

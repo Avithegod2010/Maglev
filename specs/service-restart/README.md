@@ -84,7 +84,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `RulePausesWork`, `RuleClearsWork` | `EngineHost.kt` `evaluateGovernance` (transfers paused by Wi-Fi / VPN / battery / offline still count as real work in `driveService`). |
 | `YouOpenApp` | `EngineHost.kt` `init` + `onForeground` (starts engine and clears `holdForPaused`, without clearing `user_shutdown`). |
 | `YouPauseAllFromNotification` | `MaglevTorrentService.kt` `ACTION_PAUSE_ALL` / `MaglevTileService.kt` → `EngineHost.kt` `pauseAllFromNotification` → `engineReadyForAction` + `pauseAll` (starts engine if dead, sets `user_paused_all`, clears `service_wanted`, pauses active torrents and the ones `heldByRule` picks as paused by the user, sets `holdForPaused = true`). The in-app **Pause all** calls the same `pauseAll`. |
-| `YouResumeAllFromNotification` | `MaglevTorrentService.kt` `ACTION_RESUME_ALL` / `MaglevTileService.kt` → `EngineHost.kt` `resumeAllFromNotification` → `engineReadyForAction` + `resumeAll` (starts engine if dead, clears `holdForPaused`). A rule that still blocks pauses the released torrents again on Rust's next tick; the model leaves that step to `RulePausesWork`. |
+| `YouResumeAllFromNotification` | `MaglevTorrentService.kt` `ACTION_RESUME_ALL` / `MaglevTileService.kt` → `EngineHost.kt` `resumeAllFromNotification` → `engineReadyForAction` + `resumeAll` (starts engine if dead, clears `holdForPaused`). A rule that still blocks pauses the released torrents again on Rust's next tick; the model leaves that step to `RulePausesWork`. A torrent whose SD card is still gone or whose disk is still full is handed back to its storage tag by `nativeReleaseToHealth` instead of resumed, so in the model Resume all can also leave rule-paused work. |
 | `PollAndDriveService` | `EngineHost.kt` `driveService` + `setWanted`. |
 | `SchedulePauses` | `EngineHost.kt` `driveService` (`SCHEDULE_STOP_DELAY_MS` → `ScheduleManager.setHeld(c, true)` + `stopService`). |
 | `ScheduleWindowOpens` | `ScheduleReceiver.kt` → `MaglevTorrentService.kt` `ACTION_SCHEDULE_RESUME` → `EngineHost.kt` `scheduleResume`. |
@@ -97,7 +97,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 - **Boot and package-replaced receivers (`BootReceiver.kt`, `RestartEntryPolicy.plan`):** they feed the same `RestartPolicy.decide` flags and `ACTION_RESTART` → `headlessStart(countKill = false)`. The Android 15 `dataSync` boot restriction only decides whether to post a "Tap to continue" reminder instead of calling `startForegroundService`.
 - **Android 15 `dataSync` 6-hour timeout (`onTimeout` / `KEY_FGS_TIMEOUT`):** stops the service unconditionally until the user opens the app.
 - **Per-transfer counts:** the model tracks whether any active, rule-paused, user-paused, or schedule-paused transfer exists (`hasActive`, `hasRulePaused`, `hasUserPaused`, `hasSchedPaused`) rather than exact counts. One transfer of each kind exercises mixed states and every restart race.
-- **Health tags that wait for you:** torrents with changed or missing files, or no peers, never resume by themselves, so **Pause all** leaves their tag alone. A seed-limit pause is left alone for the same reason.
+- **Health tags that wait for you:** torrents with changed or missing files, or no peers, never resume by themselves, so **Pause all** leaves their tag alone. A seed-limit pause is left alone for the same reason. Storage tags (SD card gone, disk full) do clear by themselves, so **Pause all** holds those torrents too, and **Resume all** gives them back their storage tag.
 - **Timers and throttles:** the 10 s schedule grace, 10 s service retry throttle, and 2 s notification throttle affect timing, not which states are reachable.
 
 ## On a phone
@@ -110,6 +110,7 @@ The `PauseSkipsRulePaused` path:
 4. Turn Wi-Fi back on and wait 10 seconds. With the fix, the torrent stays paused.
 5. Tap **Resume all**. The torrent starts again.
 6. Repeat steps 1 to 3, then tap **Resume all** while still on mobile data. The torrent goes back to paused for Wi-Fi only, and starts by itself once Wi-Fi is back.
+7. On a phone with an SD card: download to the card, then unmount it in Settings so the torrent shows the SD card is missing. Tap **Pause all**, mount the card again: the torrent stays paused. Unmount it, tap **Resume all**: the torrent shows the SD card is missing again (not paused by you), and starts by itself once the card is back.
 
 The `HoldClearsPaused` path reproduces the bug fixed alongside this model:
 
