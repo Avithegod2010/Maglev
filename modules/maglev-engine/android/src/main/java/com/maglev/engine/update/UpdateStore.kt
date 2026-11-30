@@ -125,6 +125,12 @@ object UpdateStore {
         put(c, KEY_OFFERS, o)
     }
 
+    /** Every offer still remembered. */
+    fun offers(c: Context): List<UpdatePicker.Offer> = synchronized(lock) {
+        val o = obj(c, KEY_OFFERS)
+        o.keys().asSequence().mapNotNull { UpdatePicker.Offer.fromJson(o.optJSONObject(it)) }.toList()
+    }
+
     fun offerFor(c: Context, sha256: String): UpdatePicker.Offer? = synchronized(lock) {
         UpdatePicker.Offer.fromJson(obj(c, KEY_OFFERS).optJSONObject(sha256.lowercase()))
     }

@@ -379,7 +379,7 @@ object UpdatePicker {
     }
 
     /**
-     * A check that sees a release pulled: the confirm screen waiting with it is abandoned, the file being installed is
+     * A check that sees a release pulled: the confirm screen waiting with it is abandoned, its downloaded files are
      * deleted, and the background job forgets it found it. The app drops its own saved find from [Result.Found.pulled].
      */
     private fun dropPulled(c: Context, pulled: Set<Long>) {
@@ -398,6 +398,8 @@ object UpdatePicker {
                 AppUpdater.clearInstalling(c)
             }
         }
+        // Any file of a pulled release goes, unless it is downloading right now; the recheck before any install still refuses it.
+        for (o in UpdateStore.offers(c)) if (o.versionCode / 10 in pulled) AppUpdater.deleteRelease(c, o.sha256)
         UpdateSchedule.foundCode(c)?.let { if (it / 10 in pulled) UpdateSchedule.clearFound(c) }
     }
 

@@ -316,6 +316,8 @@ async function runDownload(info: UpdateInfo): Promise<void> {
   if (!res.ok) {
     if (DROPS_FIND.includes(res.code)) updateUpdatePrefs({ pending: null, available: null });
     dispatch({ type: 'downloadFailed', code: res.code });
+    // The signed bytes arrived and can't install here: that release is now skipped, so pick again at once.
+    if (res.code === 'CANT_INSTALL_HERE') void checkNow({ manual: false });
     return;
   }
   // An unsigned find is never kept for a restart: it was shown once, for this session.
