@@ -21,7 +21,7 @@ Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search):
 
 ## Required checks
 
-After the checks workflow (`.github/workflows/checks.yml`) merges, add its job **Models** as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns. **No private references** is the maintainers' own guard. It runs only on manual runs and on pull requests into `dev` from a branch of this repository, never from a fork, so don't make it required: a skipped job would show as passing for forks anyway.
+Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
 
 ## Versions
 
