@@ -16,7 +16,7 @@
 
 CONSTANTS
   DESIGN  \* "shipped", "overrideBypassesAll", "overrideLeaksToSeeding",
-          \* "plannerOverwritesUser" or "userPauseOverwritten"
+          \* "plannerOverwritesUser", "userPauseOverwritten" or "noTickLoop"
 
 Exemptable    == {"wifi_only", "battery", "schedule", "seed_metered"}
 NonExemptable == {"vpn_required", "storage_full", "startup"}
@@ -38,10 +38,11 @@ VARIABLES
                         \* (in code: the per-torrent user generation moved on)
   planAct,              \* the plan has an action for this transfer
   planRun,              \* the plan's running value
-  planBy                \* the plan's paused_by value
+  planBy,               \* the plan's paused_by value
+  kick                  \* noTickLoop only: a caller is waiting to start a tick (always FALSE otherwise)
 
 vars == <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-          tick, owed, touched, planAct, planRun, planBy>>
+          tick, owed, touched, planAct, planRun, planBy, kick>>
 
 TypeOK ==
   /\ phase \in {"downloading", "seeding"}
@@ -57,6 +58,7 @@ TypeOK ==
   /\ planAct \in BOOLEAN
   /\ planRun \in BOOLEAN
   /\ planBy \in ({"none", "user"} \cup AllBlocks)
+  /\ kick \in BOOLEAN
 
 \* Exact Rust tag_blocks(tag, facts) logic from scheduler.rs.
 TagBlocks(tag, ph, exempt) ==
@@ -101,6 +103,14 @@ Init ==
   /\ planAct = FALSE
   /\ planRun = FALSE
   /\ planBy = "none"
+  /\ kick = FALSE
+
+\* The shipped engine ticks every second (start_tick_loop), so an owed tick always starts.
+\* noTickLoop is a rejected design with no loop: only tick_soon starts a tick, and it gives up
+\* when a tick is already in flight instead of waiting for the lock.
+NoLoop == DESIGN = "noTickLoop"
+\* kick' for an action that calls tick_soon.
+KickAfter(inFlightGivesUp) == NoLoop /\ ~(inFlightGivesUp /\ tick /= "idle")
 
 TickVars == <<tick, touched, planAct, planRun, planBy>>
 
@@ -111,6 +121,7 @@ RuleTurnsOn(t) ==
   /\ t \notin blocks
   /\ blocks' = blocks \cup {t}
   /\ owed' = TRUE
+  /\ kick' = (kick \/ KickAfter(TRUE))
   /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars>>
 
 \* Kotlin lifts a rule block when the condition clears.
@@ -118,6 +129,7 @@ RuleTurnsOff(t) ==
   /\ t \in blocks
   /\ blocks' = blocks \ {t}
   /\ owed' = TRUE
+  /\ kick' = (kick \/ KickAfter(TRUE))
   /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars>>
 
 \* The user pauses the transfer: sets paused_by = "user", clears allowed_anyway and pauses
@@ -130,7 +142,7 @@ YouPause ==
   /\ allowedAnyway' = FALSE
   /\ allowedAnywaySeeding' = FALSE
   /\ touched' = TRUE
-  /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy>>
+  /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy, kick>>
 
 \* The user taps Resume (without override): clears paused_by, and the next tick decides.
 YouResume ==
@@ -139,6 +151,7 @@ YouResume ==
   /\ pausedBy' = "none"
   /\ owed' = TRUE
   /\ touched' = TRUE
+  /\ kick' = (kick \/ KickAfter(FALSE))
   /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy>>
 
 \* The user taps "Resume anyway": sets allowed_anyway (and remembers if already seeding), and the next tick decides.
@@ -150,6 +163,7 @@ YouResumeAnyway ==
   /\ allowedAnywaySeeding' = (phase = "seeding")
   /\ owed' = TRUE
   /\ touched' = TRUE
+  /\ kick' = (kick \/ KickAfter(FALSE))
   /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy>>
 
 \* A running download finishes. The next tick sees it.
@@ -158,6 +172,7 @@ DownloadFinishes ==
   /\ running
   /\ phase' = "seeding"
   /\ owed' = TRUE
+  /\ kick' = (kick \/ KickAfter(FALSE))
   /\ UNCHANGED <<running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks, TickVars>>
 
 \* Engine restarts: nativeInit holds every transfer with "startup" until Kotlin evaluates governance.
@@ -168,6 +183,7 @@ EngineRestarts ==
   /\ owed' = TRUE
   /\ tick' = "idle"
   /\ touched' = FALSE
+  /\ kick' = NoLoop
   /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding,
                  planAct, planRun, planBy>>
 
@@ -175,6 +191,8 @@ EngineRestarts ==
 \* The snapshot drops a download's "Resume anyway" once it has finished.
 TickPlans ==
   /\ tick = "idle"
+  /\ NoLoop => kick
+  /\ kick' = FALSE
   /\ LET exempt == IF DESIGN = "overrideLeaksToSeeding" THEN allowedAnyway
                    ELSE IF phase = "seeding" /\ allowedAnyway /\ ~allowedAnywaySeeding THEN FALSE
                    ELSE allowedAnyway
@@ -198,7 +216,7 @@ TickApplies ==
        ELSE /\ tick' = "idle"
             /\ UNCHANGED pausedBy
   /\ UNCHANGED <<phase, running, userPaused, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy>>
+                 owed, touched, planAct, planRun, planBy, kick>>
 
 \* The awaited librqbit pause or unpause returns. The shipped design pauses again when the
 \* user paused while the unpause was in flight (their own pause found it still paused).
@@ -207,7 +225,7 @@ TickFinishes ==
   /\ running' = IF ChecksUser /\ pausedBy = "user" THEN FALSE ELSE planRun
   /\ tick' = "idle"
   /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy>>
+                 owed, touched, planAct, planRun, planBy, kick>>
 
 Next ==
   \/ \E t \in (AllBlocks \ {"startup"}) : RuleTurnsOn(t)
@@ -221,7 +239,15 @@ Next ==
   \/ TickApplies
   \/ TickFinishes
 
+\* A tick that is owed starts: the loop's next pass, or a waiting tick_soon.
+OwedTickStarts == owed /\ TickPlans
+
+\* Only the engine's own tick steps are fair. You, Kotlin and librqbit finishing a download may
+\* stop doing anything at any point. The fairness is strong, not weak: an engine restart drops the
+\* tick in flight, so with weak fairness an endless run of restarts could hold every tick off.
+\* Strong fairness says a tick step that keeps becoming possible does happen.
 Spec == Init /\ [][Next]_vars
+        /\ SF_vars(OwedTickStarts) /\ SF_vars(TickApplies) /\ SF_vars(TickFinishes)
 
 \* No tick is in flight and none is owed: rule changes have been acted on.
 Settled == tick = "idle" /\ ~owed
@@ -251,4 +277,28 @@ NoSeedLeak ==
 NoStuckRuleTag ==
   (Settled /\ ~userPaused /\ BlockingTag(blocks, phase, allowedAnyway) = "none")
     => (running /\ pausedBy = "none")
+
+\* --- Rule that something eventually happens (temporal property) ---
+
+SafetyRuleOn ==
+  \/ "vpn_required" \in blocks
+  \/ ("storage_full" \in blocks /\ phase = "downloading")
+  \/ "startup" \in blocks
+
+SeedRuleOn ==
+  phase = "seeding" /\ ~allowedAnywaySeeding /\ ("seed_metered" \in blocks \/ "wifi_only" \in blocks)
+
+RulesCleared == ~userPaused /\ BlockingTag(blocks, phase, allowedAnyway) = "none"
+
+UserTaps == YouPause \/ YouResume \/ YouResumeAnyway
+
+\* The rules checked only once the tick has acted do come true. If a safety or seeding rule
+\* keeps applying, the transfer ends up stopped for good. If nothing blocks a transfer you didn't
+\* pause, and you eventually stop tapping, it ends up running with no tag. (Rules may flip and you
+\* may tap forever; each tap skips the tick in flight, so without the second condition a stream of
+\* taps could hold it off.) A tick that is owed but never runs breaks this.
+RulesEventuallyHold ==
+  /\ (<>[]SafetyRuleOn) => <>[](~running)
+  /\ (<>[]SeedRuleOn) => <>[](~running)
+  /\ ((<>[]RulesCleared) /\ <>[][~UserTaps]_vars) => <>[](running /\ pausedBy = "none")
 =============================================================================

@@ -44,7 +44,9 @@ stateDiagram-v2
 
 ## Rules
 
-Each rule is an invariant in `TransferRules.tla`. TLC checks it in every state it can reach. "Once the tick has acted" is `Settled` in the model: no tick in flight and none owed. A rule change takes effect at the next tick, about a second later at most, so the three rule-driven rules are checked there.
+Each rule is an invariant in `TransferRules.tla`. TLC checks it in every state it can reach. "Once the tick has acted" is `Settled` in the model: no tick in flight and none owed. A rule change takes effect at the next tick, about a second later at most, so the three rule-driven rules are checked there. `RulesEventuallyHold` checks that this next tick does come.
+
+What the code guarantees: `set_transfers_allowed` (`engine.rs`) stores the tag and calls `tick_soon`, which waits on `tick_lock` behind a tick in flight and then runs a full pass. `tick_soon` skips the pass while a move is running, but `start_tick_loop` runs `tick()` every second regardless (`tokio::time::interval(1s)`, each pass in its own task so a panic doesn't stop the loop). So an owed tick is never dropped while the engine runs; at worst it waits a second, or until the move frees the lock.
 
 | Rule | In plain words |
 |---|---|
@@ -52,6 +54,7 @@ Each rule is an invariant in `TransferRules.tla`. TLC checks it in every state i
 | `SafetyRulesAlwaysHold` | Once the tick has acted, safety and physical rules (`vpn_required`, `storage_full` while downloading, and `startup`) always stop the transfer, even if you tapped **Resume anyway**. |
 | `NoSeedLeak` | A **Resume anyway** tapped while downloading is cleared on completion and, once the tick has acted, never lets the finished torrent seed on mobile data. |
 | `NoStuckRuleTag` | Once the tick has acted, a transfer you didn't pause that no active rule applies to is running and carries no stale `paused_by` tag. |
+| `RulesEventuallyHold` | Temporal property, so the three rules above can't pass just because a tick is owed forever. If a safety or seeding rule keeps applying, the transfer ends up stopped for good. If nothing blocks a transfer you didn't pause and you eventually stop tapping, it ends up running with no tag. Only the tick's own steps are assumed to happen (strong fairness on an owed tick starting, `TickApplies` and `TickFinishes`); you, Kotlin and librqbit may stop at any point. Strong, not weak, because an engine restart drops the tick in flight, and an endless run of restarts would otherwise hold every tick off. "You eventually stop tapping" is there because each tap makes the tick in flight skip its action, so endless taps could hold it off too. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -60,10 +63,11 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 | Design | What it did | Result |
 |---|---|---|
-| `TransferRules.cfg` | Shipped design (`scheduler.rs` + `engine.rs` + `EngineHost.kt`): `EXEMPTABLE_TAGS` limits overrides, `allowed_anyway` clears on user pause and on download completion, the planner never overwrites a user pause, and the tick skips an action for a transfer you paused or resumed after its snapshot. After an unpause it pauses again if you paused while the unpause was in flight. | All rules hold in all 128,778 reachable states. |
+| `TransferRules.cfg` | Shipped design (`scheduler.rs` + `engine.rs` + `EngineHost.kt`): `EXEMPTABLE_TAGS` limits overrides, `allowed_anyway` clears on user pause and on download completion, the planner never overwrites a user pause, and the tick skips an action for a transfer you paused or resumed after its snapshot. After an unpause it pauses again if you paused while the unpause was in flight. | All rules, and `RulesEventuallyHold`, hold in all 128,778 reachable states (about 25 seconds, most of it the temporal check). |
 | `OverrideBypassesAll.cfg` | Treated `allowed_anyway` as bypassing every governance tag, including `vpn_required` and `storage_full`. | `SafetyRulesAlwaysHold` breaks in 6 steps: `vpn_required` turns on, you pause, you tap Resume anyway, and the next tick plans, writes and starts the transfer with no VPN. |
 | `OverrideLeaksToSeeding.cfg` | Forgot to clear `allowed_anyway` when an overridden download finished. | `NoSeedLeak` breaks in 9 steps: `wifi_only` turns on, you pause, you tap Resume anyway, a tick starts it, the download finishes, and the next tick keeps it seeding on mobile data. |
 | `PlannerOverwritesUser.cfg` | Let the planner replace `paused_by = "user"` with a rule tag that blocks. | `UserPauseStaysPaused` breaks in 4 steps: `wifi_only` turns on, you pause, a tick plans `Pause{wifi_only}` and writes it over your pause. When Wi-Fi comes back the planner would resume it. |
+| `NoTickLoop.cfg` | No one-second loop: only `tick_soon` starts a tick, and it gives up (a `try_lock`) when a tick is already in flight. | `RulesEventuallyHold` breaks in 5 steps: `seed_metered` turns on and a tick plans, `storage_full` turns on while it is in flight and the tick it asks for is dropped, the tick applies, and then nothing runs again. The download keeps writing to a full disk. The three rules checked once the tick has acted all pass here, because the tick stays owed, which is why the temporal property is needed. |
 | `UserPauseOverwritten.cfg` | The tick before the fix for #276: `apply_action` wrote `paused_by` without checking whether you paused or resumed since the snapshot. | `UserPauseStaysPaused` breaks in 4 steps: `wifi_only` turns on, a tick plans `Pause{wifi_only}`, you pause, and the apply writes `paused_by = wifi_only` over your pause. When Wi-Fi comes back the planner resumes it. A longer path (5 steps: pause, resume, a tick plans `Resume`, pause, the apply resumes it) breaks it too. |
 
 Dropping only the second check (pause again after an unpause that raced your pause) also breaks `UserPauseStaysPaused`, in 6 steps: you pause, you resume, a tick plans `Resume` and writes `paused_by`, you pause (librqbit is still paused, so your pause does nothing), and the unpause starts the transfer.
@@ -78,7 +82,7 @@ Dropping only the second check (pause again after an unpause that raced your pau
 | `YouResumeAnyway` | `EngineHost.kt` `resumeAnyway` → `engine.rs` `resume_anyway` → `resume_with(id, true)`. |
 | `DownloadFinishes` | librqbit finishes the download; the next tick sees `stats.finished`. |
 | `EngineRestarts` | `EngineHost.kt` `startEngine` → `nativeInit` (inserts `"startup"` hold until `evaluateGovernance(force = true)` lifts it). |
-| `TickPlans` | `engine.rs` `tick`: takes `tick_lock`, builds the facts and copies `user_gen` under one meta lock (dropping a finished download's `allowed_anyway` there), then `scheduler.rs` `plan`. The `touched` flag stands for "`user_gen` moved on since this copy". |
+| `TickPlans` | `engine.rs` `start_tick_loop` (every second) or `tick_soon`, then `tick`: takes `tick_lock`, builds the facts and copies `user_gen` under one meta lock (dropping a finished download's `allowed_anyway` there), then `scheduler.rs` `plan`. The `touched` flag stands for "`user_gen` moved on since this copy". |
 | `TickApplies` | `engine.rs` `apply_action` → `write_unless_user_acted`: under the meta lock, skips the action if `user_gen` moved on, else writes `paused_by` and `queued`. |
 | `TickFinishes` | `engine.rs` `apply_action`: the awaited `ensure_paused` or `ensure_running`. After `ensure_running` it re-reads `paused_by` and calls `ensure_paused` if it is `"user"`. |
 
