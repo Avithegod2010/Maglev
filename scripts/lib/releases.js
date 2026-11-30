@@ -89,14 +89,33 @@ function baseCodeAtTag(tag) {
 function pinnedKeys() {
   const file = path.join(ROOT, UPDATE_KEYS_KT);
   if (fs.existsSync(file)) {
-    const src = fs.readFileSync(file, 'utf8');
-    const keys = [...src.matchAll(/const val (?:MAIN|BACKUP)_SPKI_B64\s*=\s*"([^"]*)"/g)]
-      .map((m) => m[1].trim())
-      .filter((k) => k && k !== KEY_PLACEHOLDER);
+    const keys = keysFromUpdateKeysKt(fs.readFileSync(file, 'utf8'));
     if (keys.length > 0) return { keys, source: UPDATE_KEYS_KT };
   }
   const fromEnv = (process.env.MAGLEV_UPDATE_PUBLIC_KEYS || '').split(/[\s,]+/).filter(Boolean);
   return { keys: fromEnv, source: fromEnv.length ? 'MAGLEV_UPDATE_PUBLIC_KEYS' : 'none' };
+}
+
+/**
+ * The real keys UpdateKeys.kt pins, main first (the order the app's `pinned()` lists them), or [] while both are the
+ * placeholder. Each value must be the `PLACEHOLDER` constant or one plain string literal, on the same line or the
+ * next. Anything else throws: a value this can't read would otherwise drop that key, or fall back to the environment
+ * and sign with keys the app may not pin.
+ */
+function keysFromUpdateKeysKt(src) {
+  const keys = [];
+  for (const name of ['MAIN_SPKI_B64', 'BACKUP_SPKI_B64']) {
+    const decls = [...src.matchAll(new RegExp(`\\bconst val ${name}\\s*=\\s*(?:(PLACEHOLDER|"([^"\\\\$]*)")(?=[ \\t]*(?:\\/\\/.*)?$))?`, 'gm'))];
+    if (decls.length !== 1) throw new Error(`${UPDATE_KEYS_KT}: expected one "const val ${name}", found ${decls.length}`);
+    const [whole, value, literal] = decls[0];
+    if (value === undefined) {
+      throw new Error(`${UPDATE_KEYS_KT}: ${name} must be PLACEHOLDER or one plain string literal, not "${src.slice(decls[0].index, decls[0].index + whole.length + 40).split('\n').join(' ')}…"`);
+    }
+    if (value === 'PLACEHOLDER' || literal.trim() === KEY_PLACEHOLDER) continue;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(literal.trim())) throw new Error(`${UPDATE_KEYS_KT}: ${name} is not one line of base64`);
+    keys.push(literal.trim());
+  }
+  return keys;
 }
 
 /** base64 SPKI DER of a PEM private or public key. */
@@ -443,6 +462,7 @@ module.exports = {
   draftPlan,
   git,
   intendedLatest,
+  keysFromUpdateKeysKt,
   isLatestShape,
   isPulled,
   latestRelease,
