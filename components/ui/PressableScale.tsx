@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext } from 'react';
+import React, { useCallback } from 'react';
 import { Pressable, PressableProps, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { haptic as buzz, HapticVerb } from '../../constants/haptics';
@@ -32,16 +32,6 @@ const OUTER_KEYS = new Set([
   'zIndex', 'aspectRatio',
 ]);
 
-/**
- * Set by a surface (the bottom Sheet) whose content moves under Reanimated transforms. Pressability decides on every
- * finger move whether the touch is still inside the view, using a rectangle it measures once at press-in
- * (Pressability._measureResponderRegion, which reads the shadow tree, not the native view that Reanimated moved).
- * A rectangle that is off by a sheet's height makes a tap with any finger jitter count as "moved away", and the
- * release then skips onPress. Inside such a surface the retention area is wide enough to never cancel on that test.
- */
-export const ForgivingPressContext = createContext(false);
-const FORGIVING_OFFSET = { top: 2000, bottom: 2000, left: 2000, right: 2000 } as const;
-
 /** Splits layout props (which must live on the outer Pressable) from visual props. */
 function splitStyle(style: StyleProp<ViewStyle>): { outer: ViewStyle; inner: ViewStyle } {
   const flat = (StyleSheet.flatten(style) ?? {}) as Record<string, unknown>;
@@ -71,7 +61,6 @@ export function PressableScale({
   disabled,
   ...rest
 }: PressableScaleProps) {
-  const forgiving = useContext(ForgivingPressContext);
   const m = useMotion();
   const reduce = m.disabled;
   // 0 at rest, 1 fully pressed. At rest every transform is exactly identity.
@@ -105,7 +94,6 @@ export function PressableScale({
 
   return (
     <Pressable
-      pressRetentionOffset={forgiving ? FORGIVING_OFFSET : undefined}
       {...rest}
       ref={pressableRef}
       style={[outer, containerStyle]}

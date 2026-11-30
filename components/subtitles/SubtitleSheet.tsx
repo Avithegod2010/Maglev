@@ -559,26 +559,42 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             })}
           </ScrollView>
         ) : null}
-        {/* Rows can be picked while the other sources are still being asked; this line says more may come. */}
-        {status === 'rows' && !state.searchDone ? (
-          <Text style={styles.hint} accessibilityLiveRegion="polite">
-            {progress}
-          </Text>
-        ) : null}
-
-        {/* Every source has answered and rows are on screen: say so, and offer another name. */}
-        {state.searchDone && status === 'rows' && !busy ? (
-          <View style={styles.doneRow}>
-            <Text style={[styles.hint, styles.doneText]}>{searchedAll(state.sources.length, rows.length)}</Text>
-            {state.editing ? null : (
-              <PressableScale onPress={startEdit} accessibilityRole="button" accessibilityLabel={SEARCH_ANOTHER_NAME} style={styles.linkBtn}>
-                <Text style={styles.link}>{SEARCH_ANOTHER_NAME}</Text>
-              </PressableScale>
-            )}
+        {/* One fixed slot under the rows: the progress line while sources answer, the end line when they are done, and the
+            "didn't respond" line. The sheet sits on the bottom edge, so a line that came and went here would move the pencil. */}
+        {status === 'rows' ? (
+          <View style={styles.footSlot}>
+            {!state.searchDone ? (
+              <View style={styles.doneRow}>
+                <Text style={styles.hint} accessibilityLiveRegion="polite">
+                  {progress}
+                </Text>
+              </View>
+            ) : !busy ? (
+              <View style={styles.doneRow}>
+                <Text style={[styles.hint, styles.doneText]}>{searchedAll(state.sources.length, rows.length)}</Text>
+                {state.editing ? null : (
+                  <PressableScale onPress={startEdit} accessibilityRole="button" accessibilityLabel={SEARCH_ANOTHER_NAME} style={styles.linkBtn}>
+                    <Text style={styles.link}>{SEARCH_ANOTHER_NAME}</Text>
+                  </PressableScale>
+                )}
+              </View>
+            ) : null}
+            {problems.length > 0 && state.searchDone ? (
+              <View>
+                <PressableScale onPress={() => setShowSources((v) => !v)} accessibilityRole="button" accessibilityLabel={`${didntRespondLine(state.sources)}. Shows which.`} style={styles.problemsBtn}>
+                  <Text style={styles.hint}>{didntRespondLine(state.sources)}</Text>
+                </PressableScale>
+                {showSources ? problems.map((p) => (
+                  <Text key={p.id} style={styles.hint}>
+                    {p.text}
+                  </Text>
+                )) : null}
+              </View>
+            ) : null}
           </View>
         ) : null}
 
-        {state.searchDone && problems.length > 0 ? (
+        {state.searchDone && status !== 'rows' && problems.length > 0 ? (
           <View>
             <PressableScale onPress={() => setShowSources((v) => !v)} accessibilityRole="button" accessibilityLabel={`${didntRespondLine(state.sources)}. Shows which.`} style={styles.problemsBtn}>
               <Text style={styles.hint}>{didntRespondLine(state.sources)}</Text>
@@ -600,15 +616,18 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {note && listed ? <Text style={styles.hint}>{note}</Text> : null}
 
         {/* No button until a row is chosen (a "Fits this file" row is chosen by default), or while its download runs. */}
+        {/* The slot is kept while rows are on screen, so the bar coming in does not push the name row up. */}
         {showsDownload(state) ? (
           <Button label={downloadButton(languageName(state.language))} fullWidth loading={busy} disabled={!canDownload(state) && !busy} onPress={() => send({ type: 'DOWNLOAD' })} />
+        ) : status === 'rows' ? (
+          <View style={styles.downloadSlot} />
         ) : null}
       </View>
     );
   };
 
   return (
-    <Sheet visible={visible} onClose={requestClose} title={SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere scroll={false}>
+    <Sheet visible={visible} onClose={requestClose} title={SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere stableHeight scroll={false}>
       {body()}
     </Sheet>
   );
@@ -635,7 +654,9 @@ const makeStyles = (c: ThemeColors) =>
     nameText: { flex: 1, minHeight: touch.min, justifyContent: 'center' },
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },
     nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-    doneRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md },
+    footSlot: { minHeight: touch.min * 2, justifyContent: 'flex-start' },
+    downloadSlot: { height: touch.min },
+    doneRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md, minHeight: touch.min },
     doneText: { flexShrink: 1 },
     linkBtn: { minHeight: touch.min, justifyContent: 'center' },
     link: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, textDecorationLine: 'underline' },

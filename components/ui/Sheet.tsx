@@ -7,7 +7,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, backdropOpacity, motion, radius, sheetDragOffset, shouldDismissSheet, spacing, type } from '../../constants/theme';
 import { useMotion } from './useMotion';
-import { ForgivingPressContext } from './PressableScale';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { useOverlayTracking } from '../../utils/overlayTracker';
 
@@ -21,6 +20,12 @@ export interface SheetProps {
    * with no spaces wraps at only about half the width. TalkBack still reads the plain text.
    */
   subtitleBreakAnywhere?: boolean;
+  /**
+   * Keep the sheet from getting shorter while it is open. A sheet is anchored to the bottom, so any change in its
+   * height moves its top, and with it every control: a tap aimed a moment before lands on the wrong place. With this
+   * on, the sheet's height only ratchets up for the session and resets when it closes.
+   */
+  stableHeight?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   children?: React.ReactNode;
@@ -63,7 +68,7 @@ export function breakable(name: string): string {
  * A Modal is its own native window on Android, outside the app's root gesture view, so the sheet
  * brings its own GestureHandlerRootView.
  */
-export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
+export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere, stableHeight, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -88,6 +93,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
   const offset = useSharedValue(height);
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
+  const [lockedH, setLockedH] = useState(0);
   const titleRef = useRef<any>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapBackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -146,6 +152,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
   // The next mount measures again and slides in from there.
   const unmount = useCallback(() => {
     pendingOpen.current = true;
+    setLockedH(0);
     windowShown.current = false;
     slideDone.current = false;
     openedSent.current = false;
@@ -188,13 +195,14 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
     (e: LayoutChangeEvent) => {
       const h = e.nativeEvent.layout.height;
       sheetH.value = h;
+      if (stableHeight) setLockedH((p) => (h > p ? h : p));
       if (pendingOpen.current && visible) {
         pendingOpen.current = false;
         offset.value = h;
         open();
       }
     },
-    [open, offset, sheetH, visible],
+    [open, offset, sheetH, visible, stableHeight],
   );
 
   const reduce = m.disabled;
@@ -244,6 +252,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
 
   if (!mounted) return null;
 
+  const maxSheetH = Math.min(height * 0.85, height - kb - insets.top - spacing.lg);
   const contentStyle = hideTitle ? [styles.content, styles.contentNoTitle] : styles.content;
 
   return (
@@ -272,7 +281,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
             testID={testID}
             accessibilityViewIsModal
             onLayout={onSheetLayout}
-            style={[styles.sheet, { maxHeight: Math.min(height * 0.85, height - kb - insets.top - spacing.lg), paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, sheetStyle]}
+            style={[styles.sheet, { maxHeight: maxSheetH, ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null), paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, sheetStyle]}
           >
             <GestureDetector gesture={pan}>
               <View style={styles.dragArea}>
@@ -300,7 +309,6 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
                 )}
               </View>
             </GestureDetector>
-            <ForgivingPressContext.Provider value>
             {scroll ? (
               <ScrollView
                 style={contentStyle}
@@ -314,7 +322,6 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
             ) : (
               <View style={contentStyle}>{children}</View>
             )}
-            </ForgivingPressContext.Provider>
           </Animated.View>
           </Animated.View>
           </View>
