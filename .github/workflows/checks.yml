@@ -70,3 +70,54 @@ jobs:
       - name: Check added lines
         # Compares with origin/dev (GITHUB_BASE_REF on a pull request, the default on a manual run).
         run: node scripts/check-private-refs.js
+
+  updater-reach:
+    name: Legacy updaters still reach the next release
+    # Every updater from 0.23 to 1.1.2 is installed somewhere and can't be changed. On a pull request that touches
+    # versioning, the ABI split, the updater or the release scripts, simulate the next releases against all of them.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The guard loads every earlier tag's updater.
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Does this pull request touch the updater or the release?
+        id: touched
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing the updater guards depend on changed."
+          fi
+
+      - name: Install TypeScript for the updater guard
+        if: steps.touched.outputs.run == 'true'
+        run: |
+          TS=$(node -p "require('./package-lock.json').packages['node_modules/typescript'].version")
+          npm install --prefix "$RUNNER_TEMP/ts" --no-save --no-audit --no-fund "typescript@$TS"
+
+      - name: Simulate this version, the next patch and the next minor release
+        if: steps.touched.outputs.run == 'true'
+        env:
+          NODE_PATH: ${{ runner.temp }}/ts/node_modules
+        run: |
+          set -euo pipefail
+          read -r V P N < <(node -e "
+            const v = require('./app.json').expo.version.split('.').map(Number);
+            const [a, b, c = 0] = v;
+            console.log('v' + v.join('.'), 'v' + a + '.' + b + '.' + (c + 1), 'v' + a + '.' + (b + 1));")
+          for tag in "$V" "$P" "$N"; do
+            node scripts/check-updater-reach.js --simulate "$tag" --min-sdk 24
+          done
