@@ -24,11 +24,20 @@ object StreamLinkRefresh {
 
     private val urlRe = Regex("""https?://[^\s"'<>\\()]+""", RegexOption.IGNORE_CASE)
 
-    /** Reads [frameUrl] with [userAgent] and returns a link with [foundUrl]'s path, or a failure envelope. */
+    /**
+     * Reads [frameUrl] with [userAgent] and returns a link with [foundUrl]'s path, or a failure envelope.
+     * [cookie] belongs to [frameUrl]'s site. [referer] is the tab's page when [frameUrl] is a frame inside it.
+     */
     fun resolve(frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long): Map<String, Any?> {
         val readMs = maxOf(timeoutMs, MIN_READ_MS.toLong()).toInt()
+        // A cross-site playlist request carries only the player's origin as Referer (the browsers' default referrer
+        // policy). That root address is the site's home page, not the player, so read the tab's page instead and look
+        // for the player among its iframes.
+        val outer = referer?.takeIf { it.isNotBlank() && originOnly(frameUrl) }
+        val page = outer ?: frameUrl
+        val sites = listOfNotNull(hostOf(frameUrl), hostOf(page))
         val html = try {
-            fetch(frameUrl, userAgent, cookie, referer, readMs)
+            fetch(page, userAgent, if (RegistrableHost.same(hostOf(page), hostOf(frameUrl))) cookie else null, if (outer != null) null else referer, readMs)
         } catch (e: IllegalArgumentException) {
             return Json.failure("INVALID_SOURCE", "That page address isn't one Maglev can read.")
         } catch (e: java.net.SocketTimeoutException) {
@@ -37,10 +46,10 @@ object StreamLinkRefresh {
             return Json.failure("NETWORK", "Couldn't read the page.")
         }
         findFresh(foundUrl, html)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
-        // The referer is often the outer page and the player an iframe of it: read those too, a few at most.
-        for (src in iframeSources(html, frameUrl).take(MAX_IFRAMES)) {
+        // The player is often an iframe of the page: read those too, a few at most, the player's own site first.
+        for (src in iframeSources(html, page, sites).take(MAX_IFRAMES)) {
             val inner = try {
-                fetch(src, userAgent, if (RegistrableHost.same(hostOf(src), hostOf(frameUrl))) cookie else null, frameUrl, readMs)
+                fetch(src, userAgent, if (RegistrableHost.same(hostOf(src), hostOf(frameUrl))) cookie else null, page, readMs)
             } catch (e: Exception) {
                 continue
             }
@@ -51,16 +60,27 @@ object StreamLinkRefresh {
 
     private val iframeRe = Regex("""<iframe[^>]+?src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
-    /** Absolute http(s) addresses of the iframes in [html] on the same site as [base]. */
-    fun iframeSources(html: String, base: String): List<String> {
+    /**
+     * Absolute http(s) addresses of the iframes in [html] whose site is one of [sites] (default: [base]'s), ordered
+     * by [sites] so the player's own site comes first.
+     */
+    fun iframeSources(html: String, base: String, sites: List<String> = emptyList()): List<String> {
         val baseUrl = try { URL(base) } catch (_: Exception) { return emptyList() }
+        val wanted = sites.ifEmpty { listOf(baseUrl.host) }
         return iframeRe.findAll(html).mapNotNull { m ->
             try {
                 val u = URL(baseUrl, unescape(m.groupValues[1]).trim())
-                if ((u.protocol == "http" || u.protocol == "https") && RegistrableHost.same(u.host, baseUrl.host)) u.toString() else null
+                val rank = wanted.indexOfFirst { RegistrableHost.same(u.host, it) }
+                if ((u.protocol == "http" || u.protocol == "https") && rank >= 0) rank to u.toString() else null
             } catch (_: Exception) { null }
-        }.distinct().toList()
+        }.toList().sortedBy { it.first }.map { it.second }.distinct()
     }
+
+    /** True for an address with no path beyond "/" and no query, such as a Referer cut down to its origin. */
+    fun originOnly(url: String): Boolean = try {
+        val u = URI(url)
+        u.host != null && (u.rawPath.isNullOrEmpty() || u.rawPath == "/") && u.rawQuery == null
+    } catch (_: Exception) { false }
 
     /** A link in [page] (or in a script it packs) whose path equals [foundUrl]'s, preferring a changed one on the same host. */
     fun findFresh(foundUrl: String, page: String): String? {
@@ -133,23 +153,46 @@ object StreamLinkRefresh {
  * The payload is the real script with every word swapped for its index in the word list, written in base [a].
  */
 object PackedScript {
-    private val packedRe = Regex(
-        """\}\(\s*'((?:[^'\\]|\\.)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)""",
-        RegexOption.DOT_MATCHES_ALL,
-    )
+    // Only the short tail after the payload is matched with a regex. A regex over the quoted payload itself recurses
+    // once per character in java.util.regex and overflows the stack on a real player script (tens of KB).
+    private val argsRe = Regex("""\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'""")
+    private const val SPLIT = ".split('|')"
     private val wordRe = Regex("""\b\w+\b""")
 
     /** Every packed script found in [text], unpacked. Never throws. */
     fun unpackAll(text: String): List<String> {
         val out = ArrayList<String>()
-        for (m in packedRe.findAll(text)) {
-            val base = m.groupValues[2].toIntOrNull() ?: continue
-            val count = m.groupValues[3].toIntOrNull() ?: continue
+        var from = 0
+        while (out.size < 8) {
+            val start = text.indexOf("}('", from)
+            if (start < 0) break
+            from = start + 3
+            val payloadEnd = quoteEnd(text, start + 3) ?: continue
+            val args = argsRe.find(text, payloadEnd + 1)?.takeIf { it.range.first == payloadEnd + 1 } ?: continue
+            val wordsStart = args.range.last + 1
+            val wordsEnd = quoteEnd(text, wordsStart) ?: continue
+            if (!text.startsWith(SPLIT, wordsEnd + 1)) continue
+            val base = args.groupValues[1].toIntOrNull() ?: continue
+            val count = args.groupValues[2].toIntOrNull() ?: continue
             if (base !in 2..95 || count !in 0..200_000) continue
-            val words = unescapeJs(m.groupValues[4]).split('|')
-            out.add(unpack(unescapeJs(m.groupValues[1]), base, count, words))
+            val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
+            out.add(unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words))
+            from = wordsEnd
         }
         return out
+    }
+
+    /** The index of the `'` that closes a single-quoted JS string whose body starts at [from], skipping `\` escapes. */
+    private fun quoteEnd(s: String, from: Int): Int? {
+        var i = from
+        while (i < s.length) {
+            when (s[i]) {
+                '\\' -> i += 2
+                '\'' -> return i
+                else -> i++
+            }
+        }
+        return null
     }
 
     /** Index in the packer's alphabet: digits, then lowercase, then (from 36 up) the characters from code 65 on. */
