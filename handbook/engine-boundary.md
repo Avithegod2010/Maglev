@@ -177,6 +177,7 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeGetPieceBitfield` | `id`, a direct 256-byte `ByteBuffer` |
 | `nativeMoveStorage` | `id`, `destDir` |
 | `nativeSetHealth` | `id`, `tag` |
+| `nativeReleaseToHealth` | `id`. Kotlin Resume all only: gives a user-paused torrent with a storage health tag back to that tag without starting it. `{value}` says whether it did. |
 | `nativeResolveFiles` | `id`, `action`, `indicesJson`, `dir` |
 | `nativeStreamUrl` | `id`, `fileIndex` |
 | `nativeProbeUrl`, `nativeProbeStream` | `url`, `optionsJson`, `timeoutMs` |

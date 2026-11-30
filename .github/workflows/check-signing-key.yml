@@ -1,0 +1,131 @@
+name: Check the release signing key
+
+# Run by hand after adding or changing the release signing secrets in the `release-signing` environment. It checks
+# that the four secrets fit together and that they are the key every installed copy of Maglev expects, by signing a
+# tiny throwaway APK. It prints only PASS or FAIL and the public certificate fingerprint, never a secret.
+# Started from a branch other than main or dev, the environment refuses the job: that refusal is the expected result.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the release signing key
+    runs-on: ubuntu-latest
+    environment: release-signing
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout the pinned certificate
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt
+
+      - name: (a) MAGLEV_KEYSTORE_B64 decodes to a keystore
+        id: decode
+        shell: bash
+        env:
+          MAGLEV_KEYSTORE_B64: ${{ secrets.MAGLEV_KEYSTORE_B64 }}
+        run: |
+          set +x -uo pipefail
+          result() { echo "| (a) MAGLEV_KEYSTORE_B64 decodes to a keystore | $1 |" >> "$RUNNER_TEMP/results.txt"; echo "$1"; }
+          if [ -z "$MAGLEV_KEYSTORE_B64" ]; then result "FAIL: the secret is missing or empty"; exit 1; fi
+          case "$MAGLEV_KEYSTORE_B64" in
+            -----BEGIN*) result "FAIL: this looks like a PEM key, expected base64 of the .jks/.keystore file"; exit 1 ;;
+          esac
+          if ! (umask 077; printf '%s' "$MAGLEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/maglev-release.jks") 2>/dev/null; then
+            result "FAIL: not valid base64"; exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/maglev-release.jks" ]; then result "FAIL: decodes to an empty file"; exit 1; fi
+          # A deliberately wrong password: a real keystore answers "password was incorrect", anything else is unrecognised.
+          OUT=$(keytool -list -keystore "$RUNNER_TEMP/maglev-release.jks" -storepass 'not-the-password' 2>&1) && { result "PASS"; exit 0; }
+          if echo "$OUT" | grep -qi 'password was incorrect\|integrity'; then result "PASS"; exit 0; fi
+          result "FAIL: decodes, but keytool does not recognise it as a keystore"; exit 1
+
+      - name: (b) MAGLEV_KEYSTORE_PASSWORD opens it and MAGLEV_KEY_ALIAS is in it
+        id: open
+        if: steps.decode.outcome == 'success'
+        shell: bash
+        env:
+          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
+          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
+        run: |
+          set +x -uo pipefail
+          result() { echo "| (b) Keystore password and key alias | $1 |" >> "$RUNNER_TEMP/results.txt"; echo "$1"; }
+          if [ -z "$MAGLEV_KEYSTORE_PASSWORD" ]; then result "FAIL: MAGLEV_KEYSTORE_PASSWORD is missing"; exit 1; fi
+          if [ -z "$MAGLEV_KEY_ALIAS" ]; then result "FAIL: MAGLEV_KEY_ALIAS is missing"; exit 1; fi
+          OUT=$(keytool -list -keystore "$RUNNER_TEMP/maglev-release.jks" -storepass:env MAGLEV_KEYSTORE_PASSWORD -alias "$MAGLEV_KEY_ALIAS" 2>&1) && { result "PASS"; exit 0; }
+          if echo "$OUT" | grep -qi 'password was incorrect'; then result "FAIL: MAGLEV_KEYSTORE_PASSWORD does not open the keystore"; exit 1; fi
+          if echo "$OUT" | grep -qi 'does not exist'; then result "FAIL: the keystore has no key named MAGLEV_KEY_ALIAS"; exit 1; fi
+          result "FAIL: keytool could not read the key"; exit 1
+
+      - name: (c) MAGLEV_KEY_PASSWORD signs a test APK
+        id: sign
+        if: steps.open.outcome == 'success'
+        shell: bash
+        env:
+          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
+          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
+          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
+        run: |
+          set +x -uo pipefail
+          result() { echo "| (c) MAGLEV_KEY_PASSWORD signs a test APK | $1 |" >> "$RUNNER_TEMP/results.txt"; echo "$1"; }
+          if [ -z "$MAGLEV_KEY_PASSWORD" ]; then result "FAIL: MAGLEV_KEY_PASSWORD is missing"; exit 1; fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          JAR=$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          W="$RUNNER_TEMP/keycheck"; mkdir -p "$W"
+          # A resource-only APK with nothing in it but a manifest, made with the runner's own Android SDK.
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' \
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.maglev.keycheck">' \
+            '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />' \
+            '  <application android:hasCode="false" />' \
+            '</manifest>' > "$W/AndroidManifest.xml"
+          if ! "$BT/aapt2" link -o "$W/unsigned.apk" --manifest "$W/AndroidManifest.xml" -I "$JAR" >/dev/null 2>&1; then
+            result "FAIL: could not make the test APK (runner SDK problem, not the key)"; exit 1
+          fi
+          if "$BT/apksigner" sign --ks "$RUNNER_TEMP/maglev-release.jks" --ks-key-alias "$MAGLEV_KEY_ALIAS" \
+              --ks-pass env:MAGLEV_KEYSTORE_PASSWORD --key-pass env:MAGLEV_KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+              --out "$W/signed.apk" "$W/unsigned.apk" >/dev/null 2>&1; then
+            result "PASS"
+          else
+            result "FAIL: apksigner could not sign with this key (most often a wrong MAGLEV_KEY_PASSWORD)"; exit 1
+          fi
+
+      - name: (d) The certificate is the pinned release certificate
+        if: steps.sign.outcome == 'success'
+        shell: bash
+        run: |
+          set +x -uo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          PINNED=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
+          CERT=$("$BT/apksigner" verify --print-certs "$RUNNER_TEMP/keycheck/signed.apk" 2>/dev/null | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+          echo "Certificate SHA-256 (public): ${CERT:-none}"
+          if [ -n "$CERT" ] && echo "$PINNED" | grep -qx "$CERT"; then
+            echo "| (d) Certificate is the pinned release certificate | PASS: \`$CERT\` |" >> "$RUNNER_TEMP/results.txt"; echo PASS
+          else
+            echo "| (d) Certificate is the pinned release certificate | FAIL: got \`${CERT:-none}\`, want \`$(echo "$PINNED" | head -n 1)\` |" >> "$RUNNER_TEMP/results.txt"
+            echo "FAIL: this is a different key from the one the releases are signed with"; exit 1
+          fi
+
+      - name: Remove the keystore and the test APK
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/maglev-release.jks" "$RUNNER_TEMP/keycheck"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Release signing key"
+            echo ""
+            echo "| Check | Result |"
+            echo "|---|---|"
+            if [ -f "$RUNNER_TEMP/results.txt" ]; then cat "$RUNNER_TEMP/results.txt"; fi
+            echo ""
+            echo "A check that is missing from the table did not run because an earlier one failed."
+          } >> "$GITHUB_STEP_SUMMARY"
