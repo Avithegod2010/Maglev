@@ -12,6 +12,8 @@
  *   node scripts/update-manifest.js build --tag <tag> --apks <dir> --out <file> [--requires-from <base code>] [--pulled <json file>]
  *   node scripts/update-manifest.js sign --manifest <file> --out <sig file>
  *       The private key is read from the MAGLEV_UPDATE_KEY environment variable (PEM), never from a file argument.
+ *       While the main key signs, a backup other than the one earlier releases pin is refused unless
+ *       ALLOW_BACKUP_CHANGE=1 is set for that run.
  *   node scripts/update-manifest.js verify --manifest <file> --sig <file> [--tag <tag>] [--apks <dir>]
  *   node scripts/update-manifest.js check-release --tag <tag> --manifest <file> --sig <file> [--public]
  *       Compares what GitHub serves for the release with the local files. --public downloads the manifest the way a
@@ -28,6 +30,7 @@
  * Public keys come only from this checkout's UpdateKeys.kt, the file the app is built from.
  * GitHub calls use GH_TOKEN or GITHUB_TOKEN. aapt2 comes from AAPT2 or the newest $ANDROID_HOME/build-tools.
  */
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -175,6 +178,11 @@ async function build(opts) {
   for (const e of manifest.pulled) console.log(`  pulled: ${e.tag} (${e.versionCode})`);
 }
 
+/** A short, stable name for a public key in messages: the first 16 hex digits of the SHA-256 of its SPKI DER. */
+function fingerprint(spkiB64) {
+  return `sha256:${crypto.createHash('sha256').update(Buffer.from(spkiB64, 'base64')).digest('hex').slice(0, 16)}`;
+}
+
 function sign(opts) {
   const manifestFile = need(opts, 'manifest');
   const outFile = need(opts, 'out');
@@ -196,10 +204,21 @@ function sign(opts) {
   const missing = R.tagsNotPinning(spki);
   if (missing.length) fail(`MAGLEV_UPDATE_KEY's public half is not pinned by ${missing.join(', ')}; phones on those versions could never verify this release. Sign with a key every one of them pins.`);
   // While the main key signs, the backup must be the one every earlier release pins too, or losing the main key
-  // would leave some of them with no key that still signs.
+  // would leave some of them with no key that still signs. ALLOW_BACKUP_CHANGE=1 lets one release change it on
+  // purpose (the old backup is lost or leaked); phones on the earlier releases keep the old backup as their spare.
   if (spki === keys[0] && keys.length > 1) {
     const drift = R.tagsWithOtherBackup(spki, keys[1]);
-    if (drift.length) fail(`${R.UPDATE_KEYS_KT} pins another backup key than ${drift.join(', ')}; once the main key is lost, no key could sign for phones on both. Keep the backup every release pins.`);
+    if (drift.length) {
+      const olds = [...new Set(R.updaterTags().filter((t) => drift.includes(t.tag)).map((t) => t.keys[1]))];
+      const what = `${R.UPDATE_KEYS_KT} pins the backup key ${fingerprint(keys[1])}, but ${drift.join(', ')} pin ${olds.map(fingerprint).join(', ')}`;
+      const allow = process.env.ALLOW_BACKUP_CHANGE;
+      if (allow !== '1' && allow !== 'true') {
+        fail(`${what}. Once the main key is lost, no key could sign for phones on both. Keep the backup every release pins, or set ALLOW_BACKUP_CHANGE=1 for this one release if the change is on purpose.`);
+      }
+      const bar = '!'.repeat(78);
+      console.log(`::warning::${what}. Signing anyway because ALLOW_BACKUP_CHANGE is set.`);
+      console.log(`${bar}\n!! BACKUP KEY CHANGED: ${what}.\n!! Phones on those releases keep the old backup as their only spare: if the main key is lost before they\n!! update past them, nothing can sign an update they verify. Remove ALLOW_BACKUP_CHANGE after this release.\n${bar}`);
+    }
   }
   const bytes = fs.readFileSync(manifestFile);
   const sig = R.signBytes(bytes, pem);
