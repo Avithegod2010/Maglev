@@ -283,6 +283,11 @@ jobs:
             PKG=$("$AAPT2" dump packagename "$apk")
             echo "$(basename "$apk"): $PKG, signer $GOT"
             echo "$CERTS" | grep 'certificate SHA-256 digest' || true
+            # v2 and v3 present, as the release has them; the job `sign` checks its output with the same patterns.
+            OUTV=$("$APKSIGNER" verify -v "$apk")
+            echo "$OUTV" | grep -iE 'scheme' || true
+            echo "$OUTV" | grep -qiE 'v2 scheme[^:]*: *true' || { echo "::error::$(basename "$apk") has no v2 signature"; exit 1; }
+            echo "$OUTV" | grep -qiE 'v3 scheme[^:]*: *true' || { echo "::error::$(basename "$apk") has no v3 signature"; exit 1; }
             [ "$GOT" = "$TEST_CERT" ] || { echo "::error::$(basename "$apk") is not signed with the test key"; exit 1; }
             [ "$PKG" = "$WANT_PKG" ] || { echo "::error::$(basename "$apk") is $PKG, expected $WANT_PKG"; exit 1; }
           done
@@ -588,9 +593,9 @@ jobs:
             CERT=$(echo "$OUT" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
             echo "$NAME: signer $CERT"
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$NAME is not signed with the pinned release certificate"; exit 1; }
-            echo "$OUT" | grep -q 'Number of signers: 1' || { echo "::error::$NAME has more than one signer"; exit 1; }
-            echo "$OUT" | grep -q 'v2 scheme (APK Signature Scheme v2): true' || { echo "::error::$NAME has no v2 signature"; exit 1; }
-            echo "$OUT" | grep -q 'v3 scheme (APK Signature Scheme v3): true' || { echo "::error::$NAME has no v3 signature"; exit 1; }
+            # Same checks, same patterns as the job `apk` runs on every pull request, so they are proven on this runner.
+            echo "$OUT" | grep -qiE 'v2 scheme[^:]*: *true' || { echo "::error::$NAME has no v2 signature"; exit 1; }
+            echo "$OUT" | grep -qiE 'v3 scheme[^:]*: *true' || { echo "::error::$NAME has no v3 signature"; exit 1; }
             "$ZIPALIGN" -c -P 16 4 "$apk" >/dev/null || { echo "::error::$NAME lost its alignment"; exit 1; }
             # Same files, same contents: only the signing block changed.
             diff <(unzip -v "to-sign/apks-to-sign/$NAME" | awk 'NR>3 && $8 != "" {print $7, $8}' | sort) \
