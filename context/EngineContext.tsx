@@ -155,6 +155,8 @@ interface EngineContextType {
   probeUrl: (url: string, options?: DownloadOptions) => Promise<EngineResult<UrlProbe>>;
   /** Qualities, audio tracks and size estimates of an HLS or DASH link. Nothing is stored. */
   probeStream: (url: string, options?: DownloadOptions) => Promise<EngineResult<StreamProbe>>;
+  /** Reads a found stream's player page once with one User-Agent and returns a fresh link to the same playlist. Never throws. */
+  resolveFreshStreamLink: (frameUrl: string, foundUrl: string, userAgent: string, options?: { cookie?: string | null; referer?: string | null }) => Promise<EngineResult<{ url: string; userAgent: string }>>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
   pauseDownload: (id: string) => Promise<boolean>;
   resumeDownload: (id: string) => Promise<boolean>;
@@ -171,7 +173,7 @@ type ActionKeys =
   | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
   | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
-  | 'startHttpStream' | 'refreshPermissions' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream'
+  | 'startHttpStream' | 'refreshPermissions' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
   | 'startDownload' | 'pauseDownload' | 'resumeDownload' | 'retryDownload' | 'setDownloadLimits'
   | 'removeDownload' | 'refreshDownloadUrl';
 
@@ -1002,6 +1004,11 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ---- URL downloads. The engine pushes its list on the next telemetry event. ----
   const probeUrl = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.probeUrl(url, options, 15_000), []);
   const probeStream = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.probeStream(url, options, 15_000), []);
+  const resolveFreshStreamLink = useCallback(
+    (frameUrl: string, foundUrl: string, userAgent: string, options: { cookie?: string | null; referer?: string | null } = {}) =>
+      maglevEngine.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, 12_000),
+    [],
+  );
   const startDownload = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.addDownload(url, options), []);
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
@@ -1074,6 +1081,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       restartEngine,
       probeUrl,
       probeStream,
+      resolveFreshStreamLink,
       startDownload,
       pauseDownload,
       resumeDownload,
@@ -1087,7 +1095,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       removeTorrents, removeTransfers, undoRemove, dismissNotice, showNotice, startTorrent, addTorrent,
       resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
       getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, retryEngine,
-      restartEngine, probeUrl, probeStream, startDownload, pauseDownload, resumeDownload, retryDownload,
+      restartEngine, probeUrl, probeStream, resolveFreshStreamLink, startDownload, pauseDownload, resumeDownload, retryDownload,
       setDownloadLimits, removeDownload, refreshDownloadUrl,
     ]
   );
