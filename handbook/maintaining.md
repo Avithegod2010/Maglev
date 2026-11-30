@@ -93,6 +93,7 @@ Only builds of `main`, `dev` and `v*` tags are signed with the release key. Ever
 | `v*` tag (`release-apk.yml`) | `com.maglev` | Reuses `main`'s release-signed APKs. Its fallback build signs with the release key |
 | Pull request into `main` | `com.maglev` | The test key. `main` re-signs these bytes after the merge; nobody installs them |
 | Any other pull request (forks too), any other branch | `com.maglev.pr`, "Maglev PR" | The test key |
+| Beta builds (`beta.yml`: nightly from `dev`, release candidates) | `com.maglev.beta`, "Maglev Beta" | The beta key, by the job **Sign with the beta key** in the `beta-signing` environment. Never the release key |
 
 **Where the release key lives.** The secrets are in the GitHub environment `release-signing`, not in the repository's secrets. The environment's deployment rule lets only the branches `main` and `dev` and tags `v*` use it, and a tag ruleset lets only repository admins create, move or delete `v*` tags. A repository secret would be readable by any branch whose workflow file was edited to print it; an environment secret is not.
 
@@ -119,6 +120,27 @@ Only builds of `main`, `dev` and `v*` tags are signed with the release key. Ever
 
 Android only installs an update signed with the same key as the installed app. Losing the keystore means every existing install has to be uninstalled before it can take a new version. The certificate fingerprint users can check is in the README under "Check the APK is genuine".
 
+## Beta builds
+
+Maglev Beta (`com.maglev.beta`, `plugins/withBetaBuild.js`, `MAGLEV_APP_VARIANT=beta`) installs next to the real app with its own data, its own default folder (`Download/Maglev Beta`), a marked launcher icon and its own key. `.github/workflows/beta.yml` builds it:
+
+- **Nightly**: every day at 03:30 UTC (and by hand), from `dev`, arm64 only. It builds nothing when `dev` hasn't moved since the last nightly, or while a release candidate is up.
+- **Release candidate**: push a tag `rc/<version>-<n>` (for example `rc/1.2-1`) on the commit that will become the release, or run the workflow by hand with ring `rc` and a version. Every ABI. It refuses a version whose `v<version>` tag already exists.
+- **Withdraw an RC**: run the workflow by hand with ring `nightly` and `replace_rc`. Otherwise an RC stays up until its `v<version>` tag is published or a newer RC replaces it.
+
+Every build replaces the files on **one** prerelease, tag `beta`, which is never deleted, never marked latest, and whose title is `Maglev Beta <versionName>`. Apps 1.1 to 1.1.2 read only the 20 newest releases, so betas must never take a second place: never create another beta release by hand. `scripts/build-fdroid-repo.sh` skips prereleases, so the beta never reaches the self-hosted F-Droid repo. versionCodes are time based (`scripts/beta/plan.js`: days since 2026-11-01 × 100 + the build's number that day, then × 10 + the ABI digit), so a later build always has a higher code whatever its ring. The rules are checked by `specs/beta-channel`.
+
+Older builds stay as the run's `beta-signed` artifact for 90 days. The `beta` release holds the APKs, `SHA256SUMS`, `feed.json` with `feed.json.sig` (ECDSA P-256 over the file's bytes, with the beta update key), and `<name>-diagnostics-symbols.zip` (the unstripped `libmaglev_core.so` per ABI and the Hermes source map) for reading a crash stack later.
+
+**One-time setup** (the owner, before the first run):
+
+1. Settings → Environments → New environment `beta-signing`. Deployment branches and tags: selected, `main` (scheduled runs always carry the default branch), `dev`, and tags `rc/*`. A run from any other ref then fails at the job **Sign with the beta key**, which is the expected result.
+2. In a normal Terminal (not through an AI assistant): `bash scripts/create-beta-key.sh`. It creates the beta keystore and the beta update key in your home folder, stores five secrets (`MAGLEV_BETA_KEYSTORE_B64`, `MAGLEV_BETA_KEYSTORE_PASSWORD`, `MAGLEV_BETA_KEY_ALIAS`, `MAGLEV_BETA_KEY_PASSWORD`, `MAGLEV_BETA_UPDATE_KEY_PEM`) and the variable `MAGLEV_BETA_CERT_SHA256` in that environment, and prints the certificate fingerprint and the update public key. Save both files and the password in your password manager.
+3. Merge `beta.yml` into `main` (schedules only run from the default branch), then run **Beta builds** by hand once with ring `nightly`. It creates the `beta` release.
+4. Check the release is marked "Pre-release", not "Latest", and that `/releases/latest` still shows the newest stable release.
+
+If the beta key is ever lost, make a new one with the script; testers uninstall Maglev Beta and install it again, which costs them only beta data. GitHub turns off a schedule after 60 days without activity in the repository; after a long break, turn it back on under Actions → Beta builds.
+
 ## Where builds go
 
 | Channel | How it gets builds | Notes |
@@ -127,6 +149,7 @@ Android only installs an update signed with the same key as the installed app. L
 | Obtainium | Reads GitHub Releases directly. | No work per release. |
 | Self-hosted F-Droid repo | `pages.yml` runs `scripts/build-fdroid-repo.sh` and publishes it under `/fdroid/repo` on the project site. | Refreshes after each release and once a day. |
 | F-Droid main repo | Not listed yet. A draft recipe is in `distribution/fdroid/com.maglev.yml`, and `distribution/fdroid/NOTES.md` lists what still blocks it. | F-Droid builds from source, so a reproducible Rust build matters here. |
+| `beta` prerelease | `beta.yml` replaces its files with every nightly and release candidate (Maglev Beta, `com.maglev.beta`). | One release for good. Prerelease, never latest; the F-Droid repo script skips it. |
 | Accrescent | Takes the signed APK set (`Maglev-<tag>.apks`), built on `main` with the release key. | The set uses the base versionCode (digit 0). |
 
 When Maglev was installed by F-Droid, Obtainium, Accrescent or another store, the in-app updater sees it (`update/InstallSource.kt`; it also knows Google Play and other stores such as Aurora Store, Galaxy Store, Amazon Appstore, Xiaomi, Huawei and Oppo) and leaves updates to that app. It never downloads or installs an update over a store-managed install.

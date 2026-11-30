@@ -1,6 +1,6 @@
 # Nightly and beta builds with full diagnostics
 
-Status: decided, not built. The owner settled every open question on 2026-11-30 (see [Decisions](#decisions)). Next: the model in [What needs a model](#what-needs-a-model) is written and approved, then code.
+Status: decided; phase 1 and the stable half of phase 2 are being built. The owner settled every open question on 2026-11-30 (see [Decisions](#decisions)). The model is in `specs/beta-channel/`; the workflow is `.github/workflows/beta.yml` (named `nightly.yml` below, before it also took release candidates). The beta app's own updater waits for the updater redesign.
 
 Goal: people who want to help can run a build of `dev` from last night, or a release candidate, next to their normal Maglev. When something breaks, they tap one button and get a file that explains what happened, which they send by hand. Nothing leaves the phone on its own. The stable app, its updater, its users on 0.23 to 1.1.2, and the F-Droid, Obtainium and Accrescent listings see no change at all, apart from the one window place described under [Hard limits](#hard-limits-this-plan-must-respect).
 
