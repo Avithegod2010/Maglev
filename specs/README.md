@@ -45,6 +45,7 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 
 | Folder | Feature |
 |---|---|
+| [`self-updating-parts/`](self-updating-parts/) | yt-dlp and the ad block list updating themselves: checksum, swap under a lock, test run and rollback; the list in use and its update time. |
 | [`share-handoff/`](share-handoff/) | How a shared link, a magnet or a notification tap reaches the right screen when Android closes, rebuilds or updates Maglev in between. |
 | [`service-restart/`](service-restart/) | How the foreground service, `EngineHost` and `RestartPolicy` behave across process death, **Shut down**, **Pause all**, **Resume all**, and schedule holds. |
 | [`transfer-rules/`](transfer-rules/) | How governance rule tags (Wi-Fi, VPN, battery, schedule, storage) pause and resume transfers alongside user pauses and "Resume anyway". |
