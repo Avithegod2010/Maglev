@@ -61,10 +61,66 @@ What the release workflow does:
 |---|---|
 | Check the tag | `node scripts/bump-version.js check <tag>` refuses a tag that doesn't match `app.json`. |
 | Check the notes | `node scripts/release-notes.js build <tag>` fails when `release-notes/<version>.md` is missing or malformed. |
+| Legacy reach | `node scripts/check-updater-reach.js <tag>` loads the updater of every earlier tag from 0.23 on and checks it offers the release to every ABI, or, for a tag none of them reads, that none can see it. |
 | Get the APKs | Reuses the APKs CI built for the same commit on `main`. If that run is missing, failed or expired, it builds them itself. |
-| Publish | Names the APKs `Maglev-<tag>-<abi>.apk`, writes `SHA256SUMS`, attaches `Maglev-<tag>.apks` when the signed APK set exists, and creates the GitHub release with the notes. |
+| Manifest | In the `release-signing` environment: `scripts/update-manifest.js build` reads every release-signed APK with `aapt2` (versionCode, minSdk, ABI) and hashes it, adds every release ever pulled, then the legacy limits run on the real APKs (`check-updater-reach.js <tag> --manifest`: minSdk at most 24, every APK at most 150 MB, versionCode above every earlier release), then 1.1.2's window with this release added (`window --manifest`). Only then is it signed with `MAGLEV_UPDATE_KEY` and checked with the pinned public keys. |
+| Publish | Names the APKs `Maglev-<tag>-<abi>.apk`, checks them against the signed manifest, writes `SHA256SUMS`, and creates the release **as a draft** with the four APKs, `Maglev-<tag>.apks` when the signed APK set exists, `maglev-update.json`, its `.sig` and the notes. It refuses a tag that is already published. |
+| Check, then publish | `update-manifest.js check-release` compares GitHub's digest and size of every APK, and the manifest's bytes, with what was built. Then the draft is published with `make_latest` passed explicitly (`true` only for `v<major>.<minor>`). |
+| After publishing | The manifest downloads without a token and verifies; `GET /releases/latest` returns the newest `v<major>.<minor>` that 0.23 to 1.0 can install (`check-updater-reach.js latest`); 1.1.2's window still holds the newest release it can install (`window`). |
+| Draft superseded releases | Off. Waits for the fork test in [the design](designs/updater-never-strand.md#the-11-to-112-horizon); switched on by the repository variable `UPDATER_DRAFT_SUPERSEDED=true`. |
 
 When the release workflow finishes, `.github/workflows/pages.yml` rebuilds the website and the self-hosted F-Droid repo from the release APKs.
+
+A pull request that touches versioning, the ABI split, the updater or these scripts runs the job **Legacy updaters still reach the next release** in `ci.yml`: it simulates this version, the next patch and the next minor (`check-updater-reach.js --simulate <tag>`).
+
+## Pulling a release
+
+When a release is broken, run **Pull a release** (`.github/workflows/pull-release.yml`, Actions → Run workflow) with the tag, typed twice. A pull can't be undone; to bring the version back, release a new one.
+
+1. It refuses `beta`, a draft, a release already pulled, and, unless you name a replacement, the stepping stone or the newest release for some Android (no newer release needs the same or an older Android). The replacement must be a published, unpulled release that needs no newer Android. Pulling the newest release always needs one: usually the release before it.
+2. It checks 1.1.2's window would still hold the newest release those phones can install.
+3. It marks the release a prerelease. Updaters from 1.1 skip it at once, and the latest mark can't stay on it.
+4. It puts the latest mark on the newest `v<major>.<minor>` that 0.23 to 1.0 can install, and checks `/releases/latest` and the window again.
+5. The self-hosted F-Droid repo rebuilds when the run finishes and leaves the release out.
+6. The next release's `maglev-update.json` lists it under `pulled`; phones on the new updater keep that for good. The run's summary shows the list.
+
+Never pull by hand in the web UI: it skips the checks, and ticking "Set as latest release" on a tag that isn't `v<major>.<minor>` strands 0.23 to 1.0.
+
+## Update key
+
+The update key signs every release's `maglev-update.json`. It decides which release should install: it can hide a release, pull one, or change its minSdk, but it can never make a foreign or older APK install (the APK signing key and Android decide that). It is a different key from the APK signing key and from `LISTS_SIGNING_KEY`, so a leak of one never signs for the other.
+
+| Name | Kind | Holds |
+|---|---|---|
+| `MAGLEV_UPDATE_KEY` | Secret in the environment `release-signing` | The main private key, PEM (`-----BEGIN EC PRIVATE KEY-----` or `-----BEGIN PRIVATE KEY-----`). |
+| `MAGLEV_UPDATE_PUBLIC_KEYS` | Repository variable | Both public keys, main first, comma separated. Used until the app pins them in `update/UpdateKeys.kt`; once that file holds real values, the scripts read the file and ignore the variable. |
+| `UPDATER_STONE_TAG` | Repository variable | Unset until the stepping stone (the first release with the new updater) is out; then its tag. Tags from the stone on are not legacy, and the stone is never pulled or drafted. |
+| `UPDATER_DRAFT_SUPERSEDED` | Repository variable | Unset (off). Set to `true` only after the fork test passes. |
+
+**Public key format** (what the app pins and the variable holds): standard base64, one line with `=` padding, of the DER SubjectPublicKeyInfo of an ECDSA P-256 (prime256v1) key. It is 124 characters and starts with `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE`, the same shape as the source list key in `lists/ListKeys.kt`. The signature file is base64 of the DER ECDSA signature (SHA-256) over the manifest's exact bytes; the app checks it with `SHA256withECDSA`.
+
+**Make the keys** (once, on your own computer, never in CI):
+
+```sh
+umask 077
+openssl ecparam -name prime256v1 -genkey -noout -out maglev-update-main.pem
+openssl ecparam -name prime256v1 -genkey -noout -out maglev-update-backup.pem
+openssl ec -in maglev-update-main.pem -pubout -outform DER | base64 | tr -d '\n'; echo
+openssl ec -in maglev-update-backup.pem -pubout -outform DER | base64 | tr -d '\n'; echo
+```
+
+The last two lines print the public keys. `node scripts/update-manifest.js public-key maglev-update-main.pem` prints the same value, a quick check that the file is right.
+
+**Add them to GitHub:**
+
+1. Settings → Environments → `release-signing` → Environment secrets → add `MAGLEV_UPDATE_KEY` with the whole content of `maglev-update-main.pem`. Or: `gh secret set MAGLEV_UPDATE_KEY --env release-signing --repo Kaos599/Maglev < maglev-update-main.pem`.
+2. Settings → Secrets and variables → Actions → Variables → add `MAGLEV_UPDATE_PUBLIC_KEYS` with `<main public key>,<backup public key>`. Or: `gh variable set MAGLEV_UPDATE_PUBLIC_KEYS --repo Kaos599/Maglev --body '<main>,<backup>'`.
+3. Give the same two public keys to the app (`MAIN_SPKI_B64` and `BACKUP_SPKI_B64` in `update/UpdateKeys.kt`) before the stepping stone is built.
+4. Keep `maglev-update-backup.pem` offline only (a password manager entry and an offline drive), never in GitHub. Keep an offline copy of the main key too, then delete both `.pem` files from the computer.
+
+The release workflow refuses a release when the secret is missing, when it isn't a P-256 key, or when its public half isn't one of the pinned keys.
+
+**If the main key is lost or leaks:** put the backup private key into `MAGLEV_UPDATE_KEY`. Phones already trust it, so the next release verifies. Then make a new backup pair, pin its public key in the app next to the current one, and update `MAGLEV_UPDATE_PUBLIC_KEYS`. A leaked key can hide or pull releases until it is replaced, but it can't make anything install that we didn't sign.
 
 ## Release notes
 
@@ -123,9 +179,9 @@ Android only installs an update signed with the same key as the installed app. L
 
 | Channel | How it gets builds | Notes |
 |---|---|---|
-| GitHub Releases | The release workflow attaches four APKs, the APK set and `SHA256SUMS`. | The source for every other channel. |
+| GitHub Releases | The release workflow attaches four APKs, the APK set, `maglev-update.json` with its `.sig`, and `SHA256SUMS`. | The source for every other channel. |
 | Obtainium | Reads GitHub Releases directly. | No work per release. |
-| Self-hosted F-Droid repo | `pages.yml` runs `scripts/build-fdroid-repo.sh` and publishes it under `/fdroid/repo` on the project site. | Refreshes after each release and once a day. |
+| Self-hosted F-Droid repo | `pages.yml` runs `scripts/build-fdroid-repo.sh` and publishes it under `/fdroid/repo` on the project site. | Refreshes after each release, after each pull and once a day. Leaves out drafts, prereleases (so `beta` too) and every release in a verified manifest's pulled list. |
 | F-Droid main repo | Not listed yet. A draft recipe is in `distribution/fdroid/com.maglev.yml`, and `distribution/fdroid/NOTES.md` lists what still blocks it. | F-Droid builds from source, so a reproducible Rust build matters here. |
 | Accrescent | Takes the signed APK set (`Maglev-<tag>.apks`), built on `main` with the release key. | The set uses the base versionCode (digit 0). |
 
@@ -133,7 +189,7 @@ When Maglev was installed by F-Droid, Obtainium, Accrescent or another store, th
 
 ## After a release
 
-- Check that the release page has four APKs and `SHA256SUMS`.
+- Check that the release page has four APKs, `maglev-update.json`, `maglev-update.json.sig` and `SHA256SUMS`, and that it is not a draft.
 - Check the Maestro run (`.github/workflows/e2e.yml`). It runs on the tag push (`v*`) and by manual dispatch, not on a push to `main`, and it never blocks a release, so a failure there is easy to miss.
 - Open the in-app updater on an older build and confirm it finds the new version.
 

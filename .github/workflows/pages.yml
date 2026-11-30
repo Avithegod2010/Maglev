@@ -4,13 +4,13 @@ name: Pages
 # Pushes to main that touch site/, lists/ or this file deploy; ci.yml runs on these pushes too (its own paths filter).
 # The same deploy also builds the self-hosted F-Droid repo at /fdroid/repo from release APKs
 # (scripts/build-fdroid-repo.sh). Releases are created with GITHUB_TOKEN, which never fires `release` events,
-# so the repo refreshes when the release workflow completes, plus once a day as a fallback.
+# so the repo refreshes when the release workflow or "Pull a release" completes, plus once a day as a fallback.
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'lists/**', '.github/workflows/pages.yml', 'scripts/build-fdroid-repo.sh', 'fastlane/**']
+    paths: ['site/**', 'lists/**', '.github/workflows/pages.yml', 'scripts/build-fdroid-repo.sh', 'scripts/update-manifest.js', 'scripts/lib/releases.js', 'fastlane/**']
   workflow_run:
-    workflows: ["Build and Release Android APK"]
+    workflows: ["Build and Release Android APK", "Pull a release"]
     types: [completed]
   schedule:
     - cron: '17 3 * * *'
@@ -73,6 +73,8 @@ jobs:
           FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
           FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
           GH_TOKEN: ${{ github.token }}
+          # Checks the release manifests' signatures before trusting their pulled lists.
+          MAGLEV_UPDATE_PUBLIC_KEYS: ${{ vars.MAGLEV_UPDATE_PUBLIC_KEYS }}
         if: env.FDROID_KEYSTORE_B64 != ''
         run: scripts/build-fdroid-repo.sh _site/fdroid/repo
 

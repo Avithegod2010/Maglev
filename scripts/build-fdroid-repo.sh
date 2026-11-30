@@ -6,8 +6,12 @@
 # (plugins/withAbiSplits.js), so each phone picks its own ABI. The universal APK (digit 0) stays out: it is the
 # largest file and no phone needs it here.
 #
+# Prereleases stay out: that is how a pull hides a release, and it keeps the rolling `beta` prerelease out too.
+# A release in the pulled list of any verified maglev-update.json stays out as well, even if someone cleared its
+# prerelease flag (scripts/update-manifest.js pulled checks each manifest's signature first).
+#
 # Env: FDROID_KEYSTORE_B64 (base64 PKCS12), FDROID_KEYSTORE_PASS, FDROID_KEY_ALIAS, GH_TOKEN, GITHUB_REPOSITORY,
-#      ANDROID_HOME (apksigner), KEEP_RELEASES (default 5).
+#      ANDROID_HOME (apksigner), KEEP_RELEASES (default 5), MAGLEV_UPDATE_PUBLIC_KEYS (until the app pins the keys).
 # The keystore signs the repo index only; APKs keep the app's own signature. config.yml and the keystore live in
 # a temp folder and are never copied to the output.
 set -euo pipefail
@@ -65,13 +69,22 @@ IssueTracker: https://github.com/${REPO}/issues
 Changelog: https://github.com/${REPO}/releases
 EOF
 
-# Newest releases first; drafts excluded. Each must carry the three split APKs.
-gh release list --repo "$REPO" --exclude-drafts --limit "$KEEP_RELEASES" --json tagName -q '.[].tagName' |
-  while read -r tag; do
+# The pulled list from every verified manifest. Before the first signed manifest there is none, and the
+# prerelease flag alone keeps pulled releases out.
+if ! node "$ROOT/scripts/update-manifest.js" pulled --tags > pulled.txt; then
+  echo "warning: could not read the pulled list; relying on the prerelease flag alone" >&2
+  : > pulled.txt
+fi
+
+# Newest releases first; drafts, prereleases and pulled releases excluded. Each must carry the three split APKs.
+# Listed to a file first, so cutting the list short can't fail the pipeline.
+gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 50 --json tagName -q '.[].tagName' > releases.txt
+grep -vxF -f pulled.txt releases.txt | head -n "$KEEP_RELEASES" > keep.txt || true
+while read -r tag; do
     gh release download "$tag" --repo "$REPO" --dir repo \
       --pattern '*-arm64-v8a.apk' --pattern '*-armeabi-v7a.apk' --pattern '*-x86_64.apk' --skip-existing ||
       echo "warning: $tag has no split APKs, skipped" >&2
-  done
+done < keep.txt
 
 ls repo/*.apk >/dev/null 2>&1 || { echo "no APKs downloaded; refusing to publish an empty repo" >&2; exit 1; }
 
