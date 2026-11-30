@@ -112,7 +112,7 @@ const makeStyles = (c: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    // Image outline (10% white on dark, 10% black on light) so dark previews (Mono, All dark) don't melt into the card.
+    // Image outline (10% white on dark, 10% black on light) so dark previews (All Dark, Night Train) don't melt into the card.
     circle: {
       width: PREVIEW,
       height: PREVIEW,

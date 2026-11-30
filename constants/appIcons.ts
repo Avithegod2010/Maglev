@@ -18,10 +18,6 @@ export const APP_ICONS: readonly AppIconInfo[] = [
   { id: 'all-dark', name: 'All Dark', group: 'train' },
   { id: 'lime', name: 'Lime', group: 'train' },
   { id: 'cyan', name: 'Cyan', group: 'train' },
-  { id: 'mono', name: 'Mono', group: 'train' },
-  { id: 'mono-black', name: 'Mono Black', group: 'train' },
-  { id: 'mono-white', name: 'Mono White', group: 'train' },
-  { id: 'mono-gray', name: 'Mono Gray', group: 'train' },
   { id: 'm-keycap-teal', name: 'M Keycap Teal', group: 'm' },
   { id: 'm-keycap-lime', name: 'M Keycap Lime', group: 'm' },
   { id: 'm-keycap-light', name: 'M Keycap Light', group: 'm' },
@@ -34,4 +30,9 @@ export const APP_ICONS: readonly AppIconInfo[] = [
   { id: 'dash', name: 'Dash', group: 'extra' },
   { id: 'crt', name: 'CRT', group: 'extra' },
   { id: 'amber', name: 'Amber', group: 'extra' },
+  // These four keep their first ids (mono, ...) so a launcher alias a user already picked still exists.
+  { id: 'mono', name: 'Night Train', group: 'extra' },
+  { id: 'mono-black', name: 'Test Track', group: 'extra' },
+  { id: 'mono-white', name: 'Blueprint', group: 'extra' },
+  { id: 'mono-gray', name: 'Amber Inverse', group: 'extra' },
 ];

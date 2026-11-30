@@ -25,6 +25,13 @@ const d17 = 'M0 67.5h6V69H0z';
 const d18 = 'M-.5 73H25v1.5H-.5z';
 const d19 = 'M-10.5 73h10v1.5h-10z';
 const d20 = 'M0 0h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0zm0 4h108v1.5H0z';
+const d21 = 'M26 33h2v2h-2zM50 23h2v2h-2zm28 1h2v2h-2z';
+const d22 = 'M35 24.5h1.5V26H35zm9 9.5h1.5v1.5H44zm14 -3.5h1.5V32H58zM82 36h1.5v1.5H82zm-60 6h1.5v1.5H22z';
+const d23 = 'M61 28.5h1.75v-1.75h1.75V25h5.25v1.75H68v1.75h-1.75v5.25H68v1.75h1.75v1.75H64.5V35.5h-1.75v-1.75H61z';
+const d24 = 'M-8.12 77h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2L4.2 108H0zm8.4 0h4.2l-8.68 31H8.4zm8.4 0h4.2L21 108h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31H42zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2L63 108h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31H84zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2L105 108h-4.2zm8.4 0h4.2l-8.68 31h-4.2zm8.4 0h4.2l-8.68 31h-4.2z';
+const d25 = 'M-.4 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zm9 0h.8v108h-.8zM0 -.4h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0zm0 9h108v.8H0z';
+const d26 = 'M40 70h27.4v-8.75h-.6v-.75h-.6v-.75h-.6V59H65v-.75h-.6v-.75h-.6v-.75h-.6V56h-.6v-.75H62v-.75h-3v-5.25h-.6V49h6.05v6.375h.05v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V58h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V61h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V64h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V67h.3v.375h.3v.375h.3v.375h.3v.375h.45v.375h.6v.375h.85v.375h1.1V70h25.1v-.375h.2V70h1v.75h1v.75h1v.5H40z';
+const d27 = 'M40 45h40v.75h1v.75h1v.75h1V48h1v.75h1v.75h1v.75h1V51h1v.75h1v.75h1v.75h1V54h1v.75h1v.75h1v.75h1V57h1v.75h1v.75h1v.75h1V60h1v.75h1v.75h1v.75h1V63h1v.75h1v.75h1v.75h1V66h1v.75h1v.75h1v.75h1V69h1v.75h1v.75h1v.75h1v3.25h-.75v1h-.75v.5H28v-5.5h8V66h27.4v-.75h-.6v-.75h-.6v-.75h-.6V63H61v-.75h-.6v-.75h-.6v-.75h-.6V60h-.6v-.75H58v-.75H36V54h19v-.75h-.6v-.75h-.6v-.75h-.6V51h-.6v-.75H52v-.75H40zm42.2 4.5v.375h1.2v.375h.95v.375h.7V51h.55v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4V54h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4V57h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4V60h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4v.375h.4V63h.4v.375h.4v.375h.4v.375h.3v.375h.1v.375h-.05v.375h-.25v.375h-.5V66H81.7v-.375h-1.1v-.375h-.85v-.375h-.6V64.5h-.45v-.375h-.3v-.375h-.3v-.375h-.3V63h-.3v-.375h-.3v-.375h-.3v-.375h-.3V61.5h-.3v-.375H76v-.375h-.3v-.375h-.3V60h-.3v-.375h-.3v-.375h-.3v-.375h-.3V58.5h-.3v-.375h-.3v-.375h-.3v-.375H73V57h-.3v-.375h-.3v-.375h-.3v-.375h-.3V55.5h-.3v-.375h-.3v-.375h-.3v-.375h-.3V54h-.3v-.375H70v-.375h-.3v-.375h-.3V52.5h-.3v-.375h-.3v-.375h-.3v-.375h-.05V51h.05v-.375h.15v-.375H69v-.375h.6V49.5zM40 70h27.4v-8.75h-.6v-.75h-.6v-.75h-.6V59H65v-.75h-.6v-.75h-.6v-.75h-.6V56h-.6v-.75H62v-.75h-3v-5.25h-.6V49h6.05v6.375h.05v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V58h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V61h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V64h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3v.375h.3V67h.3v.375h.3v.375h.3v.375h.3v.375h.45v.375h.6v.375h.85v.375h1.1V70h25.1v-.375h.2V70h1v.75h1v.75h1v.5H40z';
 
 const t0 = 'translate(16.628 15.656) scale(0.5980)';
 const t1 = 'translate(32.175 34.903) scale(5.4562)';
@@ -61,30 +68,6 @@ export const APP_ICON_PREVIEWS: Readonly<Record<string, readonly PreviewLayer[]>
   'cyan': [
     ['#01E5EF', d0, false],
     ['#0B2A30', d1, true, t0],
-    ['#05070A', d2, false, t0],
-    ['#05070A', d3, false, t0],
-  ],
-  'mono': [
-    ['#0D1117', d0, false],
-    ['#8B949E', d1, true, t0],
-    ['#8B949E', d2, false, t0],
-    ['#8B949E', d3, false, t0],
-  ],
-  'mono-black': [
-    ['#05070A', d0, false],
-    ['#E9EEF2', d1, true, t0],
-    ['#E9EEF2', d2, false, t0],
-    ['#E9EEF2', d3, false, t0],
-  ],
-  'mono-white': [
-    ['#F3F4F1', d0, false],
-    ['#05070A', d1, true, t0],
-    ['#05070A', d2, false, t0],
-    ['#05070A', d3, false, t0],
-  ],
-  'mono-gray': [
-    ['#8B949E', d0, false],
-    ['#05070A', d1, true, t0],
     ['#05070A', d2, false, t0],
     ['#05070A', d3, false, t0],
   ],
@@ -167,5 +150,35 @@ export const APP_ICON_PREVIEWS: Readonly<Record<string, readonly PreviewLayer[]>
     ['#FFB000', d1, true, t0],
     ['#FF7A1A', d2, false, t0],
     ['#FF7A1A', d3, false, t0],
+  ],
+  'mono': [
+    ['#140C33', d0, false],
+    ['#E8CE98', d21, false],
+    ['#AD987C', d22, false],
+    ['#FFB020', d1, true, t0],
+    ['#B79CFF', d2, false, t0],
+    ['#B79CFF', d3, false, t0],
+    ['#FFB020', d23, false],
+  ],
+  'mono-black': [
+    ['#16161A', d0, false],
+    ['#FFB020', d24, false],
+    ['#FFB020', d1, true, t0],
+    ['#F2F2F2', d2, false, t0],
+    ['#F2F2F2', d3, false, t0],
+  ],
+  'mono-white': [
+    ['#0F3F8C', d0, false],
+    ['#245AAD', d25, false],
+    ['#0F3F8C', d26, false, t0],
+    ['#FFFFFF', d27, true, t0],
+    ['#9EC5FF', d2, false, t0],
+    ['#9EC5FF', d3, false, t0],
+  ],
+  'mono-gray': [
+    ['#FFB020', d0, false],
+    ['#1A1205', d1, true, t0],
+    ['#7A3E00', d2, false, t0],
+    ['#7A3E00', d3, false, t0],
   ],
 };

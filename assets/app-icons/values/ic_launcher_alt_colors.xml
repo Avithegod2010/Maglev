@@ -4,11 +4,9 @@
     <color name="ic_launcher_alt_bg_01E5EF">#01E5EF</color>
     <color name="ic_launcher_alt_bg_05070A">#05070A</color>
     <color name="ic_launcher_alt_bg_0B2A30">#0B2A30</color>
-    <color name="ic_launcher_alt_bg_0D1117">#0D1117</color>
     <color name="ic_launcher_alt_bg_1A1206">#1A1206</color>
     <color name="ic_launcher_alt_bg_1F2937">#1F2937</color>
-    <color name="ic_launcher_alt_bg_8B949E">#8B949E</color>
     <color name="ic_launcher_alt_bg_A5FB48">#A5FB48</color>
     <color name="ic_launcher_alt_bg_E7ECE3">#E7ECE3</color>
-    <color name="ic_launcher_alt_bg_F3F4F1">#F3F4F1</color>
+    <color name="ic_launcher_alt_bg_FFB020">#FFB020</color>
 </resources>
