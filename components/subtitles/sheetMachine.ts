@@ -257,7 +257,7 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
         : { ...s, selectedKey: null, picked: true, error: null, noneLeft: true };
     }
     case 'DOWNLOAD':
-      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false } : s;
+      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false, editing: false, draft: '' } : s;
     case 'DOWNLOAD_FAILED': {
       if (s.phase !== 'downloading') return s;
       const failedKeys = s.selectedKey && !SAVE_STAGE_ERRORS.has(e.error.code) && !s.failedKeys.includes(s.selectedKey) ? [...s.failedKeys, s.selectedKey] : s.failedKeys;
