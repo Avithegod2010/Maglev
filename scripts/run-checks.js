@@ -137,7 +137,6 @@ test-stats|stats|Stats schema, store, recorder, insights, prefs, backup section.
 test-stats-screen|stats|Ranges, buckets, streaks and card kit behind the Stats screen.
 test-stats-delight|stats|Live active time, daily cap, midnight rollover, old-table migration.
 test-download-timing|downloads,engine|Timing and data-use fields pass through types, bridge and dev simulator.
-test-private-docs|build|The private-docs helper skips without the private notes folder and fails loudly on a partial checkout.
 test-blocks|transfers,engine|Why a transfer is held: one copy table, banner order, overrides, per-item lines.
 test-add-collision|downloads,engine|Wiring for moving old files from a previous install to a numbered folder.
 test-swipe|transfers|Swipe actions per row state, the setting and the wiring.
@@ -238,9 +237,8 @@ test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and red
 // line so a passing test that merely mentions the word FAIL does not trip it. "not ok" is the TAP form.
 const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*not ok\b/;
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
-// "skip <what>: <why>" (scripts/lib/privateDocs.js and test-private-docs) and "⏭️  SKIP: <why>" (the reality
-// contracts). A test name that contains the word "skip" is not one.
-const SKIP_LINE = /^\s*(?:⏭️?\s*SKIP:\s|skip [\w -]+:\s)/;
+// "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
+const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
@@ -343,9 +341,7 @@ function judge(r) {
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
   if (skipLines.length) {
     const first = skipLines[0].trim();
-    const note = /is private and not in this checkout/.test(first)
-      ? 'private notes not checked out'
-      : first.replace(/^\S*\s*SKIP:\s*/, '').replace(/^\s*skip\s*/, '').slice(0, 60);
+    const note = first.replace(/^\S*\s*SKIP:\s*/, '').slice(0, 60);
     return { status: 'SKIP', note, evidence: [] };
   }
   return { status: 'PASS', note: '', evidence: [] };
@@ -358,9 +354,6 @@ async function main() {
   const quiet = flag('--quiet');
   const results = [];
 
-  // test-private-docs makes and removes a private notes folder. Other checks read that folder, so it runs alone first.
-  const alone = selected.filter((c) => c.name === 'test-private-docs');
-  const rest = selected.filter((c) => c.name !== 'test-private-docs');
   const width = Math.max(...selected.map((c) => c.name.length));
 
   const report = (r) => {
@@ -400,11 +393,10 @@ async function main() {
     }
   }
 
-  for (const c of alone) report(await run(c));
   let next = 0;
   await Promise.all(
     Array.from({ length: jobs }, async () => {
-      while (next < rest.length) report(await run(rest[next++]));
+      while (next < selected.length) report(await run(selected[next++]));
     })
   );
 

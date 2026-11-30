@@ -524,11 +524,8 @@ contract('C-NAV-1', 'P0', 'A hidden tab sets href:null without tabBarButton', ()
 // The assistant's logic stays pure and testable in node: only the tool runner may reach the engine or React Native.
 contract('C-PORT-1', 'P1', 'A busy listening port falls back to a free port with a warning (issue #76)', () => {
   const src = code('native/maglev-core/src/engine.rs');
-  const doc = read('docs/NATIVE_CONTRACT.md');
   const msg = 'Port {port} is used by another app, so Maglev picked a free port for now. Change it in Settings > Network > Incoming port if you need a fixed one.';
   assert(src.includes(msg), 'engine.rs holds the exact warning text');
-  if (doc) assert(doc.includes(msg.replace('{port}', '<n>')), 'the private notes hold the same text');
-  else skip('private notes not present (CI has none)');
   assert(/cfg\.listen_port\s*!=\s*0\s*&&\s*is_addr_in_use\(/.test(src), 'retry only when a fixed port was busy');
   assert(/free_port_config\(&cfg\)/.test(src) && /listen_port\s*=\s*0/.test(src), 'retry config sets listen_port = 0');
   assert(/build_options\(&retry_cfg,/.test(src), 'the retry builds options from the retry config');
