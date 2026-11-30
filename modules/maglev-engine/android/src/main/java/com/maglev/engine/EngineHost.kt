@@ -1190,7 +1190,7 @@ object EngineHost {
         if (!isOk(list)) return list
         var n = 0
         for (t in Json.list(list["torrents"])) {
-            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING")) {
+            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t) || parkedSeed(t)) {
                 val id = t["id"] as? String ?: continue
                 if (isOk(call { NativeCore.nativePause(id) })) n++
             }
@@ -1208,7 +1208,32 @@ object EngineHost {
         return linkedMapOf("ok" to true, "count" to n)
     }
 
-    /** Resumes user-paused torrents. Governance-paused ones stay paused until their gate opens, and so do torrents held by a file health tag. */
+    /**
+     * A torrent paused by a rule or the schedule (Wi-Fi only, battery, metered seeding, ...). Rust resumes it by
+     * itself once the rule clears, so Pause all marks it paused by the user: nothing restarts until Resume all, and
+     * the poll stops counting it as work that keeps the service wanted (which would clear user_paused_all).
+     * A seed limit and the health tags that wait for the user (changed or missing files, no peers) never resume by
+     * themselves, so they keep their tag. Health tags show up in `paused_by` under their own name, so the
+     * `health` field is what tells them apart from a rule.
+     */
+    private fun heldByRule(t: Map<String, Any?>): Boolean {
+        if (t["state"] != "PAUSED") return false
+        val by = t["paused_by"] as? String ?: return false
+        return by != "user" && by != "seed_limit" && (t["health"] as? String) !in setOf("files_changed", "files_missing", "no_peers")
+    }
+
+    /**
+     * A finished torrent parked without a seed slot (COMPLETED, no tag). Pausing the seeders frees their slots, and
+     * the planner would start this one in their place, so Pause all marks it paused by the user too. A seed-limit
+     * stop is also COMPLETED, but it carries its tag and keeps it, so Resume all does not seed past the limit.
+     */
+    private fun parkedSeed(t: Map<String, Any?>): Boolean = t["state"] == "COMPLETED" && t["paused_by"] == null
+
+    /**
+     * Resumes user-paused torrents, including the rule-paused ones Pause all took over. A rule that still blocks
+     * pauses them again on Rust's next tick. Torrents paused by a rule since stay paused until their gate opens,
+     * and so do torrents held by a file health tag.
+     */
     fun resumeAll(): Map<String, Any?> {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
@@ -1220,7 +1245,24 @@ object EngineHost {
             val heldByFiles = health == "files_changed" || health == "files_missing"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
-                if (isOk(call { NativeCore.nativeResume(id) })) n++
+                val folder = t["output_folder"] as? String
+                val storageBack = when (health) {
+                    // The card may have come back while no receiver listened: clear the tag, then resume.
+                    "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
+                        isOk(call { NativeCore.nativeSetHealth(id, "") })
+                    // Resume takes a full disk as freed, so it is right only when there is room again.
+                    "storage_full" -> StorageHealthDriver.hasRoomFor(
+                        folder, Json.long(t["included_bytes"]), Json.long(t["progress_bytes"]),
+                    )
+                    else -> true
+                }
+                if (!storageBack) {
+                    // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
+                    // back to its storage tag instead, so it starts by itself when the card or the space is back.
+                    call { NativeCore.nativeReleaseToHealth(id) }
+                } else if (isOk(call { NativeCore.nativeResume(id) })) {
+                    n++
+                }
             }
         }
         for (d in Json.list(list["downloads"])) {

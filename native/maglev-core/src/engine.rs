@@ -987,7 +987,8 @@ impl MaglevEngine {
 
     fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
         let (down_limit_bps, up_limit_bps) = self.limit_pair(id);
-        // A magnet that gave up shows as PAUSED with `no_peers`; one that still looks is INITIALIZING.
+        // A magnet that gave up shows as PAUSED with `no_peers`, one the user paused as PAUSED with `user`,
+        // and one that still looks as INITIALIZING.
         let (state, paused_by, resolving) = pending_view(
             m.health.as_deref(),
             m.paused_by.as_deref(),
@@ -3773,6 +3774,36 @@ impl MaglevEngine {
         drop(restart_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
+    }
+
+    /// `nativeReleaseToHealth`: hands a user-paused torrent with a storage health tag (SD card gone, disk full)
+    /// back to that tag without starting it. Storage coming back then starts it by itself, as if the user had
+    /// never paused it. A plain resume can't do this: it refuses while the card is gone, and it treats a full
+    /// disk as freed. Any other torrent is left as it is. The value says whether the torrent was handed back.
+    pub fn release_to_health(&self, id: &str) -> Result<bool, EngineError> {
+        let (id, _) = Self::parse_id(id)?;
+        let released = self
+            .meta
+            .lock()
+            .update(&id, |m| {
+                let storage = matches!(
+                    m.health.as_deref(),
+                    Some(HEALTH_STORAGE_FULL) | Some(HEALTH_STORAGE_UNAVAILABLE)
+                );
+                if storage && m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                    m.paused_by = m.health.clone();
+                    m.queued = false;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if released {
+            self.save_meta();
+            let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        }
+        Ok(released)
     }
 
     /// Starts a magnet's metadata lookup again with a fresh ten minute clock.
