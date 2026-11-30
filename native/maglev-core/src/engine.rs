@@ -477,6 +477,11 @@ pub struct MaglevEngine {
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
+    /// Per-torrent count of user pauses and resumes. Bumped and read only while `meta` is held (lock
+    /// order: `meta`, then this). A tick copies it with its snapshot and skips an action for a torrent
+    /// whose count moved on: `pause` and `resume_with` don't wait for the tick lock, and a plan made
+    /// before the user's tap must not overwrite it. Not persisted.
+    user_gen: Mutex<HashMap<String, u64>>,
 }
 
 /// Keeps a registry entry and its peer-counting task alive for one magnet resolve. Dropping it (any
@@ -757,6 +762,7 @@ impl MaglevEngine {
             downloads,
             network_metered: AtomicBool::new(false),
             progress_seen: Mutex::new(HashMap::new()),
+            user_gen: Mutex::new(HashMap::new()),
         });
 
         engine.restore_priorities();
@@ -1772,6 +1778,7 @@ impl MaglevEngine {
             if !found {
                 return Err(EngineError::not_found());
             }
+            self.bump_user_gen(&id);
         }
         self.save_meta();
         if let Some(h) = h {
@@ -1863,6 +1870,7 @@ impl MaglevEngine {
             if !found {
                 return Err(EngineError::not_found());
             }
+            self.bump_user_gen(&id);
         }
         self.save_meta();
         if let Some(h) = h {
@@ -3109,31 +3117,73 @@ impl MaglevEngine {
         }
     }
 
-    async fn apply_action(&self, a: Action, by_id: &HashMap<String, Handle20>) {
+    /// Counts a user pause or resume of `id`. The caller holds `meta`.
+    fn bump_user_gen(&self, id: &str) {
+        *self.user_gen.lock().entry(id.to_string()).or_insert(0) += 1;
+    }
+
+    /// Whether the user paused or resumed `id` since the tick copied `seen`. The caller holds `meta`, so
+    /// the answer stays true until it writes.
+    fn user_acted_since(&self, id: &str, seen: &HashMap<String, u64>) -> bool {
+        let now = self.user_gen.lock().get(id).copied().unwrap_or(0);
+        now != seen.get(id).copied().unwrap_or(0)
+    }
+
+    /// Writes an action's metadata unless the user paused or resumed the torrent after the tick's
+    /// snapshot. Their tap wins: a pause stays a user pause, and a resume already asked for a new tick.
+    fn write_unless_user_acted(
+        &self,
+        id: &str,
+        seen: &HashMap<String, u64>,
+        f: impl FnOnce(&mut TorrentMeta),
+    ) -> bool {
+        let mut meta = self.meta.lock();
+        if self.user_acted_since(id, seen) {
+            return false;
+        }
+        meta.update(id, f);
+        true
+    }
+
+    async fn apply_action(
+        &self,
+        a: Action,
+        by_id: &HashMap<String, Handle20>,
+        seen: &HashMap<String, u64>,
+    ) {
         match a {
             Action::Pause { id, reason } => {
-                self.meta.lock().update(&id, |m| {
+                let wrote = self.write_unless_user_acted(&id, seen, |m| {
                     m.paused_by = Some(reason);
                     m.queued = false;
                 });
+                if !wrote {
+                    return;
+                }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
                 }
             }
             Action::Queue { id } => {
-                self.meta.lock().update(&id, |m| {
+                let wrote = self.write_unless_user_acted(&id, seen, |m| {
                     m.paused_by = None;
                     m.queued = true;
                 });
+                if !wrote {
+                    return;
+                }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
                 }
             }
             Action::Park { id } => {
-                self.meta.lock().update(&id, |m| {
+                let wrote = self.write_unless_user_acted(&id, seen, |m| {
                     m.paused_by = None;
                     m.queued = false;
                 });
+                if !wrote {
+                    return;
+                }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
                 }
@@ -3141,17 +3191,31 @@ impl MaglevEngine {
             Action::Resume { id } => {
                 if let Some(h) = by_id.get(&id) {
                     if let Some(err) = self.files_missing(&id, h) {
-                        self.meta.lock().update(&id, |m| {
+                        self.write_unless_user_acted(&id, seen, |m| {
                             m.last_error = Some(err);
                             m.queued = false;
                         });
                         return;
                     }
-                    self.meta.lock().update(&id, |m| {
+                    let wrote = self.write_unless_user_acted(&id, seen, |m| {
                         m.paused_by = None;
                         m.queued = false;
                     });
+                    if !wrote {
+                        return;
+                    }
                     self.ensure_running(&id, h).await;
+                    // A pause tapped while the unpause was in flight found the torrent still paused and
+                    // left it; librqbit has started it since. Stop it again.
+                    let user_paused = self
+                        .meta
+                        .lock()
+                        .get(&id)
+                        .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+                        .unwrap_or(false);
+                    if user_paused {
+                        self.ensure_paused(h).await;
+                    }
                 }
             }
         }
@@ -3184,8 +3248,11 @@ impl MaglevEngine {
         let mut to_unsnapshot: Vec<String> = Vec::new();
         let mut gave_up: Vec<String> = Vec::new();
 
+        // Copied under the same meta lock as the facts, so apply can tell a user tap that came after them.
+        let user_gen_seen: HashMap<String, u64>;
         {
             let mut meta = self.meta.lock();
+            user_gen_seen = self.user_gen.lock().clone();
             for h in &handles {
                 let id = h.info_hash().as_string();
                 if moving.contains(&id) {
@@ -3346,6 +3413,7 @@ impl MaglevEngine {
                 meta.remove(&id);
             }
             self.progress_seen.lock().retain(|k, _| by_id.contains_key(k));
+            self.user_gen.lock().retain(|k, _| meta.contains(k));
 
             // A magnet that found no one for ten minutes stops looking and shows `no_peers`, so it
             // holds no work and the service can stop. A user pause is left alone.
@@ -3381,7 +3449,7 @@ impl MaglevEngine {
         let actions = plan(&facts, &cfg.scheduler(), &torrent_blocked(&blocked));
         let structural = !actions.is_empty() || !gave_up.is_empty();
         for a in actions {
-            self.apply_action(a, &by_id).await;
+            self.apply_action(a, &by_id, &user_gen_seen).await;
         }
         for id in &to_unsnapshot {
             self.forget_file_snapshot(id);

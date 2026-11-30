@@ -2,15 +2,21 @@
 (* Models how governance rules hold and release a transfer across Kotlin and Rust:
      - EngineHost.kt (evaluateGovernance, startup hold, active blocks)
      - scheduler.rs (EXEMPTABLE_TAGS, tag_blocks, plan)
-     - engine.rs (pause, resume, resume_anyway, set_transfers_allowed, finish tick)
+     - engine.rs (pause, resume, resume_anyway, set_transfers_allowed, tick, apply_action)
 
    Rules are plain strings pushed by Kotlin into Rust's `blocked` set. Some rules
    can be overridden per transfer ("Resume anyway"), safety and physical rules
    never can, `seed_metered` applies only while seeding, `storage_full` applies
-   only while downloading, and a user pause always wins over rule changes. *)
+   only while downloading, and a user pause always wins over rule changes.
+
+   The scheduler tick is split in three steps, because the user's pause and resume
+   don't wait for it: TickPlans (snapshot and plan under the tick lock),
+   TickApplies (write paused_by) and TickFinishes (the awaited librqbit pause or
+   unpause returns). Anything you or Kotlin do can land between them. *)
 
 CONSTANTS
-  DESIGN  \* "shipped", "overrideBypassesAll", "overrideLeaksToSeeding", or "userPauseOverwritten"
+  DESIGN  \* "shipped", "overrideBypassesAll", "overrideLeaksToSeeding",
+          \* "plannerOverwritesUser" or "userPauseOverwritten"
 
 Exemptable    == {"wifi_only", "battery", "schedule", "seed_metered"}
 NonExemptable == {"vpn_required", "storage_full", "startup"}
@@ -23,9 +29,19 @@ VARIABLES
   pausedBy,             \* persisted meta.paused_by: "none", "user", or a tag in AllBlocks
   allowedAnyway,        \* persisted meta.allowed_anyway ("Resume anyway")
   allowedAnywaySeeding, \* persisted meta.allowed_anyway_seeding (override granted while already seeding)
-  blocks                \* active governance tags in Rust's Engine.blocked
+  blocks,               \* active governance tags in Rust's Engine.blocked
+  tick,                 \* the scheduler tick: "idle", "planned" (snapshot taken, plan made) or
+                        \* "applying" (paused_by written, librqbit call in flight)
+  owed,                 \* something changed that only the next tick acts on (in code, tick_soon
+                        \* waits on the tick lock, and the loop ticks every second)
+  touched,              \* the user paused or resumed since the tick's snapshot
+                        \* (in code: the per-torrent user generation moved on)
+  planAct,              \* the plan has an action for this transfer
+  planRun,              \* the plan's running value
+  planBy                \* the plan's paused_by value
 
-vars == <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks>>
+vars == <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+          tick, owed, touched, planAct, planRun, planBy>>
 
 TypeOK ==
   /\ phase \in {"downloading", "seeding"}
@@ -35,6 +51,12 @@ TypeOK ==
   /\ allowedAnyway \in BOOLEAN
   /\ allowedAnywaySeeding \in BOOLEAN
   /\ blocks \subseteq AllBlocks
+  /\ tick \in {"idle", "planned", "applying"}
+  /\ owed \in BOOLEAN
+  /\ touched \in BOOLEAN
+  /\ planAct \in BOOLEAN
+  /\ planRun \in BOOLEAN
+  /\ planBy \in ({"none", "user"} \cup AllBlocks)
 
 \* Exact Rust tag_blocks(tag, facts) logic from scheduler.rs.
 TagBlocks(tag, ph, exempt) ==
@@ -48,9 +70,9 @@ BlockingTag(bset, ph, exempt) ==
   LET matching == {t \in bset : TagBlocks(t, ph, exempt)}
   IN IF matching = {} THEN "none" ELSE CHOOSE t \in matching : TRUE
 
-\* Reconcile (running', pausedBy') via scheduler.rs plan().
+\* What scheduler.rs plan() wants for (running, paused_by).
 Reconcile(curPausedBy, bset, ph, exempt) ==
-  IF curPausedBy = "user" /\ DESIGN /= "userPauseOverwritten" THEN
+  IF curPausedBy = "user" /\ DESIGN /= "plannerOverwritesUser" THEN
     [run |-> FALSE, by |-> "user"]
   ELSE
     LET blocker == BlockingTag(bset, ph, exempt)
@@ -61,6 +83,10 @@ Reconcile(curPausedBy, bset, ph, exempt) ==
        ELSE
          [run |-> TRUE, by |-> "none"]
 
+\* The apply step checks that the user didn't pause or resume since the snapshot.
+\* Today's code (userPauseOverwritten) doesn't check.
+ChecksUser == DESIGN /= "userPauseOverwritten"
+
 Init ==
   /\ phase = "downloading"
   /\ running = TRUE
@@ -69,29 +95,33 @@ Init ==
   /\ allowedAnyway = FALSE
   /\ allowedAnywaySeeding = FALSE
   /\ blocks = {}
+  /\ tick = "idle"
+  /\ owed = FALSE
+  /\ touched = FALSE
+  /\ planAct = FALSE
+  /\ planRun = FALSE
+  /\ planBy = "none"
+
+TickVars == <<tick, touched, planAct, planRun, planBy>>
 
 \* Kotlin pushes a rule block (e.g. mobile data, VPN dropped, low battery, schedule, low storage).
+\* Rust stores it and asks for a tick; the tick does the pausing.
 RuleTurnsOn(t) ==
   /\ t \in (AllBlocks \ {"startup"})
   /\ t \notin blocks
-  /\ LET nextBlocks == blocks \cup {t}
-         res == Reconcile(pausedBy, nextBlocks, phase, allowedAnyway)
-     IN /\ blocks' = nextBlocks
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<phase, userPaused, allowedAnyway, allowedAnywaySeeding>>
+  /\ blocks' = blocks \cup {t}
+  /\ owed' = TRUE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars>>
 
 \* Kotlin lifts a rule block when the condition clears.
 RuleTurnsOff(t) ==
   /\ t \in blocks
-  /\ LET nextBlocks == blocks \ {t}
-         res == Reconcile(pausedBy, nextBlocks, phase, allowedAnyway)
-     IN /\ blocks' = nextBlocks
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<phase, userPaused, allowedAnyway, allowedAnywaySeeding>>
+  /\ blocks' = blocks \ {t}
+  /\ owed' = TRUE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars>>
 
-\* The user pauses the transfer: clears allowed_anyway and sets paused_by = "user".
+\* The user pauses the transfer: sets paused_by = "user", clears allowed_anyway and pauses
+\* librqbit right away, without waiting for the tick.
 YouPause ==
   /\ ~userPaused
   /\ userPaused' = TRUE
@@ -99,52 +129,85 @@ YouPause ==
   /\ running' = FALSE
   /\ allowedAnyway' = FALSE
   /\ allowedAnywaySeeding' = FALSE
-  /\ UNCHANGED <<phase, blocks>>
+  /\ touched' = TRUE
+  /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy>>
 
-\* The user taps Resume (without override): clears user pause and lets the planner decide.
+\* The user taps Resume (without override): clears paused_by, and the next tick decides.
 YouResume ==
   /\ userPaused
-  /\ LET res == Reconcile("none", blocks, phase, allowedAnyway)
-     IN /\ userPaused' = FALSE
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<phase, allowedAnyway, allowedAnywaySeeding, blocks>>
+  /\ userPaused' = FALSE
+  /\ pausedBy' = "none"
+  /\ owed' = TRUE
+  /\ touched' = TRUE
+  /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy>>
 
-\* The user taps "Resume anyway": sets allowed_anyway (and remembers if already seeding), then runs planner.
+\* The user taps "Resume anyway": sets allowed_anyway (and remembers if already seeding), and the next tick decides.
 YouResumeAnyway ==
   /\ ~running
-  /\ LET nextSeeding == (phase = "seeding")
-         res == Reconcile("none", blocks, phase, TRUE)
-     IN /\ userPaused' = FALSE
-        /\ allowedAnyway' = TRUE
-        /\ allowedAnywaySeeding' = nextSeeding
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<phase, blocks>>
+  /\ userPaused' = FALSE
+  /\ pausedBy' = "none"
+  /\ allowedAnyway' = TRUE
+  /\ allowedAnywaySeeding' = (phase = "seeding")
+  /\ owed' = TRUE
+  /\ touched' = TRUE
+  /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy>>
 
-\* A downloading transfer finishes: engine.rs drops allowed_anyway unless granted while already seeding.
+\* A running download finishes. The next tick sees it.
 DownloadFinishes ==
   /\ phase = "downloading"
   /\ running
-  /\ LET nextExempt == IF DESIGN = "overrideLeaksToSeeding" THEN allowedAnyway
-                       ELSE IF allowedAnyway /\ ~allowedAnywaySeeding THEN FALSE
-                       ELSE allowedAnyway
-         res == Reconcile(pausedBy, blocks, "seeding", nextExempt)
-     IN /\ phase' = "seeding"
-        /\ allowedAnyway' = nextExempt
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<userPaused, allowedAnywaySeeding, blocks>>
+  /\ phase' = "seeding"
+  /\ owed' = TRUE
+  /\ UNCHANGED <<running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks, TickVars>>
 
 \* Engine restarts: nativeInit holds every transfer with "startup" until Kotlin evaluates governance.
+\* A tick that was running is gone.
 EngineRestarts ==
   /\ "startup" \notin blocks
-  /\ LET nextBlocks == blocks \cup {"startup"}
-         res == Reconcile(pausedBy, nextBlocks, phase, allowedAnyway)
-     IN /\ blocks' = nextBlocks
-        /\ running' = res.run
-        /\ pausedBy' = res.by
-  /\ UNCHANGED <<phase, userPaused, allowedAnyway, allowedAnywaySeeding>>
+  /\ blocks' = blocks \cup {"startup"}
+  /\ owed' = TRUE
+  /\ tick' = "idle"
+  /\ touched' = FALSE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding,
+                 planAct, planRun, planBy>>
+
+\* The tick takes the tick lock, snapshots the facts under the meta lock and runs plan().
+\* The snapshot drops a download's "Resume anyway" once it has finished.
+TickPlans ==
+  /\ tick = "idle"
+  /\ LET exempt == IF DESIGN = "overrideLeaksToSeeding" THEN allowedAnyway
+                   ELSE IF phase = "seeding" /\ allowedAnyway /\ ~allowedAnywaySeeding THEN FALSE
+                   ELSE allowedAnyway
+         res == Reconcile(pausedBy, blocks, phase, exempt)
+     IN /\ allowedAnyway' = exempt
+        /\ planAct' = (res.run /= running \/ res.by /= pausedBy)
+        /\ planRun' = res.run
+        /\ planBy' = res.by
+  /\ tick' = "planned"
+  /\ owed' = FALSE
+  /\ touched' = FALSE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnywaySeeding, blocks>>
+
+\* apply_action writes paused_by under the meta lock, then starts the librqbit call.
+\* The shipped design skips the action when the user paused or resumed since the snapshot.
+TickApplies ==
+  /\ tick = "planned"
+  /\ IF planAct /\ ~(ChecksUser /\ touched)
+       THEN /\ pausedBy' = planBy
+            /\ tick' = "applying"
+       ELSE /\ tick' = "idle"
+            /\ UNCHANGED pausedBy
+  /\ UNCHANGED <<phase, running, userPaused, allowedAnyway, allowedAnywaySeeding, blocks,
+                 owed, touched, planAct, planRun, planBy>>
+
+\* The awaited librqbit pause or unpause returns. The shipped design pauses again when the
+\* user paused while the unpause was in flight (their own pause found it still paused).
+TickFinishes ==
+  /\ tick = "applying"
+  /\ running' = IF ChecksUser /\ pausedBy = "user" THEN FALSE ELSE planRun
+  /\ tick' = "idle"
+  /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 owed, touched, planAct, planRun, planBy>>
 
 Next ==
   \/ \E t \in (AllBlocks \ {"startup"}) : RuleTurnsOn(t)
@@ -154,29 +217,38 @@ Next ==
   \/ YouResumeAnyway
   \/ DownloadFinishes
   \/ EngineRestarts
+  \/ TickPlans
+  \/ TickApplies
+  \/ TickFinishes
 
 Spec == Init /\ [][Next]_vars
 
+\* No tick is in flight and none is owed: rule changes have been acted on.
+Settled == tick = "idle" /\ ~owed
+
 \* --- Rules (invariants) ---
 
-\* A transfer the user paused never runs and never keeps an old "Resume anyway" override.
+\* A transfer the user paused never runs, stays marked as paused by the user, and never keeps an
+\* old "Resume anyway" override. This holds in every state, mid-tick too: a pause takes effect at once.
 UserPauseStaysPaused ==
-  userPaused => (~running /\ ~allowedAnyway)
+  userPaused => (~running /\ pausedBy = "user" /\ ~allowedAnyway)
 
 \* Safety and physical rules (VPN, low storage while downloading, startup hold) always stop
-\* the transfer, even if the user tapped "Resume anyway".
+\* the transfer once the tick has acted, even if the user tapped "Resume anyway".
 SafetyRulesAlwaysHold ==
-  ( "vpn_required" \in blocks
-    \/ ("storage_full" \in blocks /\ phase = "downloading")
-    \/ "startup" \in blocks ) => ~running
+  ( Settled
+    /\ ( "vpn_required" \in blocks
+         \/ ("storage_full" \in blocks /\ phase = "downloading")
+         \/ "startup" \in blocks ) ) => ~running
 
 \* A "Resume anyway" tapped during a download never leaks into seeding on a metered link.
 NoSeedLeak ==
-  (phase = "seeding" /\ ~allowedAnywaySeeding /\ ("seed_metered" \in blocks \/ "wifi_only" \in blocks))
+  (Settled /\ phase = "seeding" /\ ~allowedAnywaySeeding
+   /\ ("seed_metered" \in blocks \/ "wifi_only" \in blocks))
     => ~running
 
 \* When the user didn't pause it and no active rule applies, the transfer is never stuck with a stale tag.
 NoStuckRuleTag ==
-  (~userPaused /\ BlockingTag(blocks, phase, allowedAnyway) = "none")
+  (Settled /\ ~userPaused /\ BlockingTag(blocks, phase, allowedAnyway) = "none")
     => (running /\ pausedBy = "none")
 =============================================================================
