@@ -1190,7 +1190,7 @@ object EngineHost {
         if (!isOk(list)) return list
         var n = 0
         for (t in Json.list(list["torrents"])) {
-            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING")) {
+            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t)) {
                 val id = t["id"] as? String ?: continue
                 if (isOk(call { NativeCore.nativePause(id) })) n++
             }
@@ -1208,7 +1208,24 @@ object EngineHost {
         return linkedMapOf("ok" to true, "count" to n)
     }
 
-    /** Resumes user-paused torrents. Governance-paused ones stay paused until their gate opens, and so do torrents held by a file health tag. */
+    /**
+     * A torrent paused by a rule or the schedule (Wi-Fi only, battery, metered seeding, ...). Rust resumes it by
+     * itself once the rule clears, so Pause all marks it paused by the user: nothing restarts until Resume all, and
+     * the poll stops counting it as work that keeps the service wanted (which would clear user_paused_all).
+     * A seed limit and the health tags that wait for the user (changed or missing files, no peers) never resume by
+     * themselves, so they keep their tag.
+     */
+    private fun heldByRule(t: Map<String, Any?>): Boolean {
+        if (t["state"] != "PAUSED") return false
+        val by = t["paused_by"] as? String ?: return false
+        return by != "user" && by != "seed_limit" && (t["health"] as? String) !in setOf("files_changed", "files_missing", "no_peers")
+    }
+
+    /**
+     * Resumes user-paused torrents, including the rule-paused ones Pause all took over. A rule that still blocks
+     * pauses them again on Rust's next tick. Torrents paused by a rule since stay paused until their gate opens,
+     * and so do torrents held by a file health tag.
+     */
     fun resumeAll(): Map<String, Any?> {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
