@@ -81,7 +81,7 @@ These rules exist because an early phase was once marked "complete" while the en
 9. **Errors are plain English and recoverable.** Each error code in [handbook/engine-boundary.md](handbook/engine-boundary.md) maps to a message and an action (Retry, Recheck, Pick folder again, Open settings).
 10. **State machines first.** A new feature, or a change to how one moves between states, starts with a model in `specs/<feature>/` (copy `specs/_template/`). Its rules (invariants) are the PR's acceptance rules, and `npm run models` must pass. Layout, copy and pure functions need no model.
 11. **Comments stand on their own.** Explain why in the comment itself. Don't cite planning documents outside this repository.
-12. **Each language has its job.** Rust decides what a transfer does. Kotlin talks to Android and runs anything that must work with no screen open (background jobs, timers, notification actions, the updater). TypeScript draws screens and owns copy. No screens in Kotlin, no background-only logic in TypeScript. See [handbook/architecture.md](handbook/architecture.md#the-three-layers).
+12. **Three layers.** TypeScript for screens and copy, Kotlin for Android and work that runs with no screen open (background jobs, timers, notification actions, the updater), Rust for transfer decisions. See [handbook/architecture.md](handbook/architecture.md#the-three-layers).
 
 ---
 

@@ -34,10 +34,7 @@ The exact calls and JSON between the layers are in [engine-boundary.md](engine-b
 
 Rule of thumb: if it needs an Android API, it goes in Kotlin. If it decides what a transfer does next, it goes in Rust. If a person reads it, it goes in TypeScript.
 
-Two more rules for new code:
-
-- **Anything that must work with no screen open goes in Kotlin or Rust**, never only in TypeScript: background jobs, checks that run on a timer, anything a notification acts on, anything that must survive the app being killed. The JS runtime may not be running then. The in-app updater follows this: Kotlin decides what to offer and verifies it, and TypeScript only shows the result.
-- **Screens stay in TypeScript.** Don't add a screen in Kotlin (Compose or Views). Two UI systems would mean two themes, two navigation stacks and a bridge between them.
+Work that runs with no screen open (background jobs, timers, notification actions, the in-app updater) lives in Kotlin or Rust.
 
 ## A download, start to finish
 
