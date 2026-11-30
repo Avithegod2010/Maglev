@@ -3,7 +3,7 @@
 # One row per known hand-off. When a report's "Copy details" shows a new shape, add it here as a row.
 #
 # Usage:
-#   scripts/device/test-share-handoffs.sh [--serial SERIAL] [--package com.maglev]
+#   scripts/device/test-share-handoffs.sh [--serial SERIAL] [--package com.maglev|com.maglev.pr]
 #
 # Before running: Settings > "Add without asking" off, so a card row shows the card instead of adding a download.
 # The script only starts the card and presses Back. It never taps Download, so nothing is added.

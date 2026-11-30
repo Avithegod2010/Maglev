@@ -223,6 +223,13 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const drive = fnBody(host, 'private fun driveService(');
   ok('driveService does not treat holdForPaused as wanted (keeps user_paused_all intact)',
     /val realWork\s*=/.test(drive) && /setWanted\(c,\s*realWork\s*\|\|\s*s\.pausedBySchedule\s*>\s*0\)/.test(drive));
+  const pauseAll = fnBody(host, 'fun pauseAll(');
+  const heldByRule = fnBody(host, 'private fun heldByRule(');
+  ok('pauseAll also holds rule-paused and schedule-paused torrents (keeps user, seed_limit and the health tags that wait for the user untouched)',
+    /t\["state"\] != "PAUSED"\) return false/.test(heldByRule) &&
+    /by != "user" && by != "seed_limit"/.test(heldByRule) &&
+    /setOf\("files_changed", "files_missing", "no_peers"\)/.test(heldByRule) &&
+    /\|\|\s*heldByRule\(t\)/.test(pauseAll));
 
   // Notification actions follow the service (contract 8.2).
   const notif = fs.readFileSync(path.join(dir, 'service/Notifications.kt'), 'utf8');
