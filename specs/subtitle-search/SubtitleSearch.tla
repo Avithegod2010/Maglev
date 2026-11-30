@@ -28,7 +28,7 @@ CONSTANTS
   Videos,       \* videos the sheet can open for, e.g. {"A", "B"}
   MaxSearches,  \* how many searches TLC lets you start (opening the sheet starts one)
   DESIGN        \* "streams" (SubtitleSearch.cfg), "today", "waitsForAll", "byIndex", "pickSurvives",
-                \* "backCloses" or "barAlways"
+                \* "backCloses", "barAlways" or "barHidden"
 
 None == "none"
 \* No selection, in the form the design stores it.
@@ -103,9 +103,13 @@ Listening == sheet = "open" /\ (DESIGN = "today" => pick \in {"idle", "failed"})
 StopAsking == [s \in Sources |-> IF src[s] = "asking" THEN "stopped" ELSE src[s]]
 
 \* What the sheet draws, from what it knows (seen), not from the sources themselves.
-\* The Download bar. "barAlways" is the 1.1.2 sheet: the button is always there,
-\* greyed out until a row is chosen.
+\* The Download bar can be tapped. "barAlways" is a rejected design: it can be tapped with no row chosen.
 DownloadBar == IF DESIGN = "barAlways" THEN Free ELSE Free /\ SelRow # None
+
+\* The Download bar is drawn. It is on screen whenever the list shows and no pick runs, greyed out and saying why
+\* (still asking, pick a subtitle, none found) until a row is chosen. "barHidden" is the 1.1.2 to 1.1.3 sheet: the bar
+\* is only drawn once a row is chosen, so the bottom of the sheet is blank while it searches.
+BarShown == IF DESIGN = "barHidden" THEN DownloadBar ELSE Free
 
 \* Every source the sheet has heard from has answered ("searchDone" in the code).
 SheetDone == \A s \in Sources : seen[s] # "asking"
@@ -359,8 +363,11 @@ EditableWhenListShows == Free => (editing \/ ENABLED (YouOpenField /\ editing'))
 \* From the name field, Back gives the list back. It never closes the sheet. Checked on every step.
 BackLeavesEditFirst == [][(YouBack /\ editing) => (sheet' = "open" /\ ~editing')]_vars
 
-\* The Download bar is there only while a row on screen is chosen and no pick runs.
+\* The Download bar can be tapped only while a row on screen is chosen and no pick runs.
 DownloadOnlyWhenChosen == DownloadBar => (Free /\ SelRow \in Range(shown))
+
+\* Whenever the list shows and no pick runs, the Download bar is on screen, so the bottom of the sheet is never blank.
+BarAlwaysOnList == Free => BarShown
 
 \* Once every source has answered, no pick runs and the name field is shut, the sheet says so: the
 \* end line with its offer of a new search, or the nothing-found state.

@@ -18,6 +18,8 @@ import {
   CANCEL_EDIT_BUTTON,
   SEARCH_ANOTHER_NAME,
   downloadButton,
+  DOWNLOAD_NONE,
+  DOWNLOAD_PICK,
   searchedAll,
   HEARING_IMPAIRED_TAG,
   COPIES_FULL_TITLE,
@@ -506,7 +508,6 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             {[0, 1, 2].map((i) => (
               <View key={i} style={styles.skeleton} />
             ))}
-            <Text style={styles.hint}>{progress}</Text>
           </View>
         ) : null}
 
@@ -566,17 +567,11 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             })}
           </ScrollView>
         ) : null}
-        {/* One fixed slot under the rows: the progress line while sources answer, the end line when they are done, and the
+        {/* One fixed slot under the rows: the end line when sources are done, and the
             "didn't respond" line. The sheet sits on the bottom edge, so a line that came and went here would move the pencil. */}
         {status === 'rows' ? (
           <View style={styles.footSlot}>
-            {!state.searchDone ? (
-              <View style={styles.doneRow}>
-                <Text style={styles.hint} accessibilityLiveRegion="polite">
-                  {progress}
-                </Text>
-              </View>
-            ) : !busy ? (
+            {state.searchDone && !busy ? (
               <View style={styles.doneRow}>
                 <Text style={[styles.hint, styles.doneText]}>{searchedAll(state.sources.length, rows.length)}</Text>
                 {state.editing ? null : (
@@ -622,12 +617,15 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {/* One muted line under the results. */}
         {note && listed ? <Text style={styles.hint}>{note}</Text> : null}
 
-        {/* No button until a row is chosen (a "Fits this file" row is chosen by default), or while its download runs. */}
-        {/* The slot is kept while rows are on screen, so the bar coming in does not push the name row up. */}
+        {/* The Download bar is always here, in the same place. Until a row is chosen it is off and says why. */}
         {showsDownload(state) ? (
-          <Button label={downloadButton(languageName(state.language))} fullWidth loading={busy} disabled={!canDownload(state) && !busy} onPress={() => send({ type: 'DOWNLOAD' })} />
-        ) : status === 'rows' ? (
-          <View style={styles.downloadSlot} />
+          <Button
+            label={canDownload(state) || busy ? downloadButton(languageName(state.language)) : status === 'nothing' ? DOWNLOAD_NONE : status === 'searching' || !state.searchDone ? progress : DOWNLOAD_PICK}
+            fullWidth
+            loading={busy}
+            disabled={!canDownload(state) && !busy}
+            onPress={() => send({ type: 'DOWNLOAD' })}
+          />
         ) : null}
       </View>
     );
@@ -666,7 +664,6 @@ const makeStyles = (c: ThemeColors) =>
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },
     nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     footSlot: { minHeight: touch.min * 2, justifyContent: 'flex-start' },
-    downloadSlot: { height: touch.min },
     doneRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md, minHeight: touch.min },
     doneText: { flexShrink: 1 },
     linkBtn: { minHeight: touch.min, justifyContent: 'center' },
