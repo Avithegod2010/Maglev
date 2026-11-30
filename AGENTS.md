@@ -41,7 +41,7 @@ plugins/                 Expo config plugins (ABI splits, share intents, signing
 specs/                   TLA+ state machines, one folder per feature, checked by `npm run models`
 handbook/                how Maglev works and how to contribute (start at handbook/README.md)
 scripts/                 checks (`npm run check` explains each one), icon and licence generators
-.github/workflows/       ci.yml (every push), checks.yml (models, private references), release-apk.yml (tags), check-signing-key.yml (manual)
+.github/workflows/       ci.yml (every push, models first), checks.yml (private references), release-apk.yml (tags), check-signing-key.yml (manual)
 android-test-key/        the public test signing key for CI builds (not a secret)
 ```
 

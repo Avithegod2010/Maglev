@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// One command for the checks CI runs on every push: tsc, `npm test` and `npm run test:assistant`.
+// One command for the checks CI runs on every push: the TLA+ models (first, when Java 11+ is installed), tsc,
+// `npm test` and `npm run test:assistant`.
 //
 //   node scripts/run-checks.js                  everything CI runs (10 to 15 seconds, four at a time)
 //   node scripts/run-checks.js --area search    only the checks for one area (comma list allowed)
@@ -372,22 +373,28 @@ async function main() {
   console.log(`Running ${selected.length} checks${wanted.length ? ` for ${wanted.join(', ')}` : ''}, ${jobs} at a time.\n`);
   const t0 = Date.now();
 
-  // Run TLA+ models first when Java 11+ is available locally; otherwise note it in one line and continue.
+  // CI runs the models first and nothing else runs if they fail; do the same here. TLC needs Java 11 or newer,
+  // so without it say so in one line and carry on (CI is the place that always has Java).
   if (!wanted.length) {
     const jv = spawnSync('java', ['-version'], { encoding: 'utf8' });
-    const verText = `${jv.stdout || ''}\n${jv.stderr || ''}`;
-    const verMatch = /version "(\d+)(?:\.(\d+))?/.exec(verText);
+    const verMatch = /version "(\d+)(?:\.(\d+))?/.exec(`${jv.stdout || ''}\n${jv.stderr || ''}`);
+    // Old style is "1.8.0", new style is "17.0.2".
     const major = verMatch ? (verMatch[1] === '1' ? Number(verMatch[2] || 0) : Number(verMatch[1])) : 0;
-    if (jv.status === 0 && major >= 11) {
+    if (!jv.error && jv.status === 0 && major >= 11) {
       const mRes = await run({ name: 'models', cmd: [process.execPath, 'scripts/check-models.js'] });
       const mJudge = judge(mRes);
       results.push({ ...mRes, ...mJudge });
       const note = mJudge.status === 'PASS' ? '' : `  [${mJudge.note}]`;
       if (!quiet || mJudge.status !== 'PASS') {
-        console.log(`${pad(mJudge.status, 4)} ${pad(mRes.secs.toFixed(1) + 's', 6)} ${pad('models', width)}  TLA+ state-machine models in specs/.${note}`);
+        console.log(`${pad(mJudge.status, 4)} ${pad(mRes.secs.toFixed(1) + 's', 6)} ${pad('models', width)}  Every TLA+ model gives the result its .cfg expects.${note}`);
+      }
+      if (mJudge.status === 'FAIL') {
+        console.log(mRes.out.split('\n').filter(Boolean).slice(-12).join('\n'));
+        console.log('\nThe models failed, so nothing else was run (CI works the same way). Reproduce with: npm run models');
+        process.exit(1);
       }
     } else if (!quiet) {
-      console.log(`${pad('SKIP', 4)} ${pad('0.0s', 6)} ${pad('models', width)}  TLA+ models skipped (Java 11+ not installed).`);
+      console.log('SKIP: Java 11 or newer is not installed, so the TLA+ models were not checked (npm run models needs it).\n');
     }
   }
 
