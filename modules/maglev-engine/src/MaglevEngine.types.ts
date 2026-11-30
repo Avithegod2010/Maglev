@@ -57,8 +57,10 @@ export interface TorrentTelemetry {
   totalSizeBytes: number;
   etaSeconds: number;
   peersConnected: number;
-  peersTotal: number;
-  seedsConnected: number;
+  /** Peer addresses found so far, or null when nothing measured it. Never a made-up 0. */
+  peersTotal: number | null;
+  /** Connected peers that have the whole torrent, or null when the engine did not say. */
+  seedsConnected: number | null;
   ratio: number;
   sequential?: boolean;
   seedDurationSeconds?: number;
@@ -212,6 +214,14 @@ export type EngineErrorCode =
   | 'NO_APP'
   /** The server stopped sending data and the retries ran out. */
   | 'STALLED'
+  /** The folder or drive a download writes to is gone. */
+  | 'STORAGE_UNAVAILABLE'
+  /** The file is bigger than the folder's file system allows. */
+  | 'FILE_TOO_LARGE'
+  /** A redirect pointed at a device on the local network. */
+  | 'LOCAL_REDIRECT'
+  /** The link is blocked by the user's own rules. */
+  | 'BLOCKED'
   /** Saving HLS and DASH streams. */
   | 'STREAM_PROTECTED'
   | 'STREAM_LIVE'
@@ -316,7 +326,10 @@ export interface Snapshot {
   downBps: number;
   upBps: number;
   peersLive: number;
-  peersSeen: number;
+  /** Null when nothing measured it (a pending add that is not a magnet lookup). */
+  peersSeen: number | null;
+  /** Connected peers that have the whole torrent. Null or missing when the engine did not say. */
+  seedsLive?: number | null;
   /** Web seeds configured for the torrent. 0 when none. */
   webSeeds: number;
   etaSecs: number; // -1 = unknown
@@ -506,7 +519,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -545,6 +558,12 @@ export interface DownloadSnapshot {
   stream?: DownloadStream | null;
   /** True while the video and audio parts of a stream are being joined (state `verifying`). */
   muxNeeded?: boolean;
+  /**
+   * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
+   * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
+   * `retryDownload` on such a download is Download again: from 0, same name.
+   */
+  fileMissing?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -891,6 +910,12 @@ export interface MaglevEngineApi {
   /** kind: "available" or "ready". For "ready", `path` and `sha256` make the notice's Install action start the install. */
   postUpdateNotice(kind: 'available' | 'ready', version: string, path?: string | null, sha256?: string | null): Promise<EngineResult>;
   clearUpdateNotice(kind: 'available' | 'ready'): Promise<EngineResult>;
+  /** The settings the background update check follows; `waitForWifi` while the app waits for Wi-Fi to download. */
+  configureUpdates(config: UpdateScheduleConfig, waitForWifi: boolean): Promise<EngineResult>;
+  /** GitHub's release list as text, with a shared ETag and rate-limit wait. Errors: NETWORK, HTTP_STATUS, RATE_LIMITED. */
+  fetchReleases(appVersion: string): Promise<EngineResult<{ body: string }>>;
+  /** What the background check found since the last call (then forgotten). `path`: the downloaded, checked APK. */
+  takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>>;
   // Lists that update themselves
   /** True only when `sigB64` is a valid ECDSA P-256 signature of `body` under the key embedded in the app. Never throws. */
   verifyListSignature(body: string, sigB64: string): Promise<boolean>;
@@ -950,6 +975,28 @@ export interface InstallSource {
   managedBy: ManagedBy | null;
   /** The installed versionCode (base * 10 + ABI digit), or null when it cannot be read. */
   versionCode?: number | null;
+  /**
+   * Whether this copy is signed with the release key. "foreign": another key (a CI or pull request build, a fork, an
+   * F-Droid build installed by hand), so Android would refuse every release over it. "unknown": unreadable.
+   */
+  signer?: 'release' | 'foreign' | 'unknown';
+}
+export interface UpdateScheduleConfig {
+  autoCheck: boolean;
+  mode: 'ask' | 'download' | 'auto';
+  skippedVersion: string | null;
+  wifiOnly: boolean;
+  vpnOnly: boolean;
+}
+/** A release the background check picked: the same fields as UpdateInfo in utils/update/check.ts. */
+export interface BackgroundRelease {
+  version: string;
+  tag: string;
+  notes: string;
+  pageUrl: string;
+  apkUrl: string;
+  sha256: string;
+  size: number;
 }
 export interface UpdateNetwork {
   connected: boolean;

@@ -76,7 +76,7 @@ export interface VideoSiteInfo {
 }
 
 export type VideoSiteErrorCode =
-  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE';
+  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE' | 'VIDEO_SITES_OUTDATED';
 
 /** Plain-English messages. The native side sends the same ones; these cover a missing or unknown message. */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
@@ -88,7 +88,18 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
   SITE_NO_FORMAT: "Maglev can't find a video it can save on this page. Open it in the browser to find the video.",
   VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
+  /**
+   * The read failed while the copy that came with the app still runs (a fresh install that hasn't reached Wi-Fi yet).
+   * The screen offers Update now, which may use mobile data because the person asked for it.
+   */
+  VIDEO_SITES_OUTDATED:
+    'Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now.',
 };
+
+/** The read failed because video support still runs the copy that came with the app: offer Update now. */
+export function offersReaderUpdate(code: string | undefined): boolean {
+  return code === 'VIDEO_SITES_OUTDATED';
+}
 
 /** These two send the person to the browser instead of offering a retry. */
 export function errorOffersBrowser(code: string | undefined): boolean {
@@ -117,6 +128,7 @@ interface RawFormat {
   filesize_approx?: number | null;
   tbr?: number | null;
   abr?: number | null;
+  audio_channels?: number | null;
   protocol?: string;
   http_headers?: Record<string, string>;
 }
@@ -163,6 +175,18 @@ function best(list: Cand[]): Cand | null {
   return top;
 }
 
+/** Lowest known bitrate wins. Formats with no bitrate are skipped, since they can't be compared. */
+function smallest(list: Cand[]): Cand | null {
+  let low: Cand | null = null;
+  for (const c of list) {
+    if (quality(c) > 0 && (!low || quality(c) < quality(low))) low = c;
+  }
+  return low;
+}
+
+/** 144p and 240p get the small sound track; see `buildVideoSiteInfo`. */
+const SMALL_SOUND_MAX_HEIGHT = 240;
+
 function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
 }
@@ -208,7 +232,18 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
     .map((fmt, index) => ({ fmt, index }))
     .filter((c) => c.fmt && isFile(c.fmt));
 
-  const audio = best(all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? '')));
+  const audioCands = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
+  // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
+  // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
+  const stereoAudio = audioCands.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  const audioPool = stereoAudio.length > 0 ? stereoAudio : audioCands;
+  const audio = best(audioPool);
+  // People pick 144p or 240p to save data, and there the sound is most of the file: YouTube's 128 kbps track is
+  // about twice the size of a 144p picture. Those qualities get the smallest track when it is clearly smaller
+  // (YouTube's 48 kbps one). 360p and up keep the normal track, and so does Audio only, which is the row for
+  // people who want the sound.
+  const lowest = smallest(audioPool);
+  const smallAudio = audio && lowest && quality(lowest) <= quality(audio) * 0.75 ? lowest : audio;
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && c.fmt.ext === 'mp4' && /^avc[13]/.test(c.fmt.vcodec ?? '') && shortEdge(c.fmt));
   const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v'));
 
@@ -236,18 +271,19 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         audio: null,
       });
     } else if (video && audio) {
+      const sound = h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
       const v = sizeOf(video.fmt);
-      const a = sizeOf(audio.fmt);
+      const a = sizeOf(sound.fmt);
       const est = v !== null && a !== null ? v + a : null;
       options.push({
-        id: `${video.fmt.format_id ?? video.index}+${audio.fmt.format_id ?? audio.index}`,
+        id: `${video.fmt.format_id ?? video.index}+${sound.fmt.format_id ?? sound.index}`,
         label: labelFor(prefix, est),
         height: h,
         audioOnly: false,
         ext: 'mp4',
         estBytes: est,
         video: part(video.fmt),
-        audio: part(audio.fmt),
+        audio: part(sound.fmt),
       });
     }
   }

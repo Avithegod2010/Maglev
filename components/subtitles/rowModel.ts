@@ -225,7 +225,7 @@ export function torrentRowFacts(
 
 /** Link page: shows for a video by its name that is not a stream still joining. */
 export function downloadRowFacts(
-  d: { state: string; name: string; folder: string; downloaded?: number; muxNeeded?: boolean },
+  d: { state: string; name: string; folder: string; downloaded?: number; muxNeeded?: boolean; fileMissing?: boolean },
   avail: { master: boolean; sourcesOn: number },
 ): RowFacts {
   const mode = downloadEntryMode(d, g(avail));

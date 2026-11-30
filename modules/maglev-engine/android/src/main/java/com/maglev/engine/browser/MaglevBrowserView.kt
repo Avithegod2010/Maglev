@@ -99,6 +99,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private var webView: WebView
     private var defaultUserAgent: String = ""
+    // Cached so shouldInterceptRequest (background thread) never touches webView.settings.
+    @Volatile private var currentUserAgent: String = ""
     @Volatile private var destroyed = false
 
     // Props. adBlock, allowHosts, pageHost, nonce and hlsSeen are read on WebView's background threads.
@@ -827,7 +829,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         s.loadWithOverviewMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) s.setSafeBrowsingEnabled(true)
         if (defaultUserAgent.isEmpty()) defaultUserAgent = s.userAgentString
-        s.userAgentString = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
+        val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
+        s.userAgentString = ua
+        currentUserAgent = ua
 
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)
@@ -857,7 +861,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun applyUserAgent() {
         if (destroyed) return
-        webView.settings.userAgentString = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
+        val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
+        webView.settings.userAgentString = ua
+        currentUserAgent = ua
     }
 
     private fun tearDown(w: WebView) {
@@ -1031,8 +1037,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "referer" to (webView.url ?: curUrl).ifEmpty { null },
             ),
         )
+        // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.
+        val ua = (userAgent ?: webView.settings.userAgentString).ifEmpty { null }
         val c = FoundClassifier.classifyPage(norm) ?: Classified(kindFromMime(cleanMime), FoundClassifier.extensionOf(norm), null, false)
-        val item = FoundClassifier.item(norm, c, "download", curUrl, curTitle, mime = cleanMime, size = size)
+        val item = FoundClassifier.item(norm, c, "download", curUrl, curTitle, mime = cleanMime, size = size, userAgent = ua)
         if (item != null && tracker.add(item)) scheduleFlush()
     }
 
@@ -1699,15 +1707,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun noteNetwork(url: String, headers: Map<String, String>?) {
         var accept: String? = null
         var hasRange = false
+        var referer: String? = null
+        var ua: String? = null
         if (headers != null) {
             for ((k, v) in headers) {
-                if (k.equals("Accept", ignoreCase = true)) accept = v
-                if (k.equals("Range", ignoreCase = true)) hasRange = true
+                when {
+                    k.equals("Accept", ignoreCase = true) -> accept = v
+                    k.equals("Range", ignoreCase = true) -> hasRange = true
+                    k.equals("Referer", ignoreCase = true) -> referer = v
+                    k.equals("User-Agent", ignoreCase = true) -> ua = v
+                }
             }
         }
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen) ?: return
         if (c.stream == "hls") hlsSeen = true
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle) ?: return
+        // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
+        val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = referer, userAgent = resolvedUa) ?: return
         if (tracker.add(item)) scheduleFlush()
     }
 

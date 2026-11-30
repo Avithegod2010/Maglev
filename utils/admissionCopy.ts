@@ -4,16 +4,31 @@
 import { formatBytes } from '../constants/format.ts';
 import { ADMISSION_RESERVE_BYTES, type AdmissionOutcome } from './admission.ts';
 
-const SPARE = `${ADMISSION_RESERVE_BYTES / (1024 * 1024)} MB`;
+const MB = 1024 * 1024;
+const SPARE = `${ADMISSION_RESERVE_BYTES / MB} MB`;
+
+/**
+ * How much the user must free for a DoesntFit selection to be let in: need minus budget, rounded up to a whole MB
+ * so freeing the amount shown is always enough. The same rule is in the share card (QuickShareAdd.lowSpace).
+ */
+export function shortfallBytes(out: AdmissionOutcome): number {
+  return Math.ceil(Math.max(1, out.need - out.budget) / MB) * MB;
+}
+
+/**
+ * What to do when a selection doesn't fit, in one line. It names one number, the space to free, and not a "free"
+ * figure: Maglev keeps part of the phone's free space for the phone, so any "free" number here would disagree with
+ * the one in Android's Settings. With other downloads pending, it says they hold the rest.
+ */
+export function freeUpLine(out: AdmissionOutcome, pendingNeed: number): string {
+  const line = `Free up ${formatBytes(shortfallBytes(out))} to download this.`;
+  return pendingNeed > 0 ? `${line} Your other downloads are using the rest.` : line;
+}
 
 /** The caption for a Tight or DoesntFit outcome, or null when the selection fits comfortably. */
 export function admissionCaption(out: AdmissionOutcome, pendingNeed: number): string | null {
   const others = pendingNeed > 0;
-  if (out.result === 'DoesntFit') {
-    return others
-      ? `Needs ${formatBytes(out.need)}, only ${formatBytes(Math.max(0, out.budget))} free after your other downloads finish`
-      : `Needs ${formatBytes(out.need)}, ${formatBytes(Math.max(0, out.budget))} free`;
-  }
+  if (out.result === 'DoesntFit') return freeUpLine(out, pendingNeed);
   if (out.result === 'Tight') {
     return others
       ? `Leaves ${formatBytes(out.leftAfter)} free after your other downloads finish (${formatBytes(pendingNeed)} still to come, ${SPARE} kept spare)`
@@ -22,12 +37,7 @@ export function admissionCaption(out: AdmissionOutcome, pendingNeed: number): st
   return null;
 }
 
-/**
- * The body of the "Not enough space" banner on the link sheets: the figures, then what to do. With other
- * downloads pending, the space they still need is why a file can be refused while the phone shows more free.
- */
+/** The body of the "Not enough space" banner on the link sheets: the space to free, and why when other downloads hold it. */
 export function noSpaceBody(out: AdmissionOutcome, pendingNeed: number): string {
-  const caption = admissionCaption(out, pendingNeed);
-  const next = pendingNeed > 0 ? "Free up some storage, or remove a download you don't need." : 'Free up some storage, then try again.';
-  return caption ? `${caption}. ${next}` : next;
+  return freeUpLine(out, pendingNeed);
 }

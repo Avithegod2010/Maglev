@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import com.maglev.engine.service.TileModel
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
+import com.maglev.engine.storage.DownloadFileCheck
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.feeds.FeedStore
 import com.maglev.engine.power.PowerGovernanceManager
@@ -101,6 +102,12 @@ object EngineHost {
     private const val COPY_RETRY_MS = 60_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
     private const val DL_PREFIX = "dl:"
+    /**
+     * Every this many polls Kotlin looks at the files of finished link downloads, as Rust's tick does for torrents
+     * every 30 passes. A file deleted outside Maglev is noticed within this many polls even with the app open (it
+     * runs only while the app is on screen; coming to the front checks at once).
+     */
+    private const val DOWNLOAD_CHECK_POLLS = 30
     private const val FEED_RESOLVE_MS = 20_000L
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
@@ -203,6 +210,15 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Finished link downloads whose file the latest check found absent (deleted or moved outside Maglev). Memory only:
+     * the first check after a restart finds them again. Rows in it carry `file_missing` (see [withFileMissing]).
+     */
+    private val missingDownloads = ConcurrentHashMap.newKeySet<String>()
+    private val checkingDownloads = AtomicBoolean(false)
+    /** Starts at the threshold so the first poll after start runs a check. */
+    @Volatile private var pollsSinceDownloadCheck = DOWNLOAD_CHECK_POLLS
     @Volatile private var lastCopyError: String? = null
 
     private val bitfieldBuffer: ByteBuffer by lazy { ByteBuffer.allocateDirect(256) }
@@ -726,7 +742,7 @@ object EngineHost {
             forceEmit = false
             lastEmitAt = nowMs
             @Suppress("UNCHECKED_CAST")
-            val body = LinkedHashMap(Json.camelize(res) as Map<String, Any?>)
+            val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
             body["serviceBlocked"] = serviceBlocked
             emit("onTelemetry", body)
         }
@@ -738,6 +754,71 @@ object EngineHost {
         copyStagedDownloads(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
+        // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
+        if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
+            pollsSinceDownloadCheck = 0
+            checkDownloadFiles(downloads)
+        }
+    }
+
+    /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
+    fun listTorrents(): Map<String, Any?> = withFileMissing(call { NativeCore.nativeListTorrents() })
+
+    /** [res] with `file_missing: true` on every finished download in [missingDownloads]. Other rows are left as they are. */
+    private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
+        if (missingDownloads.isEmpty() || res["downloads"] == null) return res
+        val out = LinkedHashMap(res)
+        out["downloads"] = Json.list(res["downloads"]).map { d ->
+            val id = d["id"] as? String
+            if (d["state"] == "finished" && id != null && missingDownloads.contains(id)) {
+                LinkedHashMap(d).also { it["file_missing"] = true }
+            } else {
+                d
+            }
+        }
+        return out
+    }
+
+    /**
+     * Looks at the file of every finished link download, off the poll thread (a copy in a custom folder needs a
+     * content query). Absent puts the row in [missingDownloads], present takes it out, and "can't look" changes
+     * nothing. Checks never overlap; a check asked for while one runs is skipped, the next one catches up.
+     */
+    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        if (!checkingDownloads.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                var changed = false
+                val finished = HashSet<String>()
+                for (d in downloads) {
+                    if (d["state"] != "finished") continue
+                    val id = d["id"] as? String ?: continue
+                    finished.add(id)
+                    when (lookAtDownload(c, id, d)) {
+                        DownloadFileCheck.Seen.PRESENT -> if (missingDownloads.remove(id)) changed = true
+                        DownloadFileCheck.Seen.ABSENT -> if (missingDownloads.add(id)) changed = true
+                        DownloadFileCheck.Seen.UNKNOWN -> {}
+                    }
+                }
+                // A row that left the list or is downloading again has nothing to mark.
+                if (missingDownloads.retainAll(finished)) changed = true
+                if (changed) {
+                    forceEmit = true
+                    pollNow()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "download file check failed", t)
+            } finally {
+                checkingDownloads.set(false)
+            }
+        }
+    }
+
+    private fun lookAtDownload(c: Context, id: String, d: Map<String, Any?>): DownloadFileCheck.Seen {
+        val folder = d["folder"] as? String ?: return DownloadFileCheck.Seen.UNKNOWN
+        val name = d["name"] as? String ?: return DownloadFileCheck.Seen.UNKNOWN
+        return DownloadFileCheck.look(c, folder, name, StorageManager.copiedUri(c, DL_PREFIX + id))
     }
 
     private fun isFinished(t: Map<String, Any?>): Boolean {
@@ -995,7 +1076,9 @@ object EngineHost {
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
-        val others = s.busy > 0 || s.pausedByRules > 0 || (holdForPaused && s.pausedByUser > 0)
+        val realWork = s.busy > 0 || s.pausedByRules > 0
+        val holdingPaused = holdForPaused && s.pausedByUser > 0
+        val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
         if (!others && s.pausedBySchedule > 0) {
@@ -1011,7 +1094,8 @@ object EngineHost {
             if (s.busy > 0 && svc != null) ScheduleManager.setHeld(c, false)
         }
         // Wanted = real work exists. A rules- or schedule-paused torrent counts: it must resume by itself later.
-        if (initialized) setWanted(c, others || s.pausedBySchedule > 0)
+        // Holding the notification for a user "Pause all" is not real work and must not clear user_paused_all.
+        if (initialized) setWanted(c, realWork || s.pausedBySchedule > 0)
         val shouldRun = !timedOut && (others || scheduleGrace)
         if (shouldRun) {
             if (svc != null) {
@@ -1790,6 +1874,9 @@ object EngineHost {
     /** One scan of every torrent's files now. The result carries `changed`, the number of torrents whose tag changed. */
     fun scanFileHealth(): Map<String, Any?> {
         val res = call { NativeCore.nativeScanFileHealth() }
+        // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
+        val list = call { NativeCore.nativeListTorrents() }
+        if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
         pollNow()
         return res
     }
@@ -1879,7 +1966,9 @@ object EngineHost {
         val list = call { NativeCore.nativeListTorrents() }
         // Torrents and link downloads both still need space.
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
-        val out = Admission.admit(free, pending, if (staged) 2 else 1, selection)
+        // Less the storage rule's reserve, as the share card and the app do, so a feed match isn't paused at once.
+        val usable = com.maglev.engine.service.StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
+        val out = Admission.admit(usable, pending, if (staged) 2 else 1, selection)
         if (out.result == Admission.Result.DoesntFit) Log.i(TAG, "feed match does not fit: need ${out.need}, budget ${out.budget}")
         return out.result != Admission.Result.DoesntFit
     }
@@ -1957,6 +2046,9 @@ object EngineHost {
     /** Downloads whose join was started and whose state hasn't left `verifying` yet (see [MuxTracker]). */
     private val muxTracker = MuxTracker()
 
+    /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
+    private var joinWorkSwept = false
+
     /**
      * A stream download with separate video and audio parts waits in `verifying` with `mux_needed`.
      * Joins them once per wait on an IO thread (no re-encode), then tells Rust. Runs before the copy into a chosen
@@ -1965,26 +2057,39 @@ object EngineHost {
      * (an output finished before the restart is reported as joined). The logic lives in [MuxRunner] (JVM-tested).
      */
     private fun runPendingMuxes(downloads: List<Map<String, Any?>>) {
+        val c = ctx
+        // Before the first join of this process, so no running join can lose its file. Runs under the poll lock,
+        // and joins are only started below.
+        if (c != null && !joinWorkSwept) {
+            joinWorkSwept = true
+            try {
+                val n = StreamMuxer.sweepWork(c)
+                if (n > 0) Log.i(TAG, "join: removed $n leftover file(s) from an earlier run")
+            } catch (t: Throwable) {
+                Log.w(TAG, "join: couldn't clear leftovers (${t.javaClass.simpleName})")
+            }
+        }
         for (job in muxTracker.claim(downloads)) {
+            // The poll sees `verifying` at most one busy poll period after Rust enters it.
+            Log.i(TAG, "join ${job.id}: claimed")
+            val claimedAt = SystemClock.elapsedRealtime()
             ioScope.launch {
-                // How long the join takes on a real phone, for "Finishing" reports. Sizes and times only, no path.
-                val claimedAt = SystemClock.elapsedRealtime()
-                // Read before the join: the engine deletes the parts once it is told the join worked.
-                val partBytes = job.video.length() + job.audio.length()
-                var muxMs = -1L
                 val outcome = MuxRunner.run(
                     job,
                     mux = { v, a, o ->
-                        val t0 = SystemClock.elapsedRealtime()
-                        try {
+                        if (c == null) {
                             StreamMuxer.mux(v, a, o)
-                        } finally {
-                            muxMs = SystemClock.elapsedRealtime() - t0
+                        } else {
+                            val r = StreamMuxer.mux(c, job.id, v, a, o)
+                            Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
-                    finish = { id, ok, message -> isOk(call { NativeCore.nativeFinishMux(id, ok, message) }) },
+                    finish = { id, ok, message ->
+                        val told = isOk(call { NativeCore.nativeFinishMux(id, ok, message) })
+                        Log.i(TAG, "join $id: engine told ok=$ok accepted=$told, ${SystemClock.elapsedRealtime() - claimedAt} ms after the claim")
+                        told
+                    },
                 )
-                Log.i(TAG, "join $outcome: $partBytes bytes of parts, muxer $muxMs ms, ${SystemClock.elapsedRealtime() - claimedAt} ms until the engine was told")
                 // The download was removed, or Rust couldn't be told: let the next poll try again if it still waits.
                 if (outcome == MuxOutcome.NOT_REPORTED) muxTracker.release(job.id)
                 pollNow()
@@ -2022,7 +2127,37 @@ object EngineHost {
     }
     fun retryDownload(id: String): Map<String, Any?> {
         ctx?.let { AutoRetry.reset(it, id) } // a retry by hand starts the automatic count again
+        val list = call { NativeCore.nativeListTorrents() }
+        val d = Json.list(list["downloads"]).firstOrNull { it["id"] == id }
+        if (d != null && d["state"] == "finished") return downloadAgain(id, d)
         return call { NativeCore.nativeRetryDownload(id) }.also { pollNow() }
+    }
+
+    /**
+     * Download again for a finished download whose file was deleted outside Maglev. It looks at the file once more
+     * first, so a file restored since the last check is never downloaded a second time under a free name. The copy
+     * markers go, so the new file is copied into the custom folder again; Rust then starts from 0 under the same name.
+     */
+    private fun downloadAgain(id: String, d: Map<String, Any?>): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        when (lookAtDownload(c, id, d)) {
+            DownloadFileCheck.Seen.PRESENT -> {
+                if (missingDownloads.remove(id)) forceEmit = true
+                pollNow()
+                return Json.failure("INVALID_STATE", "The file is still there")
+            }
+            DownloadFileCheck.Seen.UNKNOWN ->
+                return Json.failure("STORAGE_UNAVAILABLE", "Maglev can't reach that folder right now")
+            DownloadFileCheck.Seen.ABSENT -> {}
+        }
+        val key = DL_PREFIX + id
+        StorageManager.clearCopied(c, key)
+        mediaScanned.remove(key)
+        copyFailedAt.remove(key)
+        val res = call { NativeCore.nativeRetryDownload(id) }
+        if (isOk(res)) missingDownloads.remove(id)
+        pollNow()
+        return res
     }
 
     /** True while a Wi-Fi only, VPN, battery, schedule or offline rule has transfers stopped. */
@@ -2072,6 +2207,7 @@ object EngineHost {
             }
             copyFailedAt.remove(key)
             mediaScanned.remove(key)
+            missingDownloads.remove(id)
         }
         pollNow()
         return res
@@ -2149,6 +2285,8 @@ object EngineHost {
         if (c == null) return
         for (d in done) {
             val id = d["id"] as? String ?: continue
+            // A download that just finished wrote a new file; an older "file missing" no longer applies.
+            missingDownloads.remove(id)
             val name = d["name"] as? String ?: id
             val folder = d["folder"] as? String
             // Open for the finished file: its staged path, else the copy Maglev made in the user's folder.

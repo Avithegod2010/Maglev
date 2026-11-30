@@ -20,13 +20,17 @@ const prober = createSizeProber();
 
 const UNKNOWN: FoundSize = { size: null, estimate: false, height: null };
 
+function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer'>): string {
+  return `${item.stream ? 's' : 'f'}:${item.url}\0${item.referer ?? ''}`;
+}
+
 /**
  * The size of a found file. Rows ask only when they are on screen. The engine's own size wins; then a HEAD
  * (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Unknown stays unknown.
  */
 export function useFoundSize(item: FoundItem, userAgent: string, probeStream: ProbeStream): FoundSize {
   const own = item.size != null && item.size > 0 ? item.size : null;
-  const key = `${item.stream ? 's' : 'f'}:${item.url}`;
+  const key = sizeKey(item);
   const [found, setFound] = useState<FoundSize>(() => prober.peek<FoundSize>(key) ?? UNKNOWN);
 
   useEffect(() => {
@@ -35,7 +39,7 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
     let live = true;
     void prober
       .run<FoundSize>(key, async () => {
-        const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, userAgent });
+        const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, userAgent: item.userAgent || userAgent });
         if (item.stream) {
           const res = await probeStream(item.url, { headers });
           const est = res.ok ? streamEstimate(res.variants ?? []) : null;
@@ -49,7 +53,7 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
     return () => {
       live = false;
     };
-  }, [key, own, item.url, item.pageUrl, item.stream, userAgent, probeStream]);
+  }, [key, own, item.url, item.pageUrl, item.referer, item.userAgent, item.stream, userAgent, probeStream]);
 
   return own != null ? { size: own, estimate: false, height: null } : found;
 }
@@ -57,7 +61,6 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
 /** The size to count for a row right now: the engine's own, else an answer a row already probed. Null when unknown. */
 export function knownSizeOf(item: FoundItem): number | null {
   if (item.size != null && item.size > 0) return item.size;
-  const key = `${item.stream ? 's' : 'f'}:${item.url}`;
-  const cached = prober.peek<FoundSize>(key);
+  const cached = prober.peek<FoundSize>(sizeKey(item));
   return cached?.size != null && cached.size > 0 ? cached.size : null;
 }

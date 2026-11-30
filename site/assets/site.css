@@ -376,6 +376,22 @@ details[open] .chev { transform: rotate(180deg); }
 .fine { color: var(--muted); font-size: 0.8125rem; }
 .fine a { color: var(--copy); }
 
+/* Brand page */
+.brand-grid { display: grid; gap: 16px; margin-top: 20px; }
+@media (min-width: 720px) { .brand-grid { grid-template-columns: 1fr 1fr; } }
+.brand-card { margin: 0; display: grid; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+.brand-art { display: grid; place-items: center; padding: 24px; min-height: 180px; background: var(--void); border-bottom: 1px solid var(--hairline); }
+.brand-art img { max-height: 160px; width: auto; max-width: 100%; height: auto; }
+.brand-card figcaption { display: grid; gap: 8px; padding: 16px; justify-items: start; }
+.brand-card h3 { font-size: 1.125rem; }
+.brand-card p { color: var(--copy); }
+.brand-card .brand-meta { color: var(--muted); font-size: 0.875rem; }
+.swatches { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+.swatches li { display: flex; align-items: center; gap: 12px; }
+.swatch { flex: none; width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--hairline-strong); }
+.sw-name { flex: 1; color: var(--text); }
+.swatches code { color: var(--copy); font-size: 0.9375rem; }
+
 /* 404 */
 .nf-body { min-height: 100vh; display: flex; flex-direction: column; }
 .nf { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 64px 0; overflow: hidden; }

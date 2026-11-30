@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { isDownloadLink, normalizeIncoming, type DownloadSnapshot } from 'maglev-engine';
+import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -56,7 +56,7 @@ type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 function barTone(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return 'seed';
+      return d.fileMissing ? 'error' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
@@ -102,6 +102,13 @@ export default function DownloadScreen() {
     setLinkError(null);
     setBusy(false);
   }, [id]);
+
+  // Opening the page of a finished download is a check point: Maglev looks at its file, so a file deleted outside
+  // Maglev shows as such here rather than offering Open. The answer arrives with the next telemetry.
+  const isFinished = d?.state === 'finished';
+  useEffect(() => {
+    if (isFinished) void maglevEngine.scanFileHealth().catch(() => undefined);
+  }, [id, isFinished]);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -176,7 +183,8 @@ export default function DownloadScreen() {
   const showWhy = reasonsForItem(heldItem, blockCtx.blocks ?? [], blockCtx.queueLimit).length > 0;
   const all = downloadActions(d, blockCtx);
   // "Why it's paused" carries each rule's own settings button, so the generic one is not repeated.
-  const mainActions = all.filter((a) => a.kind !== 'remove' && a.kind !== 'newLink' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
+  // Remove lives in the menu, except for a file deleted outside Maglev: then Remove from list is one of the two choices.
+  const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const caption = downloadCaption(d, blockCtx);
   const status = downloadStatus(d, undefined, blockCtx, flow);
@@ -197,6 +205,8 @@ export default function DownloadScreen() {
   const subtitleRow = downloadRowFacts(d, subtitleAvail);
   const copy = removeCopy(d);
   const finished = d.state === 'finished';
+  // Share and the big Open need the file; a file deleted outside Maglev offers Download again and Remove from list instead.
+  const fileThere = finished && !d.fileMissing;
   const problem = needsNewLink(d) ? linkProblem(d) : null;
   const host = sourceHost(d.urlDisplay);
 
@@ -330,10 +340,10 @@ export default function DownloadScreen() {
             variant={i === 0 ? 'primary' : 'secondary'}
             size={finished && i === 0 ? 'lg' : undefined}
             fullWidth
-            onPress={() => actions.run(d, a)}
+            onPress={() => (a.kind === 'remove' ? removeNow(false) : actions.run(d, a))}
           />
         ))}
-        {finished ? (
+        {fileThere ? (
           <View style={styles.row}>
             <View style={styles.half}>
               <Button label="Share" icon="share" variant="secondary" fullWidth onPress={() => actions.share(d.id)} />
@@ -427,16 +437,18 @@ export default function DownloadScreen() {
         <View style={styles.stack}>
           <Text style={styles.hint}>{copy.subtitle}</Text>
           <Button label={copy.keepLabel} variant="secondary" fullWidth onPress={() => removeNow(false)} />
-          <Button
-            label={copy.deleteLabel}
-            variant="danger"
-            icon="trash"
-            fullWidth
-            onPress={() => {
-              setRemoveStep('closed');
-              afterSheetCloses(() => setRemoveStep('confirmDelete'));
-            }}
-          />
+          {copy.canDelete ? (
+            <Button
+              label={copy.deleteLabel}
+              variant="danger"
+              icon="trash"
+              fullWidth
+              onPress={() => {
+                setRemoveStep('closed');
+                afterSheetCloses(() => setRemoveStep('confirmDelete'));
+              }}
+            />
+          ) : null}
           <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
         </View>
       </Sheet>
