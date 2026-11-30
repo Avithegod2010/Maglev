@@ -1,52 +1,46 @@
 # Never strand an installed app
 
-Status: proposed, round 2. Nothing here is built yet. The owner approves the design and the models before any code.
+Status: proposed, round 3. Nothing here is built yet. The owner approved the simpler design (one signed manifest per release, no feed); the models check it. One part, turning superseded releases back into drafts, is still waiting for the owner (see [The 1.1 to 1.1.2 horizon](#the-11-to-112-horizon)).
 
-Goal: every version of Maglev we ship from now on keeps finding an update it can install, whatever we change later: the tag shape, the version scheme, the latest mark, the APK names and sizes, the minimum Android version, the signing key, the repository's name or host, or how many releases come out between two checks. A release we pull because it is broken stops being offered, everywhere. And nobody who can change what GitHub serves, but holds none of our keys, can make a phone install something we didn't release, roll it back, or leave it stuck after they stop.
+Goal: every version of Maglev we ship from now on keeps finding an update it can install, whatever we change later: the tag shape, the version scheme, the latest mark, the APK names and sizes, the minimum Android version, the signing key, or the repository's name. A release we pull because it is broken stops being offered, everywhere. Nobody who can change what GitHub serves, but holds none of our keys, can make a phone install bytes we didn't release, install a release it knows we pulled, or leave it stuck after they stop.
 
 "Stranded" means one of two things:
 
 1. GitHub holds a release this phone can install, and the updater offers nothing. The user stays on the old version until they notice and update by hand.
 2. The updater offers a release that will never install (Android refuses it, or the updater's own checks do), and offers it again the next day. Nothing newer that would work is shown.
 
-The models are in [specs/app-updater/](../../specs/app-updater/README.md): `ReleasePicking.tla` (which release), `UpdateTrust.tla` (which data to believe), `UpdateLifecycle.tla` (one release from check to install), next to `AppUpdater.tla` (1.1.2 as shipped).
+The models are in [specs/app-updater/](../../specs/app-updater/README.md): `Migration.tla` (every installed generation onto the new updater), `ReleasePicking.tla` (which release, reading manifests that may be missing), `UpdateTrust.tla` (deleted files, cleared flags, swapped bytes, a lost key), `UpdateLifecycle.tla` (one release from check to install), next to `AppUpdater.tla` (1.1.2 as shipped).
 
 ## Contents
 
 1. [Who is out there](#who-is-out-there)
 2. [Audit: what happens today](#audit-what-happens-today)
 3. [What Android and GitHub actually do](#what-android-and-github-actually-do)
-4. [Trust: what we believe, and why](#trust-what-we-believe-and-why)
-5. [The feed and the manifest](#the-feed-and-the-manifest)
+4. [The manifest](#the-manifest)
+5. [Trust: what we believe, and why](#trust-what-we-believe-and-why)
 6. [Check, pick, download, verify, install](#check-pick-download-verify-install)
-7. [Scaling: what we can change later without stranding anyone](#scaling-what-we-can-change-later-without-stranding-anyone)
-8. [Decisions](#decisions)
-9. [Migration: every generation already installed](#migration-every-generation-already-installed)
-10. [Release workflow checks](#release-workflow-checks)
-11. [Implementation plan](#implementation-plan)
-12. [Policy for AGENTS.md](#policy-for-agentsmd)
-13. [Not settled](#not-settled)
-14. [Sources](#sources)
+7. [Legacy guards](#legacy-guards)
+8. [Migration and the legacy horizon](#migration-and-the-legacy-horizon)
+9. [Scaling: what we can change later](#scaling-what-we-can-change-later)
+10. [Other channels: the F-Droid repo and Obtainium](#other-channels-the-f-droid-repo-and-obtainium)
+11. [Release workflow](#release-workflow)
+12. [Implementation plan](#implementation-plan)
+13. [Policy for AGENTS.md](#policy-for-agentsmd)
+14. [Not settled](#not-settled)
+15. [Sources](#sources)
 
 ## Who is out there
 
-Every generation of the updater stays installed somewhere, and none of them can be changed after the fact. A release has to work for all of them.
+Every generation of the updater stays installed somewhere, and none of them can be changed after the fact.
 
-| Installed | Reads | Tag it understands | Other limits baked in |
+| Installed | Reads | Can see a release when | Limits baked in |
 |---|---|---|---|
-| 0.x betas before 0.23 | nothing | none | No in-app updater. |
-| 0.23 to 1.0 | `GET /repos/Kaos599/Maglev/releases/latest` | `^v(\d+)\.(\d+)$` | Asset `Maglev-<tag>-<abi>.apk` with a `sha256:` digest, at most 150 MB. |
-| 1.1 to 1.1.2 | `GET /repos/Kaos599/Maglev/releases?per_page=20` | `^v(\d+)\.(\d+)(\.\d+)?$` | Same asset name, digest and 150 MB cap. Skips drafts and prereleases. 1.1.2 adds the daily background job (Kotlin copy of the picker) and the signer check. |
-| the release that ships this design, and later | the signed feed, then the paged API | any, through the manifest | none of the above |
+| 0.x betas before 0.23 | nothing | never | No in-app updater. |
+| 0.23 to 1.0 | `GET /repos/Kaos599/Maglev/releases/latest` | it is the one `/releases/latest` returns: not a draft, not a prerelease, newest by `created_at` among those, holding the latest mark; and its tag matches `^v(\d+)\.(\d+)$` | APK `Maglev-<tag>-<abi>.apk` with a `sha256:` digest, at most 150 MB (`MAX_BYTES` in every tag's `AppUpdater.kt`). No minSdk check. |
+| 1.1 to 1.1.2 | `GET /repos/Kaos599/Maglev/releases?per_page=20` | it is among the 20 newest releases that an unauthenticated list shows (drafts never are; prereleases are, and take a place), it is not a prerelease, and its tag matches `^v(\d+)\.(\d+)(\.\d+)?$` | Same asset name, digest and 150 MB cap. No minSdk check. 1.1.2 adds the daily background job and the signer check. |
+| the stepping stone and later | `GET /repositories/1441873455/releases?per_page=100`, paged, plus each release's signed `maglev-update.json` | it is not a draft or a prerelease, has a verified manifest, and isn't in any pulled list it has seen | none of the above |
 
-Whatever the new updater does, every release must keep these promises for 0.23 to 1.1.2 for as long as we support them:
-
-- the latest mark sits on a `v<major>.<minor>` release that is not a prerelease;
-- every normal release has a tag `v<major>.<minor>` or `v<major>.<minor>.<patch>`;
-- every normal release carries `Maglev-<tag>-universal.apk`, `-arm64-v8a.apk`, `-armeabi-v7a.apk` and `-x86_64.apk`, each at most 150 MB, each with a GitHub `digest`;
-- the versionCode of every APK is higher than in every earlier release;
-- fewer than 20 releases (prereleases count) are published between two normal releases;
-- no release they can see needs a newer Android than the one before it (see [minSdk](#minsdk)).
+"Plain tag" below means a tag 0.23 to 1.1.2 can read: `v<major>.<minor>` or `v<major>.<minor>.<patch>`. "Legacy-visible" means some old generation can see it by the table above.
 
 ## Audit: what happens today
 
@@ -56,12 +50,12 @@ Severity: **high** can strand people with something we are likely to do; **mediu
 
 ### Ranked: the real stranding risks
 
-1. **The universal APK is 110 MB and every shipped updater refuses anything over 150 MB.** `AppUpdater.kt:36` (`MAX_BYTES = 150L * 1024 * 1024`), enforced at `:129`, `:216` and `:228`. The same cap is in 1.0 and 1.1. The universal APK went from 53 MB (0.33) to 110 MB (1.0) in one release. One more jump like that and every phone that installed the universal APK, on any version from 0.23 to 1.1.2, gets `UPDATE_INVALID` every day, forever. No later code can fix it for them, and no release check stops it today. Model: `PickTodayBig.cfg`, `NoDailyLoop` breaks in 4 steps. **High, cannot be fixed afterwards.**
-2. **A release that needs a newer Android is offered anyway, and then nothing else is.** Neither picker knows a release's minSdk (`check.ts:108-126`, `ReleasePicker.kt:100-110`), and `verify` doesn't check it (`AppUpdater.kt:340-353`). When an Expo or React Native upgrade raises minSdk from 24, an Android 7 phone is offered the new release, downloads it, and Android refuses it. The next check picks the same release. Model: `PickNoSdkCheck.cfg` and `PickTodayMinSdk.cfg`, `NeverOfferUninstallable` breaks in 2 steps, even with every release guard on. **High once minSdk moves.**
-3. **Any change to the tag shape makes the release invisible.** `check.ts:58` and `ReleasePicker.kt:17` accept only `^v(\d+)\.(\d+)(?:\.(\d+))?$`. The release guard checks only the previous tag's updater (`scripts/check-updater-reach.js:196-205`). Model: `PickStrictTags.cfg` and `PickToday.cfg`, `NeverStranded` breaks in 2 steps. **High if the scheme ever changes.**
-4. **"Newer" is decided by the tag, but Android decides by versionCode.** `isNewer` compares tags (`check.ts:70-77`, `ReleasePicker.kt:69-75`); Android compares versionCode (`AppUpdater.kt:347`). The scheme `major*10000 + minor*100 + patch` (`scripts/bump-version.js:54`) is guarded only by `bump-version.js:27-28`. Model: `PickTagOrder.cfg`, `NeverOfferUninstallable` breaks in 2 steps. **Medium.**
-5. **A pulled release still installs from a saved find.** `restoreAvailable` (`utils/update/index.ts:358-364`) re-offers a saved `available` with only `isNewer` and the skipped version checked; the saved `pending` file installs after `verify`, which knows nothing about pulls; the job's saved find does the same (`UpdateCheckWorker.kt:229-235`). Model: `PickTrustSaved.cfg` (4 steps) and `LifeTrustSaved.cfg` (8 steps), `NeverInstallYanked`. Even with every release guard on, 1.1.2 still fails this (`PickTodayGuarded.cfg`, 5 steps). **Medium.**
-6. **A release Android refuses on this phone is downloaded again every day.** Nothing remembers a failed install. Today's causes: the 150 MB cap, a minSdk raise, a versionCode that didn't go up, a different signer after a lost key, and refusals no metadata predicts (Play Protect, a phone maker's install policy, the developer verification Android is rolling out; see below). Model: `PickNoMemory.cfg` and `LifeNoMemory.cfg`, `NoDailyLoop`. **Medium.**
+1. **The universal APK is 110 MB and every shipped updater refuses anything over 150 MB.** `AppUpdater.kt:36` (`MAX_BYTES = 150L * 1024 * 1024`), enforced at `:129`, `:216` and `:228`. The same cap is in 1.0 and 1.1. The universal APK went from 53 MB (0.33) to 110 MB (1.0) in one release. One more jump like that and every phone that installed the universal APK, on any version from 0.23 to 1.1.2, gets `UPDATE_INVALID` every day, forever. No later code can fix it for them, and no release check stops it today. Model: `MigRelative.cfg` shows the same class of bug for a guard that only compares with the previous release. **High, cannot be fixed afterwards.**
+2. **A release that needs a newer Android is offered anyway, and then nothing else is.** Neither picker knows a release's minSdk (`check.ts:108-126`, `ReleasePicker.kt:100-110`), and `verify` doesn't check it (`AppUpdater.kt:340-353`). When an Expo or React Native upgrade raises minSdk from 24, an Android 7 phone is offered the new release, downloads it, and Android refuses it. The next check picks the same release. Model: `MigRelative.cfg`, `NeverOfferUninstallable` breaks in 3 steps. **High once minSdk moves.**
+3. **Any change to the tag shape makes the release invisible.** `check.ts:58` and `ReleasePicker.kt:17` accept only `^v(\d+)\.(\d+)(?:\.(\d+))?$`. The release guard checks only the previous tag's updater (`scripts/check-updater-reach.js:196-205`). Model: `MigNoDrafts.cfg` and `MigUiLatest.cfg` show how a new tag shape strands 1.1.2 and 1.0. **High if the scheme ever changes.**
+4. **"Newer" is decided by the tag, but Android decides by versionCode.** `isNewer` compares tags (`check.ts:70-77`, `ReleasePicker.kt:69-75`); Android compares versionCode (`AppUpdater.kt:347`). The scheme `major*10000 + minor*100 + patch` (`scripts/bump-version.js:54`) is guarded only by `bump-version.js:27-28`. **Medium.**
+5. **A pulled release still installs from a saved find.** `restoreAvailable` (`utils/update/index.ts:358-364`) re-offers a saved `available` with only `isNewer` and the skipped version checked; the saved `pending` file installs after `verify`, which knows nothing about pulls; the job's saved find does the same (`UpdateCheckWorker.kt:229-235`). Model: `LifeTrustSaved.cfg`, `NeverInstallYanked` breaks in 8 steps. No release guard can fix this for 1.1.2. **Medium.**
+6. **A release Android refuses on this phone is downloaded again every day.** Nothing remembers a failed install. Today's causes: the 150 MB cap, a minSdk raise, a versionCode that didn't go up, a different signer after a lost key, and refusals no metadata predicts (Play Protect, a phone maker's install policy). Model: `PickNoMemory.cfg` (4 steps) and `LifeNoMemory.cfg` (8 steps), `NoDailyLoop`. **Medium.**
 7. **The SHA-256 the app checks comes from GitHub, not from us.** The digest is whatever GitHub computed over whatever was uploaded (`check.ts:100-102`). Anyone with write access to releases (a leaked token, a compromised workflow) can replace an APK with another of our genuinely signed releases, for example one we pulled, and it passes every check: digest, signer, higher versionCode. Model: `TrustGithubDigest.cfg`, `NeverInstallUnverified` breaks in 6 steps. Android's signer check still stops anything not signed by us. **Medium.**
 
 ### Everything else checked
@@ -71,22 +65,21 @@ Severity: **high** can strand people with something we are likely to do; **mediu
 | 1.10 vs 1.9, 1.2 vs 1.2.0 | Numeric per part (`check.ts:70-77`); a missing patch is 0 (`:59`). Correct. | none | no |
 | Suffixed prereleases (`-beta`, `-rc`) | Tag rejected and `prerelease: true` skipped (`check.ts:111`). But the installed version itself must stay numeric: on a version like `1.3.0-beta1`, `parseVersion` (`:63-67`) returns null and a beta build never updates. | medium (if betas ship) | yes, for the beta build |
 | Calendar versions | `v2027.1` parses; its versionCode 20,270,100 × 10 fits. `yyyymmdd` as one number overflows 2,100,000,000 after × 10. | medium | yes, if chosen |
-| More than 20 releases between checks | Only a run of 20 releases this phone can't take hides the last good one. Model: `PickWindow.cfg`, `NeverStranded` breaks in 4 steps. | medium (if a nightly channel starts) | yes |
-| Latest mark misuse | Matters only to 0.23 to 1.0. A release made by hand in the GitHub UI gets the mark by default. Model: `PickLatestOnly.cfg`, 2 steps. | low | until the next feature release |
+| More than 20 releases between checks | Only a run of 20 releases this phone can't take hides the last good one. Model: `MigNoDrafts.cfg`. | medium (if a nightly channel starts) | yes |
+| Latest mark misuse | Matters only to 0.23 to 1.0. A release made by hand in the GitHub UI gets the mark by default. Model: `MigUiLatest.cfg`, 2 steps. | low | until the next feature release |
 | Asset names | Hard-coded `Maglev-${tag}-${abi}.apk` (`check.ts:98`, `ReleasePicker.kt:85`). A rename, dropping the universal APK, or GitHub dropping `digest` hides the release. | medium | yes |
 | ABI digit | `versionCode % 10` → ABI (`check.ts:15`, `ReleasePicker.kt:16`, `plugins/withAbiSplits.js`). A new ABI digit, or an unreadable versionCode, gives no update. | low today | yes |
-| Key rotation | `ReleaseSigner.RELEASE_CERTS` has one digest (`ReleaseSigner.kt:29-31`). `verify` (`AppUpdater.kt:350-351`) accepts an APK whose lineage holds the installed signer, so a planned rotation works. A refactor that compares the APK's current signer with the built-in list breaks after rotation. Model: `TrustPinExact.cfg`, 6 steps. A lost key (no lineage) means Android refuses every update; today the phone downloads and fails daily. | low | lost key only |
+| Key rotation | `ReleaseSigner.RELEASE_CERTS` has one digest (`ReleaseSigner.kt:29-31`). `verify` (`AppUpdater.kt:350-351`) accepts an APK whose lineage holds the installed signer, so a planned rotation works. A refactor that compares the APK's current signer with the built-in list breaks after rotation. A lost key (no lineage) means Android refuses every update; today the phone downloads and fails daily. | low | lost key only |
 | Archive signers unreadable | `verify` reads `signingInfo` of the downloaded archive. A null `signingInfo` (reported on some phones for archives; `signingCertificateHistory` is null for multi-signer APKs) gives "different signer", every day. | low | yes, on such phones |
 | Update ownership | `setRequestUpdateOwnership(true)` is called on every install (`AppUpdater.kt`), but Android honours it only on the first install of a package; on an update it does nothing. Harmless, but it doesn't do what the comment says. | none | no |
 | Repo rename or transfer | URLs name `Kaos599/Maglev`. GitHub redirects a moved repository until someone creates a new one at the old name. | low | only if the old name is reused |
 | Rate limit | 60 unauthenticated API requests an hour per IP. `ReleaseFeed.kt:94-98` waits for the reset. | low | delay only |
 | API outage or `api.github.com` blocked | One source, no fallback. | low | delay only, but forever where blocked |
 | Stepping stone | No concept. | medium (if we need one) | could corrupt data rather than strand |
-| JS and Kotlin pickers disagree | A line-by-line copy kept in step by hand (`ReleasePicker.kt:6-11`). Model: `PickDrift.cfg`, `PickersAgree` breaks in 2 steps. | medium | for the job's notices |
+| JS and Kotlin pickers disagree | A line-by-line copy kept in step by hand (`ReleasePicker.kt:6-11`). | medium | for the job's notices |
 | Downgrade | `verify` refuses a versionCode that isn't higher (`AppUpdater.kt:347`). Android refuses too. | none | no |
 | Release seen half-uploaded | The workflow publishes the release, then uploads assets. A check in between sees no asset. | low | no, next check |
 | A release that breaks the updater | If a release breaks both the JS and the Kotlin updater, those phones are stranded on it. | medium | yes |
-| Developer verification | Android is rolling out a requirement that apps come from verified developers (select markets from September 2026, everywhere in 2027), with an "advanced flow" for unverified ones and new `PackageInstaller` failure codes in API 36.1. If it covers sideloaded updates, every self-update could fail for reasons no metadata shows. | unknown | possibly; see [Not settled](#not-settled) |
 
 ## What Android and GitHub actually do
 
@@ -121,272 +114,233 @@ So after a rotation, depending on the phone, the archive's signer is the old key
 - TUF, the reference design for update security, adds a version number to signed metadata so a client never accepts older metadata than it has seen, and an expiry so a frozen copy eventually stops being trusted.
 - Obtainium relies on Android's same-signer check.
 
-## Trust: what we believe, and why
+## The manifest
 
-### Two roots
-
-1. **The APK signing certificate decides what can install.** Its SHA-256 is pinned in the app (`ReleaseSigner.RELEASE_CERTS`), and Android enforces the same thing on every update. The updater checks it before installing only so it never hands Android a file Android will refuse. Nothing else can widen this: the manifest never lists signers the app should accept.
-2. **The update key decides what should install.** A new ECDSA P-256 key (`UPDATE_SIGNING_KEY`) signs the feed and every release's manifest. Its public half is pinned in the app, together with a second, backup public key whose private half is kept offline. This key can hide a release, pull one, or change its minSdk; it can never make a foreign or older APK install, because root 1 still holds.
-
-### Why sign the metadata at all
-
-Without a signature, anyone who can change what GitHub serves (a leaked token with write access to releases, a workflow compromise, a stale mirror or cache) can:
-
-- **strand phones after they leave**: a fake "pulled" flag, a fake minSdk or a fake size, once remembered, hides a release for good (`TrustUnsigned.cfg`, 5 steps);
-- **install a release we pulled**: swap the APK behind a release for another of our signed releases, and GitHub's digest matches the swap (`TrustGithubDigest.cfg`, 6 steps);
-- **roll a phone back to an old view**: replay an old feed in which a release was not yet pulled (`TrustNoSerial.cfg`, 5 steps).
-
-Signing also makes mirrors safe to use: a mirror can serve a signed feed but can't change it.
-
-### Which key, which code
-
-The source lists already use exactly this pattern: `lists/sources.json` is signed by `pages.yml` with `LISTS_SIGNING_KEY`, an **ECDSA P-256** key (not Ed25519), verified by `ListSignature.verify` with `SHA256withECDSA` from `java.security`, which works on every Android level Maglev supports, and the app applies only a higher `serial` (`utils/lists/check.ts`).
-
-Recommendation: **reuse the code, not the key.** Generalise `ListSignature.verifyWith` to take a public key (it already does) and pin two update keys next to `ListKeys`. Use a separate key because:
-
-- the lists key signs on every Pages deploy from `main`; the update key should sign only in the release workflow, inside a GitHub environment that requires the owner's approval (free on public repositories);
-- a leak of one must not let anyone sign the other.
-
-Ed25519 would need a library on Android below 13; ECDSA P-256 needs nothing.
-
-### Anti-rollback
-
-The feed carries `serial`, a number that only goes up (the release workflow uses `yyyymmddNN` in UTC, like `sources.json`). The app saves the highest serial it accepted and refuses a lower one. It keeps every "pulled" flag it ever accepted from a signed feed, for good: un-pulling a release means publishing a new one. `NoRollbackFeed` and `NeverInstallYanked` hold in `UpdateTrust.cfg`.
-
-### What the app may remember
-
-Only two things stick across checks, and both come only from trusted sources:
-
-- **pulled releases**, only from a signed feed;
-- **"can't install here"**, only when the bytes on disk were exactly the release's (SHA-256 matched the signed manifest) and then `verify` or Android refused them for a reason that doesn't change (minSdk, ABI, signer, `FAILURE_INCOMPATIBLE`, `FAILURE_INVALID`, `FAILURE_BLOCKED`). A cancelled install, a full disk, a network error or a mismatched download is never remembered (`TrustRememberAny.cfg`, `PickRememberTransient.cfg`, `LifeRememberTransient.cfg`). It is keyed by versionCode and cleared when the app is updated.
-
-### Unsigned data
-
-GitHub's API list and `digest` are still used, only for finding releases when no signed feed is reachable. A release found that way is installed only with a signed per-release manifest (each release carries one), and every APK check still runs. If no signed manifest is reachable at all (both update keys lost, or the signing step broken for good), the app falls back to tags and GitHub digests with every check on the APK itself, and writes nothing that sticks. That is the old behaviour, so even losing both keys doesn't strand anyone; it only costs the "know before downloading" guarantees.
-
-### What this does not stop
-
-- **Freezing**: someone who controls what GitHub serves can keep showing a phone the last signed feed it saw, hiding releases published after it, and so withhold a pull the phone hasn't seen yet. A newer genuine release it hides is not installed; an older one it shows was genuinely released by us. TUF stops this with an expiry; we recommend against an expiry for now (see [Decisions](#decisions)).
-- **A stolen update key** lets someone hide or pull releases and change minSdk. It can't install anything we didn't sign. The backup key replaces it in the next release.
-- **A stolen APK key** is the same disaster as for every Android app; the rotation lineage and a release that pins the new certificate are the only way out.
-
-## The feed and the manifest
-
-**Per release**, `maglev-update.json` and `maglev-update.json.sig` (base64 DER signature over the exact bytes):
+Every release carries one file, `maglev-update.json`, and its signature `maglev-update.json.sig` (base64 of the DER ECDSA signature over the file's exact bytes):
 
 ```json
 {
   "schema": 1,
-  "versionName": "1.2",
+  "tag": "v1.3",
+  "versionName": "1.3",
+  "versionCode": 10300,
   "publishedAt": "2027-01-10T12:00:00Z",
   "minSdk": 24,
   "requiresFromVersionCode": 0,
   "assets": [
-    { "abi": "arm64-v8a",   "name": "Maglev-v1.2-arm64-v8a.apk",   "versionCode": 102004, "sha256": "…", "size": 41943040 },
-    { "abi": "armeabi-v7a", "name": "Maglev-v1.2-armeabi-v7a.apk", "versionCode": 102001, "sha256": "…", "size": 39845888 },
-    { "abi": "x86_64",      "name": "Maglev-v1.2-x86_64.apk",      "versionCode": 102003, "sha256": "…", "size": 42991616 },
-    { "abi": "universal",   "name": "Maglev-v1.2-universal.apk",   "versionCode": 102000, "sha256": "…", "size": 115343360 }
+    { "abi": "arm64-v8a",   "name": "Maglev-v1.3-arm64-v8a.apk",   "versionCode": 103004, "sha256": "…", "size": 41943040 },
+    { "abi": "armeabi-v7a", "name": "Maglev-v1.3-armeabi-v7a.apk", "versionCode": 103001, "sha256": "…", "size": 39845888 },
+    { "abi": "x86_64",      "name": "Maglev-v1.3-x86_64.apk",      "versionCode": 103003, "sha256": "…", "size": 42991616 },
+    { "abi": "universal",   "name": "Maglev-v1.3-universal.apk",   "versionCode": 103000, "sha256": "…", "size": 115343360 }
+  ],
+  "pulled": [
+    { "versionCode": 10201, "tag": "v1.2.1" }
   ]
 }
 ```
 
-- `versionCode`, `minSdk`, `abi` and `size` are read from each built APK (`aapt2 dump badging`, `apksigner`), never computed from the tag.
-- `minSdk` is per release; per asset if it ever differs.
-- `requiresFromVersionCode`: a stepping stone. A phone below it is offered the newest release it can take, which brings it up to the stone, and then this one.
-- No `signers` field. The release guard checks each APK's certificate against the pinned list instead.
-- Fields are only added. A reader ignores fields it doesn't know. `schema` goes up only for a change an old reader would misread; a reader skips a manifest whose schema it doesn't know.
+- `versionCode` (top level) is the base code, `major × 10,000 + minor × 100 + patch`. Each asset's `versionCode` is the APK's own code, base × 10 + ABI digit. Both, the `minSdk`, the `abi` and the `size` are read from the built APKs (`aapt2 dump badging`), never computed from the tag.
+- `requiresFromVersionCode` is a **base** code. The phone compares it with its installed versionCode divided by 10 (rounded down), so the ABI digit never decides.
+- `pulled` lists every release ever pulled, by base versionCode and tag. It only grows.
+- No `signers` field. What may install is decided by the certificate pinned in the app, never by the manifest.
+- Fields are only added. A reader ignores fields it doesn't know and skips a manifest whose `schema` it doesn't know.
 
-**The feed**, `feed.json` and `feed.json.sig`:
+There is no feed, no serial, no `update-feed` release and no mirror.
 
-```json
-{
-  "schema": 1,
-  "serial": 2027011001,
-  "generatedAt": "2027-01-10T12:05:00Z",
-  "repositoryId": 1441873455,
-  "feeds": ["https://github.com/Kaos599/Maglev/releases/download/update-feed/feed.json",
-            "https://<pages site>/maglev/update/feed.json"],
-  "releases": [ { "tag": "v1.2", "yanked": false, "manifest": { "…": "the release's manifest, verbatim" } } ]
-}
-```
+## Trust: what we believe, and why
 
-- Every live release is listed, so one request covers all of them; no window.
-- `feeds` lists where the next feed can be found. The Pages site is the host that already serves `lists/sources.json` (`SOURCES_URL` in `utils/lists/check.ts`). The app saves the list from the newest signed feed, so a repository move or a new mirror reaches phones through the feed itself.
-- The workflow rebuilds it on every release and every "pull a release" run, from the signed per-release manifests, so the feed is never the only copy of anything.
+### Two roots
+
+1. **The APK signing certificate decides what can install.** Its SHA-256 is pinned in the app (`ReleaseSigner.RELEASE_CERTS`), the APK's rotation lineage is read, and Android enforces the same thing on every update, together with a higher versionCode. The models leave out these two Android rules as invariants because they hold in every design; the updater checks them first only so it never downloads what Android will refuse.
+2. **The update key decides what should install.** A new ECDSA P-256 key signs every manifest. The app pins its public half and a backup public key whose private half is kept offline; when the main key is lost, the backup signs from the next release. This key can hide a release, pull one, or change its minSdk; it can never make a foreign or older APK install.
+
+The verify code is the one the source lists already use: `ListSignature.verifyWith` (`SHA256withECDSA` from `java.security`, every Android level Maglev supports). `lists/sources.json` is signed with ECDSA P-256 too, not Ed25519. The update key is separate from `LISTS_SIGNING_KEY`, so a leak of one doesn't let anyone sign the other. How the key is held (a tag ruleset and an environment that needs the owner's approval) is being set up separately; this design only needs "the update key signs only in the release workflow".
+
+### Pulls
+
+A pull does two things at once:
+
+- it marks the release a prerelease on GitHub, which 1.1 to 1.1.2 and the new updater both skip right away;
+- it adds the release to `pulled` in every manifest signed from then on.
+
+The phone keeps the union of the `pulled` lists from every verified manifest it has ever seen, for good. Between a pull and the next release, the prerelease flag is all the phone has; it is not signed, so it is used only to **skip** a release, never to install one. Un-pulling a release means publishing a new one.
+
+Taking only the newest manifest's list is not enough: someone who deletes that manifest and clears the flag brings a pulled release back (`TrustNonSticky.cfg`, 10 steps).
+
+### What sticks
+
+Only two things are saved across checks:
+
+- **pulled releases**, only from verified manifests;
+- **"can't install here"**, only when the bytes on disk were exactly the release's (SHA-256 matched the signed manifest) and then `verify` or Android refused them for a reason that doesn't change (minSdk, ABI, signer, `FAILURE_INCOMPATIBLE`, `FAILURE_INVALID`). A cancelled install, a full disk, `FAILURE_BLOCKED`, a network error or a mismatched download is never remembered (`PickRememberTransient.cfg`, `LifeRememberTransient.cfg`, `LifeBlockedForGood.cfg`). It is keyed by versionCode and cleared when the app is updated.
+
+Believing unsigned manifests would let a fake "pulled" entry, a fake minSdk or a fake size stick after the attacker is gone (`TrustUnsigned.cfg`, 5 steps).
+
+### The unsigned fallback
+
+GitHub's API list, tags and `digest` field are not signed by us. The exact rule:
+
+- **Never automatic.** The new updater never installs anything found only through tags and GitHub digests on its own. If no verified manifest offers anything, the check offers nothing and says why ("Couldn't verify the update information").
+- **By hand only**: Settings > Updates > "Check GitHub without the update signature", behind a warning. It reads plain tags only, runs every APK check (pinned signer and lineage, package, versionCode above the installed one, minSdk, ABI, the release not in the pulled list), uses GitHub's digest for the SHA-256, and **writes nothing that sticks**: no pulled list, no "can't install here", no skip.
+- **A crash backup.** The stepping stone and the next three releases also keep 1.1.2's list reader. It runs on its own only when the new picker throws (a bug in it), never when it simply finds nothing, under the same rules as the manual path. A malformed or hostile manifest must make the new picker find nothing, never throw. It is removed once the new picker has been out for three releases without a crash report.
+
+The owner's rule was "never automatic once a signed manifest has been accepted". The model shows that the time before the first acceptance is not safe either: someone who deletes every manifest before a phone's first check could feed it a swapped APK through the fallback (`TrustFirstCheckFallback.cfg`, 7 steps, the same as `TrustAutoFallback.cfg`). Every phone that runs the new updater got it from a release that carried a signed manifest, so "never automatic" loses nothing. Recommendation: never automatic, full stop.
+
+If both update keys are lost, phones on the new updater find nothing until you use the manual path, and a release that pins a new update key, installed by hand or through the manual path, brings them back. `TrustNoBackupKey.cfg` (3 steps) shows why the backup key exists.
+
+### What this does not stop
+
+- **Withholding a pull the phone hasn't seen yet.** Someone who controls what GitHub serves can clear the prerelease flag and delete every manifest signed after the pull. A phone that never saw any of those manifests can then install the pulled release, which is still a release we built and signed. There is no expiry to stop this; it needs write access to our releases.
+- **A stolen update key** lets someone hide or pull releases and change minSdk. Nothing installs that we didn't sign.
+- **A stolen APK key** is the same disaster as for every Android app.
 
 ## Check, pick, download, verify, install
 
-One picker, in Kotlin, called by the background job and by the app through the native module. The steps below are what `ReleasePicking.cfg` and `UpdateLifecycle.cfg` check.
+One picker, in Kotlin, used by the background job and by the app through the native module. `ReleasePicking.cfg` and `UpdateLifecycle.cfg` check these steps.
 
-**Check.**
-1. Fetch the feeds in the saved `feeds` list, in order, until one verifies with a pinned update key and has a serial at least the saved one. Downloads from `github.com` don't count against the API limit.
-2. Otherwise, the paged API list by repository id (`GET /repositories/1441873455/releases?per_page=100`, following `Link: rel="next"` until a page holds nothing newer than the installed versionCode), with each candidate's signed `maglev-update.json`.
-3. Otherwise, the last-resort path above (tags and digests). If nothing is reachable, the check failed: saved finds stay as they were and nothing is installed from them until a check succeeds.
+**Check.** `GET /repositories/1441873455/releases?per_page=100` (the id survives renames and transfers), following `Link: rel="next"` until a page holds nothing newer than the installed versionCode. For each release newer than the installed one, newest first, fetch `maglev-update.json` and its signature from the release's download URL (on `github.com`, not counted against the API limit) and verify it with a pinned key. A missing manifest, a bad signature, a manifest whose `tag` or `versionCode` doesn't match the release, or a schema it doesn't know: that release is skipped and the next one is read (`PickNewestOnly.cfg` shows why the newest one alone is not enough). Add every verified manifest's `pulled` list to the saved list.
 
-**Pick.** Keep releases that are not drafts, not prereleases, not pulled (in the feed or in the saved list), with `minSdk <= Build.VERSION.SDK_INT`, with an asset for an ABI in `Build.SUPPORTED_ABIS` (falling back to universal) whose `versionCode` is higher than the installed one and not in "can't install here", and with `requiresFromVersionCode <= installed`. Offer the highest versionCode. Skip-this-version stores a versionCode too.
+**Pick.** Keep releases that are not drafts and not prereleases (the flag only skips), not in the saved pulled list, with `minSdk <= Build.VERSION.SDK_INT`, with an asset for an ABI in `Build.SUPPORTED_ABIS` (else universal) whose `versionCode` is above the installed one and not in "can't install here", and with `requiresFromVersionCode <= installed / 10`. Offer the highest. Skip-this-version stores a versionCode.
 
-When the newest release overall needs a newer Android than this phone has, the card says so once: "Maglev 3.0 needs Android 9. This phone stays on 2.4, the last version for Android 7." The same text goes under "Up to date".
+When the newest release needs a newer Android than this phone has, the card says so once: "Maglev 3.0 needs Android 9. This phone stays on 2.4, the last version for Android 7."
 
-**Download.**
-- Only when the manifest's size plus a margin (the session's copy and the extracted app; start with 2.5 × size) fits in free space (`StorageManager.getAllocatableBytes` on API 26+, `usableSpace` below).
-- On its own only on an unmetered network; on mobile data only after a tap, and the button shows the size.
-- One native download for the app and the job; a second caller for the same file joins it.
-- `Range` resumes from the part on disk, with `If-Range` on the ETag so a changed file starts over. The part survives Maglev closing.
-- The download stops at the manifest's size; there is no other cap, beyond refusing a manifest that says more than 2 GiB (GitHub's limit).
+**Download.** Only with the manifest's size times 2.5 free (the APK, the session's copy and the extracted app; `StorageManager.getAllocatableBytes` on API 26+); on its own only on an unmetered network; on mobile data only after a tap that shows the size; one native download for app and job; `Range` resume with `If-Range` on the ETag; stop at the manifest's size; refuse a manifest that says more than 2 GiB (GitHub's limit per file).
 
-**Verify** (before every install, from every path: the card, auto install, the notification):
-1. SHA-256 equals the signed manifest's (or, on the last-resort path only, GitHub's digest).
-2. File size equals the manifest's.
-3. Package name is `com.maglev`.
-4. versionCode equals the manifest's for that asset and is higher than the installed one.
-5. The APK's minSdk (`applicationInfo.minSdkVersion`, API 24+) is at most the phone's.
-6. Its native libraries are for an ABI the phone supports (universal always passes).
-7. Its signer lineage (`signingCertificateHistory`, else `apkContentsSigners`, else `GET_SIGNATURES` below 28 or when null) holds the installed copy's signer, and that signer is in the pinned list.
-8. The release is still the pick and not pulled: a fresh check right before the session (`UpdateLifecycle.cfg`); if no check can be made, wait.
+**Verify**, before every install, from every path:
+1. SHA-256 and size equal the signed manifest's.
+2. Package name is `com.maglev`.
+3. versionCode equals the manifest's for that asset and is above the installed one.
+4. minSdk (`applicationInfo.minSdkVersion`) is at most the phone's; the native libraries suit one of its ABIs.
+5. The signer lineage (`signingCertificateHistory`, else `apkContentsSigners`, else `GET_SIGNATURES` below API 28 or when null) holds the installed copy's signer, which is in the pinned list.
+6. A fresh check right before the session: the release is still the pick and not pulled. If no check can be made, wait.
 
-**Install.** Commit a session with `USER_ACTION_NOT_REQUIRED` where allowed; handle every status:
+**Install.** Commit with `USER_ACTION_NOT_REQUIRED` where allowed.
 
-| Status | What Maglev does | Remembered as "can't install here"? |
+| Status | What Maglev does | "Can't install here"? |
 |---|---|---|
-| `PENDING_USER_ACTION` | Show Android's screen (or a notice when in the background). Keep the session id. | no |
-| `SUCCESS` | Android restarts Maglev; `MY_PACKAGE_REPLACED` clears the folder, the finds and the cached list. | no |
+| `PENDING_USER_ACTION` | Show Android's screen (a notice in the background). Keep the session id. | no |
+| `SUCCESS` | Android restarts Maglev; the folder and saved finds are cleared. | no |
 | `FAILURE_ABORTED` (you cancelled) | Keep the file; offer Install again. | no |
 | `FAILURE_STORAGE`, `FAILURE_CONFLICT`, `FAILURE_TIMEOUT`, `FAILURE` | Keep the file; say why; try again later. | no |
-| `FAILURE_INCOMPATIBLE`, `FAILURE_INVALID`, `FAILURE_BLOCKED` with the release's exact bytes | Delete the file, remember its versionCode, pick again. | yes |
+| `FAILURE_BLOCKED` | Keep the file; say Android blocked it. "Install automatically" tries again at most twice; after that only your tap installs (`LifeRetryForever.cfg`). | no |
+| `FAILURE_INCOMPATIBLE`, `FAILURE_INVALID`, with the release's exact bytes | Delete the file, remember the versionCode, pick again. | yes |
 
-When a check sees the release pulled while Android's confirm screen is waiting, Maglev abandons that session (`abandonSession`), so a confirm screen left open for hours can't install a pulled release once Maglev knows (`LifeTrustSaved.cfg` shows the version that doesn't).
+A check that sees the release pulled while Android's confirm screen waits abandons that session (`abandonSession`).
 
-## Scaling: what we can change later without stranding anyone
+## Legacy guards
 
-### Version numbers
+These are absolute limits on every release a legacy generation can see, never a comparison with the release before (`MigRelative.cfg`: a guard that only asks "did minSdk go up since the last release" lets a plain-tagged release with a raised minSdk through right after one that already raised it, in 3 steps):
 
-- **Tag grammar.** The new updater never reads the tag; the manifest's versionCode decides. Tags can become anything, but only once 0.23 to 1.1.2 are dropped (see [Migration](#migration-every-generation-already-installed)); until then every normal release keeps `v<major>.<minor>[.<patch>]`.
-- **Headroom.** versionCode = (major × 10,000 + minor × 100 + patch) × 10 + ABI digit. Play's cap of 2,100,000,000 allows major up to 20,999. No change needed.
-- **minor or patch reaching 100.** `bump-version.js` refuses it today and says to bump the next part up. Keep that: 1.99 is followed by 2.0.
-- **2.0** is just a higher number. **Calendar versions** (`2027.1`) fit: 2027 × 10,000 × 10 = 202,700,000. A **fourth part** or `yyyymmdd` doesn't fit this formula; it would need a new formula whose first value is above every code ever shipped, which the release guard checks.
-- **Betas.** The new updater compares versionCodes, so a beta build with a non-numeric versionName updates normally.
+- **minSdk at most 24** for every APK of a legacy-visible release. 24 is the minSdk of every release so far (`minSdk` in React Native's `gradle/libs.versions.toml`; `app.json` doesn't override it), and so the lowest Android any legacy copy can be on. The workflow reads it from each APK.
+- **Every APK at most that tag's `MAX_BYTES`**: 150 MB for every tag from 0.23 to 1.1.2. The workflow reads `MAX_BYTES` from each legacy tag's `AppUpdater.kt` and uses the smallest. Warn at 90%.
+- **versionCode above every earlier release's**, for every APK, whatever the tag.
+- **The latest mark only on a plain `v<major>.<minor>`, normal release.** Every publish of a release with any other tag passes `make_latest: false` explicitly, including the step that turns a draft into a published release (GitHub's default is "latest" for a new non-prerelease). After every publish and every pull, the workflow calls `GET /repos/Kaos599/Maglev/releases/latest` and fails unless it returns the plain tag it intended (`MigUiLatest.cfg`: a new-shape release holding the mark leaves 0.23 to 1.0 with nothing, in 2 steps). Never tick "Set as latest release" in the web UI for a release whose tag isn't plain.
+- **The 1.1.2 window**: after every publish and every pull, the 20 newest releases an unauthenticated list shows must hold a plain, normal, unpulled release that passes the guards above.
 
-### APK size
+`scripts/check-updater-reach.js` needs two fixes for this. `make-latest <tag>` exits with an error for a tag it can't parse; it must print `false` for any tag that isn't plain `v<major>.<minor>`. And the reach check must accept a non-plain tag: then it skips "will old updaters see it" (they won't, by design) and checks instead that the release isn't legacy-visible and that the window and latest rules above still hold.
 
-The new updater has no fixed cap: it trusts the signed size, checks free space, refuses above 2 GiB, resumes, and asks before using mobile data. The 150 MB cap stays a hard release check for as long as 0.23 to 1.1.2 can see a release, with a warning at 135 MB. When the universal APK can't stay under it, see [Migration](#migration-every-generation-already-installed).
+## Migration and the legacy horizon
 
-### minSdk
+The first release with the new updater is the **stepping stone**: a plain `v<major>.<minor>` tag with the latest mark, minSdk 24, every APK under 150 MB. Every legacy generation can reach it, and installing it puts the new updater on the phone. `Migration.cfg` checks a phone starting on each generation, through the stone, while later releases use new tags, raise minSdk or cross 150 MB.
 
-The new updater offers the newest release this phone can install and tells the user they are on the last version for their Android. Never pull the newest release for a given minSdk. Old updaters (0.23 to 1.1.2) can't read minSdk, so a raise must be invisible to them; see [Migration](#migration-every-generation-already-installed).
+After the stone, a release that old updaters must not see (minSdk above 24, an APK over 150 MB, a new tag scheme) gets a tag they can't read, for example `v3.0.0-a26`, as a normal release without the latest mark. A release they could install keeps a plain tag.
 
-### ABI
+### The 0.23 to 1.0 horizon
 
-The new updater picks by the manifest's `abi` field against `Build.SUPPORTED_ABIS`, not by the versionCode's last digit, so a new ABI (riscv64) just needs a new digit and a new asset. Old updaters keep finding their own ABI's asset by name.
+They read only the latest release. As long as the mark stays on the newest plain release, they reach it, whenever they check. No horizon, provided the guards above hold.
 
-### Signer rotation
+### The 1.1 to 1.1.2 horizon
 
-Rotate with `apksigner rotate` and sign with `--lineage`, keeping the default `--rotation-min-sdk-version` (33): phones on 24 to 32 keep seeing the original key, 33+ see the new one with the old one in its history. Before the first release signed with the new key, ship a release that pins both certificates. `verify` already accepts a lineage that holds the installed signer, and `TrustPinExact.cfg` shows why it must keep reading the lineage. A lost key with no lineage can't be fixed by any updater; the app should say "reinstall needed" once instead of failing daily (the "can't install here" memory does that).
+They read the 20 newest releases. Every release that isn't plain pushes the stone one place down. A phone that doesn't check before about 19 such releases come out sees only releases it can't read, and stays where it is.
 
-### Repository moves and outages
+**Recommended (pending the owner): turn superseded releases back into drafts.** After every publish, the workflow turns a release after the stone back into a draft when it is superseded for every Android: a newer, unpulled, normal release needs no newer Android than it does. The stone is never drafted. Drafts are invisible to unauthenticated readers, so the 20 newest stay short: the stone, the newest release for each minSdk, and their prereleases. Two rules come with it:
 
-The API is called by repository id, which survives renames and transfers. The signed feed's `feeds` list tells phones where the next feed lives, so moving the feed is a release like any other. The Pages mirror covers a blocked or down `github.com` release host for the feed; APKs still come from GitHub releases, so a long GitHub outage delays updates but strands no one. `PickFeedOnly.cfg` shows why the API fallback must stay.
+- **Never draft the last release for an Android.** `MigDraftAll.cfg` drafts every older release: a prerelease comes out, the normal release before it goes to drafts, and a phone on the new updater is offered only the stone (3 steps).
+- **A pull brings back what it superseded.** The model found this one: release 2, then release 3 (2 goes to drafts), then 3 is pulled. Without bringing 2 back, a phone is offered only the stone.
 
-### Stepping stones
+Without the drafts and the window check, `MigNoDrafts.cfg` strands a 1.1.2 phone after two new-tag releases (the model's window is 2, standing for 20).
 
-`requiresFromVersionCode` in the manifest. The picker skips a release whose stone this phone hasn't reached and offers the newest release below it instead. The release workflow refuses to pull a stone.
+Test plan before the owner decides, in a fork with the same workflow:
 
-## Decisions
+1. Publish a release, then turn it into a draft: `gh api -X PATCH repos/<fork>/releases/<id> -F draft=true`. Check the call is allowed for a published release and that the tag stays.
+2. Without a token: `curl -s 'https://api.github.com/repositories/<fork id>/releases?per_page=100'` and `curl -s 'https://api.github.com/repos/<fork>/releases?per_page=20'`. The draft must be absent from both.
+3. Without a token: `curl -sI https://github.com/<fork>/releases/download/<tag>/<asset>`. Expect 404, so nothing can download a draft's APK.
+4. `curl -s https://api.github.com/repos/<fork>/releases/latest` returns the intended plain release.
+5. Turn it back into a published release with `make_latest=false`, and check `/releases/latest` again.
+6. Check the F-Droid repo build and Obtainium ignore the draft.
 
-### 1. Where the feed lives
+**Keep the 1.1.2 list path as a backup.** The stone and the next three releases keep 1.1.2's list reader as the crash backup described under [the unsigned fallback](#the-unsigned-fallback).
 
-| Option | Pros | Cons |
-|---|---|---|
-| A. Asset on a fixed `update-feed` prerelease, written by the release workflow | No new host; pulling a release is one workflow run, minutes; 0.23 to 1.1.2 ignore it | The asset is replaced in place (delete, upload), so for a moment there is none; anyone with release write access can delete it |
-| B. File on `main`, served from `raw.githubusercontent.com` | Reviewed and versioned | Pulling a broken release waits for a pull request into `main` and its CI; a new allowed host |
-| C. GitHub Pages, next to `lists/sources.json` | Already a host the app reads, already a signing step in `pages.yml` | Deploys only from `main`, so it lags a release |
+**Dropping a generation.** When the owner decides 0.23 to 1.1.2 are no longer worth the promises, the release notes of the release that drops them say so, and the guards stop checking them.
 
-**Recommendation: A as the primary, C as a signed mirror.** With the feed signed, where it lives decides only speed and availability, not trust. A is the fastest way to pull a release. C is filled by `pages.yml`, which copies `feed.json` and its signature from the `update-feed` release; the release workflow and the "pull a release" run trigger `pages.yml` when they finish. The app accepts whichever verified copy has the higher serial. While A is being replaced, C answers.
+## Scaling: what we can change later
 
-### 2. One native picker or two copies
+- **Tag grammar.** The new updater never reads the tag; the manifest's versionCode decides. New tag shapes are fine for releases legacy updaters must not see.
+- **versionCode headroom.** (major × 10,000 + minor × 100 + patch) × 10 + ABI digit stays under Play's 2,100,000,000 until major 20,999. `bump-version.js` already refuses a minor or patch of 100; 1.99 is followed by 2.0. Calendar versions (`2027.1`) fit; a fourth part or `yyyymmdd` would need a new formula whose first value is above every code ever shipped, which the versionCode guard checks.
+- **APK size.** No fixed cap in the new updater: signed size, free space, resume, 2 GiB ceiling, a tap on mobile data. The 150 MB guard applies only to legacy-visible releases.
+- **minSdk.** The new updater offers the newest release this phone can install and says when the phone is on the last version for its Android. Never pull or draft the newest release for a given minSdk.
+- **ABI.** Picked by the manifest's `abi` field, not the last digit, so a new ABI needs only a new digit and asset.
+- **Signer rotation.** Rotate with `apksigner rotate` and `--lineage`, keeping the default `--rotation-min-sdk-version` (33). Phones on Android below 13 keep verifying the original key, so **the original APK signing key must be kept, and keep signing, for as long as any supported Android is below 13** (minSdk below 33). Ship the new certificate in `RELEASE_CERTS` one release before the first release signed with it.
+- **Repository moves.** The API is called by repository id. Manifests and APKs come from the release's own download URLs, which GitHub redirects after a rename.
+- **Stepping stones later on.** `requiresFromVersionCode`, compared on the base code. Never pull or draft a stone.
 
-**Recommendation: one, in Kotlin, used by the app and the job.** `PickDrift.cfg` is the real risk of two copies. The cost is that the release guard can't run Kotlin in Node. The guard keeps a small JavaScript version of the schema-1 rules in `scripts/update-manifest.js` and runs each release's manifest through it for every (minSdk, ABI) pair; for 0.23 to 1.1.2 it keeps loading each tag's `check.ts`, as today. A guard that disagrees with the Kotlin picker gives a wrong guard answer, not a wrong update on a phone. The 1.1.2 TypeScript picker stays in the app only until the native one ships.
+## Other channels: the F-Droid repo and Obtainium
 
-### 3. A mirror
+`scripts/build-fdroid-repo.sh` (run by `pages.yml`) builds a self-hosted F-Droid repo from the newest GitHub releases. It excludes drafts but not prereleases or pulled releases, so a pulled release can stay in that repo. Change it to:
 
-**Recommendation: yes, the Pages mirror above, for the feed only.** It costs nothing, and because the feed is signed, a mirror can delay but not lie. APKs are not mirrored: 40 to 115 MB per ABI per release would outgrow Pages' size limits, and a GitHub outage that long is a delay, not a strand.
+- `gh release list --exclude-drafts --exclude-pre-releases`;
+- skip any release in the `pulled` list of the newest verified manifest (verify it with the same public key, in the script);
+- run on every pull too, so a pulled release leaves the repo the same day.
 
-### 4. Ed25519 or ECDSA
+F-Droid clients don't read our manifest; they follow the repo index and Android's own checks.
 
-**ECDSA P-256 with the existing `ListSignature` code, and a new key.** See [Which key](#which-key-which-code).
+Obtainium reads GitHub releases itself. Its "include prereleases" option is off by default (from its settings; not confirmed in its docs), so a pull reaches it; it follows the newest release it can parse, so a release with a raised minSdk is offered to an older phone and fails at Android's check. Maglev never updates itself when Obtainium installed it (`InstallSource.kt`), so this is Obtainium's behaviour, not ours. The release notes of a minSdk raise should say which Android it needs.
 
-### 5. Feed expiry
+## Release workflow
 
-**Recommendation: no expiry in the first version.** An expiry stops freezing, but it means a scheduled workflow must re-sign the feed every few days, and GitHub turns scheduled workflows off after 60 days without repository activity. If that ever happens, every phone would treat the feed as expired. The cost of no expiry is small: a frozen phone can only be kept from newer releases, or shown a release we pulled after it last checked, and only by someone who already controls what GitHub serves. Revisit if a nightly channel or a second maintainer appears.
+**Phase 0 checks (no app change), in `release-apk.yml`, before publishing:**
 
-## Migration: every generation already installed
+1. Legacy guards for a plain-tagged release: every APK's minSdk at most 24, every APK at most the smallest legacy `MAX_BYTES` (150 MB), warning at 90%.
+2. versionCode of every APK above every earlier release's.
+3. `make_latest` from `check-updater-reach.js make-latest`, passed explicitly on every publish; `false` for any tag that isn't plain `v<major>.<minor>`.
+4. After publishing: `GET /releases/latest` returns the intended plain tag, else the run fails.
+5. `check-updater-reach.js`: every legacy tag since 0.23, not only the previous one, with the real asset list and sizes; per-tag `MAX_BYTES`; the 20-window rule; non-plain tags handled as above; `--simulate <tag> [--size N] [--min-sdk N]`, run by CI on pull requests that touch `bump-version.js`, `withAbiSplits.js`, `utils/update/`, the update Kotlin or `release-apk.yml`.
 
-| Generation | What it needs from every release | How it moves on |
-|---|---|---|
-| 0.23 to 1.0 (latest only) | The latest mark on a plain `v<major>.<minor>` release they can install, under 150 MB, same asset names | They install the newest plain feature release, which carries the new updater |
-| 1.1 to 1.1.2 (20 newest) | Plain tags, same asset names, under 150 MB, versionCode up, a normal release in every 20, no minSdk raise they can see | They install the newest plain release, which carries the new updater |
-| The new updater | A signed feed or signed manifests | Itself |
+**Phase 1 (still no app change):** build `maglev-update.json` from the APKs, with the cumulative `pulled` list; sign it with the update key in the gated environment; verify it with the public key the release pins; publish as a draft, upload every asset and the manifest, check them, then publish (with `make_latest` explicit) and assert `/releases/latest`.
 
-The first release with the new updater is the **stepping stone** for everyone: a plain `v<major>.<minor>` tag with the latest mark, under 150 MB, minSdk unchanged. From then on:
+**"Pull a release" (`workflow_dispatch` with the tag):** mark it a prerelease; bring back from draft the release it had superseded, if any; add it to the pulled list used by the next manifest; rebuild the F-Droid repo; assert `/releases/latest`; check the 20-window rule. Refuse to pull the stone or the newest release for some minSdk unless a replacement is named.
 
-- **minSdk raise.** Publish the release that raises minSdk with a tag 0.23 to 1.1.2 can't read (for example `v3.0.0-a26`, not a prerelease), without the latest mark. Old updaters never see it, so none of them downloads it every day (`PickTodayMinSdk.cfg` shows what happens otherwise, even with every guard on). Phones still on an old updater keep getting the plain stepping stone first, then the new updater takes them the rest of the way. The latest mark stays on the newest plain release.
-- **APK over 150 MB.** Same move: the release that crosses 150 MB uses a tag old updaters can't read. A universal install on 1.1.2 then still finds the stepping stone (under 150 MB) and moves to the new updater from there.
-- **A new tag scheme.** Same.
-- **Dropping a generation.** When the owner decides 0.23 to 1.1.2 are no longer worth the promises, the release notes of the release that drops them say so, and the guard stops checking them. Until then the release guard checks every one of them on every release.
-
-## Release workflow checks
-
-In `.github/workflows/release-apk.yml`, before anything is published:
-
-1. **Size**: every APK at most 150 MB while 0.23 to 1.1.2 can see the release (fail), warn at 135 MB; never over 2 GiB.
-2. **versionCode**: read from each APK with `aapt2 dump badging`; higher than every APK of every earlier release (all ABIs), and under 2,100,000,000.
-3. **minSdk**: read from each APK; fail when it is above the previous release's unless the `allow_minsdk_raise` input is set and the tag is one old updaters can't read.
-4. **Signer**: each APK's certificate (and lineage) is in the pinned list of the app it contains and of the previous release.
-5. **Manifest**: build `maglev-update.json` from the APKs, sign it in the `release-signing` environment (owner approval), verify the signature with the public key pinned in the app being released.
-6. **Feed**: rebuild `feed.json` from every release's signed manifest plus the pulled flags, raise `serial`, sign, verify.
-7. **Draft first**: create the release as a draft, upload every asset, the manifest and the signatures, check them through the API, then publish, then replace the feed, then trigger `pages.yml`.
-8. **Reach**: `scripts/check-updater-reach.js` loads every updater since 0.23 from its tag, not only the previous one, and checks the release about to be published with its real asset list, sizes and versionCodes; reads each tag's `MAX_BYTES` from its `AppUpdater.kt`; fails when the 20 newest releases after this one would hold no normal release 1.1 to 1.1.2 can read; and runs the schema-1 rules for the new updater for every (minSdk, ABI) pair. `--simulate <tag> [--size N] [--min-sdk N]` runs the same checks on a made-up release, so a pull request that changes versioning shows which installed versions it would strand before anyone tags anything. CI runs `--simulate` on pull requests that touch `scripts/bump-version.js`, `plugins/withAbiSplits.js`, `utils/update/`, the update Kotlin or `release-apk.yml`.
-9. **Pull a release** (`workflow_dispatch` with the tag): mark it a prerelease (1.1 to 1.1.2 skip it); move the latest mark to the newest plain `v<major>.<minor>` release left and check `/releases/latest`; set `yanked: true` in a new signed feed. Refuse to pull the newest release some minSdk can install, or a stepping stone, unless a replacement is named.
+**Drafting superseded releases (pending the owner):** after every publish, as described under [the horizon](#the-11-to-112-horizon).
 
 ## Implementation plan
 
-**Phase 0: guards that protect what is already installed. No app change.**
-- `release-apk.yml`: the 150 MB check on every APK (fail) with the 135 MB warning; versionCode monotonic across all ABIs; minSdk not raised.
-- `check-updater-reach.js`: every updater since 0.23, real assets, per-tag `MAX_BYTES`, the 20-release window, `--simulate`, and the CI job on versioning pull requests.
-- `AGENTS.md`: the policy below.
-- Models: `PickTodayGuarded.cfg` shows what these guards leave open for 1.1.2 (a pulled release from a saved find), and `PickTodayMinSdk.cfg` why minSdk must not rise before phase 3.
+**Phase 0: guards that protect what is already installed. No app change.** The checks above in `release-apk.yml` and `check-updater-reach.js`, and the `AGENTS.md` rules.
 
-**Phase 1: signed metadata, still no app change.**
-- New `UPDATE_SIGNING_KEY` and backup key; the `release-signing` environment.
-- `scripts/update-manifest.js`: build, sign, verify a manifest; build the feed.
-- The workflow publishes `maglev-update.json` and its signature on every release, and the `update-feed` release with `feed.json`; `pages.yml` mirrors it; draft-then-publish; "pull a release".
-- Old updaters ignore all of it, so it can run for several releases before any app reads it, and the files can be checked by hand.
+**Phase 1: signed manifests, no app change.** The update key and its backup; `scripts/update-manifest.js` (build, sign, verify); the workflow steps above; "pull a release"; the F-Droid repo changes. Old updaters ignore the manifest, so it can run for several releases first and be checked by hand.
 
-**Phase 2: the new updater (one release, the stepping stone).**
-- Kotlin: one picker (feed, paged API, last resort), the free-space check, `If-Range`, the full `verify`, every install status, "can't install here", the pulled list, abandoning a waiting session, the "last version for Android N" text. `ListSignature` generalised; update keys pinned.
-- JS: `utils/update/` calls the native picker; saved finds rechecked before install; skip by versionCode.
-- Models: `ReleasePicking.cfg`, `UpdateTrust.cfg` and `UpdateLifecycle.cfg` become "what the code does"; `AppUpdater.cfg` stays as the record of 1.1.2.
-- Phone checks: see "On a phone" in the models' README.
+**Phase 2: the new updater, shipped in the stepping stone.** Kotlin: the picker (paged API, manifests, pulled union), the free-space check, `If-Range`, the full `verify`, every install status with the `FAILURE_BLOCKED` retry limit, "can't install here", abandoning a waiting session, the "last version for Android N" text, the manual unsigned check, the 1.1.2 list reader kept as the crash backup. JS: `utils/update/` calls the native picker. Models: `ReleasePicking.cfg`, `UpdateTrust.cfg`, `UpdateLifecycle.cfg` and `Migration.cfg` become what the code does.
 
-**Phase 3: freedom.** After the stepping stone has been out long enough (the owner decides; the release guard reports how many releases old updaters are behind), releases may raise minSdk, cross 150 MB or change the tag scheme, using the migration moves above.
+**Phase 3: freedom.** After the stone has been out long enough (the owner decides), releases may raise minSdk, cross 150 MB or change the tag scheme, with tags old updaters can't read. Drafting superseded releases, if the owner approves it, starts with the first such release.
 
 ## Policy for AGENTS.md
 
-The part that is true today is already in `AGENTS.md` under "Never strand an installed app". After phase 2 ships, add:
+Already in `AGENTS.md` (true today): the legacy promises, absolute; `make_latest` explicit; never "Set as latest" in the web UI for a non-plain tag. After phase 2, add:
 
-- A release always carries a signed `maglev-update.json`, and the feed is rebuilt and signed. The workflow refuses a release without them.
-- Manifest fields are only added, never renamed or removed. A change an old reader would misread raises `schema`, and the previous schema's manifest is published next to it for as long as any updater that reads it is supported.
-- To pull a release, run "pull a release". Never delete a release that is the newest one some minSdk can install, or a stepping stone. A pull is never undone; publish a new release instead.
-- Raising minSdk, crossing 150 MB, or a new tag scheme: only with a tag 0.23 to 1.1.2 can't read, while the latest mark stays on the newest plain release.
-- The update key signs only in the release workflow, behind the owner's approval. Its backup stays offline.
+- Every release carries a signed `maglev-update.json` with the cumulative pulled list. The workflow refuses a release without one.
+- Manifest fields are only added, never renamed or removed.
+- Pull with "pull a release" only. A pull is never undone. Never pull or draft the stone or the newest release for a given minSdk.
+- A release old updaters must not see (minSdk above 24, an APK over 150 MB, a new tag scheme) gets a tag they can't read and no latest mark.
+- Keep the original APK signing key while any supported Android is below 13.
 
 ## Not settled
 
-- **Developer verification.** Whether Android's developer verification (from September 2026 in some markets, 2027 everywhere) blocks or adds a step to updates Maglev installs itself, and which new `PackageInstaller` status it returns. If it blocks them, a registration step is needed that may not be free. The design treats such a refusal as "refused here" or "failed for now" depending on its status; the right mapping needs the final docs and a phone on the new Android.
-- **Archive signers on API 28 to 32.** Whether `getPackageArchiveInfo` really returns a null `signingInfo` for downloaded APKs on some phones. The fallback to `GET_SIGNATURES` covers it either way; a phone check on Android 9 to 12 would tell.
-- **Which status a signer mismatch returns** (`FAILURE_CONFLICT` or `FAILURE_INCOMPATIBLE`). Both are handled the same here.
-- **How long the stepping stone must be out** before phase 3. A product call, not a design one.
-- **The latest mark after a minSdk raise.** Keeping it on the newest plain release keeps 0.23 to 1.0 working, but GitHub's release page then shows an older release as "Latest". The site and README can link to the newest release directly.
-- **Expiry.** Recommended against for now; see decision 5.
+- **Drafting superseded releases** is waiting for the owner and for the test plan above.
+- **Android's developer verification.** Not researched for this round, by the owner's choice. It could add a step to, or block, updates that Maglev installs itself. The design treats whatever it returns by its `PackageInstaller` status; `FAILURE_BLOCKED` is already handled as "for now".
+- **Archive signers on Android 9 to 12.** Whether `getPackageArchiveInfo` returns a null `signingInfo` for downloaded APKs on some phones. The fallback to `GET_SIGNATURES` covers it either way.
+- **Which status a signer mismatch returns** (`FAILURE_CONFLICT` or `FAILURE_INCOMPATIBLE`). With the release's exact bytes, both mean "can't install here".
+- **How long the stone must be out** before phase 3, and how many releases keep the crash backup (three proposed).
+- **A pull the phone hasn't seen** can be withheld by someone with write access to our releases (see above). Accepted.
+- **The latest mark after the first new-tag release.** GitHub's release page will show an older plain release as "Latest". The site and README can link to the newest release directly.
 
 ## Sources
 
@@ -394,19 +348,17 @@ The part that is true today is already in `AGENTS.md` under "Never strand an ins
 - APK Signature Scheme v3 (rotation, lineage, pre-28 behaviour): https://source.android.com/docs/security/features/apksigning/v3
 - APK Signature Scheme v3.1: https://source.android.com/docs/security/features/apksigning/v3-1
 - apksigner (`rotate`, `--lineage`, `--rotation-min-sdk-version`): https://developer.android.com/tools/apksigner
-- `PackageInfo` (signingInfo, signatures, getLongVersionCode): https://developer.android.com/reference/android/content/pm/PackageInfo
+- `PackageInfo`: https://developer.android.com/reference/android/content/pm/PackageInfo
 - `SigningInfo`: https://developer.android.com/reference/android/content/pm/SigningInfo
-- `PackageManager` (GET_SIGNING_CERTIFICATES, hasSigningCertificate, getPackageArchiveInfo): https://developer.android.com/reference/android/content/pm/PackageManager
+- `PackageManager`: https://developer.android.com/reference/android/content/pm/PackageManager
 - `PackageInstaller` status codes: https://developer.android.com/reference/android/content/pm/PackageInstaller
-- `PackageInstaller.SessionParams` (setRequireUserAction, setRequestUpdateOwnership): https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams
+- `PackageInstaller.SessionParams`: https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams
 - App update ownership: https://source.android.com/docs/setup/create/app-ownership
-- API 36.1 PackageInstaller changes: https://developer.android.com/sdk/api_diff/36.1-incr/changes/android.content.pm.PackageInstaller
-- Developer verification: https://android-developers.googleblog.com/2026/03/android-developer-verification.html
 - Versioning (versionCode limit, minSdk): https://developer.android.com/studio/publish/versioning
 - Android 14 minimum targetSdk for installs: https://developer.android.com/about/versions/14/behavior-changes-all
 - GitHub release limits: https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
 - GitHub release assets (`digest`): https://docs.github.com/en/rest/releases/assets and https://github.blog/changelog/2025-06-03-releases-now-expose-digests-for-release-assets/
-- GitHub releases API (`latest`, pagination): https://docs.github.com/en/rest/releases/releases
+- GitHub releases API (`latest`, drafts, pagination): https://docs.github.com/en/rest/releases/releases
 - GitHub rate limits: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 - F-Droid security model: https://f-droid.org/docs/Security_Model/
 - The Update Framework specification: https://theupdateframework.io/specification

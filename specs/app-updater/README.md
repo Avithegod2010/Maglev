@@ -2,16 +2,17 @@
 
 Maglev checks GitHub for a newer version, downloads the APK, checks it, and hands it to Android to install. Since 1.1.2 a daily background job does the check while Maglev is closed, next to the check the app runs when it opens. The model checks that the two never download at once, that nothing downloads on mobile data without you asking, that a copy signed with someone else's key never downloads at all, and that nothing installs without passing every check, whatever Android closes in between.
 
-This folder holds four models:
+This folder holds five models:
 
 | Model | What it checks | Status |
 |---|---|---|
 | `AppUpdater.tla` | One newer version and its screens, as Maglev 1.1.2 ships it. | what the code does |
-| `ReleasePicking.tla` | Which release a check offers when many come out over time, for every updater generation. | proposed |
-| `UpdateTrust.tla` | Which data the updater believes when someone tampers with or replays what GitHub serves, and signer rotation. | proposed |
-| `UpdateLifecycle.tla` | One release from the check to the install and after: free space, resume, verify, every PackageInstaller outcome, pulls reaching saved finds, both liveness rules. | proposed |
+| `Migration.tla` | A phone on any installed generation (0.23 to 1.0, 1.1 to 1.1.2, the new updater) reaching the stepping stone and moving on, while later releases use new tags, raise minSdk or cross 150 MB. | proposed |
+| `ReleasePicking.tla` | Which release the new updater offers, reading signed manifests that may be missing, with pulls from the manifests and GitHub's prerelease flag. | proposed |
+| `UpdateTrust.tla` | Deleted manifests, cleared flags, swapped APKs, a lost key, and when the unsigned fallback may run. | proposed |
+| `UpdateLifecycle.tla` | One release from the check to the install: free space, resume, verify, every PackageInstaller outcome, pulls reaching saved finds, retries after `FAILURE_BLOCKED`, both liveness rules. | proposed |
 
-The proposed design is [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md). Until it ships, `AppUpdater.cfg` and the `PickToday*.cfg` rows are what the code does.
+The proposed design is [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md). Until it ships, `AppUpdater.cfg` is what the code does.
 
 Check them all:
 
@@ -19,7 +20,9 @@ Check them all:
 node scripts/check-models.js specs/app-updater
 ```
 
-36 of 36 give their expected result, in about 30 seconds. The full table is under [All results](#all-results).
+34 of 34 give their expected result, in about 35 seconds. The full table is under [All results](#all-results).
+
+Liveness rules are written as "if the network keeps coming back, then ...", and only the daily check is assumed fair (strongly: WorkManager runs it again when the network returns). TLC's liveness counterexamples are not always the shortest, so liveness rows give no step count. Rules that hold by construction are left out and said so: Android's own refusal of a foreign signer or a lower versionCode (every design), and `NeverInstallUnverified` in `UpdateLifecycle.tla` (every install path runs `verify()` there; `AppUpdater.tla` and `UpdateTrust.tla` check it where it can fail).
 
 ## Goal
 
@@ -118,129 +121,170 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 - Notices. The job and the app claim each notice through `UpdateSchedule.claimNotice`, so one version posts each notice once; that doesn't change what downloads or installs.
 - "Install automatically" from the background job. It never installs on its own: an install restarts Maglev, and only the app knows whether a transfer is running.
 
-## Release picking
+## Migration
 
-`ReleasePicking.tla` checks which release a check offers when many come out over time, so that no installed copy is ever stranded.
+`Migration.tla` moves a phone from whichever generation it is on onto the new updater, and keeps it updating while later releases do what old updaters can't handle.
 
 ### Goal
 
-When GitHub holds a release this phone can install, a check offers it or a newer one, and never one the metadata says Android would refuse, or one that already failed for good here. That stays true when the tag shape, the version scheme, the minimum Android version, the APK size or the number of releases changes, when a broken release is pulled, and when the feed is gone.
+Every generation reaches the stepping stone and is never offered a release its updater or Android will refuse, whatever later releases do, as long as the release workflow's legacy guards are absolute, the latest mark stays on plain releases, and 1.1.2's window always holds a release it can install.
 
 ### States
 
-How the proposed picker decides, once per check, in the app and in the background job alike:
-
 ```mermaid
 stateDiagram-v2
-  state "Read the signed feed" as Feed
-  state "Read the release list, page by page, with each release's signed manifest" as List
-  state "Last resort: tags and GitHub digests" as Tags
-  state "Keep what this phone can install" as Filter
-  state "Offer the highest versionCode" as Offer
-  state "Nothing to offer" as None
-  state "Couldn't check: keep what was saved" as Failed
-  state "Saved find: check again" as Recheck
-  state "Install" as Install
-  [*] --> Feed: daily check, or you tap Check
-  Feed --> Filter: verified, serial not lower
-  Feed --> List: missing, unreachable or refused
-  List --> Filter: read
-  List --> Tags: no signed manifest reachable
-  Tags --> Filter: read
-  List --> Failed: unreachable
-  Filter --> Offer: something left
-  Filter --> None: nothing left
-  Offer --> Recheck: before an install
-  Recheck --> Install: still the pick
-  Recheck --> None: pulled since
-  Recheck --> Failed: can't check, so wait
+  state "0.23 to 1.0: latest release only" as Latest
+  state "1.1 to 1.1.2: 20 newest" as Window
+  state "The new updater" as New
+  state "Stepping stone installed" as Stone
+  [*] --> Latest
+  [*] --> Window
+  [*] --> New
+  Latest --> Stone: the latest mark is on a plain release within the guards
+  Window --> Stone: a plain release within the guards is in the 20 newest
+  New --> Stone: signed manifest
+  Stone --> New: every later release, any tag, any minSdk, any size
 ```
-
-"Keep what this phone can install" means: not a draft or prerelease, not pulled, minSdk at most this phone's, an asset for one of its ABIs, a higher versionCode, not marked "can't install here", stepping stone reached.
 
 ### Rules
 
 | Rule | In plain words |
 |---|---|
-| `PickersAgree` | The app and the background job offer the same release. |
-| `NeverStranded` | When GitHub holds a release this phone can install, a check offers it or a newer one. |
-| `NeverOfferUninstallable` | A check never offers a release the metadata already says Android would refuse: one that needs a newer Android, or whose versionCode isn't higher. |
-| `NoDailyLoop` | A release that failed for good on this phone is not offered, so not downloaded, again. |
-| `NeverDowngrade` | Nothing older than the installed version is offered. |
-| `YankedNeverOffered` | A check never offers a pulled release. |
-| `NeverInstallYanked` | A pulled release never installs, even from a find saved before it was pulled. |
-| `EventuallyOffered` | Liveness: whenever an installable release is out, the network is up and some source answers, a check eventually offers it. Only the daily background check is assumed to keep running. |
+| `NeverStranded` | Every generation is offered something when there is a release it can reach, and the new updater is offered the newest of them. |
+| `NeverOfferUninstallable` | No generation is offered a release its own updater (the 150 MB cap) or Android (minSdk) will refuse. |
+| `NoDailyLoop` | A release that failed for good on this phone is not offered again. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ### Designs tried
 
-Each run publishes up to 3 releases. A release is normal or has up to one or two traits: a prerelease; a tag 1.1.2 can't read; needs a newer Android; a versionCode that didn't go up; over 150 MB; refused on this phone for a reason no metadata shows. Any of them can be pulled. A windowed reader sees the newest 2, which stands for the 20 that 1.1.2 reads. `GUARD` turns on the release workflow checks of phase 0.
+Release 1 is the stone. Up to 3 more (2 for the rejected designs) may have a new tag shape, be a prerelease, need a newer Android, or be over 150 MB, two of those at once; any but the stone can be pulled. The window is 2, standing for 20. The phone starts below the stone, on any generation.
 
 | Design | What it did | Result |
 |---|---|---|
-| `ReleasePicking.cfg` | Proposed: every release from the signed feed or the paged list, numbers from the manifest, filtered by minSdk, versionCode, pulled and "can't install here", rechecked before install, one picker. Up to two traits per release. | All rules hold in all 611,387 reachable states. |
-| `PickLive.cfg` | Proposed, with the network going up and down and the feed or the API going away for good. | `EventuallyOffered` holds in all 3,056 states. |
-| `PickFeedOnly.cfg` | Proposed, but nothing falls back to the API list. | `EventuallyOffered` breaks: the feed goes away, a release comes out, and every daily check fails from then on while the API list had it all along. |
-| `PickToday.cfg` | Maglev 1.1.2. | `NeverStranded` breaks in 2 steps: a release comes out with a tag shape 1.1.2 doesn't read, and the check offers nothing. (It also offers releases needing a newer Android and releases whose versionCode didn't go up.) |
-| `PickTodayBig.cfg` | Maglev 1.1.2, releases only over 150 MB. Only `NoDailyLoop` listed. | `NoDailyLoop` breaks in 4 steps: a 160 MB release comes out, the check offers it, the download refuses it, and the next check offers it again. Every day, for good. |
-| `PickTodayGuarded.cfg` | Maglev 1.1.2 with every phase 0 release check on and no minSdk raise. | `NeverInstallYanked` breaks in 5 steps: a release comes out, the check saves it, a newer one comes out, the first is pulled, and you install the saved find. The guards keep 1.1.2 reachable; only the new updater fixes saved finds. |
-| `PickTodayMinSdk.cfg` | Maglev 1.1.2 with every release check on, when minSdk is raised. | `NeverOfferUninstallable` breaks in 2 steps: the raised release comes out and an older phone is offered it. This is why a minSdk raise must use a tag old updaters can't read. |
-| `PickLatestOnly.cfg` | Maglev 0.23 to 1.0: only GitHub's latest release is read. | `NeverStranded` breaks in 2 steps: a release comes out without the latest mark (every patch release), and the check offers nothing. |
-| `PickStrictTags.cfg` | Proposed, but only tags shaped `v1.2` or `v1.2.3` are read. | `NeverStranded` breaks in 2 steps: a release in a new tag shape, and the check offers nothing. |
-| `PickNoSdkCheck.cfg` | Proposed, but a release's minSdk isn't compared. | `NeverOfferUninstallable` breaks in 2 steps. |
-| `PickTagOrder.cfg` | Proposed, but newer means a higher tag. | `NeverOfferUninstallable` breaks in 2 steps: a release whose versionCode didn't go up is offered. |
-| `PickWindow.cfg` | Proposed, but only the newest releases are read, as `?per_page=20` does. | `NeverStranded` breaks in 4 steps: a normal release, two prereleases, a check: the window holds only the prereleases. |
-| `PickTrustSaved.cfg` | Proposed, but a saved find installs without a recheck. | `NeverInstallYanked` breaks in 4 steps: a release, a check, the release is pulled, you install the saved find. |
-| `PickDrift.cfg` | The app's picker proposed, the job's as in 1.1.2. | `PickersAgree` breaks in 2 steps: a release in a new tag shape; the app offers it, the job doesn't. |
-| `PickCap150.cfg` | Proposed, but the download keeps 1.1.2's 150 MB cap. | `NeverStranded` breaks in 4 steps: a 160 MB release is offered, refused by the download, remembered as "can't install here", and the next check offers nothing though Android would install it. |
-| `PickNoMemory.cfg` | Proposed, but a release Android refused here is offered again. | `NoDailyLoop` breaks in 4 steps: the release comes out, is offered, Android refuses it, and the next check offers it again. |
-| `PickRememberTransient.cfg` | Proposed, but a cancelled install is remembered as "can't install here". | `NeverStranded` breaks in 4 steps: you cancel Android's confirm screen once, and the release is never offered again. |
+| `Migration.cfg` | Proposed: absolute legacy guards, latest mark only on plain normal releases, superseded releases back to drafts (never the stone or the last release for an Android), a pull brings back what it superseded, 1.1.2's window checked on every publish and pull. | All rules hold in all 30,104 reachable states. |
+| `MigRelative.cfg` | The guards compare with the previous release. | `NeverOfferUninstallable` breaks in 3 steps: a new-tag release raises minSdk, then a plain-tagged one with the same minSdk passes "didn't go up", and a 1.1.2 phone on Android 7 is offered it. |
+| `MigNoDrafts.cfg` | Nothing goes back to drafts and nothing checks 1.1.2's window. | `NeverStranded` breaks in 3 steps: two new-tag releases after the stone, and a 1.1.2 phone's window holds only releases it can't read. |
+| `MigDraftAll.cfg` | Every older release after the stone goes to drafts. | `NeverStranded` breaks in 3 steps: a normal release, then a prerelease; the normal one goes to drafts though nothing replaced it, and the new updater is offered only the stone. |
+| `MigUiLatest.cfg` | The latest mark can land on a new-tag release (ticked by hand). | `NeverStranded` breaks in 2 steps: a new-tag release takes the mark, and 0.23 to 1.0 are offered nothing. |
+
+The first run of `Migration.cfg` failed in 4 steps: release 2, release 3 (2 goes to drafts), 3 is pulled, and the new updater is offered only the stone. A pull now brings back from draft the release it had superseded.
 
 ### Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `ReleasePublished` | No Maglev code: the maintainer tags, and `.github/workflows/release-apk.yml` publishes (proposed: with the signed manifest and feed, and the phase 0 checks as `GUARD`). |
-| `ReleasePulled` | Today: marking the release a prerelease by hand. Proposed: the "pull a release" workflow run. |
-| `MaglevChecks` | Today: `checkForUpdate` and `pickRelease` in `utils/update/check.ts` (app), `UpdateSchedule.runOnce` and `ReleasePicker.pick` (job). Proposed: one native picker both call. |
-| `YouInstall` | `installNow` and `restoreAvailable` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`, where Android has the last word. |
-| `NetworkChanges`, `SourcesChange` | No Maglev code: the phone's network, a deleted feed, a blocked host. |
+| `ReleasePublished` | `release-apk.yml`: the legacy guards, `make_latest`, the `/releases/latest` assertion, the window check, and (pending the owner) drafting superseded releases. |
+| `ReleasePulled` | The "pull a release" run: prerelease flag, un-draft what it superseded, window check. |
+| `MaglevChecks` | 0.23 to 1.0: `checkForUpdate` at each tag. 1.1 to 1.1.2: `pickRelease` in `utils/update/check.ts` and `ReleasePicker.pick`. The new updater: the native picker. |
+| `YouInstall` | `AppUpdater.install`; Android has the last word. |
 
 ### What the model leaves out
 
-- The parsers, compare and asset choice. They are pure functions; the model only says whether a reader can read a release at all.
-- Stepping stones, new ABIs and signer lists. Each is one more filter of the same shape as minSdk.
-- Tampered data: `UpdateTrust.tla` covers it. Here every source tells the truth.
-- More than 3 releases. Every counterexample above needs at most 3.
+- Saved finds in 1.1 to 1.1.2: they install a pulled release without a recheck (`LifeTrustSaved.cfg` shows the shape). No release guard can fix that for them.
+- A release Android refuses on one phone for reasons no metadata shows still loops on 1.1.2, which has no memory. Nothing on our side can fix that.
+- versionCode: always up here, as the guard makes it.
 
-## Update trust
+## Release picking
 
-`UpdateTrust.tla` drops the assumption that GitHub tells the truth. Someone who can change what GitHub serves (a leaked token with write access to releases, a mirror, a stale cache) but holds none of our keys may replay an older signed feed, serve an unsigned one saying anything, or serve other bytes at the APK's address: another of our own releases, or an APK signed with their key. The maintainer may also rotate the APK signing key.
+`ReleasePicking.tla` checks which release the new updater offers when it reads the paged release list and each release's signed manifest, and some manifests are missing (not uploaded, deleted, or failing their signature, which look the same to the phone).
 
 ### Goal
 
-Nothing the attacker serves makes a phone install bytes we didn't release as the offered version, a release it knows was pulled, an older version, or a foreign APK; an older signed feed is never used; and once the attack stops, the next check offers the right release again.
+When a release with a verified manifest is installable here, the newest of them is offered, even if the newest release's manifest is gone. A pulled release is never offered, from the moment it is pulled. A release refused for good here isn't offered again, and a cancelled install doesn't count as one.
 
 ### States
 
 ```mermaid
 stateDiagram-v2
-  state "Feed arrives" as Arrives
-  state "Refused: keep what was saved" as Refused
-  state "Accepted: serial saved, pulls added for good" as Accepted
+  state "Read the release list, page by page" as List
+  state "Fetch and verify each newer release's manifest" as Manifests
+  state "Add every pulled list to the saved one" as Pulled
+  state "Keep what this phone can install" as Filter
+  state "Offer the highest versionCode" as Offer
+  state "Nothing to offer" as None
+  state "Couldn't check: keep what was saved" as Failed
+  [*] --> List: daily check, or you tap Check
+  List --> Manifests
+  List --> Failed: unreachable
+  Manifests --> Pulled: missing or unverified ones are skipped
+  Pulled --> Filter: not a prerelease, not pulled, minSdk, ABI, versionCode, not "can't install here", stone reached
+  Filter --> Offer: something left
+  Filter --> None: nothing left
+```
+
+### Rules
+
+| Rule | In plain words |
+|---|---|
+| `NeverStranded` | When a release with a verified manifest is installable here, the newest of them (or something newer) is offered. |
+| `NeverOfferUninstallable` | Nothing the manifest says Android will refuse is offered. |
+| `NoDailyLoop` | A release refused for good here is not offered again. |
+| `YankedNeverOffered` | A pulled release is never offered. |
+| `NeverInstallYanked` | A pulled release is never installed. |
+| `EventuallyOffered` | Liveness: if the network keeps coming back, again and again the newest installable release is what is offered. |
+| `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+`PickersAgree` is gone: one picker serves the app and the job, so it holds by construction.
+
+### Designs tried
+
+Up to 3 releases, each normal, needing a newer Android, or refused here for a reason no metadata shows; any manifest can be missing at publish, deleted later or put back; any release can be pulled.
+
+| Design | What it did | Result |
+|---|---|---|
+| `ReleasePicking.cfg` | Proposed. | All rules hold in all 140,522 reachable states. |
+| `PickLive.cfg` | Proposed, with the network coming and going and the check strongly fair. | `EventuallyOffered` holds in all 5,076 states. |
+| `PickWeakCheck.cfg` | Proposed, but the check only runs if the network stays up (weak fairness). | `EventuallyOffered` breaks: the network drops every time it comes back, before the check runs. WorkManager's network constraint is what makes the job wait for the network instead. |
+| `PickNewestOnly.cfg` | Only the newest release's manifest is read. | `NeverStranded` breaks in 3 steps: a release with its manifest, a newer one whose manifest is missing, and the check offers nothing. |
+| `PickNoFlagSkip.cfg` | GitHub's prerelease flag is ignored; only signed pulled lists count. | `YankedNeverOffered` breaks in 3 steps: a release, it is pulled, and before the next release lists it, the check offers it. |
+| `PickNoMemory.cfg` | A release refused here is offered again. | `NoDailyLoop` breaks in 4 steps. |
+| `PickRememberTransient.cfg` | A cancelled install is remembered as "can't install here". | `NeverStranded` breaks in 4 steps: you cancel Android's confirm screen once, and the release is never offered again. |
+
+### Actions and the code they stand for
+
+| Action | Code |
+|---|---|
+| `ReleasePublished` | `release-apk.yml` with `scripts/update-manifest.js`: the manifest and its cumulative pulled list. |
+| `ReleasePulled` | "Pull a release": the prerelease flag now, the pulled list in the next manifest. |
+| `ManifestLost`, `ManifestRestored` | No Maglev code: a failed upload, a deletion, a re-upload. |
+| `MaglevChecks` | The native picker: `GET /repositories/1441873455/releases`, manifests verified with `ListSignature.verifyWith`, the pulled union saved. |
+| `YouInstall` | `AppUpdater.install` after the recheck. |
+| `NetworkChanges` | No Maglev code. |
+
+### What the model leaves out
+
+- Older generations: `Migration.tla`. Tampering: `UpdateTrust.tla`.
+- The parsers, the ABI choice and stepping stones: pure functions and one more filter each.
+- More than 3 releases: every counterexample above needs at most 3.
+
+## Update trust
+
+`UpdateTrust.tla` drops the assumption that GitHub tells the truth. Someone who can change what GitHub serves (a leaked token with write access to releases, a stale cache) but holds none of our keys may delete manifests, clear the prerelease flag a pull set, and serve another of our releases at an APK's address. The maintainer may lose the main update key.
+
+### Goal
+
+Nothing the attacker does makes a phone install bytes we didn't release as the offered version, or a release it knew was pulled; once the attack is over and repaired, the next check offers the right release; losing one key hides nothing.
+
+### States
+
+```mermaid
+stateDiagram-v2
+  state "Manifests read" as Read
+  state "Verified: pulled lists added for good" as Verified
+  state "Nothing verifiable: offer nothing" as Nothing
   state "Offer" as Offer
   state "APK on disk" as File
-  state "verify(): SHA-256 and versionCode from the signed manifest, signer lineage" as Verify
-  state "Android installs" as Installed
-  state "Deleted; remembered only if the bytes were the release's" as Deleted
-  [*] --> Arrives: a check
-  Arrives --> Refused: unsigned, bad signature, or lower serial
-  Arrives --> Accepted: signed by a pinned update key, serial not lower
-  Accepted --> Offer
-  Offer --> File: download (any bytes may arrive)
+  state "verify(): SHA-256 from the signed manifest" as Verify
+  state "Installed" as Installed
+  state "Deleted" as Deleted
+  [*] --> Read: a check
+  Read --> Verified: signed with the main or backup key
+  Read --> Nothing: none verifies (no automatic unsigned fallback)
+  Verified --> Offer
+  Offer --> File: download (any of our releases may arrive)
   File --> Verify: you tap Install
-  Verify --> Installed: every check passes and Android agrees
-  Verify --> Deleted: a check fails, or Android refuses
+  Verify --> Installed: bytes are the offered release's, not pulled, versionCode higher
+  Verify --> Deleted: anything else
 ```
 
 ### Rules
@@ -248,43 +292,42 @@ stateDiagram-v2
 | Rule | In plain words |
 |---|---|
 | `NeverInstallUnverified` | An install goes ahead only with exactly the bytes we released as the offered version. |
-| `OnlyPinnedSigner` | Only an APK whose signer lineage holds the installed copy's key installs. Android enforces this too, so it holds in every design; the designs differ in what they download first. |
-| `NoRollbackFeed` | A signed feed older than the newest one accepted is never used. |
-| `NeverInstallYanked` | A release pulled in any feed the app accepted never installs. |
-| `NeverDowngrade` | Nothing older than the installed version installs. |
-| `NeverStrandedAfterAttack` | Once the attack is over and a check has read the newest genuine feed, the newest release this phone can install is offered. Nothing the attacker said sticks. |
+| `NeverInstallYanked` | A release the phone ever knew was pulled never installs. |
+| `NeverStrandedAfterRepair` | Once the attack is over and repaired, a check offers the newest release we want installed. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+Left out, because they hold in every design: Android refuses an APK signed with another key and a versionCode that isn't higher, so `OnlyPinnedSigner` and `NeverDowngrade` can't fail here. There is no feed, so `NoRollbackFeed` is gone; the pulled union plays its part.
 
 ### Designs tried
 
-Up to 3 releases (2 for the rejected designs), any of them pulled, one key rotation, and an attack that starts and stops at any time.
+Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an attack that starts, deletes and clears things, and ends with the maintainer putting them back.
 
 | Design | What it did | Result |
 |---|---|---|
-| `UpdateTrust.cfg` | Proposed: a feed signed with a pinned update key and a serial, older feeds refused, pulls kept for good, the APK matched against the signed SHA-256 and versionCode, the signer lineage read, and only a failure of the release's own bytes remembered. | All rules hold in all 40,216 reachable states. |
-| `TrustUnsigned.cfg` | Any feed is believed, as with today's unsigned API list. | `NeverStrandedAfterAttack` breaks in 5 steps: a release comes out, the attack starts, a fake feed says it was pulled, the attack stops, and the next genuine check still hides it. A fake minSdk or a fake size would stick the same way. It also breaks `NoRollbackFeed` (left out of the list so this shows). |
-| `TrustNoSerial.cfg` | Signed, but an older signed feed is accepted too. | `NoRollbackFeed` breaks in 5 steps: two releases, the attack starts, the app accepts the newest feed, then an older one is replayed and accepted, hiding the newer release. |
-| `TrustGithubDigest.cfg` | Signed feed, but the APK's SHA-256 comes from GitHub's `digest` and its versionCode isn't matched with the manifest (today's `verify`). | `NeverInstallUnverified` breaks in 6 steps: two releases, the attack starts, the app is offered the first, the address serves the second's APK, and it installs: GitHub's digest matches whatever was uploaded, the signer is ours, the versionCode is higher. Had the second been pulled, a pulled release would be on the phone. |
-| `TrustPinExact.cfg` | The APK's current signer must be one the app knew when it was built; the lineage isn't read. | `NeverStrandedAfterAttack` breaks in 6 steps, with no attack at all: the key is rotated, a release is signed with the new key, it is offered and downloaded, `verify` refuses it, and the next check offers nothing. |
-| `TrustRememberAny.cfg` | Any failed install is remembered as "can't install here". | `NeverStrandedAfterAttack` breaks in 7 steps: a release, the attack starts, the check offers it, the address serves an APK signed with the attacker's key, the attack stops, the install fails and is remembered, and the next genuine check offers nothing. |
+| `UpdateTrust.cfg` | Proposed: signed manifests with a backup key, the pulled union kept for good, the APK matched with the signed SHA-256, no automatic unsigned fallback. | All rules hold in all 277,552 reachable states. |
+| `TrustUnsigned.cfg` | Manifests believed without a signature. | `NeverStrandedAfterRepair` breaks in 5 steps: a release, the attack starts, a fake manifest says it was pulled, the attack ends, and the release stays hidden for good. |
+| `TrustNonSticky.cfg` | The pulled list comes from the newest verified manifest only. | `NeverInstallYanked` breaks in 10 steps: release 1, it is pulled, release 2 lists the pull, the attack clears the flag, a check learns of the pull, the attack deletes release 2's manifest, the next check reads only release 1's list, and release 1 installs. |
+| `TrustGithubDigest.cfg` | The APK's SHA-256 comes from GitHub's digest. | `NeverInstallUnverified` breaks in 6 steps: two releases, the attack starts, release 1 is offered, release 2's APK is served at its address, and it installs. Had release 2 been pulled, a pulled release would be on the phone. |
+| `TrustAutoFallback.cfg` | When no verified manifest offers anything, the check falls back to tags and digests on its own. | `NeverInstallUnverified` breaks in 7 steps: a release, the attack deletes its manifest, the check falls back, a second release comes out, the first's address serves the second's APK, and it installs. |
+| `TrustFirstCheckFallback.cfg` | The automatic fallback is allowed until the first signed manifest is accepted. | `NeverInstallUnverified` breaks in 7 steps, the same way: the attack only has to delete the manifests before the phone's first check. |
+| `TrustNoBackupKey.cfg` | One update key, no backup. | `NeverStrandedAfterRepair` breaks in 3 steps: the key is lost, a release comes out unsigned, and the check offers nothing. |
 
 ### Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `ReleasePublished`, `ReleasePulled` | Proposed: `release-apk.yml` and "pull a release" sign a new feed with `UPDATE_SIGNING_KEY` (`scripts/update-manifest.js`). |
-| `KeyRotated` | `apksigner rotate` and `--lineage` in `plugins/withReleaseSigning.js`; the new certificate added to `ReleaseSigner.RELEASE_CERTS` a release earlier. |
-| `AttackStarts`, `AttackEnds` | No Maglev code: whoever can change what GitHub serves. |
-| `MaglevChecks` | Proposed: the native picker verifies the feed with `ListSignature.verifyWith` and a pinned update key, and compares `serial` with the saved one. |
-| `Download` | `AppUpdater.download` and `fetch`. |
-| `YouInstall` | `AppUpdater.verify` (proposed checks) and `AppUpdater.install`; Android's own signer and versionCode checks. |
+| `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. |
+| `KeyLost` | No code: the backup key's public half is already pinned; the workflow switches to it. |
+| `AttackStarts`, `DeleteManifest`, `ClearFlag`, `AttackEndsAndRepaired` | No Maglev code: whoever can change what GitHub serves, and the maintainer putting things back. |
+| `MaglevChecks` | The native picker; the manual "Check GitHub without the update signature" is not modelled as a check, since it is something you choose. |
+| `Download`, `YouInstall` | `AppUpdater.download`, `AppUpdater.verify`, `AppUpdater.install`. |
 
 ### What the model leaves out
 
-- Stolen keys. With the update key, someone can hide or pull releases and change minSdk, but `OnlyPinnedSigner` and `NeverDowngrade` still hold. With the APK key, nothing here helps.
-- Freezing a phone on the last feed it saw: the attacker here can always serve the newest genuine feed or something older, and the rules only speak about feeds the app accepted. The design explains why there is no expiry.
-- Fake minSdk and fake size: they hide a release the same way a fake pull does, so a fake pull stands for all three.
-- The last-resort path on tags and digests, which `ReleasePicking.tla` covers as the API fallback.
+- Both keys lost: phones then find nothing on their own until the manual path is used.
+- Withholding a pull the phone has never seen: the attacker can clear the flag and delete every later manifest. The design accepts it.
+- Signer rotation: Android enforces the lineage; the design keeps the original key while any supported Android is below 13.
+- The manual unsigned path: you choose it, after a warning.
 
 ## Update lifecycle
 
@@ -292,7 +335,7 @@ Up to 3 releases (2 for the rejected designs), any of them pulled, one key rotat
 
 ### Goal
 
-A release this phone can install is found even if you never open Maglev, downloads only with room for it, on its own only on Wi-Fi, resumes after every drop, is checked again before every install, and never installs once Maglev has seen it pulled. A release Android refuses here is never downloaded again; a cancelled install is never treated as one.
+A release this phone can install is found even if you never open Maglev, downloads only with room for it, on its own only on Wi-Fi, resumes after every drop, is checked again before every install, and never installs once Maglev has seen it pulled. A release Android refuses here for good is never downloaded again; a cancel or a `FAILURE_BLOCKED` is not treated as one, and automatic installs stop after two `FAILURE_BLOCKED` answers.
 
 ### States
 
@@ -314,14 +357,14 @@ stateDiagram-v2
   Downloading --> Part: connection drops, Android closes Maglev, storage runs short
   Part --> Downloading: resumed with Range
   Downloading --> Done: last piece
-  Done --> Verify: you tap Install, auto install, the notification
+  Done --> Verify: you tap Install, auto install (at most 2 tries after BLOCKED), the notification
   Verify --> Idle: pulled since
   Verify --> Part: the file changed: deleted, downloaded again
   Verify --> Asking: PENDING_USER_ACTION
   Verify --> Installed: SUCCESS
   Asking --> Installed: you tap Install
-  Asking --> Done: you cancel, or storage: try again later
-  Asking --> Avoid: refused for good (INCOMPATIBLE, INVALID, BLOCKED)
+  Asking --> Done: you cancel, BLOCKED, storage: try again later
+  Asking --> Avoid: refused for good (INCOMPATIBLE, INVALID)
   Verify --> Avoid: refused for good
 ```
 
@@ -329,54 +372,54 @@ stateDiagram-v2
 
 | Rule | In plain words |
 |---|---|
-| `NeverInstallUnverified` | An install goes ahead only with a file that passes `verify()` at that moment. |
 | `NeverInstallYanked` | A release never installs once Maglev has seen it pulled: not from a saved find, a downloaded file, or a confirm screen left open. |
 | `OneDownloadAtATime` | The app and the background job never write the file at the same time. |
 | `NoMeteredAutoDownload` | Maglev never starts a download on its own on mobile data or with no network. |
 | `NoDailyLoop` | After Android refused the release for good on this phone, it is never downloaded again. |
-| `EventuallyOffered` | Liveness: when an installable release is out and the phone has a network, the daily check finds it, even if you never open Maglev. Only the job's check is assumed to run. |
+| `BoundedRetry` | "Install automatically" stops after two `FAILURE_BLOCKED` answers; only your tap installs after that. |
+| `EventuallyOffered` | Liveness: if the network keeps coming back, the daily check finds an installable release, even if you never open Maglev. |
 | `EventuallyDownloaded` | Liveness: with downloads on, when Wi-Fi and free space keep coming back, a found release ends up fully downloaded, however often the connection drops. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ### Designs tried
 
-One release, in 2 pieces, which may be refused on this phone; "ask" or "download" mode; the network, free space and Maglev itself come and go.
+One release, in 2 pieces, which may be refused on this phone; "ask", "download" or "auto" mode; the network, free space and Maglev itself come and go.
 
 | Design | What it did | Result |
 |---|---|---|
-| `UpdateLifecycle.cfg` | Proposed. | All safety rules hold in all 1,800 reachable states. |
+| `UpdateLifecycle.cfg` | Proposed. | All safety rules hold in all 7,992 reachable states. |
 | `LifecycleOffered.cfg` | Proposed, with only the job's check fair. | `EventuallyOffered` holds. |
 | `LifecycleDownloaded.cfg` | Proposed, with the job's start and a running transfer fair. | `EventuallyDownloaded` holds. |
-| `LifeTrustSaved.cfg` | A file downloaded before the release was pulled installs without a recheck. | `NeverInstallYanked` breaks in 8 steps: the job finds the release and downloads both pieces, the release is pulled, the job's next check sees it, and you tap Install on the file still on disk. |
-| `LifeTwoWriters.cfg` | The job downloads without the shared lock. | `OneDownloadAtATime` breaks in 5 steps: the job finds the release, you open Maglev and tap Download, and the job starts its own download of the same file. |
-| `LifeNoMemory.cfg` | A release Android refused here is found and downloaded again. | `NoDailyLoop` breaks in 8 steps: found, downloaded, Android refuses it, and the next check finds it and downloads it again. |
-| `LifeRememberTransient.cfg` | A cancelled or failed-for-now install is remembered as "can't install here". | `EventuallyOffered` breaks: you download the release, the install fails for now (you cancel, storage), and no check ever finds it again. |
-| `LifeNoJob.cfg` | No background job (Maglev 1.1.1). | `EventuallyOffered` breaks in 2 steps: a release comes out and you never open Maglev. |
-| `LifeNoResume.cfg` | A dropped download starts again from zero. | `EventuallyDownloaded` breaks: you tap Download, Android closes Maglev before the last piece, and every try starts from zero again, forever. With `Range` the pieces add up. |
-
-TLC's liveness counterexamples are not always the shortest, so the liveness rows give no step count.
+| `LifeTrustSaved.cfg` | A file downloaded before the release was pulled installs without a recheck. | `NeverInstallYanked` breaks in 8 steps: the job finds and downloads the release, it is pulled, the job's next check sees it, and you tap Install on the file still on disk. |
+| `LifeTwoWriters.cfg` | The job downloads without the shared lock. | `OneDownloadAtATime` breaks in 5 steps. |
+| `LifeNoMemory.cfg` | A release Android refused here is found and downloaded again. | `NoDailyLoop` breaks in 8 steps. |
+| `LifeRetryForever.cfg` | Automatic installs keep retrying after `FAILURE_BLOCKED`. | `BoundedRetry` breaks in 9 steps: the release downloads, two taps get `FAILURE_BLOCKED`, you open Maglev, and auto install tries a third time. |
+| `LifeBlockedForGood.cfg` | `FAILURE_BLOCKED` is treated as a refusal for good. | `EventuallyOffered` breaks: one block, and a release Android would install later is never found again. |
+| `LifeRememberTransient.cfg` | A cancelled install is remembered as "can't install here". | `EventuallyOffered` breaks the same way after one cancel. |
+| `LifeNoJob.cfg` | No background job (Maglev 1.1.1). | `EventuallyOffered` breaks: a release comes out and you never open Maglev. |
+| `LifeNoResume.cfg` | A dropped download starts again from zero. | `EventuallyDownloaded` breaks: Android closes Maglev before the last piece, every time, and every try starts from zero. |
 
 ### Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `AppChecks`, `JobChecks` | Proposed: the native picker, from `utils/update/index.ts` and `UpdateSchedule.runOnce`. A pull seen deletes the file (`AppUpdater.cleanup`) and abandons a waiting session (`PackageInstaller.abandonSession`). |
-| `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`, with the free-space check against the manifest's size and the shared `FutureTask` lock. |
+| `AppChecks`, `JobChecks` | The native picker, from `utils/update/index.ts` and `UpdateSchedule.runOnce`. A pull seen deletes the file (`AppUpdater.cleanup`) and abandons a waiting session (`PackageInstaller.abandonSession`). |
+| `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`, with the free-space check and the shared `FutureTask` lock. |
 | `Progress`, `DownloadStops` | `AppUpdater.fetch`: `Range` from the `.part` file, `If-Range` on the ETag. |
-| `YouInstall` | `AppUpdater.install`: recheck, `verify`, `createSession`, `commit`. |
+| `YouInstall`, `MaglevAutoInstalls` | `installNow` and `routeReady` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: recheck, `verify`, `createSession`, `commit`. The `FAILURE_BLOCKED` count is saved next to the pending file. |
 | `YouAnswerConfirm` | Android's confirm screen; `UpdateInstallReceiver` gets the status. |
 | `ReleasePublished`, `ReleasePulled`, `YouOpenMaglev`, `AndroidClosesMaglev`, `NetworkChanges`, `SpaceChanges`, `FileGoesBad` | No Maglev code: the maintainer, you, Android, the network, other apps filling storage. |
 
 ### What the model leaves out
 
-- The screens. `AppUpdater.tla` has them for 1.1.2; the proposal changes what happens behind them, not their order.
-- Tampered bytes: `UpdateTrust.tla`. Here a downloaded file is the release's until `FileGoesBad`.
-- The few seconds between the recheck and the session commit, and a pull that happens while the confirm screen is open but before any check: Maglev can't know about it yet.
+- The screens: `AppUpdater.tla` has them for 1.1.2.
+- Tampered bytes: `UpdateTrust.tla`.
+- The seconds between the recheck and the session commit, and a pull while the confirm screen is open but before any check.
 - Several releases: `ReleasePicking.tla`.
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 36 of 36 as expected:
+`node scripts/check-models.js specs/app-updater`, 34 of 34 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
@@ -384,58 +427,56 @@ TLC's liveness counterexamples are not always the shortest, so the liveness rows
 | AppUpdater | `Today.cfg` | fail | `ForeignNeverDownloads`, 4 steps |
 | AppUpdater | `NaiveWorker.cfg` | fail | `OneDownloadAtATime`, 3 steps |
 | AppUpdater | `TrustRestore.cfg` | fail | `RestoreNeverSkipsVerify`, 4 steps |
-| ReleasePicking | `ReleasePicking.cfg` | pass | 611,387 states |
-| ReleasePicking | `PickLive.cfg` | pass (liveness) | 3,056 states |
-| ReleasePicking | `PickFeedOnly.cfg` | fail | `EventuallyOffered` |
-| ReleasePicking | `PickToday.cfg` | fail | `NeverStranded`, 2 steps |
-| ReleasePicking | `PickTodayBig.cfg` | fail | `NoDailyLoop`, 4 steps |
-| ReleasePicking | `PickTodayGuarded.cfg` | fail | `NeverInstallYanked`, 5 steps |
-| ReleasePicking | `PickTodayMinSdk.cfg` | fail | `NeverOfferUninstallable`, 2 steps |
-| ReleasePicking | `PickLatestOnly.cfg` | fail | `NeverStranded`, 2 steps |
-| ReleasePicking | `PickStrictTags.cfg` | fail | `NeverStranded`, 2 steps |
-| ReleasePicking | `PickNoSdkCheck.cfg` | fail | `NeverOfferUninstallable`, 2 steps |
-| ReleasePicking | `PickTagOrder.cfg` | fail | `NeverOfferUninstallable`, 2 steps |
-| ReleasePicking | `PickWindow.cfg` | fail | `NeverStranded`, 4 steps |
-| ReleasePicking | `PickTrustSaved.cfg` | fail | `NeverInstallYanked`, 4 steps |
-| ReleasePicking | `PickDrift.cfg` | fail | `PickersAgree`, 2 steps |
-| ReleasePicking | `PickCap150.cfg` | fail | `NeverStranded`, 4 steps |
+| Migration | `Migration.cfg` | pass | 30,104 states |
+| Migration | `MigRelative.cfg` | fail | `NeverOfferUninstallable`, 3 steps |
+| Migration | `MigNoDrafts.cfg` | fail | `NeverStranded`, 3 steps |
+| Migration | `MigDraftAll.cfg` | fail | `NeverStranded`, 3 steps |
+| Migration | `MigUiLatest.cfg` | fail | `NeverStranded`, 2 steps |
+| ReleasePicking | `ReleasePicking.cfg` | pass | 140,522 states |
+| ReleasePicking | `PickLive.cfg` | pass (liveness) | 5,076 states |
+| ReleasePicking | `PickWeakCheck.cfg` | fail | `EventuallyOffered` |
+| ReleasePicking | `PickNewestOnly.cfg` | fail | `NeverStranded`, 3 steps |
+| ReleasePicking | `PickNoFlagSkip.cfg` | fail | `YankedNeverOffered`, 3 steps |
 | ReleasePicking | `PickNoMemory.cfg` | fail | `NoDailyLoop`, 4 steps |
 | ReleasePicking | `PickRememberTransient.cfg` | fail | `NeverStranded`, 4 steps |
-| UpdateTrust | `UpdateTrust.cfg` | pass | 40,216 states |
-| UpdateTrust | `TrustUnsigned.cfg` | fail | `NeverStrandedAfterAttack`, 5 steps |
-| UpdateTrust | `TrustNoSerial.cfg` | fail | `NoRollbackFeed`, 5 steps |
+| UpdateTrust | `UpdateTrust.cfg` | pass | 277,552 states |
+| UpdateTrust | `TrustUnsigned.cfg` | fail | `NeverStrandedAfterRepair`, 5 steps |
+| UpdateTrust | `TrustNonSticky.cfg` | fail | `NeverInstallYanked`, 10 steps |
 | UpdateTrust | `TrustGithubDigest.cfg` | fail | `NeverInstallUnverified`, 6 steps |
-| UpdateTrust | `TrustPinExact.cfg` | fail | `NeverStrandedAfterAttack`, 6 steps |
-| UpdateTrust | `TrustRememberAny.cfg` | fail | `NeverStrandedAfterAttack`, 7 steps |
-| UpdateLifecycle | `UpdateLifecycle.cfg` | pass | 1,800 states |
-| UpdateLifecycle | `LifecycleOffered.cfg` | pass (liveness) | 1,800 states |
-| UpdateLifecycle | `LifecycleDownloaded.cfg` | pass (liveness) | 1,800 states |
+| UpdateTrust | `TrustAutoFallback.cfg` | fail | `NeverInstallUnverified`, 7 steps |
+| UpdateTrust | `TrustFirstCheckFallback.cfg` | fail | `NeverInstallUnverified`, 7 steps |
+| UpdateTrust | `TrustNoBackupKey.cfg` | fail | `NeverStrandedAfterRepair`, 3 steps |
+| UpdateLifecycle | `UpdateLifecycle.cfg` | pass | 7,992 states |
+| UpdateLifecycle | `LifecycleOffered.cfg` | pass (liveness) | 7,992 states |
+| UpdateLifecycle | `LifecycleDownloaded.cfg` | pass (liveness) | 7,992 states |
 | UpdateLifecycle | `LifeTrustSaved.cfg` | fail | `NeverInstallYanked`, 8 steps |
 | UpdateLifecycle | `LifeTwoWriters.cfg` | fail | `OneDownloadAtATime`, 5 steps |
 | UpdateLifecycle | `LifeNoMemory.cfg` | fail | `NoDailyLoop`, 8 steps |
+| UpdateLifecycle | `LifeRetryForever.cfg` | fail | `BoundedRetry`, 9 steps |
+| UpdateLifecycle | `LifeBlockedForGood.cfg` | fail | `EventuallyOffered` |
 | UpdateLifecycle | `LifeRememberTransient.cfg` | fail | `EventuallyOffered` |
 | UpdateLifecycle | `LifeNoJob.cfg` | fail | `EventuallyOffered` |
 | UpdateLifecycle | `LifeNoResume.cfg` | fail | `EventuallyDownloaded` |
 
 ## Out of scope
 
-- Store installs (F-Droid, Obtainium, Accrescent, Play): Maglev never updates itself there (`ManagedNeverDownloads` in `AppUpdater.tla`). Android's update ownership is honoured only on a first install, so Maglev's own sessions can't take ownership from them.
-- Android's developer verification, until its final rules are published: the design treats its refusals by their `PackageInstaller` status.
-- A stolen APK signing key.
-- The release workflow's own steps (signing, draft-then-publish, the reach check). They are scripts with one order, checked by CI, not states that interleave.
+- Store installs (F-Droid, Obtainium, Accrescent, Play): Maglev never updates itself there (`ManagedNeverDownloads` in `AppUpdater.tla`). The self-hosted F-Droid repo's contents are a script, covered in the design.
+- Android's developer verification: not researched yet; its refusals are handled by their `PackageInstaller` status.
+- A stolen APK signing key; both update keys lost.
+- The release workflow's own steps (signing, draft then publish, the assertions). They are scripts with one order, checked by CI, not states that interleave.
 
 ## On a phone
 
-When the proposed updater is built, on an Android 16 phone with a release build installed, and a fork whose releases and feed you control:
+When the new updater is built, on an Android 16 phone with a release build installed, and a fork whose releases you control:
 
 1. Publish a release whose signed manifest says `minSdk` 37. The check offers the previous release, or says up to date with "the last version for Android 16"; it never downloads the new one.
-2. Publish a normal release, then 20 prereleases. The check still offers the normal one.
+2. Delete the newest release's `maglev-update.json`. The check offers the release before it.
 3. Let the check find a release and download it; pull it; open Maglev with "Install automatically" on. It doesn't install; the card goes back to up to date and the file is gone.
-4. Start an install, leave Android's confirm screen open, pull the release, tap Check in Maglev. The confirm screen's session is abandoned.
-5. Replace `feed.json` with an older signed one, then with one edited by hand. Both are refused; the card keeps what it had.
-6. Replace a release's APK with another release's APK. The download is refused before the install and is not remembered: the next check offers the release again.
-7. Delete `feed.json` from the `update-feed` release. The next check still finds releases through the API list.
-8. Start a download on Wi-Fi, turn Wi-Fi off half way, turn it back on. The download resumes from where it stopped (the progress bar doesn't restart at zero).
-9. Fill storage until less than the release's size is free. No download starts; the card says there isn't enough space.
+4. Start an install, leave Android's confirm screen open, pull the release, tap Check. The confirm screen's session is abandoned.
+5. Clear the prerelease flag of a pulled release that a later manifest lists. It is still never offered.
+6. Replace a release's APK with another release's APK. The install is refused and not remembered: the next check offers the release again.
+7. Delete every manifest. The check offers nothing and says it couldn't verify the update information; nothing downloads until you use "Check GitHub without the update signature".
+8. Start a download on Wi-Fi, turn Wi-Fi off half way, turn it back on. The download resumes where it stopped.
+9. Fill storage until less than 2.5 times the release's size is free. No download starts; the card says there isn't enough space.
 10. Cancel Android's confirm screen. The card offers Install again, and the next day's check still offers the release.
 11. Rename the fork. The check still works.
