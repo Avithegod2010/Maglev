@@ -451,43 +451,50 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
       );
     }
     return (
-      <View style={styles.stack}>
+      // flexShrink lets the result list give up height when the keyboard is up, so Download stays on screen.
+      <View style={[styles.stack, styles.shrink]}>
         {/* The "Searching for" row: the name the search runs on, editable. */}
-        {state.editing ? (
-          <View style={styles.stack}>
-            <Text style={styles.hint}>{SEARCHING_FOR_LABEL}</Text>
-            <TextField
-              onSurface
-              value={state.draft}
-              onChangeText={(t) => send({ type: 'DRAFT_CHANGE', draft: t })}
-              placeholder={TYPE_A_TITLE}
-              mono
-              returnKeyType="search"
-              onSubmitEditing={submitName}
-              autoCorrect={false}
-              autoFocus
-              error={state.draft.trim() !== '' && !draftOk ? TYPE_A_TITLE : undefined}
-              accessibilityLabel={SEARCHING_FOR_LABEL}
-            />
-            <View style={styles.nameActions}>
+        {/* The name and its field share one slot, and the pencil stays in its place (dimmed while the field is open),
+            so opening the field does not move anything. The button row under it is reserved in both modes. */}
+        <View style={styles.nameRow}>
+          <View style={styles.nameText}>
+            <Text style={[styles.hint, state.editing && state.draft.trim() !== '' && !draftOk && styles.hintDanger]}>
+              {state.editing && state.draft.trim() !== '' && !draftOk ? TYPE_A_TITLE : SEARCHING_FOR_LABEL}
+            </Text>
+            <View style={styles.nameSlot}>
+              {state.editing ? (
+                <TextField
+                  onSurface
+                  value={state.draft}
+                  onChangeText={(t) => send({ type: 'DRAFT_CHANGE', draft: t })}
+                  placeholder={TYPE_A_TITLE}
+                  mono
+                  returnKeyType="search"
+                  onSubmitEditing={submitName}
+                  autoCorrect={false}
+                  autoFocus
+                  accessibilityLabel={SEARCHING_FOR_LABEL}
+                />
+              ) : (
+                <Text style={styles.searchText} numberOfLines={1} ellipsizeMode="tail">
+                  {shownText}
+                </Text>
+              )}
+            </View>
+          </View>
+          <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} disabled={busy || state.editing} onPress={startEdit} />
+        </View>
+        <View style={styles.nameActions}>
+          {state.editing ? (
+            <>
               <Button label={SEARCH_BUTTON} variant="secondary" disabled={!draftOk} onPress={submitName} />
               <Button label={CANCEL_EDIT_BUTTON} variant="ghost" onPress={() => send({ type: 'CANCEL_EDIT' })} />
               {draftDiffers ? <Button label={USE_FILE_NAME} variant="ghost" icon="undo" onPress={() => send({ type: 'USE_FILE_NAME' })} /> : null}
-            </View>
-          </View>
-        ) : (
-          <View style={styles.nameRow}>
-            <View style={styles.nameText}>
-              <Text style={styles.hint}>{SEARCHING_FOR_LABEL}</Text>
-              <Text style={styles.searchText} numberOfLines={1} ellipsizeMode="tail">
-                {shownText}
-              </Text>
-            </View>
-            <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} disabled={busy} onPress={startEdit} />
-          </View>
-        )}
+            </>
+          ) : null}
+        </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
           {tabs.map((code) => (
             <Chip key={code} label={languageName(code)} role="radio" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
           ))}
@@ -636,6 +643,10 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm },
+    shrink: { flexShrink: 1 },
+    tabsScroll: { flexGrow: 0, flexShrink: 0 },
+    hintDanger: { color: c.danger },
+    nameSlot: { height: touch.min, justifyContent: 'center' },
     body: { ...type.body, fontSize: type.size.lg, color: c.text },
     heading: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     mono: { ...type.mono, fontSize: type.size.md, color: c.textMuted },
@@ -651,9 +662,9 @@ const makeStyles = (c: ThemeColors) =>
     release: { ...type.mono, fontSize: type.size.md, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
     nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    nameText: { flex: 1, minHeight: touch.min, justifyContent: 'center' },
+    nameText: { flex: 1, justifyContent: 'center' },
     searchText: { ...type.mono, fontSize: type.size.md, color: c.text },
-    nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    nameActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     footSlot: { minHeight: touch.min * 2, justifyContent: 'flex-start' },
     downloadSlot: { height: touch.min },
     doneRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.md, minHeight: touch.min },
