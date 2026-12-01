@@ -11,6 +11,7 @@ import { Caption, Card, SettingsPage } from '../../components/settings/SettingsP
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
 import { updateInfoOf, useHasUpdate } from '../../components/settings/updates/useHasUpdate';
 import { androidName, isSigned, plainNotes } from '../../utils/update/check';
+import { clockTime, dropsFind } from '../../utils/update/rules';
 import { formatBytes } from '../../constants/format';
 import type { UpdateState } from '../../utils/update/machine';
 import {
@@ -20,6 +21,8 @@ import {
   downloadNow,
   firstUpdateAsks,
   getBlockedBy,
+  getFailure,
+  getInstallStalled,
   getManagedBy,
   getManagedCheck,
   getUpdateState,
@@ -82,6 +85,12 @@ function adResult(st: AdState): string | null {
   }
 }
 
+/** The Check row after a failed check: when GitHub said to wait, the time to try again; else the plain failure. */
+function checkFailedText(): string {
+  const f = getFailure();
+  return f && f.code === 'RATE_LIMITED' ? updateCopy.check.busy(f.retryAt ? clockTime(f.retryAt) : null) : updateCopy.check.failed;
+}
+
 /** What went wrong, in plain English, from the engine code. */
 function failureText(code: string): string {
   const n = updateCopy.notices;
@@ -95,7 +104,10 @@ function failureText(code: string): string {
   if (code === 'CANT_INSTALL_HERE') return n.cantInstallHere;
   if (code === 'UPDATE_PULLED' || code === 'UPDATE_SUPERSEDED') return n.notOffered;
   if (code === 'INSTALL_BLOCKED') return n.androidBlocked;
-  if (code === 'CHECK_FIRST') return n.checkFirst;
+  if (code === 'CHECK_FIRST') {
+    const at = getFailure()?.retryAt;
+    return at ? n.checkFirstAt(clockTime(at)) : n.checkFirst;
+  }
   return code === 'INSTALL_FAILED' || code === 'INSTALL_CANCELLED' ? n.installFailed : n.downloadFailed;
 }
 
@@ -257,7 +269,7 @@ export default function UpdatesSettings() {
         : update.kind === 'upToDate' || managedCheck.status === 'upToDate'
           ? updateCopy.check.upToDate
           : update.kind === 'checkFailed' || managedCheck.status === 'failed'
-            ? updateCopy.check.failed
+            ? checkFailedText()
             : undefined;
   // The newest release needs a newer Android: say which version this phone stays on.
   const phoneApi = Platform.OS === 'android' && typeof Platform.Version === 'number' ? Platform.Version : null;
@@ -461,7 +473,10 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const rechecking = useRechecking();
   const [recheckNote, setRecheckNote] = useState<string | null>(null);
   const router = useRouter();
-  const blockedBy = state.kind === 'downloadFailed' && state.code === 'BLOCKED' ? getBlockedBy() : null;
+  // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
+  const blockedBy =
+    (state.kind === 'downloadFailed' && state.code === 'BLOCKED') || state.kind === 'waitingForWifi' ? getBlockedBy() : null;
+  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly';
   // Reuses the settings-search focus param so the row that holds the download is scrolled to and highlighted.
   const openNetwork = () => {
     onClose();
@@ -478,7 +493,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         return pct === null ? c.downloading : `${c.downloading} ${pct}%`;
       }
       case 'waitingForWifi':
-        return c.waitingForWifi;
+        return waitingOnRule ? c.waitingForWifiRule : c.waitingForWifi;
       case 'installing':
         return c.installing;
       case 'needsUser':
@@ -488,14 +503,17 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         return failureText(state.code);
       case 'needsPermission':
         return updateCopy.notices.needsPermission;
+      case 'readyAsk':
+        return getInstallStalled() ? updateCopy.notices.installDidntFinish : null;
       default:
         return null;
     }
   })();
   const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
   const canInstall =
-    state.kind === 'ready' || state.kind === 'readyAsk' || state.kind === 'installFailed' || state.kind === 'needsUser' || state.kind === 'needsPermission';
-  const canDownload = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi';
+    state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
+  // While Wi-Fi only holds the wait, Download would only wait again: the way out is the setting.
+  const canDownload = (state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi') && !waitingOnRule;
   const info = 'info' in state ? state.info : null;
   const signed = info ? isSigned(info) : false;
   // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
@@ -530,7 +548,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         {canInstall ? <Button label={state.kind === 'installFailed' ? c.retry : c.install} onPress={() => void installNow()} /> : null}
         {canDownload ? <Button label={downloadLabel} onPress={() => void downloadNow()} /> : null}
         {blockedBy ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
-        {state.kind === 'downloadFailed' ? (
+        {state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
           <Button
             label={c.retry}
             onPress={() => {

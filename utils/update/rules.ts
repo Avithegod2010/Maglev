@@ -68,3 +68,31 @@ export function safeToInstall(f: SafeFacts): boolean {
 export function isUploading(torrents: ReadonlyArray<{ state: string; upBps?: number }>): boolean {
   return torrents.some((t) => (t.state === 'SEEDING' || t.state === 'DOWNLOADING') && (t.upBps ?? 0) > 0);
 }
+
+/**
+ * Codes after which the file and the find are gone and the next check picks again, for a download or an install. The
+ * card offers no "Try again" for them: the find it would retry no longer exists. UpdateInstallReceiver.kt keeps the same list.
+ */
+export const DROPS_FIND: readonly string[] = ['UPDATE_INVALID', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'];
+export const dropsFind = (code: string): boolean => DROPS_FIND.includes(code);
+
+/** Local time as `HH:mm`, for "Try again after 14:20." */
+export function clockTime(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** A tapped Download that the network rules refuse: Wi-Fi only waits for Wi-Fi, anything else is a failure. */
+export function blockedDownloadOutcome(reason: 'wifiOnly' | 'vpnOnly' | null): 'waitForWifi' | 'fail' {
+  return reason === 'wifiOnly' ? 'waitForWifi' : 'fail';
+}
+
+/** How long Installing may go without a result before the card offers Install again. */
+export const INSTALL_WAIT_MS = 2 * 60_000;
+
+/** On resume: an install with no live Android session, or none answering for two minutes, did not finish. */
+export function installStalled(args: { live: boolean | null; since: number | null; now: number }): boolean {
+  if (args.live === false) return true;
+  return args.since !== null && args.now - args.since >= INSTALL_WAIT_MS;
+}

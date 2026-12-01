@@ -35,6 +35,12 @@ const upd = read(dir + 'AppUpdater.kt');
 const rcv = read(dir + 'UpdateInstallReceiver.kt');
 const src = read(dir + 'InstallSource.kt');
 const rep = read(dir + 'UpdateReplacedReceiver.kt');
+const pick = read(dir + 'UpdatePicker.kt');
+const feed = read(dir + 'ReleaseFeed.kt');
+const store = read(dir + 'UpdateStore.kt');
+const audit = read(dir + 'UpdateAudit.kt');
+const worker = read(dir + 'UpdateCheckWorker.kt');
+const dlog = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/DebugLog.kt');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const manifest = read('modules/maglev-engine/android/src/main/AndroidManifest.xml');
 
@@ -58,8 +64,9 @@ check('the TS store turns Managed on at start, and the machine ignores every eve
 check('the wiring starts no check or download for a managed install', /if \(!managedBy\) \{[\s\S]*onActive/.test(read('utils/update/index.ts')) && /autoCheckDue/.test(read('utils/update/index.ts')));
 
 console.log('\n[download]');
-check('host allow-list is exactly the three GitHub hosts', /"github\.com"/.test(upd) && /"objects\.githubusercontent\.com"/.test(upd) && /"release-assets\.githubusercontent\.com"/.test(upd) && (upd.match(/ALLOWED_HOSTS: Set<String> = setOf\(([^)]*)\)/s)?.[1].match(/"/g) ?? []).length === 6);
-check('only https URLs pass', /u\.protocol == "https"/.test(upd) && /u\.host\.lowercase\(\) in ALLOWED_HOSTS/.test(upd));
+check('host rule: github.com or a host under .githubusercontent.com, no fixed list', /GITHUB_HOST = "github\.com"/.test(upd) && /GITHUB_CONTENT_SUFFIX = "\.githubusercontent\.com"/.test(upd) && !/ALLOWED_HOSTS/.test(upd) && /host == GITHUB_HOST \|\| host\.endsWith\(GITHUB_CONTENT_SUFFIX\)/.test(upd));
+check('only https URLs on the default port pass', /u\.protocol != "https"/.test(upd) && /u\.port != -1 && u\.port != 443/.test(upd) && /u\.host\.lowercase\(\)/.test(upd));
+check('the manual unsigned path shares the same rule: its downloads go through isAllowedUrl, and so does the manifest reader', /isAllowedUrl\(url\)/.test(upd) && /AppUpdater\.isAllowedUrl\(current\.toString\(\)\)/.test(pick));
 check('the URL is checked before downloading and on every redirect hop', /if \(!isAllowedUrl\(url\)\) return failure\("UPDATE_INVALID"/.test(upd) && /if \(!isAllowedUrl\(current\.toString\(\)\)\)/.test(upd));
 check('redirects are followed by hand, at most 5', /instanceFollowRedirects = false/.test(upd) && /MAX_REDIRECTS = 5/.test(upd) && /\+\+hops > MAX_REDIRECTS/.test(upd));
 check('60 s read timeout, no fixed cap below GitHub\'s 2 GiB per file, and a download stops at the signed size', /READ_TIMEOUT_MS = 60_000/.test(upd) && /MAX_BYTES = 2048L \* 1024 \* 1024/.test(upd) && /bytes > MAX_BYTES \|\| bytes > limit/.test(upd) && /expectedSize > 0 && total != expectedSize/.test(upd));
@@ -161,6 +168,28 @@ check('the ready notice carries the file so Install starts the install', /notify
 check('setPlayerOpen exists and feeds safeToInstall', /export function setPlayerOpen\(open: boolean\)/.test(idx) && (idx.match(/playerOpen, \.\.\.telemetry/g) || []).length === 2);
 check('there is no in-app player screen to call it from (playback goes to another app), so no route calls it', !fs.readdirSync(path.join(root, 'app'), { recursive: true }).some((f) => /player/i.test(String(f))));
 check('checkNow returns whether a check started, and Updates opens the card only for that', /Promise<boolean>/.test(idx) && /checkNow\(\{ manual: true \}\)\.then\(\(started\) =>/.test(updates) && /if \(!started\) return;/.test(updates) && !/pending\.current/.test(updates));
+
+console.log('\n[hardening: github.com fallback, recheck, install way out, audit]');
+check('REPO_SLUG sits beside REPO_ID, and release pages use it', /const val REPO_ID = \d+L\s+[^\n]*\n\s*const val REPO_SLUG = "Kaos599\/Maglev"/.test(pick) && /RELEASES_BASE = "https:\/\/github\.com\/\$REPO_SLUG\/releases"/.test(pick));
+const viaGithub = body(pick, /private fun checkViaGithub\(/);
+const fbManifest = body(pick, /private fun fallbackManifest\(/);
+check('the fallback reads releases/latest/download for the manifest and its signature, never api.github.com', /latest\/download\/\$\{UpdateManifest\.FILE\}/.test(fbManifest) && /latest\/download\/\$\{UpdateManifest\.SIG_FILE\}/.test(fbManifest) && !/api\.github\.com/.test(viaGithub + fbManifest) && /getSmall\(/.test(fbManifest));
+check('the fallback verifies with the pinned keys and builds download/<tag>/<name> addresses', /UpdateManifest\.verify\(bytes, sig\.toString/.test(fbManifest) && /\$RELEASES_BASE\/download\/\$\{m\.tag\}\/\$\{it\.name\}/.test(pick) && /TAG_RE\.matches\(m\.tag\)/.test(pick));
+check('every API failure (rate limit, wait window, network, HTTP, bad list) goes to the fallback; a failed fallback returns the API failure with its retry time', (body(pick, /private fun checkSigned\(/).match(/checkViaGithub\(/g) || []).length === 2 && /Result\.Failed\(why\.code, why\.retryAt\)/.test(viaGithub));
+check('the fallback joins the pulled memory, marks a good check, and is mode signed through pick', /learnPulled\(c, m\)/.test(viaGithub) && /UpdateStore\.markChecked\(c\)/.test(viaGithub) && /viaGithub = true/.test(viaGithub) && /"source" to if \(viaGithub\)/.test(pick));
+const signed = body(pick, /private fun checkSigned\(/);
+check('pulled is learned only from published rows: not drafts, not prereleases', /if \(row\.prerelease \|\| row\.draft\) continue\s+val m = manifests\[row\.id\] \?: continue\s+for \(p in m\.pulled\) learned/.test(signed) && !/for \(m in manifests\.values\)/.test(signed));
+check('the fallback reads only the latest release, which is never a prerelease or draft, so its pulled list is learned', /never gives to a draft or a prerelease|never to a draft or a prerelease|never give[^\n]*draft/.test(pick) || /GitHub never gives to a draft or a prerelease/.test(pick));
+check('the rate-limit wait window answers RATE_LIMITED without a request, so a tap inside it reaches the fallback at once', /retryAt > now && retryAt - now <= MAX_WAIT_MS\) return Result\.Failed\("RATE_LIMITED", retryAt\)/.test(feed));
+const recheck = body(pick, /fun recheck\(/);
+check('recheck: API first; behind the fallback only a NEWER release supersedes; pulled always refuses', /Rechecked\("UPDATE_PULLED"\)/.test(recheck) && /res\.viaGithub -> if \(\(res\.offer\?\.versionCode \?: 0L\) \/ 10 > was\.versionCode \/ 10\)/.test(recheck) && /recheckManualViaGithub/.test(recheck));
+check('install: with no answer from either source it goes on only if a check succeeded within 24 h, else CHECK_FIRST with retryAt', /RECHECK_GRACE_MS = 24L \* 60 \* 60 \* 1000/.test(upd) && /UpdateStore\.checkedWithin\(context, RECHECK_GRACE_MS\)/.test(install) && /failure\("CHECK_FIRST"[^\n]*\n?\s*\.plus\("retryAt"/.test(install));
+check('install: pulled and superseded delete the file and refuse; verify still runs after a grace pass', /deleteRelease\(context, sha\)/.test(install) && install.indexOf('checkedWithin') < install.indexOf('verify(context, file, expect)') && /code \/ 10 in UpdateStore\.pulled\(context\)/.test(verify));
+check('the last good check is kept, and a clock set back counts as none', /fun markChecked/.test(store) && /age in 0\.\.ms/.test(store));
+check('install result with no JS listening is stored, replayed once by installStatus, and a new install forgets it', /UpdateStore\.putResult\(app, body\)/.test(rcv) && /if \(emitter == null\)/.test(rcv) && /fun takeResult/.test(store) && /"result" to UpdateStore\.takeResult\(context\)/.test(upd) && /UpdateStore\.takeResult\(context\)\n\s+val offer/.test(upd));
+check('installStatus asks PackageInstaller for the committed session; the session id is saved with the install', /getSessionInfo\(now\.sessionId\) != null/.test(upd) && /file\.absolutePath, id\)/.test(install) && /AsyncFunction\("installStatus"\)/.test(mod));
+check('audit: last 40 kept in memory and in SharedPreferences, fields cleaned, printed under "Updates" in the debug log', /const val MAX = 40/.test(audit) && /putString\(KEY, arr\.toString\(\)\)/.test(audit) && /private var cache/.test(audit) && /it in "_\.:\+>-"/.test(audit) && /== Updates ==/.test(dlog) && /UpdateAudit\.dump\(c\)/.test(dlog) && /AsyncFunction\("recordUpdateEvent"\)/.test(mod));
+check('audit: the worker, the install receiver, the notification install and the recheck write to it', /UpdateAudit\.record\(\s*c, "worker", "check"/.test(worker) && /"worker", "download"/.test(worker) && /"installResult"/.test(rcv) && /"notification", "install"/.test(rcv) && /"recheck"/.test(upd));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

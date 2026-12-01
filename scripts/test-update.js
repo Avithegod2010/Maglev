@@ -228,6 +228,41 @@ const release = (tag, over = {}) => ({
 
   check('device name does not repeat the maker', c.deviceLabel('motorola', 'motorola edge 60 pro') === 'motorola edge 60 pro' && c.deviceLabel('Google', 'Pixel 8') === 'Google Pixel 8' && c.deviceLabel('samsung', 'SM-S918B') === 'samsung SM-S918B' && c.deviceLabel(undefined, 'X1') === 'X1' && c.deviceLabel('OnePlus', '') === 'OnePlus');
 
+  console.log('\n[hardening]');
+  const au = await import('../utils/update/audit.ts');
+  const cp = require('path');
+  const upIdx = fs.readFileSync(cp.join(__dirname, '../utils/update/index.ts'), 'utf8');
+  const upUi = fs.readFileSync(cp.join(__dirname, '../app/settings/updates.tsx'), 'utf8');
+  // 4: one check at a time
+  check('checks are single-flight: a second joins the first, and only this run routes what it found', /function singleFlight/.test(upIdx) && /if \(inFlight\) return inFlight;/.test(upIdx) && /return singleFlight\(\(\) => runCheckNow\(opts\)\)/.test(upIdx) && /after\.kind === 'available'\) await routeFound\(t\)/.test(upIdx) && /return singleFlight\(async \(\) => \{[\s\S]*?checkUpdateUnsigned/.test(upIdx));
+  // 5: the day is used up only by a success; a failure waits an hour
+  check('lastCheckAt is written after a successful check only, a failure writes lastCheckFailedAt', /const info = await runCheck\(\);\s+\/\/ Only a check that got an answer counts for the 24 h gate\.\s+updateUpdatePrefs\(\{ lastCheckAt: Date\.now\(\) \}\)/.test(upIdx) && /lastCheckFailedAt: Date\.now\(\)/.test(upIdx) && !/updateUpdatePrefs\(\{ lastCheckAt: Date\.now\(\) \}\);\s+try \{/.test(upIdx));
+  check('a failed automatic check is due again after an hour, not before; a success still waits 24 h', !m.autoCheckDue({ now: NOW, lastCheckAt: NOW - 30 * H, lastFailAt: NOW - 59 * 60_000, autoCheck: true, managedBy: null }) && m.autoCheckDue({ now: NOW, lastCheckAt: NOW - 30 * H, lastFailAt: NOW - 61 * 60_000, autoCheck: true, managedBy: null }) && !m.autoCheckDue({ now: NOW, lastCheckAt: NOW - 2 * H, lastFailAt: NOW - 61 * 60_000, autoCheck: true, managedBy: null }) && m.autoCheckDue({ now: NOW, lastCheckAt: null, lastFailAt: null, autoCheck: true, managedBy: null }));
+  check('lastCheckFailedAt defaults to null and survives normalizing', prefs.defaultUpdatePrefs().lastCheckFailedAt === null && prefs.normalizeUpdatePrefs({ lastCheckFailedAt: NOW }).lastCheckFailedAt === NOW && prefs.normalizeUpdatePrefs({ lastCheckFailedAt: 'x' }).lastCheckFailedAt === null);
+  // 6: tapped Download on mobile data with Wi-Fi only waits for Wi-Fi
+  check('Downloading -> WaitingForWifi (holdForWifi); only from Downloading', kind(run([...dl, { type: 'holdForWifi' }])) === 'waitingForWifi' && kind(m.reduce(run(found), { type: 'holdForWifi' })) === 'available');
+  check('and WaitingForWifi downloads when Wi-Fi returns', kind(run([...dl, { type: 'holdForWifi' }, { type: 'wifi' }])) === 'downloading');
+  check('Wi-Fi only waits, VPN only and offline fail', r.blockedDownloadOutcome('wifiOnly') === 'waitForWifi' && r.blockedDownloadOutcome('vpnOnly') === 'fail' && r.blockedDownloadOutcome(null) === 'fail');
+  check('downloadNow holds for Wi-Fi and watches for it; the card shows the rule text and Open network settings, and no Download or dead Try again', /dispatch\(\{ type: 'holdForWifi' \}, 'tap'\);\s+startWifiWatch\(\)/.test(upIdx) && /waitingOnRule \? c\.waitingForWifiRule : c\.waitingForWifi/.test(upUi) && /\|\| state\.kind === 'waitingForWifi' \? getBlockedBy\(\)/.test(upUi) && /&& !waitingOnRule;/.test(upUi) && /Waiting for Wi-Fi\. Wi-Fi only is on in Settings → Network\./.test(copy));
+  // 7: every code that drops the find re-checks and offers no retry
+  check('DROPS_FIND has the four codes, and a download that fails with any of them checks again', JSON.stringify(r.DROPS_FIND) === JSON.stringify(['UPDATE_INVALID', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED']) && /const gone = dropsFind\(res\.code\);[\s\S]*?if \(gone\) void checkNow\(\{ manual: false \}\)/.test(upIdx) && !/res\.code === 'CANT_INSTALL_HERE'\) void checkNow/.test(upIdx));
+  check('the card offers Try again only while the find still exists', /state\.kind === 'downloadFailed' && !dropsFind\(state\.code\)/.test(upUi) && /state\.kind === 'installFailed' && !dropsFind\(state\.code\)/.test(upUi));
+  // 8: a way out of Installing
+  check('Installing -> ReadyAsk (installStalled), only from Installing', kind(m.reduce(tapped, { type: 'installStalled' })) === 'readyAsk' && m.reduce(tapped, { type: 'installStalled' }).path === '/x.apk' && kind(m.reduce(run(found), { type: 'installStalled' })) === 'available');
+  check('stalled: no live session means stalled, two minutes means stalled, a live young session waits', r.installStalled({ live: false, since: NOW, now: NOW }) && r.installStalled({ live: true, since: NOW - r.INSTALL_WAIT_MS, now: NOW }) && !r.installStalled({ live: true, since: NOW - 1000, now: NOW }) && !r.installStalled({ live: null, since: NOW - 1000, now: NOW }) && r.installStalled({ live: null, since: NOW - 3 * 60_000, now: NOW }) && r.INSTALL_WAIT_MS === 120_000);
+  check('resume replays a stored result first, never fires while the install call is on its way, and an automatic install does not loop on a stalled file', /async function reconcileInstall/.test(upIdx) && /res\.result\) return handleInstallResult\(res\.result\)/.test(upIdx) && /installCalling/.test(upIdx) && /stalledSha === state\.info\.sha256\) return;/.test(upIdx) && /await reconcileInstall\(\);/.test(upIdx) && /The install didn't finish\. Tap Install to try again\./.test(copy) && /getInstallStalled\(\) \? updateCopy\.notices\.installDidntFinish/.test(upUi));
+  // 2/3: the messages
+  const T = new Date(2026, 11, 1, 14, 20).getTime();
+  check('the retry time is local HH:mm', r.clockTime(T) === '14:20' && r.clockTime(new Date(2026, 11, 1, 9, 5).getTime()) === '09:05');
+  check('a rate-limited check says when to try again, an install recheck too, and the generic line stays for other failures', /GitHub is busy right now\. Try again after \$\{time\}\./.test(copy) && /Try again after \$\{time\}\./.test(copy) && /f\.code === 'RATE_LIMITED' \? updateCopy\.check\.busy\(/.test(upUi) && /n\.checkFirstAt\(clockTime\(at\)\)/.test(upUi) && /failure = \{ code: res\.code, retryAt: res\.retryAt \?\? null \}/.test(upIdx));
+  // 9: audit
+  check('audit fields are cleaned: 40 characters, letters, digits and _ . : + > - only', au.cleanAuditField('https://x.y/a?token=1 b') === 'https:__x.y_a_token_1_b' && au.cleanAuditField('a'.repeat(99)).length === 40 && au.auditArgs('tap', 'download', 'available', 'downloading', null)[4] === null && au.auditArgs('tap', 'e', 'a', 'b', 'NETWORK')[4] === 'NETWORK');
+  check('every state change goes to the audit trail with its trigger, except progress ticks', /if \(e\.type !== 'progress'\) audit\(trigger, e\.type, before\.kind, next\.kind, codeOf\(e\)\)/.test(upIdx) && /recordUpdateEvent\(\.\.\.auditArgs/.test(upIdx) && ["'tap'", "'auto'", "'restore'"].every((t) => upIdx.includes(t)));
+  const brg = fs.readFileSync(cp.join(__dirname, '../modules/maglev-engine/src/MaglevNativeBridge.ts'), 'utf8');
+  const mck = fs.readFileSync(cp.join(__dirname, '../modules/maglev-engine/src/MaglevMockEngine.ts'), 'utf8');
+  check('the bridge and the mock carry installStatus and recordUpdateEvent', /public installStatus\(\)/.test(brg) && /public recordUpdateEvent\(/.test(brg) && /async installStatus\(\)/.test(mck) && /async recordUpdateEvent\(\)/.test(mck));
+  check('the unsigned manual check stays: a warning, never kept, never silent', /updateCopy\.unsigned\.dialogBody/.test(upUi) && /manual: true \}, 'tap'\)/.test(upIdx) && /checkNote = \{ reason: res\.reason, newerAndroid: null \}/.test(upIdx));
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

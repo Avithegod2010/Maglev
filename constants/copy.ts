@@ -48,7 +48,7 @@ export const glossary = {
 export const ACRONYMS = ['VPN', 'URL', 'RSS', 'SD', 'DHT', 'IP', 'ID', 'USB', 'UI', 'OK', 'API', 'VLC', 'HTTP', 'HTTPS', 'UPnP'] as const;
 
 /** Capitalised words that may appear mid-sentence. */
-export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry'] as const;
+export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install'] as const;
 
 const toName = (s: string | number) => String(s);
 
@@ -753,6 +753,8 @@ export const updateCopy = {
     checking: 'Checking…',
     upToDate: "You're up to date",
     failed: "Couldn't check. Try again.",
+    /** GitHub's rate limit, and github.com's own address couldn't answer either. `time` is local, like 14:20. */
+    busy: (time: string | null) => (time ? `GitHub is busy right now. Try again after ${time}.` : 'GitHub is busy right now. Try again later.'),
     unverified: "Couldn't verify the update information",
     noKey: "This build can't check for updates",
   },
@@ -800,6 +802,8 @@ export const updateCopy = {
     allowInstalls: 'Allow installs',
     downloading: 'Downloading',
     waitingForWifi: 'Waiting for Wi-Fi',
+    /** A tapped Download while Wi-Fi only is on and the phone is on mobile data. */
+    waitingForWifiRule: 'Waiting for Wi-Fi. Wi-Fi only is on in Settings → Network.',
     installing: 'Installing',
     confirm: 'Confirm on the screen Android shows.',
     ready: (version: string) => `Maglev ${version} is ready`,
@@ -821,6 +825,9 @@ export const updateCopy = {
     notOffered: 'This update is no longer offered. Checking again.',
     androidBlocked: 'Android blocked the update. Tap to try again.',
     checkFirst: "Couldn't check the update again. Try again later.",
+    checkFirstAt: (time: string) => `Couldn't check the update again. Try again after ${time}.`,
+    /** The install never reported back, so the file is still here and Install tries again. */
+    installDidntFinish: "The install didn't finish. Tap Install to try again.",
   },
   hints: {
     firstUpdate: 'Android asks you to confirm the first update. After that, updates can install on their own.',

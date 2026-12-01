@@ -11,10 +11,21 @@ import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { maglevEngine, settingsStore } from 'maglev-engine';
-import type { ManagedBy } from 'maglev-engine';
+import type { ManagedBy, UpdateResultEvent } from 'maglev-engine';
 import { baseCodeOf, checkForUpdate, isNewerFind, isSigned, skipKey, type UpdateInfo } from './check.ts';
 import { autoCheckDue, initialState, reduce, type UpdateEvent, type UpdateState } from './machine.ts';
-import { autoDownloadAllowed, blockReason, isUploading, networkAllows, safeToInstall, type UpdateNet } from './rules.ts';
+import {
+  autoDownloadAllowed,
+  blockedDownloadOutcome,
+  blockReason,
+  dropsFind,
+  installStalled,
+  isUploading,
+  networkAllows,
+  safeToInstall,
+  type UpdateNet,
+} from './rules.ts';
+import { auditArgs, type UpdateTrigger } from './audit.ts';
 import { getUpdatePrefs, updateUpdatePrefs } from '../prefs/update.ts';
 import { startListUpdates } from '../lists/index.ts';
 
@@ -62,10 +73,49 @@ let managedCheck: ManagedCheck = { status: 'idle' };
 function emit() {
   listeners.forEach((l) => l());
 }
-function dispatch(e: UpdateEvent): UpdateState {
+/**
+ * Which network rule refused the last download, kept beside the state because the machine's failure carries only a code.
+ * The card reads it while the failure, or a wait for Wi-Fi, shows; the next download attempt overwrites it.
+ */
+let blockedBy: 'wifiOnly' | 'vpnOnly' | null = null;
+export const getBlockedBy = () => blockedBy;
+/** Why the last check or install couldn't finish, with GitHub's retry time when it gave one. */
+let failure: { code: string; retryAt: number | null } | null = null;
+export const getFailure = () => failure;
+/** The release whose install never finished: its card says so, and an automatic install doesn't loop on it. */
+let stalledSha: string | null = null;
+export const getInstallStalled = (): boolean => stalledSha !== null;
+let installingSince: number | null = null;
+/** An install call is on its way to Android; its session doesn't exist yet, so resume must not call it stalled. */
+let installCalling = false;
+
+/** One line of the audit trail (the last 40 updater events, in the exported debug log). Never throws. */
+function audit(trigger: UpdateTrigger, event: string, from: string, to: string, code: string | null = null): void {
+  try {
+    void maglevEngine.recordUpdateEvent(...auditArgs(trigger, event, from, to, code)).catch(() => {});
+  } catch {
+    // The trail is for reports; it never gets in the way.
+  }
+}
+
+function codeOf(e: UpdateEvent): string | null {
+  if ('code' in e) return e.code;
+  if (e.type === 'installStatus') return e.status;
+  if (e.type === 'checked') return e.info ? 'found' : 'none';
+  return null;
+}
+
+function dispatch(e: UpdateEvent, trigger: UpdateTrigger = 'auto'): UpdateState {
+  const before = state;
   const next = reduce(state, e);
   if (next !== state) {
     state = next;
+    if (next.kind !== 'waitingForWifi' && next.kind !== 'downloadFailed') blockedBy = null;
+    if (next.kind !== 'readyAsk' && next.kind !== 'ready' && next.kind !== 'installing') stalledSha = null;
+    if (next.kind === 'installing' && before.kind !== 'installing') installingSince = Date.now();
+    else if (next.kind !== 'installing') installingSince = null;
+    // Progress ticks four times a second; the rest is what a report needs.
+    if (e.type !== 'progress') audit(trigger, e.type, before.kind, next.kind, codeOf(e));
     emit();
   }
   return state;
@@ -143,30 +193,59 @@ async function loadSource(): Promise<void> {
  * Check for an update. `manual` is the About button: it ignores the 24 h gate, the skipped version and the
  * network rules, and always lands on a result the About screen can show.
  */
-export async function checkNow(opts: { manual: boolean }): Promise<boolean> {
+export function checkNow(opts: { manual: boolean }): Promise<boolean> {
+  return singleFlight(() => runCheckNow(opts));
+}
+
+/** A check asked for while one runs joins it, so two never fetch, route or write at once. */
+let inFlight: Promise<boolean> | null = null;
+function singleFlight(run: () => Promise<boolean>): Promise<boolean> {
+  if (inFlight) return inFlight;
+  const p = run().finally(() => {
+    if (inFlight === p) inFlight = null;
+  });
+  inFlight = p;
+  return p;
+}
+
+/** A failed check keeps the day's gate open and notes the time: the next automatic try is an hour away. */
+function noteCheckFailed(): void {
+  updateUpdatePrefs({ lastCheckFailedAt: Date.now() });
+}
+
+async function runCheckNow(opts: { manual: boolean }): Promise<boolean> {
+  const t: UpdateTrigger = opts.manual ? 'tap' : 'auto';
   if (managedBy) {
-    if (!opts.manual || managedCheck.status === 'checking') return false;
+    if (!opts.manual) return false;
     managedCheck = { status: 'checking' };
     emit();
     try {
       const info = await runCheck();
       managedCheck = info ? { status: 'newer', info } : { status: 'upToDate' };
+      updateUpdatePrefs({ lastCheckAt: Date.now() });
     } catch {
       managedCheck = { status: 'failed' };
+      noteCheckFailed();
     }
     emit();
     return true;
   }
-  if (dispatch({ type: 'check' }).kind !== 'checking') return false;
-  updateUpdatePrefs({ lastCheckAt: Date.now() });
+  if (dispatch({ type: 'check' }, t).kind !== 'checking') return false;
   try {
     const info = await runCheck();
-    dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual: opts.manual });
-    // Keep what was found, so a restart re-routes it.
-    updateUpdatePrefs({ available: state.kind === 'available' ? state.info : null });
-    if (!opts.manual) await routeFound();
+    // Only a check that got an answer counts for the 24 h gate.
+    updateUpdatePrefs({ lastCheckAt: Date.now() });
+    const before = state;
+    const after = dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual: opts.manual }, t);
+    if (after !== before) {
+      // Keep what was found, so a restart re-routes it.
+      updateUpdatePrefs({ available: after.kind === 'available' ? after.info : null });
+      // Route only what this run found: another flow may have moved the state meanwhile.
+      if (!opts.manual && after.kind === 'available') await routeFound(t);
+    }
   } catch {
-    dispatch({ type: 'checkFailed' });
+    noteCheckFailed();
+    dispatch({ type: 'checkFailed' }, t);
   }
   return true;
 }
@@ -176,17 +255,21 @@ export async function checkNow(opts: { manual: boolean }): Promise<boolean> {
  * digests; every APK check still runs before an install. What it finds is shown, never kept for a restart, never
  * installed on its own and can't be skipped: nothing it reads sticks.
  */
-export async function checkUnsignedNow(): Promise<boolean> {
-  if (managedBy || signer === 'foreign') return false;
-  if (dispatch({ type: 'check' }).kind !== 'checking') return false;
-  const res = await maglevEngine.checkUpdateUnsigned(installedVersion()).catch(() => null);
-  if (!res || !res.ok) {
-    dispatch({ type: 'checkFailed' });
+export function checkUnsignedNow(): Promise<boolean> {
+  if (managedBy || signer === 'foreign') return Promise.resolve(false);
+  return singleFlight(async () => {
+    if (dispatch({ type: 'check' }, 'tap').kind !== 'checking') return false;
+    const res = await maglevEngine.checkUpdateUnsigned(installedVersion()).catch(() => null);
+    if (!res || !res.ok) {
+      failure = res && !res.ok ? { code: res.code, retryAt: res.retryAt ?? null } : { code: 'NETWORK', retryAt: null };
+      dispatch({ type: 'checkFailed' }, 'tap');
+      return true;
+    }
+    failure = null;
+    checkNote = { reason: res.reason, newerAndroid: null };
+    dispatch({ type: 'checked', info: res.info, skippedVersion: null, manual: true }, 'tap');
     return true;
-  }
-  checkNote = { reason: res.reason, newerAndroid: null };
-  dispatch({ type: 'checked', info: res.info, skippedVersion: null, manual: true });
-  return true;
+  });
 }
 
 type FetchImpl = Parameters<typeof checkForUpdate>[0];
@@ -215,12 +298,18 @@ async function runCheck(): Promise<UpdateInfo | null> {
   if (installedVersionCode === null) await loadSource();
   const res = await maglevEngine.checkUpdate(installedVersion());
   if (res.ok) {
+    failure = null;
+    audit('auto', 'checkResult', state.kind, state.kind, res.source === 'github' ? `${res.reason}+github` : res.reason);
     checkNote = { reason: res.reason, newerAndroid: res.newerAndroid };
     dropPulled(res.pulled);
     emit();
     return res.info;
   }
-  if (res.code !== 'UNSUPPORTED' && res.code !== 'ENGINE_UNAVAILABLE') throw new Error(res.code);
+  if (res.code !== 'UNSUPPORTED' && res.code !== 'ENGINE_UNAVAILABLE') {
+    failure = { code: res.code, retryAt: res.retryAt ?? null };
+    audit('auto', 'checkResult', state.kind, state.kind, res.code);
+    throw new Error(res.code);
+  }
   return checkForUpdate(releasesFetch, { version: installedVersion(), versionCode: installedVersionCode ?? -1 });
 }
 
@@ -240,14 +329,14 @@ function dropPulled(pulled: readonly number[]): void {
 }
 
 /** After an automatic check found a version: route it by mode and network. */
-async function routeFound(): Promise<void> {
+async function routeFound(t: UpdateTrigger = 'auto'): Promise<void> {
   if (state.kind !== 'available') return;
   const prefs = getUpdatePrefs();
   const net = await readNet();
   const unmetered = autoDownloadAllowed(net, rules());
-  const next = dispatch({ type: 'route', mode: prefs.updateMode, unmetered });
+  const next = dispatch({ type: 'route', mode: prefs.updateMode, unmetered }, t);
   if (next.kind === 'waiting') notify('available', next.info.version);
-  if (next.kind === 'downloading') void runDownload(next.info);
+  if (next.kind === 'downloading') void runDownload(next.info, t);
   if (next.kind === 'waitingForWifi') startWifiWatch();
 }
 
@@ -278,25 +367,27 @@ async function pollWifi(): Promise<void> {
 }
 
 /** The user tapped Download. */
-/**
- * Which network rule refused the last download, kept beside the state because the machine's failure carries only a code.
- * The card reads it while the failure shows; the next download attempt overwrites it.
- */
-let blockedBy: 'wifiOnly' | 'vpnOnly' | null = null;
-export const getBlockedBy = () => blockedBy;
-
 export async function downloadNow(): Promise<void> {
-  const next = dispatch({ type: 'download' });
+  const next = dispatch({ type: 'download' }, 'tap');
   if (next.kind !== 'downloading') return;
   // The network rules cover a download the user started too.
   const net = await readNet();
   blockedBy = null;
   if (!networkAllows(net, rules())) {
-    blockedBy = blockReason(net, rules());
-    dispatch({ type: 'downloadFailed', code: 'BLOCKED' });
+    const why = blockReason(net, rules());
+    // Wi-Fi only on mobile data is a wait, not a failure: the download starts by itself when Wi-Fi comes back, the
+    // same state the automatic path uses. Anything else (VPN only, offline) stays a failure with its message.
+    if (blockedDownloadOutcome(why) === 'waitForWifi') {
+      blockedBy = why;
+      dispatch({ type: 'holdForWifi' }, 'tap');
+      startWifiWatch();
+      return;
+    }
+    blockedBy = why;
+    dispatch({ type: 'downloadFailed', code: 'BLOCKED' }, 'tap');
     return;
   }
-  await runDownload(next.info);
+  await runDownload(next.info, 'tap');
 }
 
 /**
@@ -315,10 +406,7 @@ export async function syncUpdateSchedule(): Promise<void> {
     .catch(() => {});
 }
 
-/** Codes after which the file and the find are gone, and the next check picks again. */
-const DROPS_FIND = ['UPDATE_INVALID', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'];
-
-async function runDownload(info: UpdateInfo): Promise<void> {
+async function runDownload(info: UpdateInfo, t: UpdateTrigger = 'auto'): Promise<void> {
   const res = await maglevEngine.downloadUpdate(info.apkUrl, info.sha256, info.size, rules().vpnOnly).catch(
     () => ({ ok: false as const, code: 'NETWORK', message: '' }),
   );
@@ -326,29 +414,32 @@ async function runDownload(info: UpdateInfo): Promise<void> {
   if (!res.ok) {
     // Kotlin refuses only for the VPN-only rule, which JS passed it.
     if (res.code === 'BLOCKED') blockedBy = 'vpnOnly';
-    if (DROPS_FIND.includes(res.code)) updateUpdatePrefs({ pending: null, available: null });
-    dispatch({ type: 'downloadFailed', code: res.code });
-    // The signed bytes arrived and can't install here: that release is now skipped, so pick again at once.
-    if (res.code === 'CANT_INSTALL_HERE') void checkNow({ manual: false });
+    const gone = dropsFind(res.code);
+    if (gone) updateUpdatePrefs({ pending: null, available: null });
+    dispatch({ type: 'downloadFailed', code: res.code }, t);
+    // The find is gone (failed checks, can't install here, pulled): pick again at once, and the card offers no retry.
+    if (gone) void checkNow({ manual: false });
     return;
   }
   // A manual unsigned find is never kept for a restart: it was shown once, for this session. A signed find and the
   // crash backup's are kept; either way the install checks the release again first, and the backup's never installs
   // without a tap.
   if (isSigned(info) || info.mode === 'backup') updateUpdatePrefs({ pending: { info, path: res.path } });
-  dispatch({ type: 'downloaded', path: res.path });
-  await routeReady();
+  dispatch({ type: 'downloaded', path: res.path }, t);
+  await routeReady(t);
 }
 
 /** Ready -> Installing (auto, safe) or ReadyAsk. */
-async function routeReady(): Promise<void> {
+async function routeReady(t: UpdateTrigger = 'auto'): Promise<void> {
   if (state.kind !== 'ready' && state.kind !== 'readyAsk') return;
+  // An install that never finished waits for a tap; trying again by itself would loop.
+  if (stalledSha !== null && stalledSha === state.info.sha256) return;
   // Only a release found through a verified manifest installs without a tap.
   const mode = getUpdatePrefs().updateMode === 'auto' && !isSigned(state.info) ? 'download' : getUpdatePrefs().updateMode;
   const safe = safeToInstall({ now: Date.now(), lastUploadAt, playerOpen, ...telemetry });
-  const next = dispatch({ type: 'readyRoute', mode, safe });
+  const next = dispatch({ type: 'readyRoute', mode, safe }, t);
   if (next.kind === 'installing') {
-    await sendInstall(next.path, true, next.info.sha256);
+    await sendInstall(next.path, true, next.info.sha256, t);
   } else if (next.kind === 'readyAsk') {
     // Also after a restore: notify() skips a version that was already posted.
     notify('ready', next.info.version, { path: next.path, sha256: next.info.sha256 });
@@ -357,27 +448,61 @@ async function routeReady(): Promise<void> {
 
 /** The user tapped Install. */
 export async function installNow(): Promise<void> {
-  const next = dispatch({ type: 'install' });
-  if (next.kind === 'installing') await sendInstall(next.path, false, next.info.sha256);
+  stalledSha = null;
+  const next = dispatch({ type: 'install' }, 'tap');
+  if (next.kind === 'installing') await sendInstall(next.path, false, next.info.sha256, 'tap');
 }
 
 /**
  * The release hash is the state's own: it is the find whose file is at `path`. A saved `pending` from an earlier
  * download (a manual unsigned find is never saved) must not pair its hash with another file.
  */
-async function sendInstall(path: string, silent: boolean, stateSha: string): Promise<void> {
+async function sendInstall(path: string, silent: boolean, stateSha: string, t: UpdateTrigger = silent ? 'auto' : 'tap'): Promise<void> {
   const pending = getUpdatePrefs().pending;
   const sha256 = pending && pending.path === path ? pending.info.sha256 : stateSha;
+  installCalling = true;
   const res = await maglevEngine.installUpdate(path, silent, sha256).catch(
     () => ({ ok: false as const, code: 'INSTALL_FAILED', message: '' }),
-  );
+  ).finally(() => {
+    installCalling = false;
+  });
   if (state.kind !== 'installing') return;
   if (!res.ok) {
-    dispatch({ type: 'installFailed', code: res.code });
+    failure = { code: res.code, retryAt: (res as { retryAt?: number }).retryAt ?? null };
+    dispatch({ type: 'installFailed', code: res.code }, t);
     afterInstallFailed(res.code);
     return;
   }
-  dispatch({ type: 'installStatus', status: res.status });
+  dispatch({ type: 'installStatus', status: res.status }, t);
+}
+
+/** What the install session said, live or replayed after the app was away. */
+function handleInstallResult(e: UpdateResultEvent): void {
+  if (!e.ok) {
+    if (e.code === 'MANAGED') return;
+    dispatch({ type: 'installFailed', code: e.code });
+    afterInstallFailed(e.code);
+  } else if (e.status === 'needs_user') {
+    dispatch({ type: 'installStatus', status: 'needs_user' });
+  } else {
+    dispatch({ type: 'installed' });
+  }
+}
+
+/**
+ * On resume while Installing: replay a result that arrived while Maglev wasn't listening; else, if Android holds no
+ * session for it or two minutes passed with no answer, the install didn't finish. Back to Ready with Install, never a
+ * silent retry and never a dead end.
+ */
+async function reconcileInstall(): Promise<void> {
+  if (state.kind !== 'installing' || installCalling) return;
+  const res = await maglevEngine.installStatus().catch(() => null);
+  if (state.kind !== 'installing' || installCalling) return;
+  if (res && res.ok && res.result) return handleInstallResult(res.result);
+  const live = res && res.ok ? res.live : null;
+  if (!installStalled({ live, since: installingSince, now: Date.now() })) return;
+  stalledSha = state.info.sha256;
+  dispatch({ type: 'installStalled' }, 'auto');
 }
 
 /**
@@ -385,7 +510,7 @@ async function sendInstall(path: string, silent: boolean, stateSha: string): Pro
  * so the next release this phone can take is offered without waiting a day.
  */
 function afterInstallFailed(code: string): void {
-  if (!DROPS_FIND.includes(code)) return;
+  if (!dropsFind(code)) return;
   updateUpdatePrefs({ pending: null, available: null });
   void checkNow({ manual: false });
 }
@@ -401,7 +526,7 @@ export function skipThisVersion(): void {
   if (!info) return;
   // A find without a signed manifest wrote nothing that sticks, so it can't be skipped either.
   if (!isSigned(info)) return;
-  if (dispatch({ type: 'skip' }).kind === 'skipped') {
+  if (dispatch({ type: 'skip' }, 'tap').kind === 'skipped') {
     updateUpdatePrefs({ skippedVersion: skipKey(info), pending: null, available: null });
     stopWifiWatch();
     void syncUpdateSchedule();
@@ -413,19 +538,20 @@ export function skipThisVersion(): void {
 
 /** "Later": the card closes; nothing changes in the machine. */
 export function dismissDownloadFailure(): void {
-  dispatch({ type: 'dismissFailure' });
+  dispatch({ type: 'dismissFailure' }, 'tap');
 }
 
 async function onActive(): Promise<void> {
   if (state.kind === 'needsPermission' && !state.retried) {
     const next = dispatch({ type: 'permissionReturned' });
-    if (next.kind === 'installing') await sendInstall(next.path, false, next.info.sha256);
+    if (next.kind === 'installing') await sendInstall(next.path, false, next.info.sha256, 'auto');
     return;
   }
+  await reconcileInstall();
   if (state.kind === 'ready' || state.kind === 'readyAsk') await routeReady();
   if (state.kind === 'waitingForWifi') await pollWifi();
   const p = getUpdatePrefs();
-  const due = autoCheckDue({ now: Date.now(), lastCheckAt: p.lastCheckAt, autoCheck: p.updateAutoCheck, managedBy });
+  const due = autoCheckDue({ now: Date.now(), lastCheckAt: p.lastCheckAt, lastFailAt: p.lastCheckFailedAt, autoCheck: p.updateAutoCheck, managedBy });
   // A failed download or install waits for the next daily check, not for Maglev to restart.
   const settled = ['idle', 'upToDate', 'checkFailed', 'skipped', 'downloadFailed', 'installFailed'].includes(state.kind);
   // A find nothing is happening to yet is checked again too, so a pull or a newer release reaches the card.
@@ -461,11 +587,13 @@ async function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed
   if (!held || rechecking || !HOLDING.includes(kind)) return null;
   rechecking = true;
   emit();
-  updateUpdatePrefs({ lastCheckAt: Date.now() });
+  const t: UpdateTrigger = manual ? 'tap' : 'auto';
   let info: UpdateInfo | null;
   try {
     info = await runCheck();
+    updateUpdatePrefs({ lastCheckAt: Date.now() });
   } catch {
+    noteCheckFailed();
     return 'failed';
   } finally {
     rechecking = false;
@@ -477,10 +605,10 @@ async function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed
   if (kind === 'waitingForWifi') stopWifiWatch();
   void maglevEngine.clearUpdateNotice('available').catch(() => {});
   void maglevEngine.clearUpdateNotice('ready').catch(() => {});
-  dispatch({ type: 'stale' });
-  dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual });
+  dispatch({ type: 'stale' }, t);
+  dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual }, t);
   updateUpdatePrefs({ available: state.kind === 'available' ? state.info : null });
-  if (!manual) await routeFound();
+  if (!manual) await routeFound(t);
   return 'changed';
 }
 
@@ -529,9 +657,9 @@ async function forgetRefused(): Promise<void> {
 async function restoreAvailable(): Promise<void> {
   const found = getUpdatePrefs().available;
   if (!found || state.kind !== 'idle') return;
-  dispatch({ type: 'check' });
-  dispatch({ type: 'checked', info: found, skippedVersion: null, manual: true });
-  await routeFound();
+  dispatch({ type: 'check' }, 'restore');
+  dispatch({ type: 'checked', info: found, skippedVersion: null, manual: true }, 'restore');
+  await routeFound('restore');
 }
 
 /** Start once, when the app is up (app/_layout.tsx). Safe to call again. */
@@ -555,7 +683,7 @@ export function startUpdates(): () => void {
       await forgetRefused();
       const pending = getUpdatePrefs().pending;
       if (pending && isNewerFind(pending.info, installed())) {
-        dispatch({ type: 'restore', info: pending.info, path: pending.path });
+        dispatch({ type: 'restore', info: pending.info, path: pending.path }, 'restore');
       } else if (pending) {
         updateUpdatePrefs({ pending: null });
       }
@@ -570,17 +698,7 @@ export function startUpdates(): () => void {
   })();
   subs.push(
     maglevEngine.onUpdateProgress((e) => dispatch({ type: 'progress', bytes: e.bytes, total: e.total })),
-    maglevEngine.onUpdateResult((e) => {
-      if (!e.ok) {
-        if (e.code === 'MANAGED') return;
-        dispatch({ type: 'installFailed', code: e.code });
-        afterInstallFailed(e.code);
-      } else if (e.status === 'needs_user') {
-        dispatch({ type: 'installStatus', status: 'needs_user' });
-      } else {
-        dispatch({ type: 'installed' });
-      }
-    }),
+    maglevEngine.onUpdateResult(handleInstallResult),
     maglevEngine.onTelemetry((e) => {
       const wasSafe = safeToInstall({ now: Date.now(), lastUploadAt, playerOpen, ...telemetry });
       if (isUploading(e.torrents)) lastUploadAt = Date.now();
