@@ -822,6 +822,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   const pickFile = (item: FoundItem) => {
     setTrayOpen(false);
+    // A found stream (HLS or DASH) always opens the stream sheet, whatever site the page is on. Sending it back to a read
+    // of the page would loop: a site that only streams answers that read with "Save this one from Maglev's browser".
+    if (item.stream) {
+      setStreamItem(item);
+      return;
+    }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
     const sitePage = isVideoSiteUrl(item.url) ? item.url : isVideoSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
