@@ -11,7 +11,7 @@ This folder holds six models:
 | `ReleasePicking.tla` | Which release the new updater offers, reading signed manifests that may be missing, with pulls from the manifests and GitHub's prerelease flag. | what the code does, from the stepping stone |
 | `UpdateTrust.tla` | Deleted manifests, cleared flags, swapped APKs, a lost key, and when the unsigned fallback may run. | what the code does, from the stepping stone |
 | `UpdateLifecycle.tla` | One release from the check to the install: free space, resume, verify, every PackageInstaller outcome, pulls reaching saved finds, retries after `FAILURE_BLOCKED`, both liveness rules. | what the code does, from the stepping stone |
-| `UpdateHardening.tla` | The app's card from the check to the install, with 1.2's changes: the network rules on a tapped Download, one check at a time for each kind, the github.com fallback when the API can't be read (an install only for the release it names), the recheck before every install, the check time saved only on success, a way out of a lost install answer, a fresh check on a gone find, no download loop on a refused file. | proposed for 1.2 |
+| `UpdateHardening.tla` | The app's card from the check to the install, with 1.2's changes: the network rules on a tapped Download, one check at a time for each kind, the github.com fallback when the API can't be read (an install only for the release it names), the recheck before every install, the check time saved only on success, a way out of a lost install answer, install sessions told apart by id, a patch release failing closed through the fallback, no download loop on a refused file. | proposed for 1.2 |
 
 The design is [handbook/designs/updater-never-strand.md](../../handbook/designs/updater-never-strand.md). The stepping stone release carries the code these four models check: the design each calls "proposed" is the one built (`DESIGN = "proposed"` in their passing `.cfg` files). `AppUpdater.tla` still models the screens; its check, download and install actions now reach the code named under [Update lifecycle](#update-lifecycle).
 
@@ -21,7 +21,7 @@ Check them all:
 node scripts/check-models.js specs/app-updater
 ```
 
-53 of 53 give their expected result, in about a minute. The full table is under [All results](#all-results).
+59 of 59 give their expected result, in about two and a half minutes. The full table is under [All results](#all-results).
 
 Liveness rules are written as "if the network keeps coming back, then ...", and only the daily check is assumed fair (strongly: WorkManager runs it again when the network returns). TLC's liveness counterexamples are not always the shortest, so liveness rows give no step count. Rules that hold by construction are left out and said so: Android's own refusal of a foreign signer or a lower versionCode (every design), and `NeverInstallUnverified` in `UpdateLifecycle.tla` (every install path runs `verify()` there; `AppUpdater.tla` and `UpdateTrust.tla` check it where it can fail).
 
@@ -444,18 +444,20 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 ### Goal
 
-The network rules hold for a tapped Download as well, and Wi-Fi only makes a tap wait for Wi-Fi instead of failing. One check of each kind runs at a time. When GitHub's API can't be read (rate-limited, failing, or inside a rate-limit wait Maglev remembers), a check falls back to the signed manifest of the latest release on github.com, so a phone is not stranded by the API alone; an install goes ahead from that fallback only for the very release it names, so a pulled release never installs, even before a signed list names the pull. No failure is a dead end, Try again never points at a find that is gone, and a file that failed its checks is never downloaded again on its own within a day.
+The network rules hold for a tapped Download as well, and Wi-Fi only makes a tap wait for Wi-Fi instead of failing. Checks never overlap. When GitHub's API can't be read (rate-limited, failing, or inside a rate-limit wait Maglev remembers), a check falls back to the signed manifest of the latest release on github.com, so a phone is not stranded by the API alone. From that fallback an install goes ahead only for the very release it names, so a pulled release never installs, even before a signed list names the pull, and a patch release fails closed. No failure is a dead end, a result for an abandoned install session never touches the current one, and a file that failed its checks is not downloaded again on its own for 24 hours, then is.
 
 ### How it works
 
 - **Tapped Download.** Wi-Fi only on mobile data: Waiting for Wi-Fi, which downloads when Wi-Fi is back. VPN only without a VPN: "Couldn't download" (`BLOCKED`) with Open settings, Try again, Check and Later. Offline: "Couldn't download" with the same ways out.
-- **One check at a time, for each kind.** A check asked for while one of the same kind runs joins it. Check by hand never joins an automatic check: it starts its own. The card's Checking belongs to the check that put it there; another check's result only updates the saved pulled list and takes away a pulled release. Only an automatic check routes a find.
-- **Where a check reads.** The API's list of releases and every signed manifest first. When the API can't be read, `releases/latest/download/maglev-update.json` and its `.sig` from github.com. A verified fallback manifest can give a find, and its signed `pulled` list joins the saved pulled list. When both fail, the check fails and the card says when to try again.
-- **The check time** is saved only by a check that worked. A github.com read that offers nothing doesn't count: a patch release never holds the latest mark, so it can't be seen there. A failed automatic check may run again after an hour.
-- **The recheck before every install.** API first: still the pick, not pulled by a signed list or by the prerelease flag. Else github.com: its manifest verifies, doesn't list the release as pulled, and is this very release's (same tag). Otherwise "Check first", in plain words with when to retry. There is no grace period: with neither source answering, nothing installs.
-- **A pull.** The prerelease flag goes on at once, which the API shows and which moves github.com's latest mark back to an older release. The pull reaches a signed pulled list only in the next release's manifest. So a pulled release is never the latest, and the fallback never lets it through.
-- **A lost install answer.** Installing with no live session when Maglev comes back: the card goes back to Ready, asking, and says the install didn't finish.
-- **A file that fails its checks** (wrong size, SHA-256 or signer), or any code that drops the find: the find is dropped and a check starts instead of offering Try again. That release is not downloaded again on its own for 24 hours; a tap still can.
+- **Checks never overlap.** Each check runs under a key: `auto`, `manual`, `recheck:auto`, `recheck:manual` (and `unsigned`, not modelled here). A check with the same key as one running or waiting joins it, and `auto` joins `manual`. Any other mix waits and runs after the running one. The card's Checking belongs to the check it waits for; another check's result only updates the saved pulled list and takes away a pulled release. Only an automatic check routes a find, and the daily check of a find shown as Available routes it.
+- **Where a check reads.** The API's list of releases and every signed manifest first. When the API can't be read, `releases/latest/download/maglev-update.json` and its `.sig` from github.com. A verified fallback manifest can give a find, and its signed `pulled` list joins the saved pulled list. When both fail, the check fails and says when to retry.
+- **The check time** is saved only by a check that worked. A github.com read that offers nothing doesn't count, because a patch release never holds the latest mark and can't be seen there. A failed automatic check may run again after an hour.
+- **The recheck before every install.** API first: still the pick, not pulled by a signed list or by the prerelease flag. Else github.com: if its latest is newer than the file, the file is superseded (deleted, and a check finds the newer release); if its tag is this release's, the install goes; anything else, an older latest or a patch release, is "Check first". With neither source answering: "Check first", in plain words with when to retry. There is no grace period.
+- **A pull** sets the prerelease flag at once, which the API shows and which moves github.com's latest mark back to an older release. The pull reaches a signed pulled list only in the next release's manifest. A pulled release is never the latest, so the fallback never lets it through.
+- **A patch release** (x.y.z) never holds the latest mark. While the API is blocked, the fallback never names it, so it never installs that way: the install waits for the API.
+- **Install sessions have ids.** A new install, for example from the "ready" notification while Android's confirm screen still waits, abandons the earlier session. A late `ABORTED` for the abandoned session is ignored by the receiver and by the app. A check that learns the release of an open session is pulled abandons that session, whatever the card shows by then.
+- **A lost install answer.** Installing with no live session, seen when Maglev comes back or by the check every 2 minutes while it stays open on Installing: the card goes back to Ready, asking, and says the install didn't finish.
+- **A file that fails its checks** (wrong size, SHA-256 or signer): the refusal is saved with its own 24 hour time, the find stays, and the card says the download failed, with Later but no Try again. Later goes back to Idle, since the failure dropped the find; the next check finds the release again and, while the entry lasts, holds it on Available for a tap. Automatic routing skips that release until its entry expires; a tap can still download it. After it expires, the next automatic route downloads it again. A file that fails its checks at install time is refused the same way: deleted, the find kept, no recheck.
 
 ### States
 
@@ -471,23 +473,25 @@ stateDiagram-v2
   state "Installing" as Installing
   state "Didn't install / Check first" as InFailed
   [*] --> Settled
-  Settled --> Checking: Check, or the daily check
+  Settled --> Checking: Check, or the daily check (joins, or waits for, one running)
   Checking --> Available: a find, from the API or from github.com
   Checking --> Settled: nothing newer, or neither source answers
-  Available --> Downloading: Download, or the daily check's route on Wi-Fi
+  Available --> Downloading: Download, or the daily check's route on Wi-Fi (not for a file refused in the last 24 hours)
   Available --> Wifi: Download under Wi-Fi only on mobile data, or the route on mobile data
   Wifi --> Downloading: Wi-Fi is back
   Available --> DlFailed: Download under VPN only without a VPN, or offline
   Downloading --> Ready: file verified
-  Downloading --> DlFailed: connection lost
-  Downloading --> Checking: the file failed its checks: the find is dropped
-  DlFailed --> Downloading: Try again
+  Downloading --> DlFailed: connection lost, or the file failed its checks (no Try again)
+  DlFailed --> Downloading: Try again (connection lost)
   DlFailed --> Available: Later
+  DlFailed --> Settled: Later, when the file failed its checks (the find is dropped)
+  InFailed --> Settled: Later, when the file failed its checks
   Ready --> Installing: Install (on its own only in "Install automatically"), after the recheck
   Ready --> Checking: the recheck says pulled or superseded
-  Ready --> InFailed: Check first
-  Installing --> Ready: Maglev comes back and no session is live
-  Installing --> InFailed: Android refuses for now, or you cancel
+  Ready --> InFailed: Check first, or the file fails its checks
+  Installing --> Installing: Install on the notification: the old session is abandoned
+  Installing --> Ready: no session is live when Maglev comes back, or at the 2 minute check
+  Installing --> InFailed: Android refuses the current session for now, or you cancel
   InFailed --> Installing: Try again
   InFailed --> Checking: Check
 ```
@@ -498,67 +502,79 @@ stateDiagram-v2
 |---|---|
 | `NeverInstallPulledKnown` | Maglev never installs a release that a verified signed pulled list it has read, from the API or from github.com, names as pulled. A check that learns it while an install session is open abandons the session. |
 | `NeverInstallPulled` | Stronger: no install starts for a release that is pulled at the moment of the recheck, even one only the prerelease flag marks so far. |
+| `PatchNeverViaFallback` | A patch release never installs through the github.com fallback; while the API is blocked it waits. |
 | `NeverInstallWithoutTapInAsk` | In "Tell me" and "Download, then ask", no install starts without a tap: Install on the card or the notification, or Try again. |
+| `OldResultIgnored` | A result for another install session never changes the current install's state. |
 | `NoSilentDeadEnd` | Every failure, and an install whose answer never came, has a way out: Try again, Check, Open settings, Later, or the card going back to Ready. |
-| `SingleFlight` | At most one check of each kind runs at a time. |
-| `CheckingIsRunning` | The card says Checking only while the check that put it there runs. |
+| `SingleFlight` | Checks never overlap: at most one runs, the others join it or wait. |
+| `CheckingIsRunning` | The card says Checking only while the check it waits for runs or waits to run. |
 | `NoStaleRoute` | Check by hand never ends in an automatic route. |
 | `NetworkRulesHold` | No download starts against the network rules, tapped or not, and none starts on its own on mobile data. |
 | `WifiOnlyWaits` | A tap on mobile data under Wi-Fi only waits for Wi-Fi; it is not a failure. |
-| `TryAgainHasAFind` | "Couldn't download" always has a find behind its Try again. |
-| `NoRefusedAutoDownload` | A release whose file failed its checks is not downloaded again on its own within 24 hours. |
+| `TryAgainHasAFind` | "Couldn't download" always has a find behind it, for Later and Download. |
+| `NoRefusedAutoDownload` | A release whose file failed its checks is not downloaded again on its own while its 24 hour entry lasts. |
 | `CheckTimeMeansSuccess` | The saved time of the last check is always a check that worked, so a failed check never holds the daily check back for a day. |
-| `CanaryNeverUpdates` | Not a rule: with the API never answering, TLC breaking it proves a newer signed release is still found and installed through github.com alone (`NotStrandedByApi`). |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+Three canaries are not rules. TLC breaking each proves a path exists: `CanaryNeverUpdates` (with the API gone for good, a newer signed release is still found and installed through github.com: `NotStrandedByApi`), `CanarySupersedeStrands` (with the API gone, a file the fallback supersedes is dropped and the phone still installs the newer release), and `CanaryRefusedNeverRetried` (a refused release is downloaded on its own again once its entry expires).
 
 ### Designs tried
 
-Up to two newer releases, either of which can be pulled; "ask", "download" or "auto" mode; Wi-Fi only and VPN only on or off; the network, a VPN, the API and github.com come and go.
+Up to two newer releases, any of them a patch release, any of them pulled; "ask", "download" or "auto" mode; Wi-Fi only and VPN only on or off; the network, a VPN, the API and github.com come and go.
+
+All of that at once is tens of millions of states, so the rules are checked in three passing runs, each a scope (a TLC `CONSTRAINT`) that finishes in under 20 seconds. The network rules don't depend on whether GitHub answers or on how many releases there are, and the fallback and pulls don't depend on the network rules. The passing runs also leave out of each state's fingerprint (a `VIEW`) the history only the canaries read.
 
 | Design | What it did | Result |
 |---|---|---|
-| `UpdateHardening.cfg` | Proposed. | All rules hold in all 4,863,744 reachable states. |
+| `UpdateHardening.cfg` | Proposed: one release, every network rule, every mode, GitHub always answering. | All rules hold in all 1,894,422 reachable states. |
+| `HardeningSources.cfg` | Proposed: one release, every mode, no network rule, the API and github.com coming and going. | All rules hold in all 1,083,636 reachable states. |
+| `HardeningTwoReleases.cfg` | Proposed: two releases in "Install automatically", the API and github.com coming and going; no network rule or mobile data, one check waiting at most, no refused file. | All rules hold in all 1,809,720 reachable states. |
 | `HardNotStrandedByApi.cfg` | Proposed, with api.github.com never answering. | `CanaryNeverUpdates` breaks in 6 steps, as it should: a release comes out, a check reads it from github.com, it downloads and installs. |
-| `HardNoFallback.cfg` | The API only (the stepping stone), with api.github.com never answering. | The canary holds in all 4,752 states: nothing newer is ever found. This is the strand the fallback fixes. |
-| `HardFallbackNotNewer.cfg` | The fallback lets an install go when github.com's latest is not newer than the file. | `NeverInstallPulled` breaks in 6 steps: a release downloads, it is pulled (only the flag so far), the latest mark moves back to an older release whose manifest predates the pull, and you tap Install while the API can't be read. Hence "same tag" only. |
+| `HardSupersedeReachesNewer.cfg` | Proposed, with api.github.com never answering. | `CanarySupersedeStrands` breaks in 10 steps, as it should: release 1 downloads, release 2 comes out, you tap Install, github.com's latest is newer so the file is superseded, the check finds release 2, it downloads and installs. |
+| `HardRefusedRetried.cfg` | Proposed. | `CanaryRefusedNeverRetried` breaks in 8 steps, as it should: the file fails its checks, the next check runs, the entry expires, and the route downloads the release again. |
+| `HardNoFallback.cfg` | The API only (the stepping stone), with api.github.com never answering. | The canary holds in all 5,940 states: nothing newer is ever found. This is the strand the fallback fixes. |
+| `HardFallbackNotNewer.cfg` | The fallback lets an install go when github.com's latest is not newer than the file. | `NeverInstallPulled` breaks in 6 steps: a release downloads, it is pulled (only the flag so far), the latest mark moves back to an older release whose manifest predates the pull, and you tap Install while the API can't be read. |
+| `HardPatchViaFallback.cfg` | The same rule, seen from a patch release. | `PatchNeverViaFallback` breaks in 6 steps: a patch release sits above the latest mark and installs through github.com. |
 | `HardBlockedFails.cfg` | A tapped Download under Wi-Fi only on mobile data fails as `BLOCKED` (1.1.x). | `WifiOnlyWaits` breaks in 4 steps. |
-| `HardTwoFlights.cfg` | A check of the same kind starts beside one already running. | `SingleFlight` breaks in 5 steps: a check by hand runs behind the card and you tap Check again. |
-| `HardJoinAcrossKinds.cfg` | Check by hand joins an automatic check in flight. | `NoStaleRoute` breaks in 9 steps: the daily check runs behind the card, a download you tapped fails, you tap Check, and the automatic run's result is routed (in "Tell me", a notice) instead of shown. |
+| `HardTwoFlights.cfg` | A check of another kind starts at once beside the one running. | `SingleFlight` breaks in 6 steps: your Check again runs behind the card and the daily check starts beside it. |
+| `HardJoinAcrossKinds.cfg` | Check by hand joins any check running. | `NoStaleRoute` breaks in 9 steps: the daily check runs behind the card, a download you tapped fails, you tap Check, and the automatic run's result is routed (in "Tell me", a notice) instead of shown. |
 | `HardStampOnAttempt.cfg` | The check time is saved when a check starts. | `CheckTimeMeansSuccess` breaks in 2 steps: the check fails, and the next automatic check waits a day. |
 | `HardNoWayOut.cfg` | An install whose answer never comes stays on Installing. | `NoSilentDeadEnd` breaks in 6 steps. |
-| `HardRetryGoneFind.cfg` | A download that fails its checks offers Try again. | `TryAgainHasAFind` breaks in 4 steps. |
-| `HardRetryRefused.cfg` | A file that failed its checks is downloaded again by the check that follows. | `NoRefusedAutoDownload` breaks in 5 steps: the check picks the same release and its route downloads it again, and again. |
+| `HardRetryGoneFind.cfg` | A download that fails its checks forgets the find but still shows "Couldn't download". | `TryAgainHasAFind` breaks in 4 steps. |
+| `HardRetryRefused.cfg` | Routing ignores the refused entry. | `NoRefusedAutoDownload` breaks in 7 steps: the file fails its checks, the next daily check picks the same release and downloads it again. |
 | `HardAutoRetryInstall.cfg` | After "Check first", the install retries on its own once GitHub answers. | `NeverInstallWithoutTapInAsk` breaks in 8 steps, in "Download, then ask": you tap Install offline, get "Check first", and when the network is back the install starts without you. |
 | `HardKeepSessionOnPull.cfg` | A check that learns the release is pulled leaves an open install session. | `NeverInstallPulledKnown` breaks in 11 steps: you tap Install while a check runs behind the card, the release is pulled and a later release lists it, the check returns, and Android installs it. |
+| `HardNoSessionIds.cfg` | An install result is applied whichever session it is for. | `OldResultIgnored` breaks in 7 steps: you tap Install, Android's confirm screen waits, you tap Install on the notification (the first session is abandoned), and its late `ABORTED` fails the new install. |
 
-An earlier draft of this design let an install through the fallback when github.com's latest was not newer than the file, and with neither source answering, for a verified file while the last check was under 24 hours old. Both let a release pulled only by its flag install (`HardFallbackNotNewer.cfg` keeps the first), so both are gone.
+An earlier draft of this design let an install through the fallback when github.com's latest was not newer than the file, and, with neither source answering, for a verified file while the last check was under 24 hours old. Both let a release pulled only by its flag install, so both are gone (`HardFallbackNotNewer.cfg` keeps the first).
 
 ### Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `YouCheck`, `AppAutoChecks`, `StartFlight` | `checkNow`, `recheckFind` and `onActive` in `utils/update/index.ts`, with one in-flight promise for each kind of check; the automatic one after the 24 hour gate (`autoCheckDue`) or an hour after a failed one, under `networkAllows`. |
-| `CheckWorks`, `CheckFails` | `runCheck` → `UpdatePicker.check`: `ReleaseFeed` on the API, else the latest release's signed manifest from github.com; `UpdateStore.addPulled` for every verified `pulled` list; `lastCheckAt` written only for a check that worked. A failure carries `retryAt`. |
-| `YouTapDownload`, `WifiReturns` | `downloadNow` with `networkAllows` and `blockReason` from `rules.ts`; `startWifiWatch` and `pollWifi`. |
-| `DownloadEnds` | `runDownload`: `downloaded`, or `downloadFailed`; a code in `DROPS_FIND` drops `pending` and `available` and starts a check; a file that failed its checks is remembered by SHA-256 for 24 hours. |
-| `YouTapInstall`, `AppRoutesReady`, `AppAutoInstalls`, `Install` | `installNow`, `routeReady`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: `UpdatePicker.recheck` (API, else github.com with the same tag, else `CHECK_FIRST`), `verify`, the session. |
-| `AndroidInstalls`, `AndroidFails`, `ResultLost`, `AppResumes` | `onUpdateResult`; on `AppState` active with Installing and no live session, the card goes back to Ready and asks. |
-| `YouDismiss`, `YouOpenSettings` | "Later" on a failure card; "Open settings" on `BLOCKED` by VPN only. |
-| `ReleasePublished`, `ReleasePulled`, `NetworkChanges`, `VpnChanges`, `ApiChanges`, `WebChanges`, `DayPasses`, `HourPasses`, `FileGoesBad` | No Maglev code: the maintainer, the network, GitHub, time and storage. |
+| `YouCheck`, `AppAutoChecks`, `NextCheckStarts` | `checkNow`, `recheckFind` and `onActive` in `utils/update/index.ts`, through `singleFlight(key, …)`: the same key joins, `auto` joins `manual`, anything else waits for the running check. The automatic one runs after the 24 hour gate (`autoCheckDue`) or an hour after a failed one, under `networkAllows`. |
+| `CheckWorks`, `CheckFails` | `runCheck` → `UpdatePicker.check`: `ReleaseFeed` on the API, else the latest release's signed manifest from github.com; `UpdateStore.addPulled` for every verified `pulled` list, then `dropPulled`, which abandons a session whose release is pulled; `lastCheckAt` written only for a check that worked. A failure carries `retryAt`. |
+| `YouTapDownload`, `WifiReturns` | `downloadNow` with `networkAllows` and `blockReason` from `rules.ts`; `startWifiWatch` and `pollWifi`, which skip a refused file. |
+| `DownloadEnds` | `runDownload`: `downloaded`, or `downloadFailed`; `UPDATE_INVALID` calls `refuse(sha256)` (`addRefused`, one 24 hour entry per SHA-256) and keeps the find. |
+| `YouTapInstall`, `YouTapInstallOnNotice`, `AppRoutesReady`, `AppAutoInstalls`, `Install` | `installNow`, `routeReady`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: `UpdatePicker.recheck` (API; else github.com: newer is `UPDATE_SUPERSEDED`, same tag goes, else `CHECK_FIRST`; else `CHECK_FIRST`), `verify` (a file that fails it is refused through `afterInstallFailed` and `refuse`, with no recheck), then a new session, abandoning a waiting one. |
+| `AndroidInstalls`, `AndroidFails`, `OldResultArrives`, `ResultLost`, `AppResumes` | `UpdateInstallReceiver` and `onUpdateResult`, both comparing the result's session id with the current one; on `AppState` active, or at `armInstallWatch`'s 2 minute check while Maglev stays open, with Installing and no live session, the card goes back to Ready and asks (`installStalled`). |
+| `YouDismiss`, `YouOpenSettings` | "Later" on a failure card (`dismissFailure`: back to Idle when the failure dropped the find); "Open settings" on `BLOCKED` by VPN only. |
+| `ReleasePublished`, `ReleasePulled`, `NetworkChanges`, `VpnChanges`, `ApiChanges`, `WebChanges`, `DayPasses`, `RefusedExpires`, `HourPasses`, `FileGoesBad` | No Maglev code: the maintainer, the network, GitHub, time and storage. |
 
 ### What the model leaves out
 
 - The background job, Android closing Maglev and skipping a version: `AppUpdater.tla` and `UpdateLifecycle.tla`.
-- The manual unsigned check: `UpdateTrust.tla`. It is a third kind of check; Check by hand never joins it either.
+- The manual unsigned check: `UpdateTrust.tla`. Its key, `unsigned`, never joins or overlaps another check either.
 - Tampered manifests and bytes: `UpdateTrust.tla`. Every manifest read here verifies.
-- Which release a check picks across minSdk, ABIs and "can't install here": `ReleasePicking.tla`. Patch releases, which never hold the latest mark, are only seen through the API.
-- The rate-limit wait's length and the retry time on the card: both are when, not what, and "the API can't be read" covers them.
+- Which release a check picks across minSdk, ABIs and "can't install here": `ReleasePicking.tla`.
+- The rate-limit wait's length, the retry time on the card and the order waiting checks run in: they are when, not what.
 - `"offline"` stands for neither source answering, whatever the reason.
-- Liveness. `NotStrandedByApi` is checked as reachability through the canary, which is what the rule asks: with the API gone for good, a check can still find the release and the install can complete.
+- A result kept while Maglev is closed and replayed when it comes back (it can still install, fail or drop the find), the permission screens (`needsPermission`, and `needsUser`, which also comes when the confirm screen can't open and falls back to a notification), and the 30 minute cap on an install whose session is still live. A lost answer is modelled only as a session that ended with no result.
+- Liveness. The three canaries check reachability: a path exists for the phone to update with the API gone, past a superseded file, and after a refused file's entry expires.
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 53 of 53 as expected:
+`node scripts/check-models.js specs/app-updater`, 59 of 59 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
@@ -602,19 +618,25 @@ An earlier draft of this design let an install through the fallback when github.
 | UpdateLifecycle | `LifeRememberTransient.cfg` | fail | `EventuallyOffered` |
 | UpdateLifecycle | `LifeNoJob.cfg` | fail | `EventuallyOffered` |
 | UpdateLifecycle | `LifeNoResume.cfg` | fail | `EventuallyDownloaded` |
-| UpdateHardening | `UpdateHardening.cfg` | pass | 4,863,744 states |
+| UpdateHardening | `UpdateHardening.cfg` | pass | 1,894,422 states |
+| UpdateHardening | `HardeningSources.cfg` | pass | 1,083,636 states |
+| UpdateHardening | `HardeningTwoReleases.cfg` | pass | 1,809,720 states |
 | UpdateHardening | `HardNotStrandedByApi.cfg` | fail (canary) | `CanaryNeverUpdates`, 6 steps |
-| UpdateHardening | `HardNoFallback.cfg` | pass (the canary holds: stranded) | 4,752 states |
+| UpdateHardening | `HardSupersedeReachesNewer.cfg` | fail (canary) | `CanarySupersedeStrands`, 10 steps |
+| UpdateHardening | `HardRefusedRetried.cfg` | fail (canary) | `CanaryRefusedNeverRetried`, 8 steps |
+| UpdateHardening | `HardNoFallback.cfg` | pass (the canary holds: stranded) | 5,940 states |
 | UpdateHardening | `HardFallbackNotNewer.cfg` | fail | `NeverInstallPulled`, 6 steps |
+| UpdateHardening | `HardPatchViaFallback.cfg` | fail | `PatchNeverViaFallback`, 6 steps |
 | UpdateHardening | `HardBlockedFails.cfg` | fail | `WifiOnlyWaits`, 4 steps |
-| UpdateHardening | `HardTwoFlights.cfg` | fail | `SingleFlight`, 5 steps |
+| UpdateHardening | `HardTwoFlights.cfg` | fail | `SingleFlight`, 6 steps |
 | UpdateHardening | `HardJoinAcrossKinds.cfg` | fail | `NoStaleRoute`, 9 steps |
 | UpdateHardening | `HardStampOnAttempt.cfg` | fail | `CheckTimeMeansSuccess`, 2 steps |
 | UpdateHardening | `HardNoWayOut.cfg` | fail | `NoSilentDeadEnd`, 6 steps |
 | UpdateHardening | `HardRetryGoneFind.cfg` | fail | `TryAgainHasAFind`, 4 steps |
-| UpdateHardening | `HardRetryRefused.cfg` | fail | `NoRefusedAutoDownload`, 5 steps |
+| UpdateHardening | `HardRetryRefused.cfg` | fail | `NoRefusedAutoDownload`, 7 steps |
 | UpdateHardening | `HardAutoRetryInstall.cfg` | fail | `NeverInstallWithoutTapInAsk`, 8 steps |
 | UpdateHardening | `HardKeepSessionOnPull.cfg` | fail | `NeverInstallPulledKnown`, 11 steps |
+| UpdateHardening | `HardNoSessionIds.cfg` | fail | `OldResultIgnored`, 7 steps |
 
 ## Out of scope
 
