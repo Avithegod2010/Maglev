@@ -65,8 +65,12 @@ function releaseTag(v, beta = false) {
   return `v${v}${beta ? '-beta' : ''}`;
 }
 
+/**
+ * Only v<version> releases. A v<version>-beta tag would be published as a normal release with the same versionCode
+ * as v<version>, which could then never be released; the early v0.x-beta tags are history.
+ */
 function checkTag(tag, v) {
-  return tag === releaseTag(v, false) || tag === releaseTag(v, true);
+  return tag === releaseTag(v, false);
 }
 
 function main(argv) {

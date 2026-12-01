@@ -73,7 +73,23 @@
      "markAfter"   as proposed, but a pull sets the prerelease flag first
                    and only then looks for the release that should hold the
                    latest mark. When none is left, the pull has already
-                   happened and the mark stays where GitHub put it.       *)
+                   happened and the mark stays where GitHub put it.
+     "markLast"    as proposed, and every check still comes first, but a run
+                   hides releases before it moves the latest mark: a pull
+                   sets the prerelease flag, then moves the mark, then
+                   publishes again what it superseded; drafting drafts, then
+                   moves the mark.
+
+   A pull or a drafting is not one GitHub call. The run checks everything
+   first, then makes its calls one at a time (todo). A phone can check
+   between two calls, and the run can stop after any of them (a failed
+   step, a cancelled run) and never make the rest. Only one run changes
+   releases at a time (the workflows' "releases" concurrency group).
+
+   A publish checks 1.1.2's window with nothing drafted (the manifest job,
+   and again under the lock), publishes, and only then plans the drafting.
+   The drafting runs only when the window and the latest mark still hold
+   with it applied; otherwise nothing is drafted.                          *)
 
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -88,6 +104,9 @@ CONSTANTS
 AllTraits == {"newTag", "pre", "newerAndroid", "over150", "patch"}
 Gens == {"latestOnly", "window20", "new"}
 Release == [traits : SUBSET AllTraits]
+\* One GitHub call: draft or publish again a set of releases, set the
+\* prerelease flag on one (a pull), or put the latest mark on one.
+Call == [op : {"draft", "undraft", "pull", "mark"}, s : SUBSET (1..MaxReleases)]
 
 VARIABLES
   rels,        \* the releases on GitHub, oldest first; release 1 is the stone
@@ -99,9 +118,10 @@ VARIABLES
   offered,     \* what the phone's updater offers; 0 = nothing. Saved on disk.
   fresh,       \* nothing was published, pulled or installed since the last check
   remembered,  \* saved on disk by the new updater: "can't install here"
-  failedOn     \* history: releases whose install failed for good on this phone
+  failedOn,    \* history: releases whose install failed for good on this phone
+  todo         \* the GitHub calls the running pull or drafting has still to make, in order
 
-vars == <<rels, latest, pulled, drafts, gen, installed, offered, fresh, remembered, failedOn>>
+vars == <<rels, latest, pulled, drafts, gen, installed, offered, fresh, remembered, failedOn, todo>>
 
 N == Len(rels)
 Max(S) == CHOOSE x \in S : \A y \in S : x >= y
@@ -118,6 +138,7 @@ TypeOK ==
   /\ latest \in 0..N /\ pulled \subseteq 1..N /\ drafts \subseteq 1..N
   /\ gen \in Gens /\ installed \in 0..N /\ offered \in 0..N
   /\ fresh \in BOOLEAN /\ remembered \subseteq 1..N /\ failedOn \subseteq 1..N
+  /\ todo \in Seq(Call)
 
 \* What Android would install on this phone if the file were in reach, and
 \* what the phone's own updater can download.
@@ -182,59 +203,110 @@ SupersededGiven(newRels, p, v) ==
 
 Superseded(newRels, v) == SupersededGiven(newRels, pulled, v)
 
+Mark(i) == [op |-> "mark", s |-> {i}]
+
+\* Where the latest mark is once a call hides the release holding it: GitHub
+\* moves it on its own to any normal, published, unpulled release, or to
+\* none when there is no such release.
+GitHubMoves(d, p) ==
+  IF latest \in d \cup p
+    THEN LET gh == {w \in (1..N) \ (d \cup p) : ~Has(w, "pre")}
+         IN IF gh = {} THEN {0} ELSE gh
+    ELSE {latest}
+
 ReleasePublished ==
+  /\ todo = <<>>
   /\ N < MaxReleases
   /\ \E t \in SUBSET TRAITS, m \in BOOLEAN :
        /\ Cardinality(t) <= MaxTraits
        /\ GuardAllows(t)
        \* The latest mark: only a plain v<major>.<minor>, normal release, unless ticked by hand.
        /\ m => ("pre" \notin t /\ "patch" \notin t /\ (DESIGN = "uiLatest" \/ "newTag" \notin t))
-       /\ LET r == Append(rels, [traits |-> t]) IN
+       /\ LET r == Append(rels, [traits |-> t])
+              plan == CASE DESIGN \in {"noDrafts", "windowOnly"} -> {}
+                        [] DESIGN = "draftAll" -> (2..N) \ drafts
+                        [] OTHER -> {v \in 2..N : v \notin drafts /\ Superseded(r, v)}
+              d == drafts \cup plan
+              i == IntendedLatest(r, d, pulled)
+          IN
             /\ rels' = r
-            /\ drafts' =
-                 CASE DESIGN \in {"noDrafts", "windowOnly"} -> drafts
-                   [] DESIGN = "draftAll" -> drafts \cup (2..N)
-                   [] OTHER -> drafts \cup {v \in 2..N : Superseded(r, v)}
-            /\ DESIGN # "noDrafts" => WindowOk(r, drafts', pulled)
-            \* Drafting is planned first and refused when it would leave no
-            \* release for the latest mark; a drafted holder's mark is put back.
-            /\ IntendedLatest(r, drafts', pulled) # 0
-            /\ latest' = IF m THEN N + 1
-                         ELSE IF latest \in drafts' THEN IntendedLatest(r, drafts', pulled)
-                         ELSE latest
+            /\ drafts' = drafts
+            \* The window is checked before publishing, with nothing drafted.
+            /\ DESIGN # "noDrafts" => WindowOk(r, drafts, pulled)
+            /\ IntendedLatest(r, drafts, pulled) # 0
+            /\ latest' = IF m THEN N + 1 ELSE latest
+            \* Drafting runs only when the window and the mark still hold with it.
+            /\ todo' =
+                 IF plan = {} \/ i = 0 \/ (DESIGN # "noDrafts" /\ ~WindowOk(r, d, pulled))
+                   THEN <<>>
+                   ELSE IF DESIGN = "markLast"
+                          THEN <<[op |-> "draft", s |-> plan], Mark(i)>>
+                          ELSE <<Mark(i), [op |-> "draft", s |-> plan]>>
   /\ fresh' = FALSE
   /\ UNCHANGED <<pulled, gen, installed, offered, remembered, failedOn>>
 
 \* "Pull a release": the stone only with a replacement. A release it had
 \* superseded comes back from draft, since it is again the newest for its
-\* Android. The workflow finds the release for the latest mark with the pull
-\* applied and refuses when there is none, before it changes anything; then
-\* it pulls and puts the mark there in one run.
+\* Android. The workflow checks the window and finds the release for the
+\* latest mark with the pull and the un-drafting applied, and refuses when
+\* either fails, before it changes anything. Then it publishes again what
+\* the pulled release superseded, puts the mark on that release, and only
+\* then sets the prerelease flag, so GitHub never has to move the mark.
 ReleasePulled ==
+  /\ todo = <<>>
   /\ \E v \in (1..N) \ pulled :
        /\ v = 1 => \E w \in 2..N : w \notin pulled /\ ~Has(w, "pre") /\ ~Has(w, "newerAndroid")
-       /\ pulled' = pulled \cup {v}
-       /\ drafts' = IF DESIGN = "draftAll" THEN drafts
-                    ELSE {d \in drafts : SupersededGiven(rels, pulled', d)}
-       /\ DESIGN # "noDrafts" => WindowOk(rels, drafts', pulled')
-       /\ LET i == IntendedLatest(rels, drafts', pulled')
-              \* GitHub's own pick once the holder is gone: any normal, published release.
-              gh == {w \in (1..N) \ (drafts' \cup pulled') : ~Has(w, "pre")}
-          IN IF DESIGN = "markAfter"
-               THEN latest' \in IF i # 0 THEN {i}
-                               ELSE IF latest \in pulled' \cup drafts'
-                                      THEN (IF gh = {} THEN {0} ELSE gh)
-                                      ELSE {latest}
-               ELSE i # 0 /\ latest' = i
+       /\ LET p == pulled \cup {v}
+              d == IF DESIGN = "draftAll" THEN drafts
+                   ELSE {x \in drafts : SupersededGiven(rels, p, x)}
+              back == drafts \ d
+              i == IntendedLatest(rels, d, p)
+              gh == {w \in (1..N) \ (d \cup p) : ~Has(w, "pre")}
+          IN
+            /\ DESIGN # "noDrafts" => WindowOk(rels, d, p)
+            /\ IF DESIGN = "markAfter"
+                 \* One step: the flag, then a look for the mark's release.
+                 THEN /\ pulled' = p /\ drafts' = d /\ todo' = <<>>
+                      /\ latest' \in IF i # 0 THEN {i}
+                                     ELSE IF latest \in p \cup d
+                                            THEN (IF gh = {} THEN {0} ELSE gh)
+                                            ELSE {latest}
+                 ELSE /\ i # 0
+                      /\ UNCHANGED <<pulled, drafts, latest>>
+                      /\ todo' =
+                           IF DESIGN = "markLast"
+                             THEN <<[op |-> "pull", s |-> {v}], Mark(i), [op |-> "undraft", s |-> back]>>
+                             ELSE <<[op |-> "undraft", s |-> back], Mark(i), [op |-> "pull", s |-> {v}]>>
   /\ fresh' = FALSE
   /\ UNCHANGED <<rels, gen, installed, offered, remembered, failedOn>>
+
+\* The run makes its next GitHub call.
+GitHubCall ==
+  /\ todo # <<>>
+  /\ LET c == Head(todo) IN
+       CASE c.op = "undraft" -> /\ drafts' = drafts \ c.s /\ UNCHANGED <<pulled, latest>>
+         [] c.op = "mark"    -> /\ latest' = (CHOOSE x \in c.s : TRUE) /\ UNCHANGED <<pulled, drafts>>
+         [] c.op = "draft"   -> /\ drafts' = drafts \cup c.s /\ UNCHANGED pulled
+                                /\ latest' \in GitHubMoves(drafts', pulled)
+         [] c.op = "pull"    -> /\ pulled' = pulled \cup c.s /\ UNCHANGED drafts
+                                /\ latest' \in GitHubMoves(drafts, pulled')
+  /\ todo' = Tail(todo)
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<rels, gen, installed, offered, remembered, failedOn>>
+
+\* The run stops before its next call (a failed step, a cancelled run) and
+\* nothing makes the rest of its calls.
+RunStops ==
+  /\ todo # <<>>
+  /\ todo' = <<>>
+  /\ UNCHANGED <<rels, latest, pulled, drafts, gen, installed, offered, fresh, remembered, failedOn>>
 
 \* ---- The phone ---------------------------------------------------------------
 
 MaglevChecks ==
   /\ offered' = Pick
   /\ fresh' = TRUE
-  /\ UNCHANGED <<rels, latest, pulled, drafts, gen, installed, remembered, failedOn>>
+  /\ UNCHANGED <<rels, latest, pulled, drafts, gen, installed, remembered, failedOn, todo>>
 
 \* You install what was just offered. Installing any release puts the new
 \* updater on the phone. A refusal for good is remembered by the new updater only.
@@ -247,7 +319,7 @@ YouInstall ==
             /\ remembered' = IF Legacy THEN remembered ELSE remembered \cup {offered}
             /\ UNCHANGED <<installed, gen>>
   /\ offered' = 0 /\ fresh' = FALSE
-  /\ UNCHANGED <<rels, latest, pulled, drafts>>
+  /\ UNCHANGED <<rels, latest, pulled, drafts, todo>>
 
 Init ==
   /\ rels = <<[traits |-> {}]>> /\ latest = 1
@@ -255,8 +327,9 @@ Init ==
   /\ gen \in Gens /\ installed = 0
   /\ offered = 0 /\ fresh = FALSE
   /\ remembered = {} /\ failedOn = {}
+  /\ todo = <<>>
 
-Next == ReleasePublished \/ ReleasePulled \/ MaglevChecks \/ YouInstall
+Next == ReleasePublished \/ ReleasePulled \/ GitHubCall \/ RunStops \/ MaglevChecks \/ YouInstall
 
 Spec == Init /\ [][Next]_vars
 

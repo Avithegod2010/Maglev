@@ -69,11 +69,12 @@ IssueTracker: https://github.com/${REPO}/issues
 Changelog: https://github.com/${REPO}/releases
 EOF
 
-# The pulled list from every verified manifest. Before the first signed manifest there is none, and the
-# prerelease flag alone keeps pulled releases out.
+# The pulled list from every verified manifest. Before the first signed manifest it holds only the releases
+# marked prerelease. When it can't be read, stop: the repo already published stays as it is, and a pulled release
+# whose flag someone cleared never comes back here.
 if ! node "$ROOT/scripts/update-manifest.js" pulled --tags > pulled.txt; then
-  echo "warning: could not read the pulled list; relying on the prerelease flag alone" >&2
-  : > pulled.txt
+  echo "could not read the pulled list; not rebuilding the F-Droid repo" >&2
+  exit 1
 fi
 
 # Newest releases first; drafts, prereleases and pulled releases excluded. Each must carry the three split APKs.

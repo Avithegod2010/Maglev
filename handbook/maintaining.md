@@ -104,7 +104,13 @@ The public keys live only in `update/UpdateKeys.kt` (`MAIN_SPKI_B64`, `BACKUP_SP
 
 **Public key format** (what the app pins): standard base64, one line with `=` padding, of the DER SubjectPublicKeyInfo of an ECDSA P-256 (prime256v1) key. It is 124 characters and starts with `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE`, the same shape as the source list key in `lists/ListKeys.kt`. The signature file is base64 of the DER ECDSA signature (SHA-256) over the manifest's exact bytes; the app checks it with `SHA256withECDSA`.
 
-**Make the keys** (once, on your own computer, never in CI):
+**Make the keys** (once, on your own computer, never in CI). The easy way, from the repository root in a normal Terminal:
+
+```sh
+bash scripts/create-update-keys.sh
+```
+
+It makes both pairs, sets `MAGLEV_UPDATE_KEY` on `release-signing` from the main key, fills both public keys into `update/UpdateKeys.kt` for you to commit, and leaves the two private keys, encrypted with one password it prints once, in `~/maglev-update-keys/`. Save the files and the password in your password manager and on an offline drive, then delete the folder. It refuses to run if `UpdateKeys.kt` already pins keys or the secret is already set. The same by hand:
 
 ```sh
 umask 077
@@ -126,7 +132,10 @@ The release workflow refuses a release:
 
 - that carries the new updater (`update/UpdatePicker.kt`) while `UpdateKeys.kt` pins fewer than two real keys (`update-manifest.js keys --require`, the first check of the run);
 - when the secret is missing, isn't a P-256 key, or its public half isn't pinned by this release's `UpdateKeys.kt`;
-- when its public half isn't pinned by every earlier tag that carries the new updater (key continuity: phones on that version could never verify the release).
+- when its public half isn't pinned by every earlier tag that carries the new updater (key continuity: phones on that version could never verify the release);
+- when the main key signs and `UpdateKeys.kt` pins another backup than an earlier tag with the same main key does. Phones on two releases with different backups would share no spare key, so losing the main key would strand one of them.
+
+**Changing the backup while the main key still signs** (the backup's private half is lost, or may have leaked): pin the new backup in `UpdateKeys.kt`, then set the repository variable `ALLOW_BACKUP_CHANGE` to `1` for that one release (`gh variable set ALLOW_BACKUP_CHANGE --body 1`). Signing then goes ahead with a loud warning that names the old and the new backup key (first 16 hex digits of the SHA-256 of each public key) and the tags that pin the old one. Delete the variable right after the release (`gh variable delete ALLOW_BACKUP_CHANGE`), so a later change is refused again. Phones on the older releases keep the old backup as their only spare until they update past them: if the main key is lost before then, nothing can sign an update they verify, and they need the manual path. Never set it to get past the refusal for any other reason.
 
 **If the main key is lost or leaks:** put the backup private key into `MAGLEV_UPDATE_KEY`. Phones already trust it, so the next release verifies. Then make a new backup pair and pin its public key in the app next to the current one. Key continuity means a release can only be signed with a key every version from the stone on pins, so the backup stays the signing key for as long as phones on older versions must keep updating; a key pinned later can't take over for them. A leaked key can hide or pull releases until it is replaced, but it can't make anything install that we didn't sign.
 

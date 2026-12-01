@@ -96,6 +96,10 @@ function realValueProblems(root) {
   for (const f of [F.checkTs, F.releasePicker]) {
     if (!read(root, f).includes(`api.github.com/repos/${REAL_REPO}/releases`)) p.push(`${f} does not read ${REAL_REPO}'s releases`);
   }
+  // The manual path's releases page and the "installed by Maglev itself" check, which retargeting also edits.
+  const index = read(root, F.indexTs);
+  if (!index.includes(`github.com/${REAL_REPO}/releases`)) p.push(`${F.indexTs} does not link ${REAL_REPO}'s releases`);
+  if (!index.includes(`installer !== '${REAL_APP_ID}'`)) p.push(`${F.indexTs} does not check for the ${REAL_APP_ID} installer`);
   if (!read(root, F.releaseSigner).includes(`"${REAL_CERT}"`)) p.push('ReleaseSigner.kt does not pin the release certificate');
   if (!read(root, F.appUpdater).includes(`private const val PACKAGE = "${REAL_APP_ID}"`)) p.push(`AppUpdater.PACKAGE is not ${REAL_APP_ID}`);
   return p;
@@ -191,7 +195,8 @@ function retarget(opts) {
   if (keys.length !== 2 || keys[0] === keys[1] || keys.some((k) => !/^[A-Za-z0-9+/]+={0,2}$/.test(k))) {
     fail('--update-keys must be two different base64 SPKI public keys, main first, comma separated');
   }
-  if (originUrl(root).includes(REAL_REPO)) fail(`${root}'s origin is ${REAL_REPO}; retarget only a clone of the rehearsal fork`);
+  // GitHub matches owner and name in any case, so a clone of github.com/kaos599/maglev is the real repository too.
+  if (originUrl(root).toLowerCase().includes(REAL_REPO.toLowerCase())) fail(`${root}'s origin is ${REAL_REPO}; retarget only a clone of the rehearsal fork`);
   if (exists(root, MARKER)) fail(`${root} is already retargeted (${MARKER})`);
 
   const repoUrls = { find: new RegExp(REAL_REPO.replace('/', '\\/'), 'g'), replace: repo, what: `${REAL_REPO} → ${repo}` };

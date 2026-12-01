@@ -36,6 +36,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # The F-Droid repo's pulled list checks old manifests with the keys every earlier release pinned.
+          fetch-depth: 0
 
       - name: Configure Pages
         uses: actions/configure-pages@v6
