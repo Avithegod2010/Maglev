@@ -160,6 +160,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const page = data.page;
   const hasPage = !!tab && !isBlank(tab);
   const view = useCallback((id?: string) => viewRefs.current.get(id ?? activeIdRef.current)?.current ?? null, []);
+  // "Blocking on this site" reloads the page once the new Allowed sites have reached the view, so the reload runs
+  // with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
+  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean } | null>(null);
+  useEffect(() => {
+    const r = reloadAfterSiteSwitch.current;
+    if (!r) return;
+    reloadAfterSiteSwitch.current = null;
+    if (r.exempt) view(r.id)?.setVisitExempt(false);
+    else view(r.id)?.reload();
+  }, [prefs.allowAdsHosts, view]);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -905,12 +915,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
+    reloadAfterSiteSwitch.current = { id: activeIdRef.current, exempt: visitExempt };
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
     setMenuOpen(false);
     setSiteOpen(false);
     showNotice({ message: nowAllowed ? notices.browser.adsAllowed(key) : notices.browser.adsBlocked(key) }, 3000);
-    view()?.reload();
   };
 
   // The site's pop-up choice. A site is in at most one of the two lists.
