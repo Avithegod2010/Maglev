@@ -85,8 +85,8 @@ export const browserSettingsCopy = {
   media: {
     hideSmall: 'Hide small files in Find videos',
     hideSmallSubtitle: 'Hides video and audio under 1 MB and images under 50 KB in the list of found files.',
-    streamQuality: 'Video quality for streams',
-    streamQualityCaption: 'Ask lets you pick a quality each time you start a stream.',
+    streamQuality: 'Video quality',
+    streamQualityCaption: 'For video links and streams. Best is up to 1080p. Ask lets you pick each time.',
     qualities: { best: 'Best', '1080': '1080p', '720': '720p', ask: 'Ask' },
   },
   sites: {

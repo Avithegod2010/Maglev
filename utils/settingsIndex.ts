@@ -2001,10 +2001,10 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "browser-stream-quality",
-    "Video quality for streams",
+    "Video quality",
     "browser-media",
     "Browser · Downloads and media",
-    ["quality", "resolution", "1080p", "720p", "hd", "stream", "hls", "dash", "best quality", "ask", "video"],
+    ["quality", "resolution", "1080p", "720p", "hd", "stream", "streams", "hls", "dash", "best quality", "ask", "video", "video links", "youtube", "default quality"],
     "Video streams",
   ),
   e(

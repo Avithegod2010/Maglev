@@ -8,6 +8,7 @@ import {
   settingsStore,
 } from 'maglev-engine';
 import { kvGet, kvSet } from '../utils/prefs/kv';
+import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -45,6 +46,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       maglevEngine.applySettings(newSettings);
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    // Video quality lives with the browser's prefs but also sets the default for shared video links, which Kotlin
+    // reads with no JS running: send it now and on every change.
+    const push = () => void maglevEngine.setVideoQuality(getBrowserPrefs().streamQuality);
+    push();
+    return subscribeBrowserPrefs(push);
   }, []);
 
   const updateSettings = useCallback(

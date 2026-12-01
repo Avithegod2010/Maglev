@@ -507,6 +507,8 @@ export interface GovernanceConfig {
   quickAdd?: boolean;
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
+  /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
+  videoQuality?: 'best' | '1080p' | '720p' | 'ask';
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';

@@ -16,7 +16,7 @@ export function defaultVariant(variants: readonly StreamVariant[]): StreamVarian
 }
 
 /**
- * The variant the stream sheet preselects for the "Video quality for streams" setting. 'best' is defaultVariant.
+ * The variant the stream sheet preselects for the "Video quality" setting. 'best' is defaultVariant.
  * '1080' and '720' take the tallest variant at or below that height; when every variant is taller, the shortest one.
  * Without any heights, the lowest bandwidth picture. 'ask' preselects nothing (null), so the user picks.
  */
