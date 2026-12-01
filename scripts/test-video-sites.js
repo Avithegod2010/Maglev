@@ -76,8 +76,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
   check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
   const xAud = x.options[x.options.length - 1];
-  check('x: Audio only extracts from the smallest video into .m4a', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes);
+  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · downloads about '));
   check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
+
+  // ---- WebM / non-M4A single sources are never picked for .m4a extraction
+  const webmMix = V.buildVideoSiteInfo({
+    title: 'WebM Mix',
+    formats: [
+      { format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 240, filesize: 500_000, protocol: 'https' },
+      { format_id: 'm_opus', url: 'https://v.test/m.mp4', ext: 'mp4', vcodec: 'avc1.4D4015', acodec: 'opus', height: 240, filesize: 600_000, protocol: 'https' },
+      { format_id: 'm_aac', url: 'https://v.test/ok.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, filesize: 1_200_000, protocol: 'https' },
+    ],
+  });
+  const mixAud = webmMix.options.find((o) => o.audioOnly);
+  check('extractAudio skips WebM and Opus-in-MP4 and picks MP4 AAC only', mixAud?.id === 'audio-extract-m_aac' && mixAud?.video.url === 'https://v.test/ok.mp4', mixAud);
+  const webmOnly = V.buildVideoSiteInfo({
+    title: 'WebM Only',
+    formats: [{ format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 360, filesize: 900_000, protocol: 'https' }],
+  });
+  check('WebM-only site offers no incompatible .m4a extraction option', !webmOnly.options.some((o) => o.extractAudio));
 
   // ---- Instagram: formats 0/1/2 are plain files; the dash-*v video-only ones have no audio partner and are skipped
   const ig = V.buildVideoSiteInfo(fixture('instagram'));

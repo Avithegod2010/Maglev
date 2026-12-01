@@ -290,6 +290,14 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
   });
 }
 
+/** True only when a combined file's container and audio track can be copied straight into an `.m4a` container. */
+function canExtractM4a(f: RawFormat): boolean {
+  if (f.ext !== 'mp4' && f.ext !== 'm4v') return false;
+  const ac = (f.acodec ?? '').trim().toLowerCase();
+  if (!ac || ac === 'none') return true;
+  return /^(?:mp4a|aac)/.test(ac);
+}
+
 function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
   let picked: VideoSiteOption | null = null;
   for (const o of list) {
@@ -338,7 +346,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const ordered = [...heights].sort((a, b) => (b ?? -1) - (a ?? -1)).slice(0, MAX_QUALITIES);
 
   const options: VideoSiteOption[] = [];
-  const builtSingles: VideoSiteOption[] = [];
+  const extractableSingles: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
     const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
@@ -357,7 +365,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         audio: null,
       };
       options.push(opt);
-      builtSingles.push(opt);
+      if (canExtractM4a(single.fmt)) extractableSingles.push(opt);
     } else if (video && audio) {
       const sound = h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
       const v = sizeOf(video.fmt);
@@ -408,12 +416,12 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
       video: part(audio.fmt),
       audio: null,
     });
-  } else if (builtSingles.length > 0) {
-    const smallestSingle = pickSmallestSingle(builtSingles);
+  } else if (extractableSingles.length > 0) {
+    const smallestSingle = pickSmallestSingle(extractableSingles);
     if (smallestSingle) {
       options.push({
         id: `audio-extract-${smallestSingle.id}`,
-        label: labelFor('Audio only', smallestSingle.estBytes),
+        label: smallestSingle.estBytes ? `Audio only · downloads about ${formatBytes(smallestSingle.estBytes)}` : 'Audio only · —',
         height: null,
         audioOnly: true,
         extractAudio: true,
