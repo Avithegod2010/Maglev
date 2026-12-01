@@ -68,8 +68,12 @@ function releaseTag(v, beta = false) {
   return `v${v}${beta ? '-beta' : ''}`;
 }
 
+/**
+ * Only v<version> releases. A v<version>-beta tag would be published as a normal release with the same versionCode
+ * as v<version>, which could then never be released; the early v0.x-beta tags are history.
+ */
 function checkTag(tag, v) {
-  return tag === releaseTag(v, false) || tag === releaseTag(v, true);
+  return tag === releaseTag(v, false);
 }
 
 const ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'];
@@ -109,6 +113,13 @@ function main(argv) {
   if (cmd === 'check') {
     if (!checkTag(arg, current)) {
       console.error(`Tag ${arg} does not match app.json version ${current} (expected ${releaseTag(current)})`);
+      process.exit(1);
+    }
+    // The ABI splits and the updater's ordering both read this number, so a hand-edited version that left it behind
+    // would ship a release phones rank wrongly.
+    const code = app.expo.android && app.expo.android.versionCode;
+    if (code !== versionCode(current)) {
+      console.error(`app.json android.versionCode is ${code}, expected ${versionCode(current)} for version ${current} (major*10000 + minor*100 + patch)`);
       process.exit(1);
     }
     let linked;

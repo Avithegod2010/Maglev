@@ -1,0 +1,5 @@
+- Safer updates: each release has signed update information, and the file must match it before it installs.
+- A release we stop offering is never offered again; a downloaded copy is deleted.
+- Says when your Android is too old for the newest version and offers the newest one that runs.
+- Checks free space before an update downloads; a stopped download continues where it left off.
+- Clearer update messages.

@@ -36,7 +36,7 @@ assert.throws(() => bump('0.99', 'minor'), /above 99/);
 assert.strictEqual(releaseTag('0.1'), 'v0.1');
 assert.strictEqual(releaseTag('0.1', true), 'v0.1-beta');
 assert.strictEqual(releaseTag('1.0', false), 'v1.0');
-assert.strictEqual(checkTag('v0.1-beta', '0.1'), true);
+assert.strictEqual(checkTag('v0.1-beta', '0.1'), false);
 assert.strictEqual(checkTag('v0.1', '0.1'), true);
 assert.strictEqual(checkTag('v0.2-beta', '0.1'), false);
 assert.strictEqual(checkTag('v0.1.0-beta', '0.1'), false);
