@@ -129,6 +129,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "App",
   ),
   e(
+    "updates-unsigned",
+    "Check GitHub without the update signature",
+    "updates",
+    "Updates",
+    ["unsigned", "signature", "verify", "couldn't verify", "github", "manual", "update", "check", "tags"],
+    "App",
+  ),
+  e(
     "updates-auto-check",
     "Check automatically",
     "updates",

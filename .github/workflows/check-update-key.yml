@@ -1,0 +1,38 @@
+name: Check the update key
+
+# Run by hand after adding or changing MAGLEV_UPDATE_KEY in the `release-signing` environment. It checks that the
+# secret is a PEM private key whose public half is the main or backup key pinned in UpdateKeys.kt of the checked-out
+# ref, so the release workflow's signing step can't fail late. It prints only PASS or FAIL and the public key
+# fingerprint, never the private key. release-apk.yml runs the same check before it builds.
+# Started from a branch other than main or dev, the environment refuses the job: that refusal is the expected result.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the update key
+    runs-on: ubuntu-latest
+    environment: release-signing
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: MAGLEV_UPDATE_KEY is a key the app pins
+        env:
+          MAGLEV_UPDATE_KEY: ${{ secrets.MAGLEV_UPDATE_KEY }}
+        run: |
+          set +x -uo pipefail
+          OUT=$(node scripts/update-manifest.js check-key 2>&1); CODE=$?
+          echo "$OUT"
+          { echo "## Update key"; echo; echo "$OUT"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $CODE

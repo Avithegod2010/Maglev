@@ -151,7 +151,7 @@ native/maglev-core/        Rust engine. src/ for the code, vendor/ for patched l
 plugins/                   Expo config plugins: ABI splits, signing, share intents, app icons, backup rules.
 scripts/                   Checks (test-*.js), generators (gen-icons, gen-licenses), release tools.
 .maestro/                  End-to-end flows run on an emulator in CI.
-.github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), e2e.yml, pages.yml, audit.yml.
+.github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), pull-release.yml (manual), e2e.yml, pages.yml, audit.yml.
 release-notes/             One file per version.
 lists/                     The signed list of search sources, trackers and ad lists the app fetches.
 site/                      The project website, published by pages.yml.
