@@ -24,36 +24,36 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 // Kept so a check that sees this release pulled can abandon the waiting session.
                 val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
                 if (session >= 0 && now != null) UpdateStore.setSession(app, session, now.versionCode)
-                val confirm = confirmIntent(intent) ?: return emit(failure("INSTALL_FAILED", "Android didn't install the update."))
+                val confirm = confirmIntent(intent) ?: return emit(app, failure("INSTALL_FAILED", "Android didn't install the update."))
                 if (AppUpdater.inForeground) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     try {
                         app.startActivity(confirm)
-                        emit(mapOf("ok" to true, "status" to "needs_user"))
+                        emit(app, mapOf("ok" to true, "status" to "needs_user"))
                     } catch (e: Exception) {
                         UpdateNotices.showConfirm(app, AppUpdater.installingVersion(app), confirm)
                     }
                 } else {
                     UpdateNotices.showConfirm(app, AppUpdater.installingVersion(app), confirm)
-                    emit(mapOf("ok" to true, "status" to "needs_user"))
+                    emit(app, mapOf("ok" to true, "status" to "needs_user"))
                 }
             }
             // The system restarts Maglev's process as part of the install. MY_PACKAGE_REPLACED posts the notice.
-            PackageInstaller.STATUS_SUCCESS -> emit(mapOf("ok" to true, "status" to "installed"))
+            PackageInstaller.STATUS_SUCCESS -> emit(app, mapOf("ok" to true, "status" to "installed"))
             // You cancelled: the file stays and the card offers Install again. Never remembered.
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 AppUpdater.clearInstalling(app)
-                emit(failure("INSTALL_CANCELLED", "The update wasn't installed."))
+                emit(app, failure("INSTALL_CANCELLED", "The update wasn't installed."))
             }
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
                 AppUpdater.clearInstalling(app)
-                emit(failure("STORAGE_FULL", "There isn't enough space to install the update."))
+                emit(app, failure("STORAGE_FULL", "There isn't enough space to install the update."))
             }
             // A scan or a policy said no, for now. The file stays; automatic installs stop after a few of these.
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
                 AppUpdater.clearInstalling(app)
                 if (now != null && now.mode == UpdatePicker.MODE_SIGNED) UpdateStore.addBlocked(app, now.versionCode)
-                emit(failure("INSTALL_BLOCKED", "Android blocked the update. Tap to try again."))
+                emit(app, failure("INSTALL_BLOCKED", "Android blocked the update. Tap to try again."))
             }
             // Refused for good. The bytes were the signed release's (verify ran right before the commit), so this
             // phone remembers it and the next check picks something else. Unsigned finds are never remembered.
@@ -63,15 +63,15 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     UpdateStore.rememberCantInstall(app, now.versionCode, "android refused: $status")
                     AppUpdater.deleteRelease(app, now.sha256)
                     UpdateStore.setInstalling(app, null)
-                    emit(failure("CANT_INSTALL_HERE", "This update can't install on this phone."))
+                    emit(app, failure("CANT_INSTALL_HERE", "This update can't install on this phone."))
                 } else {
-                    emit(failure("INSTALL_FAILED", "Android didn't install the update."))
+                    emit(app, failure("INSTALL_FAILED", "Android didn't install the update."))
                 }
             }
             // FAILURE_CONFLICT, FAILURE_TIMEOUT, FAILURE: keep the file and try again later.
             else -> {
                 AppUpdater.clearInstalling(app)
-                emit(failure("INSTALL_FAILED", "Android didn't install the update."))
+                emit(app, failure("INSTALL_FAILED", "Android didn't install the update."))
             }
         }
     }
@@ -89,8 +89,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         Thread {
             try {
                 val res = AppUpdater.install(app, path, false, sha)
+                UpdateAudit.record(app, "notification", "install", "readyAsk", (res["status"] as? String) ?: "failed", res["code"] as? String)
                 if (res["ok"] != true) {
-                    emit(res)
+                    emit(app, res)
                     // After these the file is gone and the release is no longer offered: no notice to tap again.
                     if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
                 } else if (res["status"] == "needs_permission") {
@@ -113,8 +114,14 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     private fun failure(code: String, message: String): Map<String, Any?> =
         linkedMapOf("ok" to false, "code" to code, "message" to message)
 
-    private fun emit(body: Map<String, Any?>) {
-        EngineHost.emitter?.invoke("onUpdateResult", body)
+    /**
+     * Tells the app. With no JS listening (the emitter is null) the result is kept for the next resume instead of dropped,
+     * and either way it goes in the audit trail.
+     */
+    private fun emit(app: Context, body: Map<String, Any?>) {
+        UpdateAudit.record(app, "system", "installResult", "installing", (body["status"] as? String) ?: "failed", body["code"] as? String)
+        val emitter = EngineHost.emitter
+        if (emitter == null) UpdateStore.putResult(app, body) else emitter.invoke("onUpdateResult", body)
     }
 
     companion object {

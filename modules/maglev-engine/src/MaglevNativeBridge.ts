@@ -899,6 +899,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>> {
     return this.updateCall('checkUpdate', appVersion);
   }
+  public installStatus(): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+    return this.updateCall('installStatus');
+  }
+  public recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult> {
+    return this.updateCall('recordUpdateEvent', trigger, event, from, to, code);
+  }
   public checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>> {
     return this.updateCall('checkUpdateUnsigned', appVersion);
   }

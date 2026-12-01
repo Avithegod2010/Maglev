@@ -29,12 +29,14 @@ import java.util.concurrent.FutureTask
  * picker remembered for that SHA-256 ([UpdateStore.offerFor]), not from the caller.
  */
 object AppUpdater {
-    /** The only hosts a download may start on or be redirected to. */
-    val ALLOWED_HOSTS: Set<String> = setOf(
-        "github.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-    )
+    /**
+     * Where a download may start and every hop of a redirect must stay: https on github.com or on a host under
+     * githubusercontent.com. GitHub moves release files between several of those hosts (objects, release-assets and
+     * whatever comes next), so a fixed list would strand every phone the day it changes. The host is not what we trust:
+     * the signed manifest, the SHA-256 and the APK's signing certificate are.
+     */
+    private const val GITHUB_HOST = "github.com"
+    private const val GITHUB_CONTENT_SUFFIX = ".githubusercontent.com"
     private const val PACKAGE = "com.maglev"
     /** GitHub refuses release files of 2 GiB or more; no update can be larger. There is no lower fixed cap. */
     private const val MAX_BYTES = 2048L * 1024 * 1024
@@ -46,6 +48,8 @@ object AppUpdater {
     private const val PROGRESS_EVERY_MS = 250L
     private const val PREFS = "maglev_update"
     private const val KEY_INSTALLING = "installing_version"
+    /** With no fresh check possible, a file that passes `verify` still installs if a check succeeded this recently. */
+    private const val RECHECK_GRACE_MS = 24L * 60 * 60 * 1000
 
     /** Set by MaglevEngineModule on activity foreground and background. */
     @Volatile
@@ -79,10 +83,12 @@ object AppUpdater {
         return Expect(sha256, o.size, if (signed) o.versionCode else 0L, signed, if (signed) 0L else o.versionCode / 10)
     }
 
-    /** https on an allowed host, nothing else. */
+    /** https on GitHub's own hosts (see [GITHUB_HOST]), on the default port, nothing else. */
     fun isAllowedUrl(url: String): Boolean {
         val u = try { URL(url) } catch (e: Exception) { return false }
-        return u.protocol == "https" && u.host.lowercase() in ALLOWED_HOSTS
+        if (u.protocol != "https" || (u.port != -1 && u.port != 443)) return false
+        val host = u.host.lowercase()
+        return host == GITHUB_HOST || host.endsWith(GITHUB_CONTENT_SUFFIX)
     }
 
     private fun updatesDir(context: Context): File = File(context.cacheDir, "updates").also { it.mkdirs() }
@@ -508,6 +514,7 @@ object AppUpdater {
         if (!Regex("^[0-9a-fA-F]{64}$").matches(sha256)) return failure("UPDATE_INVALID", INVALID)
         val sha = sha256.lowercase()
         UpdateStore.clearIfUpdated(context)
+        UpdateStore.takeResult(context)
         val offer = UpdateStore.offerFor(context, sha)
         val expect = expectFor(context, sha)
         // Only a release found through a verified manifest installs without a tap, whatever the caller asked.
@@ -515,14 +522,28 @@ object AppUpdater {
         if (quiet && offer != null && UpdateStore.blockedCount(context, offer.versionCode) >= UpdateStore.RETRY_LIMIT) {
             return failure("INSTALL_BLOCKED", "Android blocked the update. Tap to try again.")
         }
-        // A fresh check right before the session: still the pick, and not pulled. No check, no install: wait.
-        when (val again = UpdatePicker.recheck(context, sha)) {
-            null -> Unit
+        // A fresh check right before the session: still the pick, and not pulled. The check asks the API, then
+        // github.com's signed manifest, so one of them being down doesn't stop an install.
+        val again = UpdatePicker.recheck(context, sha)
+        val againCode: String? = again.code
+        when (againCode) {
+            null -> UpdateAudit.record(context, "system", "recheck", "installing", "installing", "ok")
             "UPDATE_PULLED", "UPDATE_SUPERSEDED" -> {
+                UpdateAudit.record(context, "system", "recheck", "installing", "refused", againCode)
                 deleteRelease(context, sha)
-                return failure(again, "This update is no longer offered.")
+                return failure(againCode ?: "UPDATE_SUPERSEDED", "This update is no longer offered.")
             }
-            else -> return failure("CHECK_FIRST", "Couldn't check the update again. Try again later.")
+            // Neither source answered. The file goes on to `verify` below, which holds it to the signed size, hash,
+            // versionCode, signer and the saved pulled list, so it may install when a check succeeded recently.
+            // Without one, wait: nothing says this release is still safe.
+            else -> {
+                if (!UpdateStore.checkedWithin(context, RECHECK_GRACE_MS)) {
+                    UpdateAudit.record(context, "system", "recheck", "installing", "refused", "CHECK_FIRST")
+                    return failure("CHECK_FIRST", "Couldn't check the update again. Try again later.")
+                        .plus("retryAt" to again.retryAt?.toDouble())
+                }
+                UpdateAudit.record(context, "system", "recheck", "installing", "installing", "grace:$againCode")
+            }
         }
         val refused = verify(context, file, expect)
         if (refused != null) {
@@ -568,7 +589,7 @@ object AppUpdater {
                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                 val pi = PendingIntent.getBroadcast(context, id, intent, flags)
                 setInstalling(context, version)
-                UpdateStore.setInstalling(context, UpdateStore.Installing(code, sha, offer?.mode ?: UpdatePicker.MODE_BACKUP, file.absolutePath))
+                UpdateStore.setInstalling(context, UpdateStore.Installing(code, sha, offer?.mode ?: UpdatePicker.MODE_BACKUP, file.absolutePath, id))
                 session.commit(pi.intentSender)
             }
             mapOf("ok" to true, "status" to "started")
@@ -587,6 +608,18 @@ object AppUpdater {
             UpdateStore.setInstalling(context, null)
             failure("INSTALL_FAILED", "Android didn't install the update.")
         }
+    }
+
+    /**
+     * For an install the app thinks is running: whether PackageInstaller still holds the committed session, and the
+     * result that arrived while JS wasn't listening (returned once). No session and no result means the install ended
+     * without telling anyone, and the app offers Install again.
+     */
+    fun installStatus(context: Context): Map<String, Any?> {
+        val now = UpdateStore.installing(context)
+        val live = now != null && now.sessionId >= 0 &&
+            try { context.packageManager.packageInstaller.getSessionInfo(now.sessionId) != null } catch (e: Exception) { false }
+        return linkedMapOf("ok" to true, "live" to live, "result" to UpdateStore.takeResult(context))
     }
 
     private fun abandon(installer: PackageInstaller, id: Int) {

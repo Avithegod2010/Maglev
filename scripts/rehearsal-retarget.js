@@ -10,7 +10,7 @@
  *
  * What changes:
  *   - every update URL (utils/update, update/ReleasePicker.kt, update/UpdatePicker.kt) names the fork, and
- *     UpdatePicker.REPO_ID is the fork's repository id;
+ *     UpdatePicker.REPO_ID is the fork's repository id and UpdatePicker.REPO_SLUG its owner and name;
  *   - update/UpdateKeys.kt pins the rehearsal update keys (when the tree has the file);
  *   - update/ReleaseSigner.kt pins only the rehearsal signing certificate;
  *   - the app id becomes com.maglev.rehearsal ("Maglev Rehearsal"), so it installs next to the real app, never over
@@ -92,6 +92,10 @@ function realValueProblems(root) {
   if ((app.plugins || []).some((x) => (Array.isArray(x) ? x[0] : x) === `./${PLUGIN}`)) p.push(`app.json loads ${PLUGIN}`);
   if (exists(root, F.updatePicker) && !new RegExp(`const val REPO_ID = ${REAL_REPO_ID}L\\b`).test(read(root, F.updatePicker))) {
     p.push(`UpdatePicker.REPO_ID is not ${REAL_REPO_ID}`);
+  }
+  // The github.com fallback builds its addresses from this slug, so it must name the real repository too.
+  if (exists(root, F.updatePicker) && !read(root, F.updatePicker).includes(`const val REPO_SLUG = "${REAL_REPO}"`)) {
+    p.push(`UpdatePicker.REPO_SLUG is not ${REAL_REPO}`);
   }
   for (const f of [F.checkTs, F.releasePicker]) {
     if (!read(root, f).includes(`api.github.com/repos/${REAL_REPO}/releases`)) p.push(`${f} does not read ${REAL_REPO}'s releases`);
@@ -210,7 +214,9 @@ function retarget(opts) {
     { file: F.indexTs, ...repoUrls },
     { file: F.indexTs, find: /installer !== 'com\.maglev'/g, replace: `installer !== '${REHEARSAL_APP_ID}'`, what: 'installer is Maglev itself' },
     { file: F.releasePicker, ...repoUrls },
-    { file: F.updatePicker, ...repoUrls, optional: true },
+    { file: F.updatePicker, ...repoUrls, optional: true, legacySlug: true },
+    // Owner and name for the github.com fallback's addresses and release pages; REPO_ID alone covers only the API.
+    { file: F.updatePicker, find: new RegExp(`const val REPO_SLUG = "${REAL_REPO.replace('/', '\\/')}"`, 'g'), replace: `const val REPO_SLUG = "${repo}"`, what: `REPO_SLUG → ${repo}`, optional: true },
     { file: F.updatePicker, find: new RegExp(`const val REPO_ID = ${REAL_REPO_ID}L`, 'g'), replace: `const val REPO_ID = ${repoId}L`, what: `REPO_ID → ${repoId}`, optional: true },
     {
       file: F.updateKeys,
@@ -233,6 +239,12 @@ function retarget(opts) {
     { file: F.ciYml, find: /expected com\.maglev"/g, replace: `expected ${REHEARSAL_APP_ID}"`, what: 'CI package messages', optional: true },
     { file: F.releaseYml, find: /("\$PKG" != )com\.maglev( \])/g, replace: `$1${REHEARSAL_APP_ID}$2`, what: 'reuse package check', optional: true },
   ];
+  // A tree from before the github.com fallback has the owner and name written out in its URLs, not in REPO_SLUG.
+  const picker = exists(root, F.updatePicker) ? read(root, F.updatePicker) : '';
+  const hasSlug = /const val REPO_SLUG = /.test(picker);
+  for (const e of edits.filter((x) => x.file === F.updatePicker)) {
+    if (e.legacySlug ? hasSlug : /REPO_SLUG/.test(e.what || '') && !hasSlug) e.skip = true;
+  }
   // The CI package checks only exist from the PR-build split on; when ci.yml has none, it checks no package at all.
   const ci = exists(root, F.ciYml) ? read(root, F.ciYml) : '';
   const ciEdits = edits.filter((e) => e.file === F.ciYml);

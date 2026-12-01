@@ -14,7 +14,8 @@ import org.json.JSONObject
  *
  * The rest is bookkeeping for one release on its way in: the offer the last check made (so an install knows how it
  * was found and what it expects), the session waiting on Android's confirm screen, the `FAILURE_BLOCKED` count, and
- * what is being installed right now. The unsigned paths write none of the trusted memory.
+ * what is being installed right now, when a signed check last succeeded, and an install result that arrived while the app
+ * wasn't listening. The unsigned paths write none of the trusted memory.
  */
 object UpdateStore {
     private const val PREFS = "maglev_update_trust"
@@ -25,6 +26,8 @@ object UpdateStore {
     private const val KEY_OFFERS = "offers"
     private const val KEY_SESSION = "session"
     private const val KEY_INSTALLING = "installing"
+    private const val KEY_LAST_GOOD = "last_good_check"
+    private const val KEY_RESULT = "install_result"
     /** "Install automatically" stops trying after this many FAILURE_BLOCKED answers; a tap still installs. */
     const val RETRY_LIMIT = 2
     /** Offers kept for installs still to come: the newest few are plenty (a check makes one). */
@@ -139,18 +142,23 @@ object UpdateStore {
 
     // region the install in flight
 
-    /** What was committed to PackageInstaller: the APK's versionCode and SHA-256, and how it was found. */
-    class Installing(val versionCode: Long, val sha256: String, val mode: String, val path: String)
+    /**
+     * What was committed to PackageInstaller: the APK's versionCode and SHA-256, how it was found, and the session's id
+     * (-1 when unknown), so the app can ask whether Android still holds that session.
+     */
+    class Installing(val versionCode: Long, val sha256: String, val mode: String, val path: String, val sessionId: Int = -1)
 
     fun setInstalling(c: Context, i: Installing?) = synchronized(lock) {
-        put(c, KEY_INSTALLING, i?.let { JSONObject().put("versionCode", it.versionCode).put("sha256", it.sha256).put("mode", it.mode).put("path", it.path) })
+        put(c, KEY_INSTALLING, i?.let {
+            JSONObject().put("versionCode", it.versionCode).put("sha256", it.sha256).put("mode", it.mode).put("path", it.path).put("sessionId", it.sessionId)
+        })
     }
 
     fun installing(c: Context): Installing? {
         synchronized(lock) {
         val o = prefs(c).getString(KEY_INSTALLING, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
         val sha = o.optString("sha256").ifEmpty { return null }
-        return Installing(o.optLong("versionCode", 0L), sha, o.optString("mode", UpdatePicker.MODE_SIGNED), o.optString("path"))
+        return Installing(o.optLong("versionCode", 0L), sha, o.optString("mode", UpdatePicker.MODE_SIGNED), o.optString("path"), o.optInt("sessionId", -1))
         }
     }
 
@@ -167,6 +175,53 @@ object UpdateStore {
         val o = prefs(c).getString(KEY_SESSION, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
         val id = o.optInt("id", -1)
         return if (id < 0) null else id to o.optLong("versionCode", 0L)
+        }
+    }
+
+    // endregion
+
+    // region the last good check
+
+    /** A check that verified a signed manifest just succeeded: the install may go ahead if a recheck can't be made. */
+    fun markChecked(c: Context) = synchronized(lock) { prefs(c).edit().putLong(KEY_LAST_GOOD, System.currentTimeMillis()).apply() }
+
+    /** Epoch ms of the last such check, or null. */
+    fun lastChecked(c: Context): Long? = synchronized(lock) { prefs(c).getLong(KEY_LAST_GOOD, 0L).takeIf { it > 0L } }
+
+    /** True when a check succeeded in the last [ms]. A time in the future (the clock moved back) counts as no check. */
+    fun checkedWithin(c: Context, ms: Long): Boolean {
+        val at = lastChecked(c) ?: return false
+        val age = System.currentTimeMillis() - at
+        return age in 0..ms
+    }
+
+    // endregion
+
+    // region an install result nobody was listening for
+
+    /**
+     * Keeps the install session's answer when [com.maglev.engine.EngineHost.emitter] is null (Maglev's JS isn't
+     * running), so the next resume can show it instead of dropping it. Only the latest is kept.
+     */
+    fun putResult(c: Context, body: Map<String, Any?>) = synchronized(lock) {
+        put(c, KEY_RESULT, JSONObject().apply {
+            put("ok", body["ok"] == true)
+            (body["status"] as? String)?.let { put("status", it) }
+            (body["code"] as? String)?.let { put("code", it) }
+            (body["message"] as? String)?.let { put("message", it) }
+        })
+    }
+
+    /** The kept result as an `onUpdateResult` body, once; null when there is none. */
+    fun takeResult(c: Context): Map<String, Any?>? = synchronized(lock) {
+        val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+        put(c, KEY_RESULT, null)
+        o?.let {
+            val out = linkedMapOf<String, Any?>("ok" to it.optBoolean("ok", false))
+            if (it.has("status")) out["status"] = it.optString("status")
+            if (it.has("code")) out["code"] = it.optString("code")
+            if (it.has("message")) out["message"] = it.optString("message")
+            out
         }
     }
 

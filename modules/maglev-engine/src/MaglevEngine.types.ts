@@ -252,6 +252,8 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
+      retryAt?: number;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
@@ -923,6 +925,13 @@ export interface MaglevEngineApi {
   checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>>;
   /** "Check GitHub without the update signature": tags and GitHub's digests, after a warning. Writes nothing that sticks. */
   checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /**
+   * For an install the app thinks is running: `live` while PackageInstaller holds the committed session, `result` an
+   * onUpdateResult body that arrived while JS wasn't listening (returned once).
+   */
+  installStatus(): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
+  /** One line in the updater's audit trail (last 40 events, in the exported debug log). Codes and state names only. */
+  recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult>;
   /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
   updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>>;
   // Lists that update themselves
@@ -1034,6 +1043,8 @@ export interface UpdateCheck {
   newerAndroid: { version: string; minSdk: number } | null;
   /** Base versionCodes of every release known to be pulled. */
   pulled: number[];
+  /** `github` when the API couldn't answer and github.com's signed manifest did. */
+  source?: 'api' | 'github';
 }
 export interface UpdateNetwork {
   connected: boolean;
