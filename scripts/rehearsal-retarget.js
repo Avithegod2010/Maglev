@@ -150,7 +150,10 @@ function plan(root, edits) {
     let n = 0;
     const after = before.replace(e.find, (...m) => {
       n++;
-      return typeof e.replace === 'function' ? e.replace(...m) : e.replace;
+      if (typeof e.replace === 'function') return e.replace(...m);
+      // A callback turns off String.replace's own $1/$& handling, so expand them here; without this a replacement
+      // such as `$1com.maglev.rehearsal$2` was written into the workflows literally.
+      return e.replace.replace(/\$(\d|&)/g, (tok, k) => (k === '&' ? m[0] : m[Number(k)] ?? tok));
     });
     if (n === 0) fail(`${e.file}: found nothing matching ${e.find}; this tree is not one the rehearsal knows`);
     files.set(e.file, after);
@@ -196,7 +199,9 @@ function retarget(opts) {
     fail('--update-keys must be two different base64 SPKI public keys, main first, comma separated');
   }
   // GitHub matches owner and name in any case, so a clone of github.com/kaos599/maglev is the real repository too.
-  if (originUrl(root).toLowerCase().includes(REAL_REPO.toLowerCase())) fail(`${root}'s origin is ${REAL_REPO}; retarget only a clone of the rehearsal fork`);
+  // Anchored at the end of the URL: a rehearsal repository under the same owner (Kaos599/Maglev-rehearsal) is allowed.
+  const realOrigin = new RegExp(`[/:]${REAL_REPO.replace('/', '\\/')}(\\.git)?\\/?$`, 'i');
+  if (realOrigin.test(originUrl(root).trim())) fail(`${root}'s origin is ${REAL_REPO}; retarget only a clone of the rehearsal fork`);
   if (exists(root, MARKER)) fail(`${root} is already retargeted (${MARKER})`);
 
   const repoUrls = { find: new RegExp(REAL_REPO.replace('/', '\\/'), 'g'), replace: repo, what: `${REAL_REPO} → ${repo}` };
