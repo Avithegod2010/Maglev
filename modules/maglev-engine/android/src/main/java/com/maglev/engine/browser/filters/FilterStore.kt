@@ -111,6 +111,8 @@ object FilterStore {
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "maglev-filters").apply { isDaemon = true } }
     private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-filters-timer").apply { isDaemon = true } }
     private var pendingApply: ScheduledFuture<*>? = null
+    /** The switches [pendingApply] will apply, so a page can apply them at once instead of waiting out the debounce. */
+    private var pendingNext: Set<String>? = null
 
     private fun root(c: Context) = File(c.filesDir, "browser/filters")
 
@@ -219,6 +221,18 @@ object FilterStore {
     fun awaitPage(context: Context): Boolean {
         if (!NativeCore.loaded) return true
         warm(context)
+        // A switch still inside its 500 ms debounce applies now: a page opened right after a list is switched off must
+        // not use that list.
+        val next = synchronized(lock) {
+            val n = pendingNext
+            if (n != null) {
+                pendingApply?.cancel(false)
+                pendingApply = null
+                pendingNext = null
+            }
+            n
+        }
+        if (next != null) applySwitches(next)
         var gaveUp = false
         synchronized(lock) {
             // "Try again" after the APK's texts failed: one more try of them.
@@ -287,9 +301,21 @@ object FilterStore {
             // A tap back to what is already applied cancels the change still waiting.
             pendingApply?.cancel(false)
             pendingApply = null
+            pendingNext = null
             if (next == enabled) return
-            pendingApply = timer.schedule(Runnable { applySwitches(next) }, DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+            pendingNext = next
+            pendingApply = timer.schedule(Runnable { applyPending(next) }, DEBOUNCE_MS, TimeUnit.MILLISECONDS)
         }
+    }
+
+    private fun applyPending(next: Set<String>) {
+        synchronized(lock) {
+            // A page already applied it, or a newer tap replaced it.
+            if (pendingNext !== next) return
+            pendingNext = null
+            pendingApply = null
+        }
+        applySwitches(next)
     }
 
     private fun applySwitches(next: Set<String>) {
@@ -470,7 +496,7 @@ object FilterStore {
                     NativeCore.nativeFiltersDrop(e)
                     if (a == null) {
                         giveUpLocked()
-                        startCompileLocked("start", floor = true)
+                        floorOrHoldLocked(floor && staged.isEmpty())
                     } else {
                         revertLocked()
                         idleLocked()
@@ -484,7 +510,7 @@ object FilterStore {
                     Log.w(TAG, "the new engine didn't load: ${r.optString("code")}")
                     if (a == null) {
                         giveUpLocked()
-                        startCompileLocked("start", floor = true)
+                        floorOrHoldLocked(floor && staged.isEmpty())
                     } else {
                         revertLocked()
                         idleLocked()
@@ -515,6 +541,20 @@ object FilterStore {
         }
         emit()
         return outcome
+    }
+
+    /**
+     * With no engine in use and the last job lost: compile the APK's texts, unless that job already was them (a full
+     * disk, say). Then nothing below them is left, and pages show "Blocking couldn't start" with Try again instead of
+     * compiling the same texts in a loop.
+     */
+    private fun floorOrHoldLocked(wasFloor: Boolean) {
+        if (wasFloor) {
+            idleLocked()
+            floorFailed = true
+        } else {
+            startCompileLocked("start", floor = true)
+        }
     }
 
     /** After an engine went live: a list switched on that isn't on the phone is fetched, else nothing runs. */
@@ -625,13 +665,6 @@ object FilterStore {
             val o = runFetch(e, ids, kind)
             synchronized(lock) {
                 downloading = downloading - ids
-                if (!o.stale && (o.failed.isNotEmpty() || o.refused.isNotEmpty())) {
-                    // A failed first download turns its switch back off and says so on the row.
-                    val gone = o.failed + o.refused
-                    enabled = enabled - gone
-                    failedDownload = failedDownload + gone
-                    app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
-                }
                 lock.notifyAll()
             }
             emit()
@@ -696,6 +729,16 @@ object FilterStore {
                 return o
             }
             if (kind == "update") failedUpdate = (failedUpdate - ids) + o.failed + o.refused
+            if (kind == "download") {
+                // A failed first download turns its switch back off and says so on the row. Done here, before the
+                // compile, so the swap doesn't fetch the same list again straight away.
+                val gone = (o.failed + o.refused) intersect enabled
+                if (gone.isNotEmpty()) {
+                    enabled = enabled - gone
+                    failedDownload = failedDownload + gone
+                    app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
+                }
+            }
             if (staged.isEmpty()) {
                 // AfterFetch with nothing staged: rebuild if a switch left the engine behind, else idle.
                 staging.deleteRecursively()
@@ -722,7 +765,18 @@ object FilterStore {
             // A canary failed, or the compile failed or ran out of time: the copies in use stay.
             else -> o.refused.addAll(staged.keys)
         }
-        synchronized(lock) { jobStagedIds = null }
+        synchronized(lock) {
+            jobStagedIds = null
+            if (kind == "download" && !o.stale && !o.live && e == epoch) {
+                // A downloaded list whose engine failed its canary is still off the phone: its switch goes off too.
+                val gone = (staged.keys intersect enabled) - (active?.have ?: emptySet())
+                if (gone.isNotEmpty()) {
+                    enabled = enabled - gone
+                    failedDownload = failedDownload + gone
+                    app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
+                }
+            }
+        }
         return o
     }
 
