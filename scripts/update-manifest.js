@@ -27,6 +27,10 @@
  *       The keys UpdateKeys.kt pins. --require fails when this checkout holds the new updater (UpdatePicker.kt) but
  *       pins fewer than two real keys: such a build could never verify an update.
  *
+ *   node scripts/update-manifest.js check-key
+ *       Fails unless MAGLEV_UPDATE_KEY (env, PEM) is one of the keys UpdateKeys.kt pins. Prints PASS or FAIL and the
+ *       public fingerprint only.
+ *
  * Public keys come only from this checkout's UpdateKeys.kt, the file the app is built from.
  * GitHub calls use GH_TOKEN or GITHUB_TOKEN. aapt2 comes from AAPT2 or the newest $ANDROID_HOME/build-tools.
  */
@@ -300,6 +304,14 @@ async function checkRelease(opts) {
 async function main() {
   const opts = args(process.argv.slice(2));
   const cmd = opts._[0];
+  if (cmd === 'sign' || cmd === 'verify') {
+    // The key guards ignore a tag that was never published; if the list can't be read they count every tag instead.
+    try {
+      await R.loadPublishedTags();
+    } catch (e) {
+      console.log(`::warning::could not list the published releases (${e.message}); the key guards count every v* tag`);
+    }
+  }
   switch (cmd) {
     case 'build':
       return build(opts);
@@ -341,8 +353,24 @@ async function main() {
       for (const k of keys) console.log(k);
       return undefined;
     }
+    case 'check-key': {
+      // Early, cheap proof that MAGLEV_UPDATE_KEY is the key the app pins, before anything is built. Prints only
+      // PASS or FAIL and the public fingerprint, never the key.
+      const pem = process.env.MAGLEV_UPDATE_KEY;
+      if (!pem || !pem.trim()) fail('FAIL: MAGLEV_UPDATE_KEY is empty: add the update key to the release-signing environment');
+      let spki;
+      try {
+        spki = R.spkiOf(pem);
+      } catch {
+        fail('FAIL: MAGLEV_UPDATE_KEY is not a PEM private key');
+      }
+      const { keys, source } = R.pinnedKeys();
+      if (!keys.includes(spki)) fail(`FAIL: the public half of MAGLEV_UPDATE_KEY (${fingerprint(spki)}) is not one of the keys from ${source}`);
+      console.log(`PASS: MAGLEV_UPDATE_KEY is the ${spki === keys[0] ? 'main' : 'backup'} key pinned in ${source} (${fingerprint(spki)})`);
+      return undefined;
+    }
     default:
-      fail('usage: update-manifest.js build|sign|verify|check-release|pulled|public-key|keys (see the comment at the top)');
+      fail('usage: update-manifest.js build|sign|verify|check-release|pulled|public-key|keys|check-key (see the comment at the top)');
   }
   return undefined;
 }

@@ -774,6 +774,7 @@ jobs:
         if: steps.touched.outputs.run == 'true'
         env:
           NODE_PATH: ${{ runner.temp }}/ts/node_modules
+          UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
         run: |
           set -euo pipefail
           read -r V P N < <(node -e "

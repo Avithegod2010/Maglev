@@ -83,8 +83,8 @@ When a release is broken, run **Pull a release** (`.github/workflows/pull-releas
 1. It refuses `beta`, a draft, a release already pulled, and, unless you name a replacement, the stepping stone or the newest release for some Android (no newer release needs the same or an older Android). The replacement must be a published, unpulled release that needs no newer Android. Pulling the newest release always needs one: usually the release before it. It also refuses a pull that would leave no `v<major>.<minor>` release 0.23 to 1.0 can install: release a fixed `v<major>.<minor>` first.
 2. It checks 1.1.2's window would still hold the newest release those phones can install.
 3. It finds the release the latest mark goes to with the pull applied, before it changes anything.
-4. It marks the release a prerelease. Updaters from 1.1 skip it at once, and GitHub moves the latest mark off it on its own.
-5. It puts the latest mark on the release found in step 3, and checks `/releases/latest` and the window again.
+4. It puts the latest mark on the release found in step 3 first (after publishing again any release the pull brings back from draft, while drafting is on), so GitHub never has to pick one itself.
+5. It marks the release a prerelease; updaters from 1.1 skip it at once. Then it checks `/releases/latest` and the window again.
 6. The self-hosted F-Droid repo rebuilds when the run finishes and leaves the release out.
 7. The next release's `maglev-update.json` lists it under `pulled`; phones on the new updater keep that for good. The run's summary shows the list.
 

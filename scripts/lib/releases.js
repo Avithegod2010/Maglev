@@ -17,6 +17,9 @@ const ROOT = path.join(__dirname, '..', '..');
 const REPO = process.env.GITHUB_REPOSITORY || 'Kaos599/Maglev';
 const API = process.env.GITHUB_API_URL || 'https://api.github.com';
 
+/** The longest a 403 from the rate limit is waited out. */
+const RATE_LIMIT_MAX_WAIT_MS = 5 * 60 * 1000;
+
 const MANIFEST_FILE = 'maglev-update.json';
 const SIG_FILE = 'maglev-update.json.sig';
 const SCHEMA = 1;
@@ -132,9 +135,25 @@ function requireTags() {
 }
 
 /**
+ * Tags that have a published (non-draft) release, or null before they are known. A release run that dies before
+ * publishing leaves its tag behind, and a tag no phone ever received must not count in the key guards: it would
+ * block every later release. While null (offline, or a script that never loaded them) every v* tag counts, the
+ * stricter reading.
+ */
+let publishedTags = null;
+
+function setPublishedTags(releases) {
+  publishedTags = new Set(releases.filter((r) => !r.draft).map((r) => r.tag_name));
+}
+
+async function loadPublishedTags() {
+  setPublishedTags(await listReleases());
+}
+
+/**
  * Every release tag (v*) whose app verifies manifests (it holds UpdatePicker.kt), with the keys it pins. Only v* tags
- * are releases phones run: the rolling beta and the beta channel's rc/* tags build another app id and are left out.
- * Needs the tags (fetch-depth 0).
+ * are releases phones run: the rolling beta and the beta channel's rc/* tags build another app id and are left out,
+ * and so is a tag with no published release once those are known (loadPublishedTags). Needs the tags (fetch-depth 0).
  */
 function updaterTags() {
   requireTags();
@@ -142,6 +161,7 @@ function updaterTags() {
   for (const raw of git(['tag', '--list', 'v*']).split('\n')) {
     const tag = raw.trim();
     if (!tag) continue;
+    if (publishedTags && !publishedTags.has(tag)) continue;
     let src;
     try {
       git(['cat-file', '-e', `${tag}:${UPDATE_PICKER_KT}`]);
@@ -293,12 +313,24 @@ function token() {
 async function request(url, accept = 'application/vnd.github+json') {
   const headers = { Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'maglev-release-scripts' };
   if (token()) headers.Authorization = `Bearer ${token()}`;
+  let waited = false;
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(url, { headers, redirect: 'follow' });
     if (res.ok) return res;
     if (attempt < 3 && (res.status >= 500 || res.status === 429)) {
       await new Promise((r) => setTimeout(r, attempt * 3000));
       continue;
+    }
+    // The token's hourly budget ran out: wait for the reset when it is close, once, and otherwise say so plainly.
+    if (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0') {
+      const resetAt = Number(res.headers.get('x-ratelimit-reset')) * 1000;
+      const waitMs = resetAt - Date.now() + 2000;
+      if (!waited && Number.isFinite(waitMs) && waitMs <= RATE_LIMIT_MAX_WAIT_MS) {
+        waited = true;
+        await new Promise((r) => setTimeout(r, Math.max(waitMs, 1000)));
+        continue;
+      }
+      throw new Error(`GET ${url} answered 403: the GitHub API rate limit is used up and resets at ${new Date(resetAt).toISOString()}, more than 5 minutes away. Run again after that.`);
     }
     throw new Error(`GET ${url} answered ${res.status}`);
   }
@@ -323,11 +355,21 @@ async function latestRelease() {
   return apiJson(`/repos/${REPO}/releases/latest`);
 }
 
-/** An asset's bytes through the API, which also works for drafts when the token can see them. */
-async function downloadAsset(asset) {
+/**
+ * An asset's bytes. A published release's file comes from its public download URL, the path phones use, which costs
+ * no API quota; a draft has no public URL, so it goes through the API, which works when the token can see it.
+ */
+async function downloadAsset(asset, release) {
+  if (release && !release.draft && asset.browser_download_url) {
+    const res = await request(asset.browser_download_url, 'application/octet-stream');
+    return Buffer.from(await res.arrayBuffer());
+  }
   const res = await request(asset.url, 'application/octet-stream');
   return Buffer.from(await res.arrayBuffer());
 }
+
+/** Verified manifests of this run, keyed by release and asset timestamps: a re-upload gets a new key. */
+const manifestCache = new Map();
 
 /**
  * The release's verified manifest, or null with the reason. A missing manifest, a bad signature, a manifest whose
@@ -338,8 +380,16 @@ async function readManifest(release, keys) {
   const sig = (release.assets || []).find((a) => a.name === SIG_FILE);
   if (!file || !sig) return { manifest: null, why: 'no manifest' };
   if (file.size > 256 * 1024 || sig.size > 4096) return { manifest: null, why: 'manifest too large' };
-  const bytes = await downloadAsset(file);
-  const sigText = (await downloadAsset(sig)).toString('utf8');
+  const cacheKey = `${release.id}:${file.id}:${file.updated_at}:${sig.id}:${sig.updated_at}:${keys.join(',')}`;
+  if (release.id !== undefined && manifestCache.has(cacheKey)) return manifestCache.get(cacheKey);
+  const result = await readManifestUncached(release, file, sig, keys);
+  if (release.id !== undefined) manifestCache.set(cacheKey, result);
+  return result;
+}
+
+async function readManifestUncached(release, file, sig, keys) {
+  const bytes = await downloadAsset(file, release);
+  const sigText = (await downloadAsset(sig, release)).toString('utf8');
   if (!verifyBytes(bytes, sigText, keys)) return { manifest: null, why: 'signature does not verify with a pinned key' };
   let m;
   try {
@@ -360,8 +410,10 @@ async function readManifest(release, keys) {
  * ever publishes normal releases, so the flag on a versioned release means "pull a release" set it.
  * Prereleases with other tags (the early v0.x-beta builds, the rolling beta) are not versions and are left alone.
  */
-async function loadState({ keys = trustedKeys(), log = () => {} } = {}) {
+async function loadState({ keys, log = () => {} } = {}) {
   const releases = await listReleases();
+  setPublishedTags(releases);
+  if (!keys) keys = trustedKeys();
   const pulled = new Map();
   for (const r of releases) {
     r.verified = null;
@@ -606,6 +658,8 @@ module.exports = {
   trustedKeys,
   undraftPlan,
   updaterTags,
+  loadPublishedTags,
+  setPublishedTags,
   verifyBytes,
   windowCheck,
 };
