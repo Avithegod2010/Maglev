@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
 import Constants from 'expo-constants';
@@ -12,7 +12,11 @@ import { Wordmark } from '../../components/settings/Wordmark';
 import { MaglevMark } from '../../components/brand/MaglevMark';
 import { errorScreenCopy, updateCopy } from '../../constants/copy';
 import { clearCrashLog, copyCrashReport, getCrashLog } from '../../utils/crashLog';
-import { REPO_URL, StarTicket } from '../../components/settings/StarTicket';
+import * as Clipboard from 'expo-clipboard';
+import { REPO_URL } from '../../components/settings/StarTicket';
+import { AboutCarousel } from '../../components/settings/AboutCarousel';
+import { SupportSheet } from '../../components/settings/SupportSheet';
+import { PixelIcon } from '../../components/PixelIcon';
 import { aboutExtrasCopy } from '../../constants/aboutCopy';
 import { openBugReport } from '../../utils/update/reportBug';
 import { useHasUpdate } from '../../components/settings/updates/useHasUpdate';
@@ -44,9 +48,9 @@ export default function AboutSettings() {
   }, []);
 
   const links = [
-    extra.homepage && { title: 'Website', url: extra.homepage },
-    extra.privacyUrl && { title: 'Privacy policy', url: extra.privacyUrl },
-  ].filter(Boolean) as { title: string; url: string }[];
+    extra.homepage && { title: 'Website', url: extra.homepage, icon: 'network' },
+    extra.privacyUrl && { title: 'Privacy policy', url: extra.privacyUrl, icon: 'shield' },
+  ].filter(Boolean) as { title: string; url: string; icon: 'network' | 'shield' }[];
 
   const openUpdates = () => router.push('/settings/updates');
 
@@ -69,16 +73,28 @@ export default function AboutSettings() {
     }
   };
 
+  const [supportOpen, setSupportOpen] = useState(false);
+  const releaseCarousel = useRef<(() => void) | null>(null);
+  const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
+
   return (
-    <SettingsPage title="About">
+    <SettingsPage title="About" onScrollBeginDrag={() => releaseCarousel.current?.()}>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={s.brand}>
         <MaglevMark height={64} cruising tappable />
         <Wordmark />
         <Text style={s.tagline}>{aboutExtrasCopy.tagline}</Text>
       </View>
-      <StarTicket />
+      <AboutCarousel onSupport={() => setSupportOpen(true)} releaseRef={releaseCarousel} />
       <Card>
+        <ListRow
+          title={aboutExtrasCopy.support.row.title}
+          subtitle={aboutExtrasCopy.support.row.subtitle}
+          icon="heart"
+          iconTone="accent"
+          onPress={() => setSupportOpen(true)}
+          accessibilityHint={aboutExtrasCopy.support.row.hint}
+        />
         {hasUpdate && version ? (
           <ListRow title={updateCopy.available(version)} icon="download" onPress={openUpdates} />
         ) : null}
@@ -92,7 +108,7 @@ export default function AboutSettings() {
         <ListRow
           title="Built by Kaos"
           subtitle="Source code on GitHub"
-          icon="github"
+          icon="code"
           onPress={() => void Linking.openURL(REPO_URL)}
           accessibilityHint="Opens the Maglev source code on GitHub"
         />
@@ -110,7 +126,7 @@ export default function AboutSettings() {
           onPress={() => router.push('/settings/whats-new' as Href)}
         />
         {links.map((l) => (
-          <ListRow key={l.url} title={l.title} onPress={() => void Linking.openURL(l.url)} />
+          <ListRow key={l.url} title={l.title} icon={l.icon} accessory={external} onPress={() => void Linking.openURL(l.url)} />
         ))}
       </Card>
       {crashCount > 0 ? (
@@ -139,6 +155,7 @@ export default function AboutSettings() {
       >
         <Text style={s.footerText}>{`Version ${appVersion} · ${engine}`}</Text>
       </PressableScale>
+      <SupportSheet visible={supportOpen} onClose={() => setSupportOpen(false)} />
       <Dialog
         visible={logWarning}
         onClose={() => setLogWarning(false)}

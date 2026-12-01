@@ -840,7 +840,7 @@ export const updateCopy = {
   },
   report: {
     title: 'Report a bug',
-    subtitle: 'Opens GitHub with your version and phone filled in.',
+    subtitle: 'Opens GitHub',
   },
 } as const;
 // endregion updates
