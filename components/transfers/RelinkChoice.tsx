@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Banner, Button } from '../ui';
 import { RELINK } from './relink';
 
@@ -12,10 +12,11 @@ import { RELINK } from './relink';
  */
 export function RelinkChoice({ message, link, busy, onKeep, onStartOver }: { message: string; /** The link Start over takes, shown so it is the one you see. */ link: string; busy: boolean; onKeep: () => void; onStartOver: () => void }) {
   const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.box} testID="relink-choice">
       <Banner tone="warning" title={message} body={RELINK.choiceBody} />
-      <Text style={[styles.link, { color: colors.textMuted }]} numberOfLines={2} selectable>
+      <Text style={styles.link} numberOfLines={2} selectable>
         {link}
       </Text>
       <Button label={RELINK.keepOld} variant="secondary" fullWidth disabled={busy} onPress={onKeep} />
@@ -24,7 +25,8 @@ export function RelinkChoice({ message, link, busy, onKeep, onStartOver }: { mes
   );
 }
 
-const styles = StyleSheet.create({
-  box: { gap: spacing.sm },
-  link: { ...type.mono, fontSize: type.size.sm },
-});
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    box: { gap: spacing.sm },
+    link: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+  });
