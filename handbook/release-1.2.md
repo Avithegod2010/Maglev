@@ -49,9 +49,16 @@ git tag v1.2 && git push origin v1.2
 
 | Job | Check |
 |---|---|
+| Update key matches the app | `MAGLEV_UPDATE_KEY` is one of the keys `UpdateKeys.kt` pins (`update-manifest.js check-key`; prints PASS or FAIL and the public fingerprint only). It runs first, so a missing or wrong key fails in seconds, not after the build. The same check can be run by hand from Actions → "Check the update key". |
 | Reuse CI APKs | The ref is a `v*` tag. Not a rehearsal build (`rehearsal-retarget.js --refuse-in-release`: repository id `1441873455`, the real URLs, certificate and package). `UpdateKeys.kt` pins two keys (`update-manifest.js keys --require`). The tag matches `app.json`. Every legacy updater (0.23 to 1.1.3) reaches `v1.2`. The release notes build. Every model passes. Then it reuses `main`'s release-signed APKs, or builds them. |
 | Build and sign the update manifest | Every APK carries the pinned release certificate. `maglev-update.json` is built from the APKs (`aapt2`: versionCode, minSdk, ABI; SHA-256 and size). Legacy limits on the real APKs: minSdk 24, every APK at most 150 MB, versionCode above every earlier release. 1.1.2's window with 1.2 added. Signed with `MAGLEV_UPDATE_KEY`, whose public half must be pinned by this tree and by every earlier tag with the new updater (none yet for 1.2). Verified with the pinned keys and read through the stone's own parsing rules. |
 | Publish release | The APKs match the signed manifest. A draft is created with the four APKs, the APK set, the manifest, its `.sig` and `SHA256SUMS`. GitHub's digests and sizes match the manifest. The window is checked again under the `releases` lock. Published with `make_latest=true`. The manifest downloads without a token and verifies. `/releases/latest` is `v1.2`. The window holds. |
+
+### If the v1.2 run fails
+
+- **It failed before publishing** (no published release for `v1.2`, at most a draft): the tag stays in git but no phone ever saw it. The key guards ignore a tag with no published release, so it blocks nothing. A repository admin deletes the tag (the ruleset's bypass allows it, `git push origin :refs/tags/v1.2`), fixes the problem on `main`, and tags the fixed commit `v1.2` again. The workflow deletes a leftover draft on its own.
+- **It failed after publishing, or the post-publish check failed** (the manifest doesn't download or verify, `/releases/latest` isn't `v1.2`, the window check fails): the release is live, so follow section 8, and do not re-tag. For a failed post-publish check, first look at the release in the web UI. If the latest mark is wrong, move it by hand to the newest `v<major>.<minor>` release 0.23 to 1.0 can install (`gh api -X PATCH repos/Kaos599/Maglev/releases/<id> -f make_latest=true`). If the manifest is missing or bad, ship 1.2.1 and say in its notes that 1.2 needs the manual "Check GitHub without the update signature" once.
+- **Why not a patch tag instead:** a patch tag (`v1.1.4`, `v1.2.1`) never gets the latest mark, and 0.23 to 1.0 read only the latest release. If `v1.2` never publishes, those phones stay on `v1.1` for good; only a `v<major>.<minor>` tag can carry them forward.
 
 ## 6. After publishing
 

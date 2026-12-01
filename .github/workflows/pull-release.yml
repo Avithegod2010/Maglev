@@ -47,6 +47,12 @@ jobs:
       REPLACEMENT: ${{ inputs.replacement }}
       UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
     steps:
+      # The guards, the scripts and UpdateKeys.kt come from the checked-out ref, and only main holds reviewed ones.
+      # A failing step, not a skipped job, so a run from another branch can't look like it pulled something.
+      - name: Only main can pull a release
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::Run this workflow from main, not $GITHUB_REF"; exit 1; fi
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:

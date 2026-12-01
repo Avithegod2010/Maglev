@@ -10,7 +10,7 @@ name: Build and Release Android APK
 # key (secret MAGLEV_UPDATE_KEY in `release-signing`). The release is created as a draft, every file is checked
 # against the manifest, and only then published, with the latest mark set explicitly.
 #
-# Guards for every updater already installed (scripts/check-updater-reach.js): updaters 0.23 to 1.1.2 can't be
+# Guards for every updater already installed (scripts/check-updater-reach.js): updaters 0.23 to 1.1.x can't be
 # changed, so a release they can see keeps minSdk 24 and every APK within 150 MB, the latest mark stays on the newest
 # v<major>.<minor> they can install, and 1.1.2's window (20 releases, one of them the rolling beta prerelease) keeps
 # the newest release they can install.
@@ -35,8 +35,33 @@ env:
   UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
 
 jobs:
+  # Fails in seconds, before the build, when the update key in the release-signing environment is missing or isn't
+  # one of the keys the app pins. Only this step reads the secret; the checkout is just the tag's UpdateKeys.kt and scripts.
+  check-update-key:
+    name: Update key matches the app
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: MAGLEV_UPDATE_KEY is a key the app pins
+        env:
+          MAGLEV_UPDATE_KEY: ${{ secrets.MAGLEV_UPDATE_KEY }}
+        run: node scripts/update-manifest.js check-key
+
   reuse:
     name: Reuse CI APKs
+    needs: check-update-key
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -582,7 +607,15 @@ jobs:
       - name: Refuse to replace a published release
         run: |
           set -euo pipefail
-          STATE=$(gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
+          # Only a genuine not-found means there is no release. Any other failure (rate limit, network, auth) must not
+          # read as "none", or a published release could be deleted or overwritten on a bad answer.
+          if ERR=$(gh release view "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>&1); then
+            STATE="$ERR"
+          elif echo "$ERR" | grep -qi 'release not found'; then
+            STATE=none
+          else
+            echo "::error::Could not check whether ${{ github.ref_name }} already exists: $ERR"; exit 1
+          fi
           case "$STATE" in
             none) ;;
             true)
