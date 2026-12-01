@@ -50,8 +50,10 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 | [`share-handoff/`](share-handoff/) | How a shared link, a magnet or a notification tap reaches the right screen when Android closes, rebuilds or updates Maglev in between. |
 | [`service-restart/`](service-restart/) | How the foreground service, `EngineHost` and `RestartPolicy` behave across process death, **Shut down**, **Pause all**, **Resume all**, and schedule holds. |
 | [`transfer-rules/`](transfer-rules/) | How governance rule tags (Wi-Fi, VPN, battery, schedule, storage) pause and resume transfers alongside user pauses and "Resume anyway". |
+| [`pause-taps/`](pause-taps/) | Quick Pause and Resume taps on a Transfers row or a torrent's screen: no tap is dropped, the button flips at once, and the last tap wins. |
 | [`torrents/`](torrents/) | How Rust's scheduler assigns download and seed slots, parks finished torrents, enforces seed limits and file-health tags, and skips moving torrents. |
 | [`download-files/`](download-files/) | How a finished link download behaves when its file is deleted outside Maglev, comes back, or can't be reached: "File deleted outside Maglev", Download again and Remove from list. |
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
 | [`subtitle-search/`](subtitle-search/) | Picking a subtitle while sources are still being asked, the name field and Back, the Download bar and the end-of-search line, the sheet taking a video over from automatic subtitles, and Use best match for a season pack. |
+| [`found-stream-headers/`](found-stream-headers/) | Which User-Agent a stream found in the browser is probed and downloaded with: each captured one once on 401/403, one native re-read of the player frame last, and the download uses the pair that worked. |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |

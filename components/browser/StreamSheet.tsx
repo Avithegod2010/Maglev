@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
+import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -13,6 +13,7 @@ import { Banner, Button, LoadingDots, RadioCard, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { downloadHeaders } from './FoundDownload';
+import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
 import { SaveToRow } from './SaveToRow';
 import { pageUrlOption } from './pageUrlOption';
 import { audioLabel, buildSelection, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
@@ -44,7 +45,7 @@ interface Props {
 export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onClose, onStarted, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { probeStream, startDownload, showNotice, onMeteredNetwork } = useMaglevEngine();
+  const { probeStream, resolveFreshStreamLink, startDownload, showNotice, onMeteredNetwork } = useMaglevEngine();
   const { settings } = useSettings();
   const last = useRef<FoundItem | null>(item);
   if (item) last.current = item;
@@ -59,6 +60,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const [canRetry, setCanRetry] = useState(false);
   const [tries, setTries] = useState(0);
   const token = useRef(0);
+  // The link and User-Agent the probe was answered with. The download must use the same pair.
+  const accepted = useRef<{ url: string; userAgent: string } | null>(null);
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
@@ -71,11 +74,17 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setVariantId(null);
     setAudioId(null);
     setName(sanitizeFileName((pageTitle || item.name || '').trim()));
+    accepted.current = null;
     void (async () => {
-      const headers = await downloadHeaders({ url, pageUrl: item.pageUrl || pageUrl, referer, userAgent: item.userAgent || userAgent });
-      const res = await probeStream(url, { headers });
+      const outcome = await probeStreamWithAgents(
+        { headersFor: downloadHeaders, probeStream, resolveFreshStreamLink, cookieFor: getCookies },
+        { url, pageUrl: item.pageUrl || pageUrl, referer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent },
+        () => mine !== token.current,
+      );
+      const res = outcome.res;
       if (mine !== token.current) return;
       if (res.ok) {
+        accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
         setProbe(res);
         setVariantId(pickStreamVariant(res.variants, getBrowserPrefs().streamQuality)?.id ?? null);
         setAudioId(defaultAudio(res.audioTracks));
@@ -95,7 +104,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     })();
     // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, referer, tries, probeStream]);
+  }, [url, referer, tries, probeStream, resolveFreshStreamLink]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
@@ -110,8 +119,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
-    const headers = await downloadHeaders({ url: it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: it.userAgent || userAgent });
-    const res = await startDownload(it.url, {
+    // The pair the probe was answered with, so the download is fetched the way the probe was.
+    const ok = accepted.current;
+    const startUrl = ok?.url ?? it.url;
+    const headers = await downloadHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
+    const res = await startDownload(startUrl, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),

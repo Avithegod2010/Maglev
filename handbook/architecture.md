@@ -34,6 +34,8 @@ The exact calls and JSON between the layers are in [engine-boundary.md](engine-b
 
 Rule of thumb: if it needs an Android API, it goes in Kotlin. If it decides what a transfer does next, it goes in Rust. If a person reads it, it goes in TypeScript.
 
+Work that runs with no screen open (background jobs, timers, notification actions, the in-app updater) lives in Kotlin or Rust.
+
 ## A download, start to finish
 
 Here is a link download from the Add screen. A torrent follows the same path with `resolveMetadata` and `addTorrent` in place of `probeUrl` and `addDownload`.

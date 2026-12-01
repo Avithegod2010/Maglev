@@ -42,8 +42,9 @@ export interface CatDownload {
 
 /** The languages a release page can download now (a "Translate" button has no file yet). */
 export function parseDetail(html: string): CatDownload[] {
-  // "<name>-<code>-orig.srt" or "<name>.<Language>-orig.srt": the original's language.
-  const orig = /(?:^|[/_.\-'])([a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)-orig\.srt/.exec(html)?.[1];
+  // "<name>-<code>-orig.srt", "<name>.<Language>-orig.srt" or "<name>_[eng]-orig.srt" (brackets kept or URL-encoded):
+  // the original's language. Missing it would list every machine translation as an original.
+  const orig = /(?:^|[/_.\-'[]|%5B)([a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)(?:\]|%5D)?-orig\.srt/.exec(html)?.[1];
   const source = orig ? normalizeLanguage(orig) : null;
   const best = new Map<string, CatDownload>();
   for (const m of html.matchAll(/<a[^>]+id="download_([a-z]{2,3}(?:-[a-z0-9]{2,4})?)"[^>]+href="(\/?subs\/\d+\/[^"]+\.srt)"/gi)) {

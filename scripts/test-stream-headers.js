@@ -30,7 +30,6 @@ const fetchRs = read('native/maglev-core/src/http_dl/stream/fetch.rs');
 const driver = read('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
 const sidecar = read('native/maglev-core/src/http_dl/sidecar.rs');
-const contract = require('./lib/privateDocs').readPrivateDoc('NATIVE_CONTRACT.md');
 
 check('the app sends Referer, Origin, User-Agent and per-host cookies', () => {
   const fn = found.slice(found.indexOf('export async function downloadHeaders'), found.indexOf('export function FoundDownloadSheet'));
@@ -69,11 +68,6 @@ check('one function picks the cookie by host; the origin-host-only gate is gone'
 
 check('cookies are never sent to look-alike hosts (domain boundary)', () => {
   assert(/ends_with\(&format!\("\.\{domain\}"\)\)/.test(fetchRs));
-});
-
-check('the private notes document the request headers', () => {
-  if (contract === null) return;
-  assert(/\*\*Request headers \(2026-11-20\):\*\*/.test(contract));
 });
 
 if (failed) {

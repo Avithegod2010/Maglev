@@ -1,5 +1,6 @@
-# GitHub's language bar counts bytes. These folders are saved web pages used as test fixtures, vendored
-# third-party crates and the built website, so they're left out of the count. Nothing else changes.
+# GitHub's language bar counts bytes. These folders are build and release tooling, saved web pages used as test
+# fixtures, vendored third-party crates and the built website, so they're left out of the count. Nothing else changes.
+scripts/** linguist-detectable=false
 scripts/fixtures/** linguist-vendored
 native/maglev-core/vendor/** linguist-vendored
 site/** linguist-documentation

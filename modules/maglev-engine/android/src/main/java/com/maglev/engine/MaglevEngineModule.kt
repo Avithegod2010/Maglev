@@ -13,6 +13,7 @@ import com.maglev.engine.browser.BlocklistStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
+import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
@@ -147,6 +148,18 @@ class MaglevEngineModule : Module() {
         }
     }
 
+    /** Re-reads a found stream's player page and finds a fresh link to the same playlist. Off the main thread; never throws. */
+    private fun resolveFreshStreamLink(promise: Promise, frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long) {
+        EngineHost.ioScope.launch {
+            val result: Map<String, Any?> = try {
+                StreamLinkRefresh.resolve(frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs)
+            } catch (t: Throwable) {
+                Json.failure("NETWORK", "Couldn't read the page.")
+            }
+            promise.resolve(result)
+        }
+    }
+
     private fun decodeBase64(b64: String): ByteArray = try {
         android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
     } catch (e: IllegalArgumentException) {
@@ -252,6 +265,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("probeStream") { url: String, options: Map<String, Any?>?, timeoutMs: Double, promise: Promise ->
             io(promise) { EngineHost.probeStream(url, options ?: emptyMap(), timeoutMs.toLong()) }
+        }
+        // Not through the engine: Kotlin reads the player page. `{ ok: true, url, userAgent }` or NOT_FOUND (no fresh link), NETWORK, INVALID_SOURCE.
+        AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
+            resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
         }
         AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }

@@ -659,6 +659,7 @@ function alternativePage(d, alt) {
         description: alt.description,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
+        mentions: [{ '@type': 'SoftwareApplication', name: other.name, url: other.url, applicationCategory: 'UtilitiesApplication', operatingSystem: 'Android' }],
         datePublished: PUBLISHED,
         dateModified: d.checkedOn > UPDATED ? d.checkedOn : UPDATED,
         author: PERSON_REF,

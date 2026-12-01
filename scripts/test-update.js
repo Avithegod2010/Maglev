@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// In-app updates (docs/NATIVE_CONTRACT.md section 27.10): tag parsing, asset choice per ABI, state machine U1,
+// In-app updates: tag parsing, asset choice per ABI, state machine U1,
 // the 24 h gate, managed sources, skipped versions, network and safe-to-install rules, issue URL. Pure plus a fake
 // fetch. Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
