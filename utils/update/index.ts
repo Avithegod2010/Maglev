@@ -14,7 +14,7 @@ import { maglevEngine, settingsStore } from 'maglev-engine';
 import type { ManagedBy } from 'maglev-engine';
 import { baseCodeOf, checkForUpdate, isNewerFind, isSigned, skipKey, type UpdateInfo } from './check.ts';
 import { autoCheckDue, initialState, reduce, type UpdateEvent, type UpdateState } from './machine.ts';
-import { autoDownloadAllowed, isUploading, networkAllows, safeToInstall, type UpdateNet } from './rules.ts';
+import { autoDownloadAllowed, blockReason, isUploading, networkAllows, safeToInstall, type UpdateNet } from './rules.ts';
 import { getUpdatePrefs, updateUpdatePrefs } from '../prefs/update.ts';
 import { startListUpdates } from '../lists/index.ts';
 
@@ -278,11 +278,21 @@ async function pollWifi(): Promise<void> {
 }
 
 /** The user tapped Download. */
+/**
+ * Which network rule refused the last download, kept beside the state because the machine's failure carries only a code.
+ * The card reads it while the failure shows; the next download attempt overwrites it.
+ */
+let blockedBy: 'wifiOnly' | 'vpnOnly' | null = null;
+export const getBlockedBy = () => blockedBy;
+
 export async function downloadNow(): Promise<void> {
   const next = dispatch({ type: 'download' });
   if (next.kind !== 'downloading') return;
   // The network rules cover a download the user started too.
-  if (!networkAllows(await readNet(), rules())) {
+  const net = await readNet();
+  blockedBy = null;
+  if (!networkAllows(net, rules())) {
+    blockedBy = blockReason(net, rules());
     dispatch({ type: 'downloadFailed', code: 'BLOCKED' });
     return;
   }
@@ -314,6 +324,8 @@ async function runDownload(info: UpdateInfo): Promise<void> {
   );
   if (state.kind !== 'downloading') return;
   if (!res.ok) {
+    // Kotlin refuses only for the VPN-only rule, which JS passed it.
+    if (res.code === 'BLOCKED') blockedBy = 'vpnOnly';
     if (DROPS_FIND.includes(res.code)) updateUpdatePrefs({ pending: null, available: null });
     dispatch({ type: 'downloadFailed', code: res.code });
     // The signed bytes arrived and can't install here: that release is now skipped, so pick again at once.

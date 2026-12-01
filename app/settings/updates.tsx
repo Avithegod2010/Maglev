@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -19,6 +19,7 @@ import {
   dismissDownloadFailure,
   downloadNow,
   firstUpdateAsks,
+  getBlockedBy,
   getManagedBy,
   getManagedCheck,
   getUpdateState,
@@ -84,9 +85,13 @@ function adResult(st: AdState): string | null {
 /** What went wrong, in plain English, from the engine code. */
 function failureText(code: string): string {
   const n = updateCopy.notices;
+  // Name the setting that holds the download, so people know what to change.
+  if (code === 'BLOCKED') {
+    const by = getBlockedBy();
+    return by === 'wifiOnly' ? updateCopy.blockedBy.wifi : by === 'vpnOnly' ? updateCopy.blockedBy.vpn : n.blocked;
+  }
   if (code === 'UPDATE_INVALID') return n.invalid;
   if (code === 'STORAGE_FULL') return n.storageFull;
-  if (code === 'BLOCKED') return n.blocked;
   if (code === 'CANT_INSTALL_HERE') return n.cantInstallHere;
   if (code === 'UPDATE_PULLED' || code === 'UPDATE_SUPERSEDED') return n.notOffered;
   if (code === 'INSTALL_BLOCKED') return n.androidBlocked;
@@ -455,6 +460,16 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const c = updateCopy.card;
   const rechecking = useRechecking();
   const [recheckNote, setRecheckNote] = useState<string | null>(null);
+  const router = useRouter();
+  const blockedBy = state.kind === 'downloadFailed' && state.code === 'BLOCKED' ? getBlockedBy() : null;
+  // Reuses the settings-search focus param so the row that holds the download is scrolled to and highlighted.
+  const openNetwork = () => {
+    onClose();
+    router.push({
+      pathname: '/settings/network' as never,
+      params: { focus: blockedBy === 'vpnOnly' ? 'network-vpn-only' : 'network-wifi-only' },
+    });
+  };
 
   const status = (() => {
     switch (state.kind) {
@@ -514,6 +529,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         ) : null}
         {canInstall ? <Button label={state.kind === 'installFailed' ? c.retry : c.install} onPress={() => void installNow()} /> : null}
         {canDownload ? <Button label={downloadLabel} onPress={() => void downloadNow()} /> : null}
+        {blockedBy ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
         {state.kind === 'downloadFailed' ? (
           <Button
             label={c.retry}

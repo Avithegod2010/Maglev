@@ -21,6 +21,17 @@ export function networkAllows(net: UpdateNet | null, rules: { wifiOnly: boolean;
   return true;
 }
 
+/**
+ * Which setting made networkAllows say no, so the screen can name it. Null when it is not a rule (offline, or the link
+ * could not be read): there is no setting to point at then. Wi-Fi only is named first, as networkAllows checks it first.
+ */
+export function blockReason(net: UpdateNet | null, rules: { wifiOnly: boolean; vpnOnly: boolean }): 'wifiOnly' | 'vpnOnly' | null {
+  if (!net || !net.connected) return null;
+  if (rules.wifiOnly && net.metered) return 'wifiOnly';
+  if (rules.vpnOnly && !net.vpn) return 'vpnOnly';
+  return null;
+}
+
 /** The modes `download` and `auto` start without asking only on an unmetered link. */
 export function autoDownloadAllowed(net: UpdateNet | null, rules: { wifiOnly: boolean; vpnOnly: boolean }): boolean {
   return networkAllows(net, rules) && net !== null && !net.metered;

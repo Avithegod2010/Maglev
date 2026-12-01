@@ -150,9 +150,9 @@ check('no raw hex colours in the updater UI', !/#[0-9a-fA-F]{6}\b/.test(about + 
 
 const idx = read('utils/update/index.ts');
 console.log('\n[wiring: network rules, restore, notices, player, check flag]');
-check('downloadNow checks readNet and networkAllows, and fails with BLOCKED', /async function downloadNow[\s\S]*?networkAllows\(await readNet\(\), rules\(\)\)[\s\S]*?code: 'BLOCKED'/.test(idx));
+check('downloadNow checks readNet and networkAllows, and fails with BLOCKED', /async function downloadNow[\s\S]*?networkAllows\(net, rules\(\)\)[\s\S]*?code: 'BLOCKED'/.test(idx));
 check('the download carries the VPN-only rule to Kotlin', /downloadUpdate\(info\.apkUrl, info\.sha256, info\.size, rules\(\)\.vpnOnly\)/.test(idx));
-check('the card says the BLOCKED sentence', /Your network settings block this download right now\./.test(read('constants/copy.ts')));
+check('the card names the rule that blocked the download', /Wi-Fi only is on, so this waits for Wi-Fi\./.test(read('constants/copy.ts')) && /VPN only is on, so this waits for a VPN\./.test(read('constants/copy.ts')) && /openNetwork/.test(updates));
 check('install passes the sha of the file at that path', /pending && pending\.path === path \? pending\.info\.sha256 : stateSha/.test(idx) && /installUpdate\(path, silent, sha256\)/.test(idx));
 check('available is persisted on check, restored and re-routed at startup', /available: state\.kind === 'available' \? state\.info : null/.test(idx) && /async function restoreAvailable/.test(idx) && /await restoreAvailable\(\)/.test(idx));
 check('startup cleanup keeps the pending or available sha', /cleanupUpdates\(keep\.pending\?\.path \?\? null, \(keep\.pending\?\.info \?\? keep\.available\)\?\.sha256 \?\? null\)/.test(idx));
