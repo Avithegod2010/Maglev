@@ -237,12 +237,20 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
   // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
   // A video with dubbed tracks lists every language at every bitrate, and the best bitrate can be a dub. yt-dlp ranks
-  // the tracks in language_preference (YouTube: original 10, default 5, other dubs -1, audio description -10), so
-  // only the top-ranked language is kept. Sites that don't rank their tracks leave every candidate in.
+  // the tracks in language_preference (YouTube: original 10, default 5, other dubs -1, audio description -10). The top
+  // rank is taken over every audio track, not only the m4a ones we can save, so a dub can't win just because the
+  // original came in another container. A track without a rank counts as lowest when others have one; sites that
+  // rank nothing (X, Instagram, Reddit) keep every track.
   const rankOf = (c: Cand): number | null => (typeof c.fmt.language_preference === 'number' && Number.isFinite(c.fmt.language_preference) ? c.fmt.language_preference : null);
-  const ranks = audioCands.map(rankOf).filter((n): n is number => n !== null);
-  const topRank = ranks.length > 0 ? Math.max(...ranks) : null;
-  const ownLanguage = topRank === null ? audioCands : audioCands.filter((c) => (rankOf(c) ?? topRank) === topRank);
+  const topOf = (list: Cand[]): number | null => {
+    const ranks = list.map(rankOf).filter((n): n is number => n !== null);
+    return ranks.length > 0 ? Math.max(...ranks) : null;
+  };
+  const topRank = topOf(all.filter((c) => kindOf(c.fmt) === 'audio'));
+  const isTop = (c: Cand, rank: number | null): boolean => rank === null || rankOf(c) === rank;
+  // When the original has no m4a track, take the best-ranked language that does, rather than any track at all.
+  const savableRank = audioCands.some((c) => isTop(c, topRank)) ? topRank : topOf(audioCands);
+  const ownLanguage = audioCands.filter((c) => isTop(c, savableRank));
   const stereoAudio = ownLanguage.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
   const audioPool = stereoAudio.length > 0 ? stereoAudio : ownLanguage;
   const audio = best(audioPool);
@@ -253,7 +261,9 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const lowest = smallest(audioPool);
   const smallAudio = audio && lowest && quality(lowest) <= quality(audio) * 0.75 ? lowest : audio;
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && c.fmt.ext === 'mp4' && /^avc[13]/.test(c.fmt.vcodec ?? '') && shortEdge(c.fmt));
-  const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v'));
+  // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
+  // top language is kept, so a dubbed single file can't stand in for the original at its height.
+  const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v') && isTop(c, topRank));
 
   const heights = new Set<number | null>();
   for (const c of singles) heights.add(shortEdge(c.fmt));
