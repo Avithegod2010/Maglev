@@ -1,0 +1,4 @@
+- Safer updates: signed update information, a github.com fallback when the API is rate limited, and pulled releases are refused before install.
+- Subtitles: a simpler sheet with an edit mode, one row per release, "Probably fits" tags.
+- About: one "Support Maglev" row.
+- YouTube keeps the original audio track when a video has dubs.
