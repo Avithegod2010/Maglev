@@ -77,18 +77,11 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ],
   ),
   e(
-    "about-github-sponsors",
-    "GitHub Sponsors",
+    "about-support-maglev",
+    "Support Maglev",
     "about",
     "About",
-    ["donate", "sponsor", "support", "tip", "upi", "pay", "money", "github"],
-  ),
-  e(
-    "about-upi",
-    "UPI",
-    "about",
-    "About",
-    ["donate", "sponsor", "support", "tip", "upi", "pay", "money"],
+    ["donate", "sponsor", "sponsors", "support", "tip", "upi", "pay", "money", "github", "free", "ad-free"],
   ),
   e(
     "about-crash-log",
