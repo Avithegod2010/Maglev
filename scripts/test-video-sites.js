@@ -69,20 +69,47 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const surroundSizes = ytSurround.options.map((o) => o.estBytes);
   check('youtube surround: sizes decrease monotonically', surroundSizes.every((s, i) => s !== null && (i === 0 || surroundSizes[i - 1] >= s)), surroundSizes);
 
-  // ---- X: plain MP4 files that already have sound
+  // ---- X: plain MP4 files that already have sound, plus Audio only (extracted from the smallest video)
   const x = V.buildVideoSiteInfo(fixture('x'));
-  check('x: two single files, tallest first', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256', x.options.map((o) => o.id));
+  check('x: two single files, tallest first, then extracted Audio only', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256,null:audio-extract-http-256', x.options.map((o) => o.id));
   check('x: no second file', x.options.every((o) => o.audio === null));
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
-  check('x: HLS formats are skipped, no Audio only', !x.options.some((o) => o.id.startsWith('hls') || o.label.startsWith('Audio')));
+  check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
+  const xAud = x.options[x.options.length - 1];
+  check('x: Audio only extracts from the smallest video into .m4a', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes);
   check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
 
   // ---- Instagram: formats 0/1/2 are plain files; the dash-*v video-only ones have no audio partner and are skipped
   const ig = V.buildVideoSiteInfo(fixture('instagram'));
-  check('instagram: one single-file option (no height known)', ig.options.length === 1 && ig.options[0].audio === null && ig.options[0].height === null, ig.options.map((o) => o.id));
+  check('instagram: single-file option plus extracted Audio only', ig.options.length === 2 && ig.options[0].audio === null && ig.options[0].height === null && ig.options[1].audioOnly && ig.options[1].extractAudio === true && ig.options[1].ext === 'm4a', ig.options.map((o) => o.id));
   check('instagram: the best (last) plain file wins', ig.options[0].id === '2', ig.options[0].id);
   check('instagram: dash video-only files are never offered', !ig.options.some((o) => o.id.startsWith('dash')));
   check('instagram: label shows a dash when the size is unknown', ig.options[0].label === 'Video · —', ig.options[0].label);
+
+  // ---- sound quality picker (#289)
+  const ytSmallAud = yt.audioOptions.find((a) => a.tier === 'small');
+  const ytNormAud = yt.audioOptions.find((a) => a.tier === 'normal');
+  check('youtube: exposes both Small and Normal audio options', !!ytSmallAud && !!ytNormAud && ytSmallAud.part.url !== ytNormAud.part.url && (ytSmallAud.estBytes ?? 0) < (ytNormAud.estBytes ?? 0), yt.audioOptions);
+  const yt240 = yt.options.find((o) => o.height === 240);
+  check('defaultSoundQuality follows height threshold', V.defaultSoundQuality(top, yt.audioOptions) === 'normal' && V.defaultSoundQuality(yt240, yt.audioOptions) === 'small' && V.defaultSoundQuality(aud, yt.audioOptions) === 'normal');
+  const withSmallSound = V.applySoundQuality(yt, 'small');
+  const small1080 = withSmallSound.find((o) => o.height === 1080);
+  const smallAudioOnly = withSmallSound.find((o) => o.audioOnly);
+  check(
+    'applySoundQuality updates 1080p and Audio only sizes/tracks live while keeping option ids stable',
+    small1080?.id === top.id
+      && small1080?.audio?.url === ytSmallAud?.part.url
+      && small1080?.estBytes === top.video.size + ytSmallAud.estBytes
+      && small1080?.label !== top.label
+      && smallAudioOnly?.id === aud.id
+      && smallAudioOnly?.video.url === ytSmallAud?.part.url
+      && smallAudioOnly?.estBytes === ytSmallAud?.estBytes
+      && smallAudioOnly?.label !== aud.label,
+  );
+  const withNormSound = V.applySoundQuality(yt, 'normal');
+  const norm240 = withNormSound.find((o) => o.height === 240);
+  check('applySoundQuality normal upgrades 240p audio and updates its size', norm240?.audio?.url === ytNormAud?.part.url && norm240?.estBytes > yt240?.estBytes);
+  check('combined-site audioOptions is empty', x.audioOptions.length === 0 && ig.audioOptions.length === 0);
 
   // ---- odd input
   const empty = V.buildVideoSiteInfo({});
@@ -137,6 +164,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
   check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoSiteUrl'));
+  check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
   const mh = await import('../utils/browser/mediaHit.ts');
@@ -166,6 +194,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
   check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 2160p.mp4') === null);
   check('pick: no height (Instagram) takes the only plain video', R.pickSameOption(ig, 'Reel.mp4')?.id === '2');
+  check('pick: .m4a on combined site picks its audio extraction option', R.pickSameOption(x, 'Post.m4a')?.extractAudio === true && R.pickSameOption(ig, 'Reel.m4a')?.extractAudio === true);
   check('pick: no height on a page of many qualities gives null', R.pickSameOption(yt, 'Clip.mp4') === null);
   const dl = (o) => ({ id: 'd1', state: 'needs_link', name: 'A 1080p.mp4', pageUrl: 'https://www.youtube.com/watch?v=1', error: { code: 'LINK_REFUSED' }, ...o });
   const t0 = 1_000_000_000;

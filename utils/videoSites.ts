@@ -50,6 +50,18 @@ export interface VideoSitePart {
   size: number | null;
 }
 
+export type SoundQuality = 'small' | 'normal';
+
+export interface VideoSiteAudioOption {
+  tier: SoundQuality;
+  id: string;
+  /** "Small (4 MB)", "Normal (10 MB)", or "Small" / "Normal" when size is unknown. */
+  label: string;
+  abrKbps: number | null;
+  estBytes: number | null;
+  part: VideoSitePart;
+}
+
 export interface VideoSiteOption {
   id: string;
   /** "1080p · about 240 MB", "Audio only · 8 MB". */
@@ -58,6 +70,10 @@ export interface VideoSiteOption {
   height: number | null;
   /** True for the audio-only row. */
   audioOnly: boolean;
+  /** True when Audio only fetches a single combined video file and copies its sound track into `.m4a`. */
+  extractAudio?: boolean;
+  /** Video part estimated bytes when separate from audio, so toggling sound quality updates the total live. */
+  videoEstBytes?: number | null;
   ext: string;
   estBytes: number | null;
   video: VideoSitePart;
@@ -73,6 +89,7 @@ export interface VideoSiteInfo {
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
+  audioOptions: VideoSiteAudioOption[];
 }
 
 export type VideoSiteErrorCode =
@@ -223,6 +240,74 @@ function labelFor(prefix: string, est: number | null): string {
   return est ? `${prefix} · about ${formatBytes(est)}` : `${prefix} · —`;
 }
 
+function audioChipLabel(word: string, est: number | null): string {
+  return est ? `${word} (${formatBytes(est)})` : word;
+}
+
+/** The default sound tier for a picked option: 144p/240p default to Small when available, everything else to Normal. */
+export function defaultSoundQuality(
+  option: VideoSiteOption | null | undefined,
+  audioOptions: readonly VideoSiteAudioOption[],
+): SoundQuality {
+  if (
+    option
+    && !option.audioOnly
+    && option.height !== null
+    && option.height <= SMALL_SOUND_MAX_HEIGHT
+    && audioOptions.some((a) => a.tier === 'small')
+  ) {
+    return 'small';
+  }
+  return 'normal';
+}
+
+/** Returns options updated for [tier] (used when the user picks Small or Normal sound quality), keeping option IDs stable. */
+export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): VideoSiteOption[] {
+  const pickedAudio = info.audioOptions.find((a) => a.tier === tier) ?? info.audioOptions[0];
+  if (!pickedAudio) return info.options;
+  return info.options.map((o) => {
+    if (o.audio !== null) {
+      const vBytes = o.videoEstBytes ?? null;
+      const aBytes = pickedAudio.estBytes;
+      const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
+      const prefix = o.height ? `${o.height}p` : 'Video';
+      return {
+        ...o,
+        audio: pickedAudio.part,
+        estBytes,
+        label: labelFor(prefix, estBytes),
+      };
+    }
+    if (o.audioOnly && !o.extractAudio) {
+      return {
+        ...o,
+        video: pickedAudio.part,
+        estBytes: pickedAudio.estBytes,
+        label: labelFor('Audio only', pickedAudio.estBytes),
+      };
+    }
+    return o;
+  });
+}
+
+function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
+  let picked: VideoSiteOption | null = null;
+  for (const o of list) {
+    if (!picked) {
+      picked = o;
+      continue;
+    }
+    if (o.estBytes !== null && (picked.estBytes === null || o.estBytes < picked.estBytes)) {
+      picked = o;
+      continue;
+    }
+    if (o.estBytes === picked.estBytes && o.height !== null && (picked.height === null || o.height < picked.height)) {
+      picked = o;
+    }
+  }
+  return picked;
+}
+
 /** The quality list for a page, from the trimmed format list. Never invents a size. */
 export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
@@ -253,6 +338,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const ordered = [...heights].sort((a, b) => (b ?? -1) - (a ?? -1)).slice(0, MAX_QUALITIES);
 
   const options: VideoSiteOption[] = [];
+  const builtSingles: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
     const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
@@ -260,7 +346,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
     if (single) {
       const duration = num(r.duration);
       const est = (isX ? xSizeOf(single.fmt, rawFormats, duration) : sizeOf(single.fmt)) ?? sizeOrRate(single.fmt, duration);
-      options.push({
+      const opt: VideoSiteOption = {
         id: String(single.fmt.format_id ?? `single-${single.index}`),
         label: labelFor(prefix, est),
         height: h,
@@ -269,7 +355,9 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         estBytes: est,
         video: part(single.fmt),
         audio: null,
-      });
+      };
+      options.push(opt);
+      builtSingles.push(opt);
     } else if (video && audio) {
       const sound = h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
       const v = sizeOf(video.fmt);
@@ -280,6 +368,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         label: labelFor(prefix, est),
         height: h,
         audioOnly: false,
+        videoEstBytes: v,
         ext: 'mp4',
         estBytes: est,
         video: part(video.fmt),
@@ -287,18 +376,53 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
       });
     }
   }
+  const audioOptions: VideoSiteAudioOption[] = [];
   if (audio) {
-    const est = sizeOf(audio.fmt);
+    const normalEst = sizeOf(audio.fmt);
+    if (smallAudio && smallAudio.index !== audio.index) {
+      const smallEst = sizeOf(smallAudio.fmt);
+      audioOptions.push({
+        tier: 'small',
+        id: String(smallAudio.fmt.format_id ?? `audio-${smallAudio.index}`),
+        label: audioChipLabel('Small', smallEst),
+        abrKbps: num(smallAudio.fmt.abr) ?? num(smallAudio.fmt.tbr),
+        estBytes: smallEst,
+        part: part(smallAudio.fmt),
+      });
+    }
+    audioOptions.push({
+      tier: 'normal',
+      id: String(audio.fmt.format_id ?? `audio-${audio.index}`),
+      label: audioChipLabel('Normal', normalEst),
+      abrKbps: num(audio.fmt.abr) ?? num(audio.fmt.tbr),
+      estBytes: normalEst,
+      part: part(audio.fmt),
+    });
     options.push({
       id: `audio-${audio.fmt.format_id ?? audio.index}`,
-      label: labelFor('Audio only', est),
+      label: labelFor('Audio only', normalEst),
       height: null,
       audioOnly: true,
       ext: 'm4a',
-      estBytes: est,
+      estBytes: normalEst,
       video: part(audio.fmt),
       audio: null,
     });
+  } else if (builtSingles.length > 0) {
+    const smallestSingle = pickSmallestSingle(builtSingles);
+    if (smallestSingle) {
+      options.push({
+        id: `audio-extract-${smallestSingle.id}`,
+        label: labelFor('Audio only', smallestSingle.estBytes),
+        height: null,
+        audioOnly: true,
+        extractAudio: true,
+        ext: 'm4a',
+        estBytes: smallestSingle.estBytes,
+        video: smallestSingle.video,
+        audio: null,
+      });
+    }
   }
 
   const title = typeof r.title === 'string' ? r.title.trim() : '';
@@ -309,6 +433,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
     durationSec: num(r.duration),
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,
+    audioOptions,
   };
 }
 

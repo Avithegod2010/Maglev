@@ -30,9 +30,9 @@ import { buildAsk } from '../utils/addedTray';
 import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
-  baseNameProblem, buildVideoSiteInfo, engineHeaders, errorOffersBrowser, isNoVideoError, isVideoSiteUrl, offersReaderUpdate, partsOption,
-  suggestedBaseName, videoSiteErrorMessage,
-  type VideoSiteInfo,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorOffersBrowser,
+  isNoVideoError, isVideoSiteUrl, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  type SoundQuality, type VideoSiteInfo,
 } from '../utils/videoSites';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
@@ -76,6 +76,7 @@ export default function AddDownloadScreen() {
   // A link to a video page: the qualities found on it, and the one picked.
   const [site, setSite] = useState<VideoSiteInfo | null>(null);
   const [optionId, setOptionId] = useState<string | null>(null);
+  const [soundOverride, setSoundOverride] = useState<SoundQuality | null>(null);
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
   const [partsOverride, setPartsOverride] = useState<DownloadParts | null>(null);
@@ -102,6 +103,7 @@ export default function AddDownloadScreen() {
     setProbe(null);
     setSite(null);
     setOptionId(null);
+    setSoundOverride(null);
     setBaseName('');
     setNotAFile(false);
     setNoVideo(false);
@@ -131,6 +133,7 @@ export default function AddDownloadScreen() {
       if (info && info.options.length > 0) {
         setSite(info);
         setOptionId(info.options[0].id);
+        setSoundOverride(null);
         setBaseName(suggestedBaseName(info, info.options[0]));
         setPhase('ready');
         return true;
@@ -271,7 +274,12 @@ export default function AddDownloadScreen() {
   }, [params.url, params.source, params.from, submit, router, resetState]);
 
   // Free space refreshes when the preview opens.
-  const picked = site?.options.find((o) => o.id === optionId) ?? null;
+  const displayedOptions = useMemo(
+    () => (site ? (soundOverride ? applySoundQuality(site, soundOverride) : site.options) : []),
+    [site, soundOverride],
+  );
+  const picked = displayedOptions.find((o) => o.id === optionId) ?? null;
+  const activeSoundTier: SoundQuality = soundOverride ?? defaultSoundQuality(picked, site?.audioOptions ?? []);
   const { doesntFit, noSpace } = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready');
 
   const onChangeText = (next: string) => {
@@ -280,6 +288,7 @@ export default function AddDownloadScreen() {
     setMessage(null);
     setProbe(null);
     setSite(null);
+    setSoundOverride(null);
     setPhase('input');
   };
 
@@ -389,7 +398,7 @@ export default function AddDownloadScreen() {
         pageUrl: urlRef.current,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(joined ? { parts: joined } : { segments: parts }),
+        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
       });
       if (res.ok) {
         haptic('commit');
@@ -541,7 +550,7 @@ export default function AddDownloadScreen() {
           <ExperimentalTag />
         </View>
         <View style={styles.cards} accessibilityRole="radiogroup">
-          {site.options.map((o) => (
+          {displayedOptions.map((o) => (
             <RadioCard
               key={o.id}
               title={o.label}
@@ -556,6 +565,17 @@ export default function AddDownloadScreen() {
             />
           ))}
         </View>
+        {site.audioOptions.length > 1 ? (
+          <ChipGroup
+            label="Sound"
+            options={site.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
+            value={activeSoundTier}
+            onChange={(tier) => {
+              haptic('select');
+              setSoundOverride(tier);
+            }}
+          />
+        ) : null}
         <View style={styles.captionRow}>
           <Text style={styles.caption}>Video links are experimental. If this one fails,</Text>
           <Pressable
