@@ -9,7 +9,7 @@ const HEART_ROWS = ['.###..###.', '##########', '##########', '##########', '.##
 const t = aboutExtrasCopy.support.ticket;
 
 /** The second About ticket. Tapping it brings the Support card into view. */
-export function SupportTicket({ onPress }: { onPress: () => void }) {
+export function SupportTicket({ onPress, minHeight }: { onPress: () => void; minHeight?: number }) {
   const { colors } = useTheme();
   return (
     <View style={{ alignSelf: 'stretch' }}>
@@ -22,6 +22,7 @@ export function SupportTicket({ onPress }: { onPress: () => void }) {
         label={t.label}
         hint={t.hint}
         onPress={onPress}
+        minHeight={minHeight}
       />
     </View>
   );

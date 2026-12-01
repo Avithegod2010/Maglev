@@ -44,7 +44,7 @@ function stepped(progress: Animated.Value, reach: number): Animated.AnimatedInte
 }
 
 /** A lime ticket asking for a GitHub star. The whole ticket is one button. */
-export function StarTicket() {
+export function StarTicket({ minHeight }: { minHeight?: number }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
@@ -73,6 +73,7 @@ export function StarTicket() {
         label={starTicketCopy.label}
         hint={starTicketCopy.hint}
         onPress={open}
+        minHeight={minHeight}
       />
       <View style={s.burst} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {DIRS.map(([dx, dy], i) => (

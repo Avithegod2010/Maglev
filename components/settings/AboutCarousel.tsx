@@ -24,7 +24,14 @@ const SWIPE_FRACTION = 0.2;
  * A finger on the carousel holds the rotation; after a swipe the 5 s timer restarts from zero.
  * With Reduce motion on nothing moves by itself and the switch is instant.
  */
-export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
+export function AboutCarousel({
+  onSupport,
+  releaseRef,
+}: {
+  onSupport: () => void;
+  /** Filled with a function that lets go of the finger hold, for a parent scroll that takes the touch away. */
+  releaseRef?: React.MutableRefObject<(() => void) | null>;
+}) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
@@ -36,6 +43,8 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
   const [focused, setFocused] = useState(true);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [width, setWidth] = useState(0);
+  // Tallest ticket seen so far. Both tickets get it as a floor so they match and the carousel never jumps.
+  const [ticketMin, setTicketMin] = useState(0);
 
   const x = useRef(new Animated.Value(0)).current;
   const indexRef = useRef(0);
@@ -43,6 +52,15 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
   const reduceRef = useRef(reduceMotion);
   reduceRef.current = reduceMotion;
   widthRef.current = width;
+
+  // A vertical scroll that starts over the carousel can take the touch without a cancel reaching us.
+  useEffect(() => {
+    if (!releaseRef) return;
+    releaseRef.current = () => setHolding(false);
+    return () => {
+      releaseRef.current = null;
+    };
+  }, [releaseRef]);
 
   // Timers must not run once the screen is behind another one or the app is in the background.
   useFocusEffect(
@@ -107,34 +125,53 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
     [x, goTo],
   );
 
+  const step = (delta: number) => {
+    setResetKey((k) => k + 1);
+    goTo(indexRef.current + delta);
+  };
+  const measure = (h: number) => setTicketMin((m) => Math.max(m, Math.ceil(h)));
+
   return (
     <View
       style={s.root}
-      accessible
-      accessibilityRole="adjustable"
+      role="region"
       accessibilityLabel={copy.region}
-      accessibilityValue={{ text: copy.position(index + 1, COUNT) }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(e) => {
-        const step = e.nativeEvent.actionName === 'increment' ? 1 : -1;
-        setResetKey((k) => k + 1);
-        goTo(indexRef.current + step);
-      }}
       onTouchStart={() => setHolding(true)}
       onTouchEnd={() => setHolding(false)}
       onTouchCancel={() => setHolding(false)}
     >
       <View style={s.viewport} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} {...pan.panHandlers}>
         <Animated.View style={[s.track, { width: width * COUNT, transform: [{ translateX: x }] }]}>
-          <View style={[s.slide, { width }]} role="group" accessibilityLabel={copy.slide(1, COUNT, copy.starName)}>
-            <StarTicket />
+          <View
+            style={[s.slide, { width }]}
+            role="group"
+            accessibilityLabel={copy.slide(1, COUNT, copy.starName)}
+            onLayout={(e) => measure(e.nativeEvent.layout.height)}
+            {...hiddenUnless(index === 0)}
+          >
+            <StarTicket minHeight={ticketMin || undefined} />
           </View>
-          <View style={[s.slide, { width }]} role="group" accessibilityLabel={copy.slide(2, COUNT, copy.supportName)}>
-            <SupportTicket onPress={onSupport} />
+          <View
+            style={[s.slide, { width }]}
+            role="group"
+            accessibilityLabel={copy.slide(2, COUNT, copy.supportName)}
+            onLayout={(e) => measure(e.nativeEvent.layout.height)}
+            {...hiddenUnless(index === 1)}
+          >
+            <SupportTicket onPress={onSupport} minHeight={ticketMin || undefined} />
           </View>
         </Animated.View>
       </View>
-      <View style={s.controls}>
+      {/* Only a TalkBack control: touch users swipe. It is not a touch target, so it has no 44 px floor. */}
+      <View
+        style={s.controls}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={copy.indicator(index + 1, COUNT)}
+        accessibilityValue={{ text: copy.position(index + 1, COUNT) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}
+      >
         {Array.from({ length: COUNT }, (_, i) => (
           <View key={i} style={[s.square, i === index && s.squareOn]} />
         ))}
@@ -143,12 +180,17 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
   );
 }
 
+/** The ticket that is off screen stays out of the TalkBack order. */
+const hiddenUnless = (current: boolean) =>
+  current ? {} : ({ importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true } as const);
+
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { alignSelf: 'stretch' },
     // Bleeds to the screen edges so the ticket notches, which stick out of the ticket, are not clipped.
-    viewport: { overflow: 'hidden', marginHorizontal: -spacing.lg },
-    track: { flexDirection: 'row' },
+    // direction is forced because the translate maths and the ticket order are left to right.
+    viewport: { overflow: 'hidden', marginHorizontal: -spacing.lg, direction: 'ltr' },
+    track: { flexDirection: 'row', alignItems: 'flex-start', direction: 'ltr' },
     slide: { paddingHorizontal: spacing.lg },
     // Compact on purpose: the squares sit 8 px apart, 12 px under the tickets, and the page gap supplies the rest.
     controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },

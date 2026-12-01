@@ -38,10 +38,10 @@ for (const t of ['FREE · NO ADS · OPEN SOURCE', 'Like Maglev? Give it a star',
 }
 check('ticket label for screen readers', ticket.includes('Like Maglev? Give it a star on GitHub') && /accessibilityRole="button"/.test(ticket));
 check('ticket opens the repo and is one PressableScale', /Linking\.openURL\(REPO_URL\)/.test(ticket) && /<PressableScale/.test(ticket));
-check('ticket title is at most two lines', /numberOfLines=\{2\}/.test(ticket));
+check('ticket title is at most two lines and shrinks to fit', /<Text style=\{s\.title\} numberOfLines=\{2\} adjustsFontSizeToFit>/.test(ticket));
 check('ticket burst respects reduce motion', /useReduceMotion/.test(ticket) && /if \(!reduceMotion\)/.test(ticket));
 check('ticket has no shadow or hex', !/shadow|elevation/.test(ticket) && !/#[0-9a-fA-F]{3,8}\b/.test(ticket));
-check('About renders the ticket', /<AboutCarousel /.test(about) && /<StarTicket \/>/.test(read('components/settings/AboutCarousel.tsx')));
+check('About renders the ticket', /<AboutCarousel /.test(about) && /<StarTicket\b/.test(read('components/settings/AboutCarousel.tsx')));
 check('About has no License row', !/License/.test(about));
 check('About row says "Built by Kaos" with source subtitle', /title="Built by Kaos"/.test(about) && /subtitle="Source code on GitHub"/.test(about) && /icon="code"/.test(about) && !/Made with love/.test(about));
 

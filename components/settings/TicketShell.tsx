@@ -4,8 +4,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PressableScale } from '../ui';
 
-// Fixed so both tickets in the carousel are the same height and it never jumps. Fits a 2-line title and a 2-line body.
-const TICKET_HEIGHT = 112;
+// A floor, not a fixed height: large font sizes must grow the ticket instead of clipping its text.
+const TICKET_MIN_HEIGHT = 112;
 const NOTCH = 18;
 const DASHES = 9;
 
@@ -37,10 +37,12 @@ export interface TicketShellProps {
   label: string;
   hint: string;
   onPress: () => void;
+  /** Floor for the height, so tickets side by side in a carousel match and it never jumps. */
+  minHeight?: number;
 }
 
 /** The lime ticket body shared by every About ticket: main text, perforation, stub and the two notches. The whole ticket is one button. */
-export function TicketShell({ top, title, body, stub, stubIcon, label, hint, onPress }: TicketShellProps) {
+export function TicketShell({ top, title, body, stub, stubIcon, label, hint, onPress, minHeight }: TicketShellProps) {
   const { colors, dark } = useTheme();
   const s = useMemo(() => makeStyles(colors, dark), [colors, dark]);
   return (
@@ -50,18 +52,16 @@ export function TicketShell({ top, title, body, stub, stubIcon, label, hint, onP
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={s.ticket}
+      style={[s.ticket, minHeight ? { minHeight } : null]}
     >
       <View style={s.main}>
         <Text style={s.top} numberOfLines={1}>
           {top}
         </Text>
-        <Text style={s.title} numberOfLines={2}>
+        <Text style={s.title} numberOfLines={2} adjustsFontSizeToFit>
           {title}
         </Text>
-        <Text style={s.body} numberOfLines={2}>
-          {body}
-        </Text>
+        <Text style={s.body}>{body}</Text>
       </View>
       <View style={s.dashes}>
         {Array.from({ length: DASHES }, (_, i) => (
@@ -87,7 +87,7 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
       alignItems: 'stretch',
       backgroundColor: c.accent,
       borderRadius: radius.md,
-      height: TICKET_HEIGHT,
+      minHeight: TICKET_MIN_HEIGHT,
     },
     main: { flex: 1, minWidth: 0, paddingVertical: spacing.md, paddingLeft: spacing.xl, paddingRight: spacing.md, gap: spacing.xs, justifyContent: 'center' },
     top: { ...type.brand, fontSize: 9, letterSpacing: 0.5, color: c.onAccent, opacity: dark ? 0.7 : 1 }, // design-exception: ticket label in a fixed-size stub, 9 px Silkscreen

@@ -15,9 +15,10 @@ import { clearCrashLog, copyCrashReport, getCrashLog } from '../../utils/crashLo
 import * as Clipboard from 'expo-clipboard';
 import { REPO_URL } from '../../components/settings/StarTicket';
 import { AboutCarousel } from '../../components/settings/AboutCarousel';
+import { UpiSheet } from '../../components/settings/UpiSheet';
 import { PixelIcon } from '../../components/PixelIcon';
 import { useReduceMotion } from '../../components/motion';
-import { SPONSORS_URL, UPI_ID, UPI_URL, aboutExtrasCopy } from '../../constants/aboutCopy';
+import { SPONSORS_URL, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { openBugReport } from '../../utils/update/reportBug';
 import { useHasUpdate } from '../../components/settings/updates/useHasUpdate';
 
@@ -78,30 +79,34 @@ export default function AboutSettings() {
   const supportY = useRef(0);
   const scrollToSupport = () => scrollToRef.current?.(Math.max(0, supportY.current - spacing.lg), !reduceMotion);
 
-  const openSponsors = () => void Linking.openURL(SPONSORS_URL).catch(() => {});
-  // No UPI app installed makes openURL reject. The ID is then the only way to pay, so copy it.
-  const openUpi = () => {
-    Linking.openURL(UPI_URL).catch(async () => {
-      try {
-        await Clipboard.setStringAsync(UPI_ID);
-      } catch {
-        // The notice says the ID was copied, so stay silent when it was not.
-        return;
-      }
-      showNotice({ message: aboutExtrasCopy.support.upi.noApp });
+  const copyText = async (text: string) => {
+    try {
+      await Clipboard.setStringAsync(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // A phone with no browser to take the link must not leave a dead tap: copy the link, or show it if copying fails too.
+  const openSponsors = () => {
+    Linking.openURL(SPONSORS_URL).catch(async () => {
+      const sp = aboutExtrasCopy.support.sponsors;
+      showNotice({ message: (await copyText(SPONSORS_URL)) ? sp.linkCopied : sp.linkFailed(SPONSORS_URL) });
     });
   };
+  const [upiOpen, setUpiOpen] = useState(false);
+  const releaseCarousel = useRef<(() => void) | null>(null);
   const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
 
   return (
-    <SettingsPage title="About" scrollToRef={scrollToRef}>
+    <SettingsPage title="About" scrollToRef={scrollToRef} onScrollBeginDrag={() => releaseCarousel.current?.()}>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={s.brand}>
         <MaglevMark height={64} cruising tappable />
         <Wordmark />
         <Text style={s.tagline}>{aboutExtrasCopy.tagline}</Text>
       </View>
-      <AboutCarousel onSupport={scrollToSupport} />
+      <AboutCarousel onSupport={scrollToSupport} releaseRef={releaseCarousel} />
       <Card>
         {hasUpdate && version ? (
           <ListRow title={updateCopy.available(version)} icon="download" onPress={openUpdates} />
@@ -154,7 +159,7 @@ export default function AboutSettings() {
               subtitle={aboutExtrasCopy.support.upi.subtitle}
               icon="upi"
               accessory={external}
-              onPress={openUpi}
+              onPress={() => setUpiOpen(true)}
               accessibilityHint={aboutExtrasCopy.support.upi.hint}
             />
           </Card>
@@ -186,6 +191,7 @@ export default function AboutSettings() {
       >
         <Text style={s.footerText}>{`Version ${appVersion} · ${engine}`}</Text>
       </PressableScale>
+      <UpiSheet visible={upiOpen} onClose={() => setUpiOpen(false)} />
       <Dialog
         visible={logWarning}
         onClose={() => setLogWarning(false)}
