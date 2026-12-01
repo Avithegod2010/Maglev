@@ -13,7 +13,10 @@
  *   node scripts/bump-version.js minor     0.1 -> 0.2, 1.0.1 -> 1.1 (patch resets)
  *   node scripts/bump-version.js major     0.12 -> 1.0
  *   node scripts/bump-version.js set 0.1   write an exact version
- *   node scripts/bump-version.js check <tag>   exit 1 unless the tag matches app.json (used by the release workflow)
+ *   node scripts/bump-version.js check <tag>   exit 1 unless the tag matches app.json and the README download links
+ *                                              point at it (used by the release workflow)
+ * The README Download table links to the release assets by tag (Maglev-<tag>-<abi>.apk, SHA256SUMS); a bump rewrites
+ * them in the same run, and refuses to touch anything if they are missing or already disagree on the version.
  */
 const fs = require('fs');
 const path = require('path');
@@ -73,10 +76,36 @@ function checkTag(tag, v) {
   return tag === releaseTag(v, false);
 }
 
+const ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'];
+const DOWNLOAD_RE = /https:\/\/github\.com\/Kaos599\/Maglev\/releases\/download\/(v[^/\s)]+)\/(SHA256SUMS|Maglev-(v[^\s)/]+?)-(arm64-v8a|armeabi-v7a|x86_64|universal)\.apk)(?=[\s)])/g;
+
+/** Reads the release tag the README download links use. Throws unless every ABI and SHA256SUMS are linked, all for one tag. */
+function readmeTag(text) {
+  const tags = new Set();
+  const seen = new Set();
+  for (const m of text.matchAll(DOWNLOAD_RE)) {
+    tags.add(m[1]);
+    if (m[3] !== undefined && m[3] !== m[1]) tags.add(m[3]);
+    seen.add(m[4] || 'SHA256SUMS');
+  }
+  if (tags.size === 0) throw new Error('README has no release download links to update');
+  if (tags.size > 1) throw new Error(`README download links mix versions: ${[...tags].join(', ')}`);
+  const missing = [...ABIS, 'SHA256SUMS'].filter((x) => !seen.has(x));
+  if (missing.length) throw new Error(`README download links are missing: ${missing.join(', ')}`);
+  return [...tags][0];
+}
+
+/** Returns the README text with its download links (and the file names shown beside them) moved to the tag. */
+function rewriteReadme(text, tag) {
+  const old = readmeTag(text);
+  return text.split(`Maglev-${old}-`).join(`Maglev-${tag}-`).split(`/releases/download/${old}/`).join(`/releases/download/${tag}/`);
+}
+
 function main(argv) {
   const root = path.join(__dirname, '..');
   const appPath = path.join(root, 'app.json');
   const pkgPath = path.join(root, 'package.json');
+  const readmePath = path.join(root, 'README.md');
   const app = JSON.parse(fs.readFileSync(appPath, 'utf8'));
   const current = app.expo.version;
   const [cmd, arg] = argv;
@@ -84,6 +113,17 @@ function main(argv) {
   if (cmd === 'check') {
     if (!checkTag(arg, current)) {
       console.error(`Tag ${arg} does not match app.json version ${current} (expected ${releaseTag(current)})`);
+      process.exit(1);
+    }
+    let linked;
+    try {
+      linked = readmeTag(fs.readFileSync(readmePath, 'utf8'));
+    } catch (e) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    if (!checkTag(linked, current)) {
+      console.error(`README download links point at ${linked}, expected ${releaseTag(current)}`);
       process.exit(1);
     }
     console.log(`Tag ${arg} matches version ${current}`);
@@ -98,6 +138,15 @@ function main(argv) {
     process.exit(2);
   }
 
+  // Compute the README first so a broken table aborts before anything is written.
+  let readme;
+  try {
+    readme = rewriteReadme(fs.readFileSync(readmePath, 'utf8'), releaseTag(next));
+  } catch (e) {
+    console.error(`${e.message}; nothing was written`);
+    process.exit(1);
+  }
+
   app.expo.version = next;
   app.expo.android = { ...app.expo.android, versionCode: versionCode(next) };
   fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + '\n');
@@ -106,8 +155,10 @@ function main(argv) {
   pkg.version = semver(next);
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
 
+  fs.writeFileSync(readmePath, readme);
+
   console.log(`${current} -> ${next} (versionCode ${versionCode(next)}, tag ${releaseTag(next)})`);
 }
 
-module.exports = { parseVersion, format, semver, bump, versionCode, releaseTag, checkTag };
+module.exports = { parseVersion, format, semver, bump, versionCode, releaseTag, checkTag, readmeTag, rewriteReadme };
 if (require.main === module) main(process.argv.slice(2));

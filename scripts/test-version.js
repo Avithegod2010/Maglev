@@ -1,6 +1,6 @@
 // Tests for scripts/bump-version.js (versions are <major>.<minor>, or <major>.<minor>.<patch> for a fix release).
 const assert = require('assert');
-const { parseVersion, bump, versionCode, releaseTag, checkTag } = require('./bump-version');
+const { parseVersion, bump, versionCode, releaseTag, checkTag, readmeTag, rewriteReadme } = require('./bump-version');
 
 assert.deepStrictEqual(parseVersion('0.1'), { major: 0, minor: 1, patch: 0 });
 assert.deepStrictEqual(parseVersion('2.15'), { major: 2, minor: 15, patch: 0 });
@@ -44,5 +44,23 @@ assert.strictEqual(releaseTag('1.0.1'), 'v1.0.1');
 assert.strictEqual(checkTag('v1.0.1', '1.0.1'), true);
 assert.strictEqual(checkTag('v1.0', '1.0.1'), false);
 assert.strictEqual(checkTag('v1.0.1', '1.0'), false);
+
+// README download links follow the version.
+const B = 'https://github.com/Kaos599/Maglev/releases/download';
+const table = (t) =>
+  ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal']
+    .map((a) => `| \`Maglev-${t}-${a}.apk\` | x | [Download](${B}/${t}/Maglev-${t}-${a}.apk) |`)
+    .join('\n') + `\nEach release has a [\`SHA256SUMS\`](${B}/${t}/SHA256SUMS) file:\n`;
+const doc = (t) => `# Maglev\n${table(t)}\nSee https://github.com/Kaos599/Maglev/releases/tag/v0.1 for more.\n`;
+assert.strictEqual(readmeTag(doc('v1.1.3')), 'v1.1.3');
+assert.strictEqual(rewriteReadme(doc('v1.1.3'), 'v1.2'), doc('v1.2'));
+assert.strictEqual(rewriteReadme(doc('v1.1.3'), 'v1.1.4'), doc('v1.1.4'));
+assert.strictEqual(rewriteReadme(doc('v1.2'), 'v1.2.1'), doc('v1.2.1'));
+assert.strictEqual(rewriteReadme(doc('v1.1.3'), 'v2.0'), doc('v2.0'));
+assert.throws(() => readmeTag('# no links'), /no release download links/);
+assert.throws(() => readmeTag(doc('v1.1.3').replace(/SHA256SUMS\)/, 'SHA256SUMS.txt)')), /missing: SHA256SUMS/);
+assert.throws(() => readmeTag(doc('v1.1.3').replace('v1.1.3/SHA256SUMS', 'v1.1.2/SHA256SUMS')), /mix versions/);
+assert.throws(() => readmeTag(doc('v1.1.3').replace(/^.*x86_64.*\n/m, '')), /missing: x86_64/);
+assert.throws(() => rewriteReadme('# nothing', 'v1.2'), /no release download links/);
 
 console.log('test-version: all assertions passed');
