@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Writes the two bundled data files the About pages read, so nothing is hand-written or fetched:
- *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit, with licences
+ *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + adblock-rust and
+ *                                        the filter lists, with licences
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
  * Other Rust crates are left out: their licences cannot be read offline, and we do not guess.
@@ -37,6 +38,17 @@ const toml = fs.readFileSync(path.join(root, 'native/maglev-core/vendor/librqbit
 const field = (k) => (toml.match(new RegExp(`^${k}\\s*=\\s*"([^"]+)"`, 'm')) || [])[1];
 if (!field('license')) throw new Error('librqbit license not found in vendored Cargo.toml');
 rows.push({ name: field('name'), version: field('version'), license: field('license'), url: field('repository') || '' });
+
+// The browser's filter engine and the lists the APK carries. adblock's version is the exact pin in maglev-core's
+// Cargo.toml; its licence is the one its crate declares (MPL-2.0, https://crates.io/crates/adblock). The lists'
+// licences: https://easylist.to/pages/licence.html and https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE.
+const core = fs.readFileSync(path.join(root, 'native/maglev-core/Cargo.toml'), 'utf8');
+const adblock = (core.match(/^adblock = \{ version = "=([^"]+)"/m) || [])[1];
+if (!adblock) throw new Error('adblock is not pinned in native/maglev-core/Cargo.toml');
+rows.push({ name: 'adblock-rust', version: adblock, license: 'MPL-2.0', url: 'https://github.com/brave/adblock-rust' });
+rows.push({ name: 'EasyList and EasyPrivacy', version: 'daily', license: 'GPL-3.0-or-later', url: 'https://easylist.to/' });
+rows.push({ name: "uBlock Origin's filter lists", version: 'daily', license: 'GPL-3.0', url: 'https://github.com/uBlockOrigin/uAssets' });
+rows.push({ name: 'StevenBlack hosts', version: 'daily', license: 'MIT', url: 'https://github.com/StevenBlack/hosts' });
 
 rows.sort((a, b) => a.name.localeCompare(b.name));
 const q = (s) => JSON.stringify(s);

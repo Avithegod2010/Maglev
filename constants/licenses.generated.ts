@@ -11,6 +11,8 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "@expo-google-fonts/silkscreen", version: "0.4.2", license: "MIT AND OFL-1.1", url: "https://github.com/expo/google-fonts/tree/HEAD/font-packages/silkscreen" },
   { name: "@expo-google-fonts/space-mono", version: "0.4.2", license: "MIT AND OFL-1.1", url: "https://github.com/expo/google-fonts/tree/HEAD/font-packages/space-mono" },
   { name: "@shopify/flash-list", version: "2.3.3", license: "MIT", url: "https://github.com/Shopify/flash-list" },
+  { name: "adblock-rust", version: "0.13.6", license: "MPL-2.0", url: "https://github.com/brave/adblock-rust" },
+  { name: "EasyList and EasyPrivacy", version: "daily", license: "GPL-3.0-or-later", url: "https://easylist.to/" },
   { name: "expo", version: "58.0.26", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo" },
   { name: "expo-asset", version: "58.0.21", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo-asset" },
   { name: "expo-background-task", version: "58.0.13", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo-background-task" },
@@ -43,4 +45,6 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "react-native-web", version: "0.21.4", license: "MIT", url: "https://github.com/necolas/react-native-web" },
   { name: "react-native-webview", version: "14.0.1", license: "MIT", url: "https://github.com/react-native-webview/react-native-webview" },
   { name: "react-native-worklets", version: "0.13.1", license: "MIT", url: "https://github.com/software-mansion/react-native-reanimated/tree/HEAD/packages/react-native-worklets" },
+  { name: "StevenBlack hosts", version: "daily", license: "MIT", url: "https://github.com/StevenBlack/hosts" },
+  { name: "uBlock Origin's filter lists", version: "daily", license: "GPL-3.0", url: "https://github.com/uBlockOrigin/uAssets" },
 ];

@@ -22,6 +22,11 @@ const POPUP_CHOICES: { value: PopupPolicy; title: string; line: string; icon: Pi
 /** Trailing text for a site list row: the count, or None. */
 const countText = (n: number) => (n === 0 ? 'None' : String(n));
 
+/** Rows under a main switch that is off: dimmed, and still there to open. */
+function Dim({ off, children }: { off: boolean; children: React.ReactNode }) {
+  return <View style={off ? styles.dim : undefined}>{children}</View>;
+}
+
 /** Subtitle of the Blocked pop-ups row: "None", "1 site" or "N sites". */
 const siteCountText = (n: number) => (n === 0 ? browserSettingsCopy.blockedPopups.none : n === 1 ? '1 site' : `${n} sites`);
 
@@ -33,7 +38,8 @@ export default function BrowserBlockingSettings() {
   // The log changes on the list and detail screens, so read it again whenever this screen comes back.
   useFocusEffect(useCallback(() => setLog(loadPopupLog()), []));
   // When the newest list in use was updated; unknown (no native engine yet) keeps the plain subtitle.
-  const listUpdated = newestUpdate(useFilterStatus());
+  const filters = useFilterStatus();
+  const listUpdated = newestUpdate(filters);
   const blockedSites = blockedSiteRows(prefs.popupBlockHosts, log).length;
   const h = browserSettingsCopy.headers;
 
@@ -41,24 +47,32 @@ export default function BrowserBlockingSettings() {
     <SettingsPage title={browserSettingsCopy.sections.blocking}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <Section title={h.ads}>
+      <Section title={h.ads} caption={prefs.adBlock ? copy.hint : copy.offHint}>
         <Card>
           <ListRow
-            title="Ad blocking"
-            subtitle="Blocks ads and trackers on the pages you open."
-            accessory={<Toggle value={prefs.adBlock} onValueChange={(adBlock) => setPrefs({ adBlock })} accessibilityLabel="Ad blocking" />}
+            title={copy.adBlock}
+            subtitle={copy.adBlockSubtitle}
+            accessory={<Toggle value={prefs.adBlock} onValueChange={(adBlock) => setPrefs({ adBlock })} accessibilityLabel={copy.adBlock} />}
           />
-          <ListRow
-            title={copy.blocklists}
-            subtitle={listUpdated != null ? undefined : copy.blocklistsSubtitle}
-            value={listUpdated != null ? `Updated ${relativeTime(listUpdated)}` : undefined}
-            onPress={() => router.push('/settings/browser-blocklists' as never)}
-          />
-          <ListRow
-            title={copy.adSites}
-            value={countText(prefs.allowAdsHosts.length)}
-            onPress={() => router.push('/settings/browser-ad-sites' as never)}
-          />
+          <Dim off={!prefs.adBlock}>
+            <ListRow
+              title={copy.blocklists}
+              subtitle={
+                !prefs.adBlock
+                  ? copy.offSummary
+                  : filters
+                    ? copy.listsSummary(prefs.filterLists.length, listUpdated != null ? relativeTime(listUpdated) : null)
+                    : copy.blocklistsSubtitle
+              }
+              onPress={() => router.push('/settings/browser-blocklists' as never)}
+            />
+            <ListRow
+              title={copy.adSites}
+              subtitle={!prefs.adBlock ? copy.offSummary : undefined}
+              value={copy.sitesCount(prefs.allowAdsHosts.length)}
+              onPress={() => router.push('/settings/browser-ad-sites' as never)}
+            />
+          </Dim>
         </Card>
       </Section>
 
@@ -95,4 +109,5 @@ export default function BrowserBlockingSettings() {
 
 const styles = StyleSheet.create({
   radioGroup: { gap: spacing.sm },
+  dim: { opacity: 0.5 },
 });

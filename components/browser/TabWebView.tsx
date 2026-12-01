@@ -5,6 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import {
   MaglevBrowser,
   type BrowserBlockedCountEvent,
+  type BrowserBlockedPageEvent,
   type BrowserDownloadRequestEvent,
   type BrowserFindResultEvent,
   type BrowserFoundEvent,
@@ -44,6 +45,7 @@ export type TabHandlers = {
   onLongPress(id: string, e: BrowserLongPressEvent): void;
   onFindResult(id: string, e: BrowserFindResultEvent): void;
   onMediaHit(id: string, e: BrowserMediaHitEvent): void;
+  onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
 };
 
 export interface TabWebViewProps {
@@ -187,6 +189,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       onLongPress={(e) => h.onLongPress(id, e)}
       onFindResult={(e) => h.onFindResult(id, e)}
       onMediaHit={(e) => h.onMediaHit(id, e)}
+      onBlockedPage={(e) => h.onBlockedPage(id, e)}
     />
     </PageSlot>
   );
