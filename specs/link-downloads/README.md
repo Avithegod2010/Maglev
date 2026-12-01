@@ -2,12 +2,17 @@
 
 A link download can take a new link to the same file: one you paste on its page, or one you find again in Maglev's browser with **Get a new link from the page**. A download that waits for a new link (`needs_link`) always could. A paused download can too, so you can swap a slow mirror or a link that is about to expire. **Update link** on a running download pauses it first.
 
-Maglev checks the new link (size, and the ETag or date when the server sends one):
+Maglev checks the new link against what it saved about the file:
 
-- **The same file**: the download keeps its progress and takes the new link. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
-- **Another file, or a server that can't continue from where it stopped**: nothing changes. You choose **Keep the old link** or **Start over with this link** (from 0; the old bytes are deleted).
+- **The same file**: the saved size and ETag (or date) were both known and the new link answers with the same ones. The download keeps its progress and takes the new link, and the size, ETag and resume support are read again from it. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
+- **Another file, a server that can't continue from where it stopped, or a download that never knew its size or ETag but holds bytes**: nothing changes. You choose **Keep the old link** or **Start over with this link**.
+- A paused download with no bytes yet takes any link.
 
-The model checks that the old transfer and a new one never write the same file, that progress is never lost to a link you didn't pick, that nothing waits half done after Android closes Maglev, and that `needs_link` works as before.
+**Start over with this link** happens in one step under one lock, and only while the download is still paused: the part file goes, and so do the name, size and ETag of the old file (a name you typed yourself stays). Then the link is bound and the download probes it, or stays paused when a rule (Wi-Fi only, battery, schedule) holds it. A transfer that finds no name probes before it writes, so the probe also happens when the rule clears.
+
+Leaving the page, closing the browser or cancelling puts back what Update link paused: the download runs again. One you paused yourself stays paused.
+
+A link found in the browser carries the page's cookies, which are kept in memory only. When Android closes Maglev, a download on such a link waits for a new link on restart ("Sign in again"), with its bytes. A pasted link without secrets stays paused or running as it was.
 
 Check it:
 
@@ -21,27 +26,29 @@ node scripts/check-models.js specs/link-downloads
 stateDiagram-v2
   state "Downloading" as Running
   state "Paused" as Paused
+  state "Paused by a rule" as Held
   state "Checking the link" as Checking
   state "Keep the old link or start over?" as Ask
   state "Needs a new link" as NeedsLink
   state "The file changed on the server" as Changed
   [*] --> Running
   Running --> Paused: you pause, or tap Update link
-  Paused --> Running: you resume
+  Running --> Held: a rule holds downloads
+  Held --> Running: the rule clears (probes first after Start over)
+  Paused --> Running: you resume, or leave after Update link
   Running --> NeedsLink: the server refuses the link
   Paused --> Checking: you paste a link, or use one found in the browser
   Checking --> Paused: same file, it was paused
   Checking --> Running: same file, Update link paused it
-  Checking --> Ask: another file
-  Ask --> Paused: Keep the old link
+  Checking --> Ask: another file, can't continue, or size and ETag unknown
+  Ask --> Paused: Keep the old link, or you edit the link
   Ask --> Checking: Start over with this link
-  Checking --> Running: start over, still paused
-  Ask --> Running: you resume (the choice closes)
+  Checking --> Running: start over, probes the new link
+  Checking --> Held: start over while a rule holds it
   NeedsLink --> Checking: you paste a link
-  Checking --> Running: same file, it needed a link
   Checking --> Changed: another file, it needed a link
   Changed --> Running: Restart
-  Checking --> Running: you resumed meanwhile, so the link is refused
+  Paused --> NeedsLink: Android closed Maglev, the link needed a browser cookie
 ```
 
 ## Rules
@@ -50,10 +57,13 @@ stateDiagram-v2
 |---|---|
 | `OneWriter` | At most one transfer writes the part file. |
 | `WriterOnlyWhenRunning` | Only a running download has a transfer. |
-| `PartMatchesLink` | The bytes on disk always belong to the file the download's link points at. |
+| `PartMatchesLink` | The bytes on disk belong to the file the download's link points at. One exception is kept on purpose: `needs_link` still uses the old comparison, which trusts a record that never knew its size or ETag (see below). |
 | `ProgressKeptOnMismatch` | A link to another file never costs progress. Only Start over and Restart drop it. |
-| `ChoiceOnlyForPaused` | The "Keep the old link / Start over" choice is only open on a paused download, never on `needs_link`. |
-| `NothingPendingWhenClosed` | When Android closes Maglev, no check, choice, browser hand-off or "run it again after" is left waiting. The download stays paused with its progress. |
+| `ChoiceOnlyForPaused` | The choice is only open on a paused download, never on `needs_link`. |
+| `ChoiceMatchesField` | The choice names the link on screen. Editing the link closes it, so Start over binds the link you see. |
+| `WriteNeedsProbe` | A transfer never writes a started-over file it hasn't probed, even when a rule held it in between. |
+| `StartOverTookEffect` | Start over never answers OK without having moved the download on. |
+| `NothingPendingWhenClosed` | When Android closes Maglev, no check, choice, browser hand-off or "run it again after" is left waiting. |
 | `NeedsLinkUnchanged` | `needs_link` behaves as before: the same file queues with its bytes; another file is `FILE_CHANGED` with its bytes kept until Restart. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -61,29 +71,37 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `LinkRefresh.cfg` | Update link pauses a running download first; the engine looks at the state again when the check ends and only changes a download that is still paused (or still needs a link); another file asks; the hand-off lives in memory only. | All rules hold in all 1,404 reachable states. |
-| `NoPauseFirst.cfg` | Update link on a running download without pausing it. | `OneWriter` breaks in 4 steps: you give a link to another file, the choice opens, you tap Start over, and the new transfer starts while the old one still writes. |
+| `LinkRefresh.cfg` | The design above. | All rules hold in all 84,356 reachable states. |
+| `NoPauseFirst.cfg` | Update link on a running download without pausing it. | `OneWriter` breaks in 4 steps: you give another file's link, the choice opens, you tap Start over, and a new transfer starts while the old one still writes. |
 | `NoRecheck.cfg` | The engine applies a checked link without looking at the state again. | `OneWriter` breaks in 6 steps: you pause, give another file's link, tap Start over, resume while it is checked, and the restart starts a second transfer. |
-| `WipesOnMismatch.cfg` | Another file on a paused download drops its bytes before asking, the way `FILE_CHANGED` does. | `ProgressKeptOnMismatch` breaks in 4 steps: you download some bytes, pause, give another file's link, and the progress is gone before you chose. |
+| `WipesOnMismatch.cfg` | Another file drops the bytes before asking, the way `FILE_CHANGED` does. | `ProgressKeptOnMismatch` breaks in 4 steps: some bytes, pause, another file's link, and the progress is gone before you chose. |
 | `SavesPending.cfg` | The browser hand-off and "run it again after" are saved to disk. | `NothingPendingWhenClosed` breaks in 2 steps: you open the page in the browser and Android closes Maglev. |
+| `KeepsName.cfg` | Start over keeps the file name (the first version of this feature). | `WriteNeedsProbe` breaks in 6 steps: a rule holds the download, you give another file's link, tap Start over, it stays paused for the rule, the rule clears, and the transfer writes without a probe (no size, no ETag, no resume). |
+| `TwoLocks.cfg` | Start over wipes under one lock and moves on under another (the first version). | `StartOverTookEffect` breaks in 7 steps: you pause, give another file's link, tap Start over, resume between the two halves, and the move is a no-op that answers OK. |
+| `StaleChoice.cfg` | The choice keeps the link it opened for while you edit the field (the first version). | `ChoiceMatchesField` breaks in 4 steps: you pause, paste link A, the choice opens, you type link B, and Start over would bind A. |
+| `TrustsUnknown.cfg` | A paused record that never knew its size or ETag takes any link and keeps its bytes (`link_matches(None, None, _)` is true; the first version). | `PartMatchesLink` breaks in 4 steps: bytes from a server that sent neither, pause, another file's link, and the old bytes are continued from the new file. |
 
 ## Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `Write`, `LinkExpires` | `native/maglev-core/src/http_dl/driver.rs` `transfer` (bytes) and the `Auth` event (`needs_link`) |
+| `Probe` | `native/maglev-core/src/http_dl/driver.rs` `do_probe`, from the `Probe` effect, or from `transfer` when the record has no name |
+| `Write`, `LinkExpires` | `driver.rs` `transfer` (bytes) and the `Auth` event (`needs_link`) |
+| `RuleHolds`, `RuleClears` | governance: `GovBlock` and `GovClear` in `http_dl/machine.rs` |
 | `YouPause`, `YouResume` | `driver.rs` `pause`, `resume` |
-| `YouTapUpdateOnRunning` | `app/download/[id].tsx` `startUpdateLink`: pauses a downloading download, remembers to run it again (`resumeAfter`, memory only), then shows the link field |
-| `YouGiveLink` | `app/download/[id].tsx` `applyLink` → `refreshDownloadUrl` → `driver.rs` `refresh_url` |
-| `YouOpenPage`, `YouLeaveBrowser` | `app/download/[id].tsx` `linkFromPage` opens the browser with `relink=<id>` (`utils/browser/openBrowser.ts`); `components/browser/useRelinkHandOff.ts` keeps it in the screen's memory and ends it when the download stops waiting |
-| `YouUseFoundLink` | `components/browser/FoundDownload.tsx`: "Use this link for …" → `refreshDownloadUrl` |
-| `CheckEnds` | `driver.rs` `refresh_url`: probes, then looks at the state again under the lock before it binds the link (`start_over` the same) |
-| `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx` on the download page (`keepOldLink`, `startOver`) and in the browser's sheet; Start over is `refreshDownloadUrl` with `restart: true` |
+| `YouTapUpdateOnRunning` | `app/download/[id].tsx` `startUpdateLink`: pauses a downloading download and remembers to run it again (memory only) |
+| `YouGiveLink`, `YouEditField` | `app/download/[id].tsx` `applyLink`; any change to the field closes the choice |
+| `YouOpenPage`, `YouUseFoundLink` | `[id].tsx` `linkFromPage` opens the browser with `relink=<id>` (`utils/browser/openBrowser.ts`); `components/browser/useRelinkHandOff.ts` keeps it in memory; `components/browser/FoundDownload.tsx` "Use this link for …" sends the page's headers and cookies |
+| `YouLeave` | `[id].tsx` on leaving the page and on Cancel; `useRelinkHandOff` when the browser loses focus, its tab closes, or the offer is cancelled |
+| `CheckEnds` | `driver.rs` `refresh_url`: probes, then compares and binds under the lock with the transition in the same lock (`dispatch_if`), for the same file and for `start_over` |
+| `StartOverMovesOn` | Only the rejected `TwoLocks` design. |
+| `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx`; Start over is `refreshDownloadUrl` with `restart: true` and the link the choice shows |
 | `YouRestart` | `driver.rs` `retry` after `FILE_CHANGED`, unchanged |
-| `AndroidKillsMaglev`, `YouOpenMaglev` | Android does these. No Maglev code runs; the hand-off and the choice were only in memory, and a paused download is restored paused. |
+| `AndroidKillsMaglev`, `YouOpenMaglev` | Android does these. On restart a record whose link needed a cookie gets `SecretsLost` and waits for a new link. |
 
 ## What the model leaves out
 
-- Video streams (HLS and DASH). They take a new link only when they need one, as before; Update link is offered on plain files.
-- Governance pauses (Wi-Fi only, battery and the rest). They act like your pause here: the download stays paused with the new link, and the rule still decides when it runs.
-- The size and ETag check itself (`link_matches`, Rust unit tests). The model only needs "same file" or "another file".
+- Video streams (HLS and DASH). They take a new link only when they need one, as before. Update link is offered on plain files only.
+- `needs_link` with a record that never knew its size or ETag keeps the old comparison, which accepts any link. It was asked to stay as it was; `PartMatchesLink` names it as the one exception, and the stricter comparison is the fix if it should change.
+- The size and ETag comparison itself (`link_matches`, Rust unit tests). The model only needs "same file", "another file" and "unknown".
+- A local-network host the user allowed: the same host, or one of its pinned addresses, keeps the permission across a new link (`driver.rs`, tested in Rust).

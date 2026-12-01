@@ -5,17 +5,25 @@
    A download that waits for a new link (needs_link) has always taken one. This
    model adds the same for a paused download, so you can swap a slow mirror or a
    link about to expire. Tapping Update link on a running download pauses it
-   first. Maglev then checks the new link (size and ETag or date):
+   first. Maglev then checks the new link:
 
-   - The same file: the download keeps its progress and takes the new link. It
-     goes back to what it was doing: paused stays paused, and a download that
-     Update link paused runs again.
-   - Another file, or a server that can't continue: nothing changes, and you
-     choose "Keep the old link" or "Start over with this link".
+   - The same file (the saved size and ETag or date agree, and both were known):
+     the download keeps its progress and takes the new link. It goes back to what
+     it was doing: paused stays paused, and one that Update link paused runs again.
+   - Another file, a server that can't continue, or a download whose size or
+     ETag was never known while it holds bytes: nothing changes, and you choose
+     "Keep the old link" or "Start over with this link".
 
-   What can go wrong: the old transfer and a new one writing the same file, the
-   progress lost to a link you didn't want, a choice or a browser hand-off still
-   waiting after Android closed Maglev, or the needs_link path changing. *)
+   Start over drops the bytes and the file's name, size and ETag, binds the link,
+   and moves on in the same step under one lock: to a probe, or to a pause when a
+   rule (Wi-Fi only, battery, schedule) holds the download. A transfer that finds
+   no name probes before it writes.
+
+   What can go wrong: two transfers writing one file, progress lost to a link you
+   didn't pick, a transfer writing a started-over file it never probed, a Start
+   over that answers OK and did nothing, Start over taking a link other than the
+   one on screen, bytes of one file continued from another, and anything left
+   waiting after Android closes Maglev. *)
 
 EXTENDS Naturals
 
@@ -30,225 +38,300 @@ FileOf(l) == IF l = "other" THEN "B" ELSE "A"
 VARIABLES
   app,          \* "front" or "closed" (Android closed Maglev)
   state,        \* saved: "running", "paused", "needsLink", or "changed" (the FILE_CHANGED error)
+  heldBy,       \* saved: who holds a paused download, "user" or "rule"
+  rule,         \* a rule (Wi-Fi only, battery, schedule) holds downloads now
   link,         \* saved: the link the download uses
-  progress,     \* saved: bytes in the part file, 0 to 2
+  secret,       \* saved flag: the link needs a cookie that lives in memory only (browser links)
+  progress,     \* saved: bytes in the part file, 0 or 1
   part,         \* saved: which file those bytes belong to, "none", "A" or "B"
+  named,        \* saved: the record has a file name (a transfer probes first when it has none)
+  probed,       \* saved: the file's facts come from a probe of the current link
+  known,        \* saved: the record has both a size and an ETag or date
   tasks,        \* memory: transfers writing the part file
   check,        \* memory: the link Maglev is checking, or "none"
+  checkSecret,  \* memory: that link came from the browser, with its cookies
   restart,      \* memory: that check is "Start over with this link"
-  ask,          \* memory: the link the choice sheet is asking about, or "none"
+  half,         \* memory: the rejected "twoLocks" Start over did its first half
+  ask,          \* memory: the link the choice is asking about, or "none"
+  askSecret,    \* memory: that link came from the browser
+  field,        \* memory: the link shown on screen, or "none"
   resumeAfter,  \* memory: Update link paused this download, so it runs again after
   browser,      \* memory: the browser was opened to find a new link for this download
   lost,         \* ghost: progress dropped to 0 without you asking
+  okNoOp,       \* ghost: Start over answered OK but changed nothing
+  legacy,       \* ghost: needs_link took another file's link on a record with no size or ETag (as before)
   lastNeeds     \* ghost: what the last check of a needs_link download did
 
-vars == <<app, state, link, progress, part, tasks, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+vars == <<app, state, heldBy, rule, link, secret, progress, part, named, probed, known, tasks,
+          check, checkSecret, restart, half, ask, askSecret, field, resumeAfter, browser,
+          lost, okNoOp, legacy, lastNeeds>>
 
 NoNeeds == [matched |-> FALSE, to |-> "none", kept |-> TRUE]
 
 TypeOK ==
   /\ app \in {"front", "closed"}
   /\ state \in {"running", "paused", "needsLink", "changed"}
+  /\ heldBy \in {"user", "rule"}
+  /\ rule \in BOOLEAN
   /\ link \in Links
-  /\ progress \in 0..2
+  /\ secret \in BOOLEAN
+  /\ progress \in 0..1
   /\ part \in {"none", "A", "B"}
+  /\ named \in BOOLEAN /\ probed \in BOOLEAN /\ known \in BOOLEAN
   /\ tasks \in 0..2
   /\ check \in Links \cup {"none"}
-  /\ restart \in BOOLEAN
+  /\ checkSecret \in BOOLEAN /\ restart \in BOOLEAN /\ half \in BOOLEAN
   /\ ask \in Links \cup {"none"}
-  /\ resumeAfter \in BOOLEAN
-  /\ browser \in BOOLEAN
-  /\ lost \in BOOLEAN
-  /\ lastNeeds \in [matched : BOOLEAN, to : {"none", "running", "paused", "needsLink", "changed"}, kept : BOOLEAN]
+  /\ askSecret \in BOOLEAN
+  /\ field \in Links \cup {"none"}
+  /\ resumeAfter \in BOOLEAN /\ browser \in BOOLEAN
+  /\ lost \in BOOLEAN /\ okNoOp \in BOOLEAN /\ legacy \in BOOLEAN
+  /\ lastNeeds \in [matched : BOOLEAN, to : {"none", "running", "changed"}, kept : BOOLEAN]
 
+\* A server may or may not send a size and an ETag or date, so `known` starts either way.
 Init ==
-  /\ app = "front"
-  /\ state = "running"
-  /\ link = "old"
-  /\ progress = 0
-  /\ part = "none"
+  /\ app = "front" /\ state = "running" /\ heldBy = "user" /\ rule = FALSE
+  /\ link = "old" /\ secret = FALSE /\ progress = 0 /\ part = "none"
+  /\ named = TRUE /\ probed = TRUE /\ known \in BOOLEAN
   /\ tasks = 1
-  /\ check = "none"
-  /\ restart = FALSE
-  /\ ask = "none"
-  /\ resumeAfter = FALSE
-  /\ browser = FALSE
-  /\ lost = FALSE
-  /\ lastNeeds = NoNeeds
+  /\ check = "none" /\ checkSecret = FALSE /\ restart = FALSE /\ half = FALSE
+  /\ ask = "none" /\ askSecret = FALSE /\ field = "none"
+  /\ resumeAfter = FALSE /\ browser = FALSE
+  /\ lost = FALSE /\ okNoOp = FALSE /\ legacy = FALSE /\ lastNeeds = NoNeeds
 
-Memory == <<check, restart, ask, resumeAfter, browser>>
+Ui == <<check, checkSecret, restart, half, ask, askSecret, field, resumeAfter, browser>>
+Rec == <<state, heldBy, link, secret, progress, part, named, probed, known>>
+Ghosts == <<lost, okNoOp, legacy, lastNeeds>>
 
-\* The transfer writes some bytes of the current link's file.
+\* A rule that holds keeps the download paused for it; otherwise it runs.
+RunOrHold == /\ state' = IF rule THEN "paused" ELSE "running"
+             /\ heldBy' = IF rule THEN "rule" ELSE heldBy
+             /\ tasks' = IF rule THEN 0 ELSE 1
+
+\* ---- the transfer and the network ----
+
+\* A transfer with no file name probes first: name, size, ETag or date, resume support.
+Probe ==
+  /\ state = "running" /\ tasks >= 1 /\ ~named
+  /\ named' = TRUE /\ probed' = TRUE /\ known' \in BOOLEAN
+  /\ UNCHANGED <<app, state, heldBy, rule, link, secret, progress, part, tasks>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+
+\* The transfer writes bytes of the current link's file.
 Write ==
-  /\ state = "running" /\ tasks >= 1 /\ progress < 2
-  /\ progress' = progress + 1
-  /\ part' = FileOf(link)
-  /\ UNCHANGED <<app, state, link, tasks, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ state = "running" /\ tasks >= 1 /\ named /\ progress < 1
+  /\ progress' = 1 /\ part' = FileOf(link)
+  /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, tasks>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
-\* The server refuses the link (expired, or a sign-in is needed): needs_link.
 LinkExpires ==
   /\ state = "running" /\ tasks >= 1
-  /\ state' = "needsLink"
-  /\ tasks' = 0
-  /\ UNCHANGED <<app, link, progress, part, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ state' = "needsLink" /\ tasks' = 0
+  /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+
+\* A rule starts to hold downloads: a running one pauses for it.
+RuleHolds ==
+  /\ ~rule /\ rule' = TRUE
+  /\ IF state = "running"
+       THEN state' = "paused" /\ heldBy' = "rule" /\ tasks' = 0
+       ELSE UNCHANGED <<state, heldBy, tasks>>
+  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+
+\* The rule clears: what it held runs again, with no new probe unless it has no name.
+\* The choice belongs to a paused download, so it closes.
+RuleClears ==
+  /\ rule /\ rule' = FALSE
+  /\ IF state = "paused" /\ heldBy = "rule"
+       THEN state' = "running" /\ tasks' = 1 /\ ask' = "none" /\ UNCHANGED heldBy
+       ELSE UNCHANGED <<state, heldBy, tasks, ask>>
+  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, half, askSecret, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
+
+\* ---- you ----
 
 YouPause ==
   /\ app = "front" /\ state = "running"
-  /\ state' = "paused"
-  /\ tasks' = 0
-  /\ UNCHANGED <<app, link, progress, part, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ state' = "paused" /\ heldBy' = "user" /\ tasks' = 0
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* Resume can come at any time, from the card or the notification, even while a link is checked.
-\* The choice sheet belongs to a paused download, so it closes; there is nothing left to resume after.
+\* The choice belongs to a paused download, so it closes.
 YouResume ==
-  /\ app = "front" /\ state = "paused"
-  /\ state' = "running"
-  /\ tasks' = 1
-  /\ ask' = "none"
-  /\ resumeAfter' = FALSE
-  /\ UNCHANGED <<app, link, progress, part, check, restart, browser, lost, lastNeeds>>
+  /\ app = "front" /\ state = "paused" /\ heldBy = "user"
+  /\ RunOrHold
+  /\ ask' = "none" /\ resumeAfter' = FALSE
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, half, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
 \* Update link on a running download pauses it first and remembers to run it again.
-\* The rejected "noPauseFirst" leaves it running.
 YouTapUpdateOnRunning ==
   /\ app = "front" /\ state = "running" /\ check = "none" /\ ask = "none"
   /\ DESIGN # "noPauseFirst"
-  /\ state' = "paused"
-  /\ tasks' = 0
-  /\ resumeAfter' = TRUE
-  /\ UNCHANGED <<app, link, progress, part, check, restart, ask, browser, lost, lastNeeds>>
+  /\ state' = "paused" /\ heldBy' = "user" /\ tasks' = 0 /\ resumeAfter' = TRUE
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, half, ask, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
 CanTakeLink == IF DESIGN = "noPauseFirst" THEN {"running", "paused", "needsLink"} ELSE {"paused", "needsLink"}
 
 \* You paste a link on the download's page. Maglev starts checking it.
 YouGiveLink(l) ==
-  /\ app = "front" /\ state \in CanTakeLink /\ check = "none" /\ ask = "none"
-  /\ check' = l
-  /\ restart' = FALSE
-  /\ UNCHANGED <<app, state, link, progress, part, tasks, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ app = "front" /\ state \in CanTakeLink /\ check = "none" /\ ask = "none" /\ ~half
+  /\ check' = l /\ checkSecret' = FALSE /\ restart' = FALSE /\ field' = l
+  /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, half, ask, askSecret, resumeAfter, browser>> /\ UNCHANGED Ghosts
+
+\* You change the link on screen while the choice is open. The choice closes, so Start over can only
+\* take the link you see. The rejected "staleChoice" keeps the choice for the old link.
+YouEditField(l) ==
+  /\ app = "front" /\ ask # "none" /\ l # field
+  /\ field' = l
+  /\ ask' = IF DESIGN = "staleChoice" THEN ask ELSE "none"
+  /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, check, checkSecret, restart, half, askSecret, resumeAfter, browser>> /\ UNCHANGED Ghosts
 
 \* "Get a new link from the page" opens the browser for this download.
 YouOpenPage ==
   /\ app = "front" /\ state \in {"paused", "needsLink"} /\ ~browser
   /\ browser' = TRUE
-  /\ UNCHANGED <<app, state, link, progress, part, tasks, check, restart, ask, resumeAfter, lost, lastNeeds>>
+  /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, check, checkSecret, restart, half, ask, askSecret, field, resumeAfter>> /\ UNCHANGED Ghosts
 
-\* You start a download in the browser that looks like this file and tap "Use this link for ...".
+\* In the browser you start a file that looks like this download and tap "Use this link for ...".
+\* It carries the page's cookies, which live in memory only.
 YouUseFoundLink(l) ==
-  /\ app = "front" /\ browser /\ state \in CanTakeLink /\ check = "none" /\ ask = "none"
-  /\ check' = l
-  /\ restart' = FALSE
-  /\ browser' = FALSE
-  /\ UNCHANGED <<app, state, link, progress, part, tasks, ask, resumeAfter, lost, lastNeeds>>
+  /\ app = "front" /\ browser /\ state \in CanTakeLink /\ check = "none" /\ ask = "none" /\ ~half
+  /\ check' = l /\ checkSecret' = TRUE /\ restart' = FALSE /\ field' = l /\ browser' = FALSE
+  /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, half, ask, askSecret, resumeAfter>> /\ UNCHANGED Ghosts
 
-YouLeaveBrowser ==
-  /\ browser
-  /\ browser' = FALSE
-  /\ UNCHANGED <<app, state, link, progress, part, tasks, check, restart, ask, resumeAfter, lost, lastNeeds>>
+\* You leave the page or the browser, or cancel. Nothing changed, so a download that Update link paused
+\* runs again; one you paused yourself stays paused.
+YouLeave ==
+  /\ app = "front" /\ (resumeAfter \/ browser \/ ask # "none") /\ check = "none"
+  /\ IF resumeAfter /\ state = "paused" /\ heldBy = "user" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
+  /\ resumeAfter' = FALSE /\ browser' = FALSE /\ ask' = "none" /\ field' = "none"
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, half, askSecret>> /\ UNCHANGED Ghosts
 
-\* The check ends. The engine looks at the state again before it changes anything:
-\* you may have resumed the download meanwhile. The rejected "noRecheck" doesn't.
-Matches == FileOf(check) = FileOf(link)
+\* ---- the engine answers ----
+
+Same == FileOf(check) = FileOf(link)
+
+\* Keep the bytes only when the record knew its size and ETag or date and they agree, or when there are none.
+\* The rejected "trustsUnknown" lets a record that knew neither take any link (link_matches(None, None)).
+KeepsProgress == IF known THEN Same ELSE (progress = 0 \/ DESIGN = "trustsUnknown")
+
+\* needs_link, unchanged: the old comparison, which trusts a record that knew neither.
+NeedsLinkMatches == IF known THEN Same ELSE TRUE
+
+\* Start over: drop the bytes and the file's facts and bind the link. The name goes too, so a transfer
+\* started later (a rule clearing) probes first. The rejected "keepsName" keeps it when a rule holds the
+\* download, so the transfer the rule's clearing starts never probes; the unheld path probes anyway.
+WipeAndBind(held) ==
+  /\ link' = check /\ secret' = checkSecret
+  /\ progress' = 0 /\ part' = "none"
+  /\ named' = (DESIGN = "keepsName" /\ held) /\ probed' = FALSE /\ known' = FALSE
 
 CheckEnds ==
-  /\ check # "none"
-  /\ check' = "none"
-  /\ restart' = FALSE
-  /\ CASE restart /\ (state = "paused" \/ DESIGN = "noRecheck" \/ (DESIGN = "noPauseFirst" /\ state = "running")) ->
-            \* Start over with this link: the old bytes belong to the old link and go.
-            /\ link' = check
-            /\ progress' = 0
-            /\ part' = "none"
-            /\ state' = "running"
-            /\ tasks' = tasks + (IF state = "running" THEN 1 ELSE 1 - tasks)
+  /\ check # "none" /\ ~half
+  /\ check' = "none" /\ checkSecret' = FALSE /\ restart' = FALSE
+  /\ CASE restart /\ DESIGN = "twoLocks" /\ state = "paused" ->
+            \* Rejected: wipe and bind under one lock, move on under the next.
+            /\ WipeAndBind(FALSE) /\ half' = TRUE
+            /\ UNCHANGED <<app, state, heldBy, rule, tasks, ask, askSecret, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
+       [] restart /\ (state = "paused" \/ DESIGN = "noRecheck" \/ (DESIGN = "noPauseFirst" /\ state = "running")) ->
+            \* Start over, one step: wipe, bind, then probe, or stay paused for the rule.
+            /\ WipeAndBind(rule)
+            /\ state' = IF rule THEN "paused" ELSE "running"
+            /\ heldBy' = IF rule THEN "rule" ELSE heldBy
+            /\ tasks' = IF rule THEN tasks ELSE tasks + (IF state = "running" THEN 1 ELSE 1 - tasks)
             /\ resumeAfter' = FALSE
-            /\ UNCHANGED <<app, ask, browser, lost, lastNeeds>>
-       [] ~restart /\ state = "needsLink" /\ Matches ->
-            \* needs_link, as before: the same file goes back in the queue.
-            /\ link' = check
-            /\ state' = "running"
-            /\ tasks' = 1
+            /\ UNCHANGED <<app, rule, half, ask, askSecret, field, browser>> /\ UNCHANGED Ghosts
+       [] ~restart /\ state = "needsLink" /\ NeedsLinkMatches ->
+            /\ link' = check /\ secret' = checkSecret
+            /\ state' = "running" /\ tasks' = 1
+            /\ legacy' = (legacy \/ (~Same /\ progress > 0))
             /\ lastNeeds' = [matched |-> TRUE, to |-> "running", kept |-> TRUE]
-            /\ UNCHANGED <<app, progress, part, ask, resumeAfter, browser, lost>>
-       [] ~restart /\ state = "needsLink" /\ ~Matches ->
-            \* needs_link, as before: another file is FILE_CHANGED, its bytes kept until Restart.
+            /\ UNCHANGED <<app, heldBy, rule, progress, part, named, probed, known, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp>>
+       [] ~restart /\ state = "needsLink" /\ ~NeedsLinkMatches ->
             /\ state' = "changed"
             /\ lastNeeds' = [matched |-> FALSE, to |-> "changed", kept |-> TRUE]
-            /\ UNCHANGED <<app, link, progress, part, tasks, ask, resumeAfter, browser, lost>>
-       [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ Matches ->
-            \* The same file: new link, same bytes; back to what it was doing.
-            /\ link' = check
-            /\ state' = IF resumeAfter \/ state = "running" THEN "running" ELSE "paused"
-            /\ tasks' = IF resumeAfter \/ state = "running" THEN 1 ELSE 0
+            /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known, tasks, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp, legacy>>
+       [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ KeepsProgress ->
+            \* The same file: new link, same bytes, back to what it was doing.
+            /\ link' = check /\ secret' = checkSecret
+            /\ IF (resumeAfter /\ heldBy = "user") \/ state = "running" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
             /\ resumeAfter' = FALSE
-            /\ UNCHANGED <<app, progress, part, ask, browser, lost, lastNeeds>>
-       [] ~restart /\ state = "paused" /\ ~Matches /\ DESIGN = "wipesOnMismatch" ->
-            \* Rejected: treat it like FILE_CHANGED and drop the bytes before asking.
-            /\ progress' = 0
-            /\ part' = "none"
-            /\ lost' = (progress > 0)
-            /\ ask' = check
-            /\ UNCHANGED <<app, state, link, tasks, resumeAfter, browser, lastNeeds>>
-       [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ ~Matches ->
-            \* Another file: nothing changes; the sheet asks.
-            /\ ask' = check
-            /\ UNCHANGED <<app, state, link, progress, part, tasks, resumeAfter, browser, lost, lastNeeds>>
+            /\ UNCHANGED <<app, rule, progress, part, named, probed, known, half, ask, askSecret, field, browser>> /\ UNCHANGED Ghosts
+       [] ~restart /\ state = "paused" /\ ~KeepsProgress /\ DESIGN = "wipesOnMismatch" ->
+            \* Rejected: drop the bytes before asking, as FILE_CHANGED does.
+            /\ progress' = 0 /\ part' = "none" /\ lost' = (progress > 0)
+            /\ ask' = check /\ askSecret' = checkSecret
+            /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, tasks, half, field, resumeAfter, browser, okNoOp, legacy, lastNeeds>>
+       [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ ~KeepsProgress ->
+            \* Another file, or one that can't continue: nothing changes; you choose.
+            /\ ask' = check /\ askSecret' = checkSecret
+            /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, half, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
        [] OTHER ->
-            \* The download changed while the link was checked (resumed, or removed): refused.
-            UNCHANGED <<app, state, link, progress, part, tasks, ask, resumeAfter, browser, lost, lastNeeds>>
+            \* The download changed while the link was checked (resumed, removed): refused, nothing changes.
+            UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, half, ask, askSecret, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
 
-\* "Keep the old link": the sheet closes. A download Update link paused runs again.
+\* The rejected "twoLocks" second half: the transition, a no-op when you resumed in between.
+StartOverMovesOn ==
+  /\ half
+  /\ half' = FALSE
+  /\ IF state = "paused"
+       THEN /\ state' = IF rule THEN "paused" ELSE "running"
+            /\ heldBy' = IF rule THEN "rule" ELSE heldBy
+            /\ tasks' = IF rule THEN 0 ELSE 1
+            /\ UNCHANGED okNoOp
+       ELSE /\ okNoOp' = TRUE
+            /\ UNCHANGED <<state, heldBy, tasks>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, ask, askSecret, field, resumeAfter, browser, lost, legacy, lastNeeds>>
+
 YouKeepOld ==
   /\ app = "front" /\ ask # "none"
   /\ ask' = "none"
-  /\ state' = IF resumeAfter /\ state = "paused" THEN "running" ELSE state
-  /\ tasks' = IF resumeAfter /\ state = "paused" THEN 1 ELSE tasks
+  /\ IF resumeAfter /\ state = "paused" /\ heldBy = "user" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
   /\ resumeAfter' = FALSE
-  /\ UNCHANGED <<app, link, progress, part, check, restart, browser, lost, lastNeeds>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<check, checkSecret, restart, half, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
-\* "Start over with this link": checked once more, then the restart (CheckEnds).
+\* "Start over with this link": the link the choice names.
 YouStartOver ==
-  /\ app = "front" /\ ask # "none" /\ check = "none"
-  /\ check' = ask
-  /\ restart' = TRUE
-  /\ ask' = "none"
-  /\ UNCHANGED <<app, state, link, progress, part, tasks, resumeAfter, browser, lost, lastNeeds>>
+  /\ app = "front" /\ ask # "none" /\ check = "none" /\ ~half
+  /\ check' = ask /\ checkSecret' = askSecret /\ restart' = TRUE /\ ask' = "none"
+  /\ UNCHANGED Rec /\ UNCHANGED <<app, rule, tasks, half, askSecret, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
 
 \* Restart on the FILE_CHANGED error, as before.
 YouRestart ==
   /\ app = "front" /\ state = "changed"
-  /\ state' = "running"
-  /\ progress' = 0
-  /\ part' = "none"
-  /\ tasks' = 1
-  /\ UNCHANGED <<app, link, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ state' = "running" /\ tasks' = 1 /\ progress' = 0 /\ part' = "none"
+  /\ UNCHANGED <<app, heldBy, rule, link, secret, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+
+\* ---- Android ----
 
 \* Android closes Maglev: every transfer and everything in memory is gone.
 \* The rejected "savesPending" keeps the browser hand-off and the resume-after on disk.
 AndroidKillsMaglev ==
   /\ app = "front"
-  /\ app' = "closed"
-  /\ tasks' = 0
-  /\ check' = "none"
-  /\ restart' = FALSE
-  /\ ask' = "none"
-  /\ IF DESIGN = "savesPending"
-       THEN UNCHANGED <<resumeAfter, browser>>
-       ELSE /\ resumeAfter' = FALSE
-            /\ browser' = FALSE
-  /\ UNCHANGED <<state, link, progress, part, lost, lastNeeds>>
+  /\ app' = "closed" /\ tasks' = 0
+  /\ check' = "none" /\ checkSecret' = FALSE /\ restart' = FALSE /\ half' = FALSE
+  /\ ask' = "none" /\ askSecret' = FALSE /\ field' = "none"
+  /\ IF DESIGN = "savesPending" THEN UNCHANGED <<resumeAfter, browser>> ELSE resumeAfter' = FALSE /\ browser' = FALSE
+  /\ UNCHANGED <<state, heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ghosts
 
-\* You open Maglev again: a download that was running runs again; a paused one stays paused.
+\* You open Maglev again. A link that needed a browser cookie lost it with the process (SecretsLost):
+\* the download waits for a new link with its bytes. Otherwise what ran runs and what was paused stays paused.
 YouOpenMaglev ==
   /\ app = "closed"
   /\ app' = "front"
-  /\ tasks' = IF state = "running" THEN 1 ELSE 0
-  /\ UNCHANGED <<state, link, progress, part, check, restart, ask, resumeAfter, browser, lost, lastNeeds>>
+  /\ IF secret /\ state \in {"running", "paused"}
+       THEN state' = "needsLink" /\ tasks' = 0
+       ELSE /\ tasks' = IF state = "running" THEN 1 ELSE 0
+            /\ UNCHANGED state
+  /\ UNCHANGED <<heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 Next ==
-  \/ Write \/ LinkExpires \/ YouPause \/ YouResume \/ YouTapUpdateOnRunning
-  \/ \E l \in Links : YouGiveLink(l) \/ YouUseFoundLink(l)
-  \/ YouOpenPage \/ YouLeaveBrowser \/ CheckEnds
+  \/ Probe \/ Write \/ LinkExpires \/ RuleHolds \/ RuleClears
+  \/ YouPause \/ YouResume \/ YouTapUpdateOnRunning
+  \/ \E l \in Links : YouGiveLink(l) \/ YouUseFoundLink(l) \/ YouEditField(l)
+  \/ YouOpenPage \/ YouLeave \/ CheckEnds \/ StartOverMovesOn
   \/ YouKeepOld \/ YouStartOver \/ YouRestart
   \/ AndroidKillsMaglev \/ YouOpenMaglev
 
@@ -256,14 +339,14 @@ Spec == Init /\ [][Next]_vars
 
 \* ---- Rules ----
 
-\* Never two writers: one transfer at most writes the part file.
+\* At most one transfer writes the part file.
 OneWriter == tasks <= 1
 
 \* Only a running download has a transfer.
 WriterOnlyWhenRunning == tasks > 0 => state = "running"
 
-\* The bytes on disk always belong to the file the download's link points at.
-PartMatchesLink == part \in {"none", FileOf(link)}
+\* The bytes on disk belong to the file the link points at (needs_link's old comparison excepted, see README).
+PartMatchesLink == legacy \/ part \in {"none", FileOf(link)}
 
 \* Progress is never lost to a link you didn't choose: only Start over and Restart drop it.
 ProgressKeptOnMismatch == ~lost
@@ -271,9 +354,18 @@ ProgressKeptOnMismatch == ~lost
 \* The choice is only open on a paused download, never on needs_link.
 ChoiceOnlyForPaused == ask # "none" => state = "paused"
 
-\* A pending check, choice, browser hand-off or resume-after never outlives Android closing Maglev.
+\* The choice names the link on screen, so Start over binds the link you see.
+ChoiceMatchesField == ask # "none" => ask = field
+
+\* A transfer that can write has probed its link: never a started-over record downloading unprobed.
+WriteNeedsProbe == (state = "running" /\ tasks >= 1 /\ named) => probed
+
+\* Start over never answers OK without moving the download on.
+StartOverTookEffect == ~okNoOp
+
+\* When Android closes Maglev, nothing is left waiting: no check, choice, hand-off or resume-after.
 NothingPendingWhenClosed ==
-  app = "closed" => check = "none" /\ ask = "none" /\ ~browser /\ ~resumeAfter
+  app = "closed" => check = "none" /\ ask = "none" /\ ~browser /\ ~resumeAfter /\ ~half
 
 \* needs_link behaves as it did: the same file queues with its bytes, another file is FILE_CHANGED with its bytes.
 NeedsLinkUnchanged ==
