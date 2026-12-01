@@ -77,19 +77,22 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 
 | Workflow | When | Job | What it runs |
 |---|---|---|---|
-| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. Clippy runs but does not block |
+| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual | **Models** | Runs first. Installs Java and runs `npm run models` (see [Models](#models)). Every other job in this file waits for it, so when a model fails nothing else runs |
+| | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. Clippy runs but does not block |
 | | | **JS checks** | `npm run typecheck`, `npm test`, `npm run test:assistant`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI. Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
-| | | **Build APK** | Prebuild and release build, APK signing check, versionCode check (base × 10 + ABI digit), then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`) |
+| | | **Build APK** | Prebuild and release build signed with the public test key, a check that every APK carries the test key and the expected app id (`com.maglev.pr` for pull requests into `dev` and other branches, `com.maglev` for `dev`, `main` and pull requests into `main`), versionCode check (base × 10 + ABI digit), then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`) |
+| | | **Build app bundle (Accrescent APK set)** | `main` and pull requests into `main`: the app bundle, its versionCode and package, and a trial `bundletool build-apks` with the test key |
+| | | **Sign with the release key** | Pushes to `dev` and `main` only, in the `release-signing` environment: re-signs the test-signed `com.maglev` build with the release key, checks every APK against the certificate pinned in `ReleaseSigner.kt` and that no file inside changed, and on `main` builds the APK set. See [maintaining.md](maintaining.md#signing) |
 | | | **Contract tests** | The reality contracts (this step is `continue-on-error`), ABI splits, config plugins, a subset of the search checks, feed rules, version scheme |
-| | | **Reuse pull request APKs** | On a push to `main`, takes the APKs from the pull request's own CI run when the tree is identical, so the build is not repeated. Not a test |
+| | | **Reuse pull request APKs** | On a push to `main`, finds the pull request's own CI run when the tree is identical, so **Sign with the release key** re-signs its APKs and bundle instead of building again. Not a test |
 | `e2e.yml` | a `v*` tag, manual | **Maestro flows** | The flows in `.maestro/` on an API 34 x86_64 emulator, against the APK CI built. Report-only: a failing flow warns and writes a summary but never turns the run red |
 | `audit.yml` | Mondays 04:17 UTC, manual, and pull requests that change a lockfile | **cargo audit**, **npm audit** | Known advisories in Rust and npm dependencies. npm fails on high severity, production dependencies only |
-| `release-apk.yml` | a `v*` tag, manual | **Reuse CI APKs**, **Build Android APK**, **Publish release** | Checks the tag against `app.json` (`bump-version.js check`) and that the release notes build, then reuses or builds the APKs and publishes. It adds no tests of its own |
-| `checks.yml` | pull requests, pushes to `dev` and `main`, manual | **Models**, **No private references** | See [Models](#models) and the line below |
+| `release-apk.yml` | a `v*` tag, manual | **Reuse CI APKs**, **Build Android APK**, **Publish release** | Checks the tag against `app.json` (`bump-version.js check`), that the release notes build, and runs `npm run models`, then reuses or builds the APKs and publishes. Reused APKs must carry the pinned release certificate and `com.maglev`; the fallback build runs in the `release-signing` environment |
+| `check-signing-key.yml` | manual | **Check the release signing key** | That the `release-signing` secrets decode, open, sign a test APK, and give the pinned certificate. PASS or FAIL only, never a value |
 | `pr-evidence.yml` | every pull request: opened, edited, new commits, ready for review | **PR evidence** | Warns, never blocks, when the description leaves an evidence section empty. See [the PR evidence check](#the-pr-evidence-check) |
 
-**Models** installs Java and runs `npm run models` on every pull request and every push to `dev` and `main`. **No private references** runs only on pull requests into `dev`. It runs `scripts/check-private-refs.js` over the lines your PR adds, and fails if a comment, doc or label cites a private design document. A file you only moved adds no lines. Run `npm run check:refs` before you push. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
+**Models** installs Java and runs `npm run models` first in every CI run. `rust-test`, `js`, `reuse` and `contracts` wait for it, and the Android build, the APKs and **Sign with the release key** wait on those, so a failing model skips all of them. It takes under a minute. The check's name on GitHub is `CI / Models`. Each job stops after 15 minutes, and TLC stops after 5 minutes on one model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 
@@ -127,22 +130,13 @@ To read logs for FAIL lines, use `grep -n FAIL`.
 
 ## Checks that skip
 
-The maintainer keeps some design notes in a gitignored `docs/` folder, so they aren't in this repository. A few checks compare code to those notes.
+A check can skip part of itself when the machine cannot see something it needs. Today that is the compiled `.so`, which is gitignored: the "real engine, not a simulator" size check is skipped locally and enforced by CI (see above).
 
-`scripts/lib/privateDocs.js` handles it:
-
-- **No `docs/` folder** (a public checkout, any contributor's clone, and CI): the document comparison is skipped with a line that starts `skip document checks:`. The rest of that script still runs.
-- **A `docs/` folder that lacks the document**: the check throws. A partial checkout is never mistaken for a pass. Under `CI=1` it skips instead.
-
-`run-checks.js` shows these as `SKIP` with the reason and ends with a list. `SKIP` here means "part of this check did not run". Everything in the same script that does not need the document still ran and passed, because a script that failed would be `FAIL`.
-
-Nine checks read a document: `test-backup`, `test-download-native`, `test-font-style`, `test-peer-timeout`, `test-rules-override`, `test-service-downloads`, `test-stream-contract`, `test-stream-headers`, `test-private-docs`. `test-p3-reality-contracts` also skips one contract that needs the document, and the `.so` check described above.
-
-Is a skipping run still worth anything? Yes. The skipped part only checks that prose and code agree. The code-side assertions (the wiring, the types, the values) are the ones that catch regressions, and they are the same ones CI runs, because CI has no `docs/` either. A maintainer with `docs/` checked out gets a few more assertions than a contributor or CI does.
+`run-checks.js` shows these as `SKIP` with the reason and ends with a list. `SKIP` here means "part of this check did not run". Everything else in the same script still ran and passed, because a script that failed would be `FAIL`.
 
 ## Models
 
-State machines are modelled in TLA+ under `specs/`. `npm run models` (script `scripts/check-models.js`) downloads `tla2tools.jar` once into `.cache/tla/`, verifies its checksum, and runs TLC on every `.cfg` file under `specs/`. Each cfg's first line says whether it should pass or should fail on a named rule (and, optionally, after how many steps), and the run fails when the result differs. It needs Java 11 or newer and says so if Java is missing. Offline, it needs the jar already in `.cache/tla/`. `run-checks.js` does not run it, because it needs Java and a download. CI runs it in the **Models** job of `checks.yml`.
+State machines are modelled in TLA+ under `specs/`. `npm run models` (script `scripts/check-models.js`) downloads `tla2tools.jar` once into `.cache/tla/`, verifies its checksum, and runs TLC on every `.cfg` file under `specs/`. Each cfg's first line says whether it should pass or should fail on a named rule (and, optionally, after how many steps), and the run fails when the result differs. It needs Java 11 or newer and says so if Java is missing. Offline, it needs the jar already in `.cache/tla/`. `run-checks.js` runs it first when Java 11 or newer is installed and stops if it fails; without Java it prints one line and goes on. CI runs it as the first job of `ci.yml` (**Models**), and a release run runs it before the build.
 
 Run it when you change a state machine or add a feature that moves between states. See [state-machines.md](state-machines.md) for when a change needs a model and how to write one.
 
@@ -171,11 +165,10 @@ A PR that changes something on screen should list the steps a reviewer can repea
 | `npm run test:version`, `test:feeds`, `test:rates`, `test:format`, `test:trackers`, `test:error-actions`, `test:admission`, `test:remove-files`, `test:tracker-edit`, `test:follow`, `test:done-actions`, `test:url-download`, `test:font-style`, `test:search-title-lines` | One check each, for a quick loop while you work |
 | `npm run models` | TLA+ model checks (needs Java) |
 | `npm run check` | `scripts/run-checks.js` |
-| `npm run check:refs` | No private references in the lines your PR adds |
 | `npm run eval:assistant` | The Assistant eval above |
 | `npm run e2e:phone` | The Maestro flows on a phone |
 
-Before you push, run `npm run check`, `npx tsc --noEmit` and `npm run check:refs`, plus `npm run models` when you touched a model or a feature's states. CI always runs the models.
+Before you push, run `npm run check` and `npx tsc --noEmit`, plus `npm run models` when you touched a model or a feature's states. CI runs the models first; nothing else runs if they fail.
 
 ## The PR evidence check
 

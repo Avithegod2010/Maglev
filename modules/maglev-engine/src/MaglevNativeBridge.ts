@@ -640,6 +640,19 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public probeStream(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
     return this.route('probeStream', url, options, timeoutMs);
   }
+  /** Kotlin reads the page; the engine is not involved, so this skips `route` and its restart rule. */
+  public resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null } = {},
+    timeoutMs = 12_000,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>> {
+    if (NativeModule) return this.callNative('resolveFreshStreamLink', frameUrl, foundUrl, userAgent, options.cookie ?? null, options.referer ?? null, timeoutMs);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Maglev can't read that page here.", 'NOT_FOUND') as EngineResult<{ url: string; userAgent: string }>);
+    return sim.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, timeoutMs);
+  }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.route('addDownload', url, options);
   }

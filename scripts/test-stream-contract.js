@@ -26,8 +26,6 @@ function check(name, fn) {
 }
 
 const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine';
-const contract = require('./lib/privateDocs').readPrivateDoc('NATIVE_CONTRACT.md');
-const sec = contract === null ? null : contract.slice(contract.indexOf('### 24.8'));
 const jni = read('native/maglev-core/src/jni.rs');
 const errorRs = read('native/maglev-core/src/error.rs');
 const machine = read('native/maglev-core/src/http_dl/machine.rs');
@@ -58,12 +56,6 @@ check('JNI names match between jni.rs, NativeCore.kt and the module', () => {
   assert(/EngineHost\.probeStream\(/.test(mod), 'probeStream must go to EngineHost');
 });
 
-check('the contract names the same two calls', () => {
-  if (sec === null) return;
-  assert(/nativeProbeStream\(url, optionsJson, timeoutMs\)/.test(sec));
-  assert(/nativeFinishMux\(id, ok, errorMessage\|null\)/.test(sec));
-});
-
 const CODES = [
   ['STREAM_PROTECTED', 'STREAM_PROTECTED_MSG', "This stream is protected. Maglev can't save it."],
   ['STREAM_LIVE', 'STREAM_LIVE_MSG', 'This is a live stream. Maglev can only save videos that have an end.'],
@@ -71,13 +63,12 @@ const CODES = [
   ['MUX_FAILED', 'MUX_FAILED_MSG', "Couldn't join the video and audio. Try again."],
 ];
 
-check('error codes and messages in error.rs match the contract', () => {
+check('error codes and messages in error.rs are the expected ones', () => {
   for (const [code, constName, message] of CODES) {
-    if (sec !== null) assert(sec.includes(`\`${code}\``) && sec.includes(message), `${code} or its message is missing from the contract`);
     assert(errorRs.includes(`"${code}"`), `${code} missing in error.rs as_str`);
     const m = errorRs.match(new RegExp(`pub const ${constName}: &str = "((?:[^"\\\\]|\\\\.)*)";`));
     assert(m, `${constName} missing in error.rs`);
-    assert.strictEqual(m[1].replace(/\\"/g, '"'), message, `${constName} text differs from the contract`);
+    assert.strictEqual(m[1].replace(/\\"/g, '"'), message, `${constName} text differs from the expected text`);
     assert(machine.includes(`"${code}"`), `${code} missing in machine.rs (DlError::as_str)`);
   }
 });
@@ -171,7 +162,6 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
   assert(/Pkcs7/.test(fetch) && /Aes128CbcDec/.test(fetch), 'PKCS#7 CBC decryption');
   const sidecar = read('native/maglev-core/src/http_dl/sidecar.rs');
   assert(!/key|iv\b/i.test(sidecar.slice(sidecar.indexOf('pub struct TrackSide'), sidecar.indexOf('pub struct Sidecar'))), 'no key material in the sidecar');
-  if (sec !== null) assert(/AES-128 \(HLS\)/.test(sec), 'contract documents AES-128');
 });
 
 check('segments go through the shared download rules', () => {

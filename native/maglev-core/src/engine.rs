@@ -987,7 +987,8 @@ impl MaglevEngine {
 
     fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
         let (down_limit_bps, up_limit_bps) = self.limit_pair(id);
-        // A magnet that gave up shows as PAUSED with `no_peers`; one that still looks is INITIALIZING.
+        // A magnet that gave up shows as PAUSED with `no_peers`, one the user paused as PAUSED with `user`,
+        // and one that still looks as INITIALIZING.
         let (state, paused_by, resolving) = pending_view(
             m.health.as_deref(),
             m.paused_by.as_deref(),
@@ -1767,6 +1768,7 @@ impl MaglevEngine {
                     // A pause by the user ends "Resume anyway".
                     m.allowed_anyway = false;
                     m.allowed_anyway_seeding = false;
+                    m.user_gen = m.user_gen.wrapping_add(1);
                 })
                 .is_some();
             if !found {
@@ -1793,6 +1795,16 @@ impl MaglevEngine {
     fn resume_with(&self, id: &str, allow: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
+        let h = self.find(hash);
+        // A torrent in librqbit's error state is restarted below. Hold the tick lock from clearing
+        // its health until the restart: a tick in between still sees the disk-full error, tags it
+        // storage_full again and then pauses it, so the user would have to resume twice.
+        let restart_lock = match &h {
+            Some(hh) if rq_state(&hh.stats()) == RqState::Error => {
+                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
+            }
+            _ => None,
+        };
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: the user freed space, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
@@ -1826,7 +1838,6 @@ impl MaglevEngine {
                 ))
             }
         }
-        let h = self.find(hash);
         if let Some(hh) = &h {
             if let Some(err) = self.files_missing(&id, hh) {
                 self.meta.lock().update(&id, |m| {
@@ -1858,6 +1869,7 @@ impl MaglevEngine {
                     m.last_error = None;
                     // Released into the queue; the planner decides whether it starts now.
                     m.queued = true;
+                    m.user_gen = m.user_gen.wrapping_add(1);
                 })
                 .is_some();
             if !found {
@@ -1874,9 +1886,12 @@ impl MaglevEngine {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
                     }
+                    self.repause_if_user_paused(&id, &h).await;
                 }
                 Ok(())
             })??;
+            // tick_soon takes the tick lock itself.
+            drop(restart_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
         }
         Ok(())
@@ -2247,6 +2262,8 @@ impl MaglevEngine {
                             m.queued = true;
                         }
                     });
+                } else {
+                    self.repause_if_user_paused(&id, &h).await;
                 }
             }
             removed.map_err(|e| {
@@ -2344,6 +2361,7 @@ impl MaglevEngine {
             let (code, message) = classify_runtime_error(&format!("{e:#}"));
             return Err(EngineError::new(code, message));
         }
+        self.repause_if_user_paused(id, h).await;
         Ok(())
     }
 
@@ -3084,6 +3102,22 @@ impl MaglevEngine {
         }
     }
 
+    /// Call after unpausing a torrent. `pause` doesn't take the tick lock, and `ensure_paused` does
+    /// nothing to a torrent that isn't running, so a pause tapped while the torrent was briefly
+    /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
+    /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
+    async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
+        let user_paused = self
+            .meta
+            .lock()
+            .get(id)
+            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .unwrap_or(false);
+        if user_paused {
+            self.ensure_paused(h).await;
+        }
+    }
+
     async fn ensure_running(&self, id: &str, h: &Handle20) {
         let rq = rq_state(&h.stats());
         if rq == RqState::Paused || rq == (RqState::Initializing { paused: true }) {
@@ -3096,6 +3130,11 @@ impl MaglevEngine {
                 let (code, message) = classify_runtime_error(&format!("{e:#}"));
                 warn!("resume failed: {e:#}");
                 self.meta.lock().update(id, |m| {
+                    // A pause tapped while the unpause was in flight stands: the torrent didn't
+                    // start, and the planner leaves a user pause alone.
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                        return;
+                    }
                     if code == ErrorCode::DiskFull {
                         // A full disk is a health state, not an error.
                         m.health = Some(HEALTH_STORAGE_FULL.to_string());
@@ -3109,49 +3148,56 @@ impl MaglevEngine {
         }
     }
 
-    async fn apply_action(&self, a: Action, by_id: &HashMap<String, Handle20>) {
-        match a {
-            Action::Pause { id, reason } => {
+    async fn apply_action(
+        &self,
+        a: Action,
+        by_id: &HashMap<String, Handle20>,
+        snap_gen: &HashMap<String, u64>,
+    ) {
+        let id = a.id().to_string();
+        let expected = snap_gen.get(&id).copied().unwrap_or(0);
+        match &a {
+            Action::Pause { .. } | Action::Queue { .. } | Action::Park { .. } => {
+                let mut applied = false;
                 self.meta.lock().update(&id, |m| {
-                    m.paused_by = Some(reason);
-                    m.queued = false;
+                    applied = apply_meta_action(m, expected, &a);
                 });
+                if !applied {
+                    return;
+                }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
                 }
             }
-            Action::Queue { id } => {
-                self.meta.lock().update(&id, |m| {
-                    m.paused_by = None;
-                    m.queued = true;
-                });
+            Action::Resume { .. } => {
                 if let Some(h) = by_id.get(&id) {
-                    self.ensure_paused(h).await;
-                }
-            }
-            Action::Park { id } => {
-                self.meta.lock().update(&id, |m| {
-                    m.paused_by = None;
-                    m.queued = false;
-                });
-                if let Some(h) = by_id.get(&id) {
-                    self.ensure_paused(h).await;
-                }
-            }
-            Action::Resume { id } => {
-                if let Some(h) = by_id.get(&id) {
+                    let stale = self
+                        .meta
+                        .lock()
+                        .get(&id)
+                        .map(|m| m.user_gen != expected)
+                        .unwrap_or(true);
+                    if stale {
+                        return;
+                    }
                     if let Some(err) = self.files_missing(&id, h) {
                         self.meta.lock().update(&id, |m| {
-                            m.last_error = Some(err);
-                            m.queued = false;
+                            if m.user_gen == expected {
+                                m.last_error = Some(err);
+                                m.queued = false;
+                            }
                         });
                         return;
                     }
+                    let mut applied = false;
                     self.meta.lock().update(&id, |m| {
-                        m.paused_by = None;
-                        m.queued = false;
+                        applied = apply_meta_action(m, expected, &a);
                     });
+                    if !applied {
+                        return;
+                    }
                     self.ensure_running(&id, h).await;
+                    self.repause_if_user_paused(&id, h).await;
                 }
             }
         }
@@ -3177,6 +3223,7 @@ impl MaglevEngine {
         self.downloads.account(elapsed, metered);
         let mut facts: Vec<TorrentFacts> = Vec::with_capacity(handles.len());
         let mut by_id: HashMap<String, Handle20> = HashMap::with_capacity(handles.len());
+        let mut snap_gen: HashMap<String, u64> = HashMap::with_capacity(handles.len());
         // Torrents being moved are not startable, not counted against the queue and never touched.
         let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
         // Finished torrents with no file snapshot yet and magnets that gave up.
@@ -3320,6 +3367,7 @@ impl MaglevEngine {
                     health: m.health.clone(),
                     exempt: m.allowed_anyway,
                 });
+                snap_gen.insert(id.clone(), m.user_gen);
                 if *m != before {
                     changed = true;
                 }
@@ -3381,7 +3429,7 @@ impl MaglevEngine {
         let actions = plan(&facts, &cfg.scheduler(), &torrent_blocked(&blocked));
         let structural = !actions.is_empty() || !gave_up.is_empty();
         for a in actions {
-            self.apply_action(a, &by_id).await;
+            self.apply_action(a, &by_id, &snap_gen).await;
         }
         for id in &to_unsnapshot {
             self.forget_file_snapshot(id);
@@ -3674,6 +3722,15 @@ impl MaglevEngine {
                 }
             }
         }
+        // Clearing a full disk restarts a torrent in librqbit's error state. Hold the tick lock from
+        // clearing the tag until that restart: a tick in between still sees the disk-full error and
+        // tags the torrent storage_full again, and the restart would be undone.
+        let restart_lock = match &h {
+            Some(hh) if tag.is_empty() && rq_state(&hh.stats()) == RqState::Error => {
+                Some(self.run(OP_TIMEOUT, self.tick_lock.lock())?)
+            }
+            _ => None,
+        };
         let previous: Option<String> = self
             .meta
             .lock()
@@ -3713,8 +3770,40 @@ impl MaglevEngine {
             }
         }
         self.save_meta();
+        // tick_soon takes the tick lock itself.
+        drop(restart_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
+    }
+
+    /// `nativeReleaseToHealth`: hands a user-paused torrent with a storage health tag (SD card gone, disk full)
+    /// back to that tag without starting it. Storage coming back then starts it by itself, as if the user had
+    /// never paused it. A plain resume can't do this: it refuses while the card is gone, and it treats a full
+    /// disk as freed. Any other torrent is left as it is. The value says whether the torrent was handed back.
+    pub fn release_to_health(&self, id: &str) -> Result<bool, EngineError> {
+        let (id, _) = Self::parse_id(id)?;
+        let released = self
+            .meta
+            .lock()
+            .update(&id, |m| {
+                let storage = matches!(
+                    m.health.as_deref(),
+                    Some(HEALTH_STORAGE_FULL) | Some(HEALTH_STORAGE_UNAVAILABLE)
+                );
+                if storage && m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                    m.paused_by = m.health.clone();
+                    m.queued = false;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if released {
+            self.save_meta();
+            let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        }
+        Ok(released)
     }
 
     /// Starts a magnet's metadata lookup again with a fresh ten minute clock.
@@ -3750,7 +3839,13 @@ impl MaglevEngine {
         if rq_state(&h.stats()) != RqState::Error || user_paused {
             return Ok(());
         }
-        let restarted = self.run(OP_TIMEOUT, async { self.session.unpause(h).await })?;
+        let restarted = self.run(OP_TIMEOUT, async {
+            let r = self.session.unpause(h).await;
+            if r.is_ok() {
+                self.repause_if_user_paused(id, h).await;
+            }
+            r
+        })?;
         if let Err(e) = restarted {
             let (code, message) = classify_runtime_error(&format!("{e:#}"));
             warn!("could not restart {id} after the disk had space again: {e:#}");
@@ -3807,6 +3902,8 @@ impl MaglevEngine {
                         m.queued = true;
                     }
                 });
+            } else {
+                self.repause_if_user_paused(id, h).await;
             }
         }
         result.map_err(|e| {
@@ -4132,4 +4229,59 @@ mod tests {
         assert_eq!(nonzero_bps(1000).unwrap().get(), 1000);
         assert_eq!(nonzero_bps(u64::MAX).unwrap().get(), u32::MAX);
     }
+
+    #[test]
+    fn apply_meta_action_skips_when_user_gen_changed() {
+        let mut m = TorrentMeta::default();
+        m.paused_by = Some(PAUSED_BY_USER.to_string());
+        m.user_gen = 2;
+        // Stale snapshot (gen 1) must not relabel a user pause as wifi_only or resume it.
+        assert!(!apply_meta_action(
+            &mut m,
+            1,
+            &Action::Pause { id: "a".into(), reason: "wifi_only".into() }
+        ));
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(!apply_meta_action(&mut m, 1, &Action::Resume { id: "a".into() }));
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(!apply_meta_action(&mut m, 1, &Action::Queue { id: "a".into() }));
+        assert!(!m.queued);
+        assert!(!apply_meta_action(&mut m, 1, &Action::Park { id: "a".into() }));
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+
+        // Matching generation applies cleanly.
+        assert!(apply_meta_action(&mut m, 2, &Action::Queue { id: "a".into() }));
+        assert_eq!(m.paused_by, None);
+        assert!(m.queued);
+        assert!(apply_meta_action(
+            &mut m,
+            2,
+            &Action::Pause { id: "a".into(), reason: "wifi_only".into() }
+        ));
+        assert_eq!(m.paused_by.as_deref(), Some("wifi_only"));
+        assert!(!m.queued);
+    }
+}
+
+/// Applies a scheduler action to a torrent's metadata only if no user pause/resume bumped `user_gen`
+/// since the tick took its snapshot. Returns true if applied.
+fn apply_meta_action(m: &mut TorrentMeta, expected_gen: u64, a: &Action) -> bool {
+    if m.user_gen != expected_gen {
+        return false;
+    }
+    match a {
+        Action::Pause { reason, .. } => {
+            m.paused_by = Some(reason.clone());
+            m.queued = false;
+        }
+        Action::Queue { .. } => {
+            m.paused_by = None;
+            m.queued = true;
+        }
+        Action::Park { .. } | Action::Resume { .. } => {
+            m.paused_by = None;
+            m.queued = false;
+        }
+    }
+    true
 }

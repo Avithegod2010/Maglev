@@ -64,6 +64,14 @@ object StorageHealth {
     fun mountTargets(torrents: List<HealthTorrent>, volumeRoot: String?): List<String> =
         torrents.filter { it.health == UNAVAILABLE && onVolume(it.folder, volumeRoot) }.map { it.id }
 
+    /**
+     * MountRecheck: torrents tagged unavailable whose folder is readable again. MEDIA_MOUNTED reaches only a live
+     * receiver, and the receiver lives only while the service runs, so a card that came back while the service was
+     * down (after Pause all, Shut down or a process kill) is found here on the next poll instead.
+     */
+    fun remountTargets(torrents: List<HealthTorrent>, mounted: (String) -> Boolean): List<String> =
+        torrents.filter { it.health == UNAVAILABLE && it.folder?.let(mounted) == true }.map { it.id }
+
     /** FreeSpacePoll: storage_full torrents whose folder now has room. [freeBytes] returns null when unknown. */
     fun recoveryTargets(torrents: List<HealthTorrent>, freeBytes: (String) -> Long?): List<String> =
         torrents.filter { it.health == FULL }.filter { t ->

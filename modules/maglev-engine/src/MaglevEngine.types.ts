@@ -930,6 +930,19 @@ export interface MaglevEngineApi {
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
   addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>>;
+  /**
+   * Reads the player page of a found stream once, with the one `userAgent` given (at least a 10 s read), and returns a
+   * link whose path equals `foundUrl`'s from the page or a script it packs. `url` is the fresh link; `userAgent`
+   * is the one the page was read with, which the link must be fetched with. Errors: NOT_FOUND (no such link on the
+   * page), NETWORK, INVALID_SOURCE. Never throws.
+   */
+  resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null },
+    timeoutMs: number,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
   /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
   videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */

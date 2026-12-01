@@ -9,6 +9,7 @@ End-to-end flows for the Android app (package `com.maglev`). Docs: https://docs.
 | `pause-resume.yaml` | Pause and resume from the card |
 | `search-add.yaml` | Search "Sintel", one-tap add, shows in Transfers |
 | `transfers-link-download.yaml` | Add a direct https link (Blender's Sintel trailer, CC BY), card exists, pause and resume if still running (it can finish in 1 s), remove and delete files |
+| `subtitles-name-field.yaml` | Download the Sintel trailer, open its Subtitles sheet, wait for a result row, one tap on the pencil opens the "Searching for" field, Back twice leaves the field and keeps the sheet (leaves the file in Transfers; the next flow clears it) |
 | `transfers-detail.yaml` | Open a torrent's detail screen: Files, Peers, Trackers, Pieces; open a file's sheet; back |
 | `transfers-remove.yaml` | Remove a transfer and keep its files, add it again, remove it with its files; "Nothing downloading" |
 | `transfers-filters.yaml` | Filter pills (Downloading, Done, All), the name filter and the sort sheet change the list, then reset |
@@ -44,7 +45,7 @@ Use an emulator, never a phone you care about: flows clear app data (`onboarding
 
 1. Install Maestro: `curl -fsSL "https://get.maestro.mobile.dev" | bash`
 2. Start an x86_64 Android emulator (API 34 recommended) with network.
-3. Install a build that has the x86_64 ABI: the `apks` artifact of a CI run on `main` (`app-x86_64-release.apk`), then `adb install -r app-x86_64-release.apk`.
+3. Install a build that has the x86_64 ABI: the `apks` artifact of a CI run on `main` (`app-x86_64-release.apk`), then `adb install -r app-x86_64-release.apk`. The flows use `appId: com.maglev`, which is what `main` builds. Pull request builds are `com.maglev.pr` and have no x86_64 APK, so the flows don't run against them.
 4. From the repo root: `maestro test .maestro/` or one flow: `maestro test .maestro/pause-resume.yaml`.
 
 The transfers list must be empty before a run (flows tap the only card on screen). The search flow needs at least one source enabled and reachable.

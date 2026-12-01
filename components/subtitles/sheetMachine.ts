@@ -84,6 +84,8 @@ export type SheetEvent =
   | { type: 'DRAFT_CHANGE'; draft: string }
   | { type: 'SEARCH_NAME'; detected: string }
   | { type: 'USE_FILE_NAME' }
+  /** Back, the backdrop or a drag leaves the name field first. The search and the phase are untouched. */
+  | { type: 'CANCEL_EDIT' }
   | { type: 'CLOSE' };
 
 export const rowKey = (r: RankedSubtitle): string => `${r.candidate.providerId}:${r.candidate.id}`;
@@ -149,7 +151,12 @@ export function selectedRow(s: Pick<SheetState, 'ranked' | 'language' | 'selecte
   return rowsOf(s).find((r) => rowKey(r) === s.selectedKey) ?? null;
 }
 
-/** Download stays disabled until a row is chosen (and while a download runs). */
+/** True while the Download button is on screen: the list shows (off until a row is chosen), or a download runs. */
+export function showsDownload(s: SheetState): boolean {
+  return showsList(s.phase) || s.phase === 'downloading';
+}
+
+/** Download is enabled only on the list with a row chosen (and shows a spinner while a download runs). */
 export function canDownload(s: SheetState): boolean {
   return showsList(s.phase) && selectedRow(s) !== null;
 }
@@ -208,6 +215,8 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
     // The "Searching for" row. Only while there is a search step to edit.
     case 'EDIT_NAME':
       return s.phase === 'results' || s.phase === 'searching' ? { ...s, editing: true, draft: e.draft } : s;
+    case 'CANCEL_EDIT':
+      return s.editing ? { ...s, editing: false, draft: '' } : s;
     case 'DRAFT_CHANGE':
       return s.editing ? { ...s, draft: e.draft } : s;
     case 'SEARCH_NAME': {
@@ -248,7 +257,7 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
         : { ...s, selectedKey: null, picked: true, error: null, noneLeft: true };
     }
     case 'DOWNLOAD':
-      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false } : s;
+      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false, editing: false, draft: '' } : s;
     case 'DOWNLOAD_FAILED': {
       if (s.phase !== 'downloading') return s;
       const failedKeys = s.selectedKey && !SAVE_STAGE_ERRORS.has(e.error.code) && !s.failedKeys.includes(s.selectedKey) ? [...s.failedKeys, s.selectedKey] : s.failedKeys;

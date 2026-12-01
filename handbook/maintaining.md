@@ -15,13 +15,13 @@ fix/<area>-<task>
 | `dev` | Every accepted change. CI builds one ABI (arm64-v8a) here to keep runs short. | The maintainer, once CI is green. |
 | `main` | Releases only. Reached by a PR from `dev`, never a direct push. | The maintainer, once every CI check on the PR is green. |
 
-On a PR into `main` and on `main` itself, CI builds the three ABIs (arm64-v8a, armeabi-v7a, x86_64) plus the universal APK, refuses debug-signed APKs and, when the signing secrets exist, builds the Accrescent APK set. A push to `main` reuses the APKs the PR already built when nothing changed after the merge (job `reuse` in `.github/workflows/ci.yml`).
+On a PR into `main` and on `main` itself, CI builds the three ABIs (arm64-v8a, armeabi-v7a, x86_64) plus the universal APK and the app bundle for the Accrescent APK set. A push to `main` re-signs the APKs and bundle the PR already built when nothing changed after the merge (jobs `reuse` and `sign` in `.github/workflows/ci.yml`), so the release ships the bytes the PR tested. See [Signing](#signing).
 
 Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search): …`, `docs: …`. Keep commits atomic: one concern each.
 
 ## Required checks
 
-After the checks workflow (`.github/workflows/checks.yml`) merges, add its jobs **Models** and **No private references** as required status checks for `dev` in branch protection. **PR evidence** stays optional because it only warns. **No private references** runs only on pull requests into `dev`, so don't require it on `main`.
+Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
 
 ## Versions
 
@@ -85,16 +85,37 @@ The same files feed the in-app What's new screen through `constants/releaseNotes
 
 ## Signing
 
-`plugins/withReleaseSigning.js` signs release builds (v2 and v3 signatures) when these repository secrets exist:
+Only builds of `main`, `dev` and `v*` tags are signed with the release key. Everything else is signed with a public test key and installs as a separate app.
 
-| Secret | Holds |
+| Build | App id and name | Signed with |
+|---|---|---|
+| Push to `dev` or `main` | `com.maglev`, "Maglev" | The release key, by the job **Sign with the release key** |
+| `v*` tag (`release-apk.yml`) | `com.maglev` | Reuses `main`'s release-signed APKs. Its fallback build signs with the release key |
+| Pull request into `main` | `com.maglev` | The test key. `main` re-signs these bytes after the merge; nobody installs them |
+| Any other pull request (forks too), any other branch | `com.maglev.pr`, "Maglev PR" | The test key |
+
+**Where the release key lives.** The secrets are in the GitHub environment `release-signing`, not in the repository's secrets. The environment's deployment rule lets only the branches `main` and `dev` and tags `v*` use it, and a tag ruleset lets only repository admins create, move or delete `v*` tags. A repository secret would be readable by any branch whose workflow file was edited to print it; an environment secret is not.
+
+| Secret (environment `release-signing`) | Holds |
 |---|---|
-| `MAGLEV_KEYSTORE_B64` | The release keystore, base64-encoded |
+| `MAGLEV_KEYSTORE_B64` | The release keystore file, base64-encoded (`base64 -i release.jks`, not a PEM key) |
 | `MAGLEV_KEYSTORE_PASSWORD` | The keystore password |
 | `MAGLEV_KEY_ALIAS` | The key alias |
 | `MAGLEV_KEY_PASSWORD` | The key password |
 
-Without them the build falls back to the Android debug key, so forks and PRs from forks still build. The "Verify APK signing" step fails on `main`, on PRs into `main` and on tags when any APK carries the debug certificate. Elsewhere it only warns.
+**No build job sees the release key.** The jobs that run npm and Gradle sign with the test key in `android-test-key/` (its password `maglev-test` is in `ci.yml` on purpose). The job **Sign with the release key** then re-signs the finished APKs with `apksigner` (v2 and v3, no v1, the same schemes Gradle uses) and builds the Accrescent APK set from the bundle with `bundletool`. It runs none of the repository's build code. Re-signing replaces only the signature: the job checks that every file inside each APK is unchanged and still 16 KB aligned. Every job that signs with the release key checks each APK it produced against the certificate pinned in `update/ReleaseSigner.kt` and fails on anything else. The job that builds with the test key fails if an APK carries any other key, so a `com.maglev.pr` build can never carry the release key.
+
+**Why `com.maglev.pr`.** Android only installs an update signed with the same key as the installed app, and two apps with different ids live side by side. A PR build ("Maglev PR" in the launcher) installs next to the real app, with its own data and settings, and never needs anything uninstalled. `plugins/withPrBuild.js` sets it when `MAGLEV_APP_VARIANT=pr` at prebuild: only the application id changes (`applicationIdSuffix ".pr"`); the Kotlin namespace stays `com.maglev`. Both apps answer `maglev://`, `magnet:` and `.torrent` links, so with both installed Android asks which one to open. They share the public `Download/Maglev` folder if both use it. A PR build shows "built by someone else" in Settings → Updates and never downloads an update, because the test key isn't the release key.
+
+**Check the key.** The manual workflow **Check the release signing key** (`.github/workflows/check-signing-key.yml`, Actions → Run workflow on `main` or `dev`) checks that the secrets decode to a keystore, that the password and alias open it, that the key password signs a tiny test APK, and that its certificate is the pinned one. It prints only PASS or FAIL per check and the public fingerprint. Run it once after adding the secrets to the environment, and again after deleting the repository-level copies. Run from any other branch, the environment refuses the job; that refusal is the expected result and shows the rule works.
+
+**One-time move from repository secrets** (in this order):
+
+1. Add the four secrets to the environment `release-signing` (Settings → Environments → `release-signing` → Environment secrets), with the same values as the repository secrets.
+2. Run **Check the release signing key** on `dev`. Every row must say PASS.
+3. Merge the change that moved signing into the environment. Before step 1, a push to `dev` or `main` after that merge fails at signing.
+4. Delete the four repository-level secrets (Settings → Secrets and variables → Actions → Repository secrets).
+5. Run **Check the release signing key** again. It must still pass, which proves the environment copies are the ones in use.
 
 Android only installs an update signed with the same key as the installed app. Losing the keystore means every existing install has to be uninstalled before it can take a new version. The certificate fingerprint users can check is in the README under "Check the APK is genuine".
 
@@ -106,7 +127,7 @@ Android only installs an update signed with the same key as the installed app. L
 | Obtainium | Reads GitHub Releases directly. | No work per release. |
 | Self-hosted F-Droid repo | `pages.yml` runs `scripts/build-fdroid-repo.sh` and publishes it under `/fdroid/repo` on the project site. | Refreshes after each release and once a day. |
 | F-Droid main repo | Not listed yet. A draft recipe is in `distribution/fdroid/com.maglev.yml`, and `distribution/fdroid/NOTES.md` lists what still blocks it. | F-Droid builds from source, so a reproducible Rust build matters here. |
-| Accrescent | Takes the signed APK set (`Maglev-<tag>.apks`), built only when the signing secrets exist. | The set uses the base versionCode (digit 0). |
+| Accrescent | Takes the signed APK set (`Maglev-<tag>.apks`), built on `main` with the release key. | The set uses the base versionCode (digit 0). |
 
 When Maglev was installed by F-Droid, Obtainium, Accrescent or another store, the in-app updater sees it (`update/InstallSource.kt`; it also knows Google Play and other stores such as Aurora Store, Galaxy Store, Amazon Appstore, Xiaomi, Huawei and Oppo) and leaves updates to that app. It never downloads or installs an update over a store-managed install.
 

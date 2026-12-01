@@ -21,17 +21,26 @@ export const FIND_SUBTITLES = 'Find subtitles…';
 // Shown while a video has no bytes on disk yet. Find subtitles turns on once any of the file is saved.
 export const FILE_NOT_STARTED = 'When this file starts';
 export const SHEET_TITLE = 'Subtitles';
-export const DOWNLOAD_BUTTON = 'Download subtitle';
+// The button shows only once a row is chosen, and names the language of the tab.
+export const downloadButton = (language: string): string => `Download ${language} subtitle`;
 // The "Searching for" row: the name the search uses, which the user can edit.
 export const SEARCHING_FOR_LABEL = 'Searching for';
 export const CHANGE_NAME_LABEL = 'Change the name to search for';
 export const USE_FILE_NAME = 'Use file name';
 export const TYPE_A_TITLE = 'Type a title';
 export const SEARCH_BUTTON = 'Search';
+export const CANCEL_EDIT_BUTTON = 'Cancel';
+// Replaces the progress line once every source has answered and rows were found.
+export const searchedAll = (total: number, found: number): string => `Searched all ${total} ${total === 1 ? 'source' : 'sources'} · ${found} found`;
+export const SEARCH_ANOTHER_NAME = 'Search another name';
 // Notes under the results. An unfinished file has no fingerprint, so it is matched by name only.
 export const NOTE_MATCHED_BY_NAME = 'Matched by name. Exact matching works once the file finishes.';
 export const NOTE_MATCHED_BY_TYPED = 'Matched by the name you typed.';
 // Progress while sources are still being asked. Shown under the rows too, which can be picked meanwhile.
+/** The Download bar's label while it is off and a subtitle has to be chosen first. */
+export const DOWNLOAD_PICK = 'Pick a subtitle';
+/** The Download bar's label while it is off and there is nothing to download. */
+export const DOWNLOAD_NONE = 'No subtitles found';
 export const askedSources = (asked: number, total: number): string => `Asked ${asked} of ${total} sources`;
 export const OTHER_LANGUAGE_TAB = 'Other…';
 export const HEARING_IMPAIRED_TAG = 'Hearing impaired';

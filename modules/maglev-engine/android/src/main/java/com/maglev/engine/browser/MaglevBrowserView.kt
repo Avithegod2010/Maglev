@@ -1001,6 +1001,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Runs on a WebView bridge thread. The report is untrusted: parse() checks nonce, size and fields.
         val report = PageScan.parse(json, nonce) ?: return
         var added = false
+        if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
         for (e in report.entries) {
             val item = PageScan.toItem(e, curUrl, curTitle) ?: continue
             if (tracker.add(item)) added = true
@@ -1724,6 +1725,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
         val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = referer, userAgent = resolvedUa) ?: return
+        // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
+        tracker.setPageUserAgents(null, currentUserAgent)
         if (tracker.add(item)) scheduleFlush()
     }
 

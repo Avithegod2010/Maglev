@@ -8,6 +8,9 @@
 #   scripts/device/fetch-apk.sh --pr NUMBER  [...]   (newest successful CI run on the PR's head commit)
 #
 # Prints the APK's path last. Installing is left to you: adb install -r <path> keeps the app's data.
+# Pull request and branch builds are com.maglev.pr ("Maglev PR"): they install next to the real app, never over it, so
+# nothing has to be uninstalled. Builds of dev and main are com.maglev, signed with the release key. A pull request
+# into main has no `apks`: main re-signs its build, so test the dev or main build instead.
 # Needs gh (logged in) and curl. GH_TOKEN, when set, is used instead of `gh auth token`.
 # Exit codes: 0 done, 1 download failed, 2 usage problem.
 set -euo pipefail
@@ -26,7 +29,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --abi) ABI="$2"; shift 2 ;;
     --parts) PARTS="$2"; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -55,7 +58,15 @@ ZIPPED=0
 if [ -z "$ID" ]; then
   ID=$(echo "$ARTS" | awk '$2 == "apks" { print $1; exit }')
   ZIPPED=1
-  [ -n "$ID" ] || { echo "Run $RUN has no $APK_NAME or apks artifact" >&2; exit 1; }
+  if [ -z "$ID" ]; then
+    if echo "$ARTS" | awk '$2 == "apks-to-sign" { f = 1 } END { exit !f }'; then
+      echo "Run $RUN is a pull request into main: its com.maglev build is test-signed and waits for main to re-sign it." >&2
+      echo "It can't install over the real app. Test the build of dev or main instead." >&2
+    else
+      echo "Run $RUN has no $APK_NAME or apks artifact" >&2
+    fi
+    exit 1
+  fi
   echo "Run $RUN has no unzipped $APK_NAME; fetching the apks zip instead" >&2
 fi
 
@@ -95,5 +106,15 @@ if [ "$ZIPPED" = 1 ]; then
   mv "$WORK/x/$APK_NAME" "$DEST"
 else
   mv "$WORK/all" "$DEST"
+fi
+# Which app this is, when the Android SDK is around to read it.
+AAPT2=$(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+if [ -n "$AAPT2" ]; then
+  PKG=$("$AAPT2" dump packagename "$DEST" 2>/dev/null || true)
+  case "$PKG" in
+    com.maglev.pr) echo "Package com.maglev.pr (Maglev PR): installs next to the real app" >&2 ;;
+    com.maglev) echo "Package com.maglev: replaces the installed Maglev and keeps its data" >&2 ;;
+    ?*) echo "Package $PKG" >&2 ;;
+  esac
 fi
 echo "$DEST"

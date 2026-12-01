@@ -14,7 +14,8 @@ set -euo pipefail
 
 LABEL=${1:?usage: measure.sh <label> [runs]}
 RUNS=${2:-5}
-PKG=com.maglev
+# MAGLEV_PACKAGE=com.maglev.pr measures a pull request build, which installs next to the real app.
+PKG=${MAGLEV_PACKAGE:-com.maglev}
 OUT_DIR="$(cd "$(dirname "$0")" && pwd)/out"
 mkdir -p "$OUT_DIR"
 OUT="$OUT_DIR/${LABEL}-$(date +%Y%m%d-%H%M%S).json"
@@ -88,10 +89,10 @@ awake
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 # Columns: TID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ THREAD PROCESS. The second sample covers the 10 s window.
 # The main (UI) thread is named like the process, so match the THREAD column, not the last one.
-idle=$(adb shell top -H -b -d 10 -n 2 -p "$PID" | tr -d '\r' | awk '
+idle=$(adb shell top -H -b -d 10 -n 2 -p "$PID" | tr -d '\r' | awk -v pkg="$PKG" '
   /^Threads:|^Tasks:/ {n++}
   n==2 && $12 ~ /^mqt_v_js$|^mqt_js$/ {js+=$9}
-  n==2 && $12 == "com.maglev" {ui+=$9}
+  n==2 && $12 == pkg {ui+=$9}
   n==2 && $12 == "RenderThread" {rt+=$9}
   n==2 && $9 ~ /^[0-9.]+$/ {all+=$9}
   END {printf "{\"js_cpu_pct\":%.1f,\"ui_cpu_pct\":%.1f,\"render_cpu_pct\":%.1f,\"process_cpu_pct\":%.1f}", js, ui, rt, all}')
