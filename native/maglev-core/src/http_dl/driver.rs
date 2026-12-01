@@ -143,6 +143,9 @@ pub struct DownloadOptions {
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
+    /// `nativeRefreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted
+    /// and the download starts from 0 on the new link, whatever file it points at.
+    pub restart: bool,
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -765,6 +768,45 @@ fn chunk_span(url: &str) -> Option<u64> {
         return None;
     }
     Some(PART_CHUNK)
+}
+
+const FILE_CHANGED_MSG: &str = "That link points to a different file";
+const CANT_CONTINUE_MSG: &str = "That link can't continue from where this download stopped";
+const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was checked";
+
+/// What a checked new link puts on a download: the link, the secrets that go with it (memory only), and the page.
+struct NewLinkBind<'a> {
+    clean: &'a reqwest::Url,
+    final_url: &'a str,
+    auth: Option<(String, String)>,
+    opts: &'a DownloadOptions,
+    pinned: Vec<String>,
+}
+
+impl NewLinkBind<'_> {
+    fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
+        let h = self.opts.headers.clone().unwrap_or_default();
+        let host_cookies = h.host_cookies();
+        rec.url = self.clean.to_string();
+        rec.final_url = Some(self.final_url.to_string());
+        rec.status = None;
+        rec.needs_login =
+            self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+        rec.link_login = self.auth.is_some();
+        rec.allow_lan = self.opts.allow_lan;
+        rec.lan_pinned = self.pinned.clone();
+        if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
+            rec.page_url = Some(p);
+        }
+        live.auth = self.auth.clone();
+        live.cookie = h.cookie;
+        live.referer = h.referer;
+        live.user_agent = h.user_agent;
+        live.origin = h.origin;
+        live.host_cookies = host_cookies;
+        live.attempts = 0;
+        live.denied = 0;
+    }
 }
 
 /// Does a link to the same file match what was stored? Size must agree; validators must agree when both exist,
@@ -1831,57 +1873,112 @@ impl Downloads {
         }
     }
 
-    /// Replaces the link of a `NeedsLink` download when the new one points at the same file.
+    /// Gives a download a new link. A `NeedsLink` download takes a link to the same file and goes back in the queue;
+    /// another file is `FILE_CHANGED`, as it always was. A paused plain-file download takes a link to the same file
+    /// that can continue from its bytes and stays paused (the app resumes it when it was the one that paused it).
+    /// Another file, or a server that can't continue, changes nothing and answers `FILE_CHANGED`; the app then
+    /// offers "Start over with this link", which is `options.restart`.
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
-        let (state, size, validator) = self
-            .update(id, |r, _| (r.state, r.size, r.validator.clone()))
+        let (state, size, validator, held, is_stream) = self
+            .update(id, |r, _| (r.state, r.size, r.validator.clone(), r.held, r.stream.is_some()))
             .ok_or_else(EngineError::not_found)?;
-        if state != State::NeedsLink {
-            return Err(EngineError::new(ErrorCode::InvalidState, "This download doesn't need a new link"));
+        let paused = matches!(state, State::Paused(_));
+        if state != State::NeedsLink && !paused {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Pause the download first, then give it a new link"));
+        }
+        if opts.restart && !paused {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Only a paused download can start over with a new link"));
         }
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
-        if self.update(id, |r, _| r.stream.is_some()).unwrap_or(false) {
+        if is_stream {
+            // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
+            if paused {
+                return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
+            }
             return self.refresh_stream_url(id, clean, auth, opts).await;
         }
         let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
-        let h = opts.headers.unwrap_or_default();
-        let host_cookies = h.host_cookies();
-        let hdrs = LinkHeaders::from_options(&h);
-        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await.map_err(probe_error)?;
-        let matches = link_matches(size, validator.as_deref(), &reply.info);
-        if matches {
-            self.update(id, |rec, live| {
-                rec.url = clean.to_string();
-                rec.final_url = Some(reply.final_url.clone());
-                rec.status = None;
-                rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
-                rec.link_login = auth.is_some();
-                rec.allow_lan = opts.allow_lan;
-                rec.lan_pinned = pinned;
-                if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
-                    rec.page_url = Some(p);
+        let h = opts.headers.clone().unwrap_or_default();
+        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
+            .await
+            .map_err(probe_error)?;
+        let same = link_matches(size, validator.as_deref(), &reply.info);
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, pinned };
+
+        if state == State::NeedsLink {
+            if same {
+                self.update(id, |rec, live| bind.apply(rec, live));
+            }
+            self.dispatch(id, Event::NewLink { matches: same });
+            if same {
+                self.pump();
+                return Ok(());
+            }
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
+
+        if opts.restart {
+            return self.start_over(id, bind);
+        }
+        if !same {
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
+        // Bytes the server can't continue from would be thrown away by the first request.
+        if held > 0 && !reply.info.resumable {
+            return Err(EngineError::new(ErrorCode::FileChanged, CANT_CONTINUE_MSG));
+        }
+        // The check took a while: only a download that is still paused takes the link (it may have been resumed).
+        let applied = self
+            .update(id, |rec, live| {
+                if !matches!(rec.state, State::Paused(_)) {
+                    return false;
                 }
-                live.auth = auth;
-                live.cookie = h.cookie;
-                live.referer = h.referer;
-                live.user_agent = h.user_agent;
-                live.origin = h.origin;
-                live.host_cookies = host_cookies;
-                live.attempts = 0;
-                live.denied = 0;
-            });
+                bind.apply(rec, live);
+                true
+            })
+            .ok_or_else(EngineError::not_found)?;
+        if !applied {
+            return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
         }
-        self.dispatch(id, Event::NewLink { matches });
-        if matches {
-            self.pump();
-            Ok(())
-        } else {
-            Err(EngineError::new(ErrorCode::FileChanged, "That link points to a different file"))
+        self.dispatch(id, Event::NewLink { matches: true });
+        Ok(())
+    }
+
+    /// "Start over with this link": the bytes so far belong to the old link, so they go, and the download probes the
+    /// new one from 0. Done under the lock only while the download is still paused, so no transfer is writing.
+    fn start_over(self: &Arc<Self>, id: &str, bind: NewLinkBind<'_>) -> Result<(), EngineError> {
+        let applied = self
+            .update(id, |rec, live| {
+                if !matches!(rec.state, State::Paused(_)) {
+                    return false;
+                }
+                delete_partial(rec);
+                rec.held = 0;
+                rec.timing.reset();
+                live.acct = Some(0);
+                rec.validator = None;
+                rec.size = None;
+                rec.resumable = false;
+                rec.split_off = false;
+                rec.notice = None;
+                bind.apply(rec, live);
+                true
+            })
+            .ok_or_else(EngineError::not_found)?;
+        if !applied {
+            return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
         }
+        // A user pause is lifted by Start over; a rule that holds the download still holds it.
+        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
+            self.dispatch_tagged(id, Event::UserStartOverBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
+            return Ok(());
+        }
+        self.dispatch(id, Event::UserStartOver);
+        Ok(())
     }
 
     /// The engine's network word: metered or not. Only splits bytes; never pauses anything.
@@ -4427,6 +4524,236 @@ mod link_refused_tests {
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod relink_tests {
+    //! A new link for a paused download: the same file keeps its bytes and stays paused, another file or a server
+    //! that can't continue changes nothing, Start over drops the old bytes, and `needs_link` is as it was.
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const LEN: usize = 4000;
+
+    /// `/same.bin`: the stored file (ETag "v1"), resumable. `/other.bin`: another file (other size and ETag).
+    /// `/stuck.bin`: the stored file, but the server can't continue (no ranges).
+    async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        let range = text.lines().any(|l| l.to_ascii_lowercase().starts_with("range:"));
+        let (len, etag, ranges) = match path.as_str() {
+            "/other.bin" => (LEN + 7, "\"v2\"", true),
+            "/stuck.bin" => (LEN, "\"v1\"", false),
+            _ => (LEN, "\"v1\"", true),
+        };
+        // The probe asks for one byte; the transfer is never started by these tests.
+        let head = if range && ranges {
+            format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{len}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: {etag}\r\nConnection: close\r\n\r\n")
+        } else {
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\nETag: {etag}\r\nConnection: close\r\n\r\n")
+        };
+        sock.write_all(head.as_bytes()).await?;
+        let body = vec![7u8; if head.contains("206") { 1 } else { len }];
+        let _ = sock.write_all(&body).await;
+        sock.shutdown().await
+    }
+
+    async fn serve() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let _ = answer(sock).await;
+                });
+            }
+        });
+        port
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-dl-relink-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A download of `/old.bin` with 1000 of its 4000 bytes on disk.
+    fn put(d: &Arc<Downloads>, dir: &Path, port: u16, state: State) {
+        std::fs::write(part_path(dir, "a.bin"), vec![7u8; 1000]).unwrap();
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: format!("http://127.0.0.1:{port}/old.bin"),
+            name: "a.bin".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            state,
+            paused_tag: matches!(state, State::Paused(_)).then(|| "user".to_string()),
+            size: Some(LEN as u64),
+            validator: Some("\"v1\"".into()),
+            resumable: true,
+            held: 1000,
+            ..DlRecord::default()
+        };
+        let mut inner = d.inner.lock();
+        inner.live.insert("dl_a".into(), Live::default());
+        inner.records.insert("dl_a".into(), rec);
+    }
+
+    fn rec(d: &Arc<Downloads>) -> DlRecord {
+        d.inner.lock().records.get("dl_a").cloned().unwrap()
+    }
+
+    fn build(dir: &Path, blocked: &[&str]) -> Arc<Downloads> {
+        let tags = blocked.iter().map(|t| t.to_string()).collect();
+        Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, tags)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paused_download_takes_a_link_to_the_same_file_and_stays_paused_with_its_bytes() {
+        let (dir, port) = (tmp("same"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let opts = r#"{"headers":{"Cookie":"sid=1","Referer":"https://page.test/p"},"page_url":"https://page.test/p"}"#;
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), opts).await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/same.bin"), "{}", r.url);
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator.as_deref(), Some("\"v1\""));
+        assert_eq!(r.page_url.as_deref(), Some("https://page.test/p"));
+        assert!(r.needs_login, "a cookie is only in memory, so a restart asks for a link again");
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        // The browser's headers go with the link.
+        let live_cookie = d.inner.lock().live.get("dl_a").and_then(|l| l.cookie.clone());
+        assert_eq!(live_cookie.as_deref(), Some("sid=1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn another_file_leaves_a_paused_download_as_it_was() {
+        let (dir, port) = (tmp("other"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        assert!(r.error.is_none());
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_cannot_continue_is_refused_like_another_file() {
+        let (dir, port) = (tmp("stuck"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/stuck.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, CANT_CONTINUE_MSG);
+        let r = rec(&d);
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_drops_the_old_bytes_and_takes_the_new_link() {
+        let (dir, port) = (tmp("restart"), serve().await);
+        // The battery rule holds it, so the start over ends paused for that rule and nothing is fetched.
+        let d = build(&dir, &["battery"]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::Battery));
+        assert_eq!(r.paused_tag.as_deref(), Some("battery"));
+        assert!(r.url.ends_with("/other.bin"));
+        assert_eq!(r.held, 0);
+        assert_eq!(r.size, None);
+        assert_eq!(r.validator, None);
+        assert!(!part_path(&dir, "a.bin").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_is_only_for_a_paused_download() {
+        let (dir, port) = (tmp("restart-nl"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::NeedsLink);
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
+        assert_eq!(rec(&d).state, State::NeedsLink);
+        assert_eq!(rec(&d).held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn needs_link_works_as_before() {
+        // Another file: FILE_CHANGED, the bytes kept for Restart.
+        let (dir, port) = (tmp("nl-other"), serve().await);
+        let d = build(&dir, &["battery"]);
+        put(&d, &dir, port, State::NeedsLink);
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Error(DlError::FileChanged));
+        assert_eq!(r.held, 1000);
+        // The same file: back in the queue (the battery rule then holds it).
+        put(&d, &dir, port, State::NeedsLink);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(matches!(r.state, State::Queued | State::Paused(_)), "{:?}", r.state);
+        assert!(r.url.ends_with("/same.bin"));
+        assert_eq!(r.held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_running_download_is_refused_untouched() {
+        let (dir, port) = (tmp("running"), serve().await);
+        let d = build(&dir, &[]);
+        for s in [State::Queued, State::Downloading, State::Finished, State::Error(DlError::Network)] {
+            put(&d, &dir, port, s);
+            let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidState);
+            assert!(rec(&d).url.ends_with("/old.bin"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paused_stream_does_not_take_a_new_link() {
+        let (dir, port) = (tmp("stream"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.inner.lock().records.get_mut("dl_a").unwrap().stream = Some(StreamRec {
+            kind: StreamKind::Hls,
+            variant_id: "v".into(),
+            audio_id: None,
+            segments_done: 1,
+            segments_total: 4,
+        });
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

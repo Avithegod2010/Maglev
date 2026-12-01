@@ -175,6 +175,11 @@ pub enum Event {
     UserRedownload,
     /// Extra: `UserRedownload` while governance blocks. Goes to the pause instead of the network.
     UserRedownloadBlocked(PauseReason),
+    /// Extra: "Start over with this link" on a paused download. The driver has already dropped the bytes of the old
+    /// file and bound the new link, so this is a new probe, not a resume.
+    UserStartOver,
+    /// Extra: `UserStartOver` while governance blocks. It stays paused, now for that rule, on the new link.
+    UserStartOverBlocked(PauseReason),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +341,11 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
 
         (S::NeedsLink, E::NewLink { matches: true }) => (S::Queued, vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: false }) => (S::Error(DlError::FileChanged), vec![]),
+        // Extra: a paused download takes a link to the same file and stays paused; resuming is the user's call.
+        // Another file changes nothing here: the driver refuses it and the app asks Keep the old link or Start over.
+        (S::Paused(r), E::NewLink { matches: true }) => (S::Paused(r), vec![Effect::RebindUrl]),
+        (S::Paused(_), E::UserStartOver) => (S::Resolving, vec![Effect::Probe]),
+        (S::Paused(_), E::UserStartOverBlocked(r)) => (S::Paused(r), vec![]),
 
         // Extra (streams).
         (S::Resolving, E::StreamRefused(e)) => (S::Error(e), vec![]),
@@ -624,6 +634,41 @@ mod tests {
             step(S::NeedsLink, E::NewLink { matches: false }),
             (S::Error(DlError::FileChanged), vec![])
         );
+    }
+
+    #[test]
+    fn paused_download_takes_a_link_to_the_same_file_and_stays_paused() {
+        for r in [PauseReason::User, PauseReason::Network, PauseReason::Storage] {
+            assert_eq!(step(S::Paused(r), E::NewLink { matches: true }), (S::Paused(r), vec![F::RebindUrl]));
+        }
+    }
+
+    #[test]
+    fn paused_download_is_untouched_by_a_link_to_another_file() {
+        assert_eq!(
+            step(S::Paused(PauseReason::User), E::NewLink { matches: false }),
+            (S::Paused(PauseReason::User), vec![])
+        );
+    }
+
+    #[test]
+    fn start_over_probes_only_from_a_pause() {
+        assert_eq!(step(S::Paused(PauseReason::User), E::UserStartOver), (S::Resolving, vec![F::Probe]));
+        assert_eq!(
+            step(S::Paused(PauseReason::User), E::UserStartOverBlocked(PauseReason::Network)),
+            (S::Paused(PauseReason::Network), vec![])
+        );
+        // Resumed (or anything else) while the link was checked: no second transfer.
+        for s in [S::Queued, S::Downloading, S::Resolving, S::NeedsLink, S::Finished] {
+            assert_eq!(step(s, E::UserStartOver), (s, vec![]));
+        }
+    }
+
+    #[test]
+    fn new_link_on_a_working_download_changes_nothing() {
+        for s in [S::Queued, S::Downloading, S::Resolving, S::Verifying] {
+            assert_eq!(step(s, E::NewLink { matches: true }), (s, vec![]));
+        }
     }
 
     #[test]
