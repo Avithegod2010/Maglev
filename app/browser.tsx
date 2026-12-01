@@ -100,7 +100,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; relink?: string; relinkResume?: string }>();
-  const { showNotice, downloads, probeUrl, startDownload } = useMaglevEngine();
+  const { showNotice, downloads, probeUrl, startDownload, resumeDownload } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
   const tabsState = tabs.state;
@@ -394,7 +394,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   }, [ready, params.url, params.open, params.source, params.newTab, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
-  const relink = useRelinkHandOff(params.open, params.relink, params.relinkResume, downloads);
+  const relink = useRelinkHandOff({
+    open: params.open,
+    relinkId: params.relink,
+    relinkResume: params.relinkResume,
+    downloads,
+    tabIds: tabsState ? tabsState.tabs.map((t) => t.id) : [],
+    focused,
+    resumeDownload,
+  });
 
   // ---- tabs ----
   const closeWithUndo = useCallback(

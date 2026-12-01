@@ -96,8 +96,8 @@ export function FoundDownloadSheet({
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
-  /** The hand-off is over: the link was used, or the old one kept. */
-  onRelinkDone?: () => void;
+  /** The hand-off is over: `used` when the download took the link; otherwise the old one was kept or the offer cancelled. */
+  onRelinkDone?: (used: boolean) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -166,7 +166,7 @@ export function FoundDownloadSheet({
       // Start over runs it already; the same file goes back to what it was doing before Update link paused it.
       if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
       onClose();
-      onRelinkDone?.();
+      onRelinkDone?.(true);
       afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id) }, 5000));
       return;
     }
@@ -175,12 +175,16 @@ export function FoundDownloadSheet({
     else setMessage(out.message);
   };
 
+  // Keep the old link, or cancel while this download is offered: the hand-off ends without a link, and the
+  // browser screen puts back what Update link paused.
   const keepOld = () => {
-    const d = relink?.download;
     setChoice(null);
     onClose();
-    onRelinkDone?.();
-    if (d && relink?.resume && d.state === 'paused') void resumeDownload(d.id);
+    onRelinkDone?.(false);
+  };
+  const dismiss = () => {
+    if (relink && (offerRelink || choice != null)) keepOld();
+    else onClose();
   };
 
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size) : null;
@@ -214,7 +218,7 @@ export function FoundDownloadSheet({
   };
 
   return (
-    <FloatingSheet visible={target != null} onClose={onClose} title="Download" subtitle={hostOf(t.url)}>
+    <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.url)}>
       <View style={styles.body}>
         <TextField
           onSurface
@@ -237,9 +241,9 @@ export function FoundDownloadSheet({
         {offerRelink && relink && choice == null ? (
           <Button label={RELINK.useFor(relink.download.name)} icon="link" fullWidth loading={relinking} disabled={adding} onPress={() => void applyFoundLink(false)} />
         ) : null}
-        {relink && choice != null ? <RelinkChoice message={choice} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} /> : null}
+        {relink && choice != null ? <RelinkChoice message={choice} link={t.url} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} /> : null}
         <View style={styles.actions}>
-          <Button label="Cancel" variant="ghost" onPress={onClose} disabled={adding} />
+          <Button label="Cancel" variant="ghost" onPress={dismiss} disabled={adding || relinking} />
           {phase === 'error' ? (
             <Button label="Try again" onPress={() => setTries((n) => n + 1)} />
           ) : (

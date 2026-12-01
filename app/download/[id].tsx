@@ -424,7 +424,7 @@ export default function DownloadScreen() {
                 <Button label={RELINK.update} fullWidth disabled={!link.trim() || busy || choice != null} onPress={() => void applyLink(link)} />
               </View>
             </View>
-            {choice && d.state === 'paused' ? <RelinkChoice message={choice.message} busy={busy} onKeep={keepOldLink} onStartOver={() => void startOver()} /> : null}
+            {choice && d.state === 'paused' ? <RelinkChoice message={choice.message} link={choice.url} busy={busy} onKeep={keepOldLink} onStartOver={() => void startOver()} /> : null}
             {fromPage && !choice ? <Button label={RELINK.fromPage} icon="external" variant="secondary" fullWidth disabled={busy} onPress={linkFromPage} /> : null}
             {updating && !choice ? <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={keepOldLink} /> : null}
           </View>
