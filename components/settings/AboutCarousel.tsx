@@ -43,8 +43,10 @@ export function AboutCarousel({
   const [focused, setFocused] = useState(true);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const [width, setWidth] = useState(0);
-  // Tallest ticket seen so far. Both tickets get it as a floor so they match and the carousel never jumps.
-  const [ticketMin, setTicketMin] = useState(0);
+  // Tallest ticket seen at the current width. Both tickets get it as a floor so they match and the carousel never jumps.
+  // It is tied to the width it was measured at: on the first pass the width is still 0, the text wraps a letter per
+  // line and the ticket measures hundreds of px tall. A floor from another width is ignored, so that pass can't stick.
+  const [floor, setFloor] = useState({ w: 0, h: 0 });
 
   const x = useRef(new Animated.Value(0)).current;
   const indexRef = useRef(0);
@@ -129,10 +131,15 @@ export function AboutCarousel({
     setResetKey((k) => k + 1);
     goTo(indexRef.current + delta);
   };
-  // The measured height already includes the floor we set, and on some screens it comes back a fraction above it.
-  // Rounding that up and feeding it back made the tickets grow on every layout pass until they filled the screen,
-  // so only a ticket that is clearly taller than the floor (its own content) raises it.
-  const measure = (h: number) => setTicketMin((m) => (h > m + 1 ? Math.ceil(h) : m));
+  // The measured height already includes the floor we set, and on some screens it comes back a fraction above it, so
+  // only a ticket clearly taller than the floor (its own content) raises it. Rounding that up and feeding it back
+  // otherwise grows the tickets on every layout pass.
+  const measure = (h: number) => {
+    const w = widthRef.current;
+    if (!w) return;
+    setFloor((f) => (f.w !== w ? { w, h: Math.ceil(h) } : h > f.h + 1 ? { w, h: Math.ceil(h) } : f));
+  };
+  const ticketMin = floor.w === width ? floor.h : 0;
 
   return (
     <View
