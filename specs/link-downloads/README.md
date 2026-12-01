@@ -73,12 +73,12 @@ stateDiagram-v2
 |---|---|
 | `Write`, `LinkExpires` | `native/maglev-core/src/http_dl/driver.rs` `transfer` (bytes) and the `Auth` event (`needs_link`) |
 | `YouPause`, `YouResume` | `driver.rs` `pause`, `resume` |
-| `YouTapUpdateOnRunning` | `components/transfers/useDownloadActions.ts` `updateLink`: pauses, then opens the download's page with the link field |
+| `YouTapUpdateOnRunning` | `app/download/[id].tsx` `startUpdateLink`: pauses a downloading download, remembers to run it again (`resumeAfter`, memory only), then shows the link field |
 | `YouGiveLink` | `app/download/[id].tsx` `applyLink` → `refreshDownloadUrl` → `driver.rs` `refresh_url` |
-| `YouOpenPage`, `YouLeaveBrowser` | `useDownloadActions.ts` `linkFromPage` opens `/browser` with `relink=<id>`; `app/browser.tsx` keeps it in memory only |
+| `YouOpenPage`, `YouLeaveBrowser` | `app/download/[id].tsx` `linkFromPage` opens the browser with `relink=<id>` (`utils/browser/openBrowser.ts`); `components/browser/useRelinkHandOff.ts` keeps it in the screen's memory and ends it when the download stops waiting |
 | `YouUseFoundLink` | `components/browser/FoundDownload.tsx`: "Use this link for …" → `refreshDownloadUrl` |
-| `CheckEnds` | `driver.rs` `refresh_url`: probes, then `commit_link` looks at the state again under the lock |
-| `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx`; Start over is `refreshDownloadUrl` with `restart: true` |
+| `CheckEnds` | `driver.rs` `refresh_url`: probes, then looks at the state again under the lock before it binds the link (`start_over` the same) |
+| `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx` on the download page (`keepOldLink`, `startOver`) and in the browser's sheet; Start over is `refreshDownloadUrl` with `restart: true` |
 | `YouRestart` | `driver.rs` `retry` after `FILE_CHANGED`, unchanged |
 | `AndroidKillsMaglev`, `YouOpenMaglev` | Android does these. No Maglev code runs; the hand-off and the choice were only in memory, and a paused download is restored paused. |
 

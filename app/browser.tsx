@@ -43,6 +43,7 @@ import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
+import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
@@ -98,7 +99,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string }>();
+  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; relink?: string; relinkResume?: string }>();
   const { showNotice, downloads, probeUrl, startDownload } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
@@ -391,6 +392,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
   }, [ready, params.url, params.open, params.source, params.newTab, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref]);
+
+  // "Get a new link from the page": the download waiting for a link from this page, in memory only.
+  const relink = useRelinkHandOff(params.open, params.relink, params.relinkResume, downloads);
 
   // ---- tabs ----
   const closeWithUndo = useCallback(
@@ -1208,7 +1212,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} transfers={transfers} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items) => void runBatchFor(items)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onView={openTransfer} />
+      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         item={streamItem}

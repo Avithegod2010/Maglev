@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, sanitizeFileName, type DownloadOptions, type UrlProbe } from 'maglev-engine';
+import { getCookies, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -16,6 +16,8 @@ import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
+import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
+import { RelinkChoice } from '../transfers/RelinkChoice';
 
 /** A file the browser found, or one a page offered as a download. */
 export interface DownloadTarget {
@@ -72,11 +74,34 @@ export async function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' 
   return headers;
 }
 
-/** Name, size and folder for one file, then Start. Same checks as Add download (probe, free space, admission). */
-export function FoundDownloadSheet({ target, onClose, onView }: { target: DownloadTarget | null; onClose: () => void; /** Opens the new download in Transfers (the View action on the notice). */ onView?: (id: string) => void }) {
+/** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */
+export interface RelinkTarget {
+  download: DownloadSnapshot;
+  resume: boolean;
+}
+
+/**
+ * Name, size and folder for one file, then Start. Same checks as Add download (probe, free space, admission).
+ * With `relink`, a file that looks like that download offers "Use this link for …" first (`specs/link-downloads`).
+ */
+export function FoundDownloadSheet({
+  target,
+  onClose,
+  onView,
+  relink = null,
+  onRelinkDone,
+}: {
+  target: DownloadTarget | null;
+  onClose: () => void;
+  /** Opens the new download in Transfers (the View action on the notice). */
+  onView?: (id: string) => void;
+  relink?: RelinkTarget | null;
+  /** The hand-off is over: the link was used, or the old one kept. */
+  onRelinkDone?: () => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { probeUrl, startDownload, showNotice, onMeteredNetwork } = useMaglevEngine();
+  const { probeUrl, startDownload, showNotice, onMeteredNetwork, refreshDownloadUrl, resumeDownload } = useMaglevEngine();
   const { settings } = useSettings();
   const last = useRef<DownloadTarget | null>(target);
   if (target) last.current = target;
@@ -89,6 +114,9 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
   const [tries, setTries] = useState(0);
   // null = the default folder. Else the subfolder name typed for this download only.
   const [sub, setSub] = useState<string | null>(null);
+  // The engine refused the link for the paused download: Keep the old link or Start over.
+  const [choice, setChoice] = useState<string | null>(null);
+  const [relinking, setRelinking] = useState(false);
   const token = useRef(0);
 
   const url = target?.url ?? null;
@@ -100,6 +128,7 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
     setMessage(null);
     setName(target.name);
     setSub(null);
+    setChoice(null);
     void (async () => {
       const headers = await downloadHeaders(target);
       const res = await probeUrl(url, { headers });
@@ -121,6 +150,39 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
   const { doesntFit, noSpace } = useDownloadAdmission(size, phase === 'ready');
 
   if (!t) return null;
+  const offerRelink = relink != null && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
+
+  const applyFoundLink = async (restart: boolean) => {
+    if (!relink) return;
+    const d = relink.download;
+    setRelinking(true);
+    setMessage(null);
+    const headers = await downloadHeaders(t);
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
+    setRelinking(false);
+    const out = relinkOutcome(res, d.state);
+    if (out.kind === 'updated') {
+      haptic('commit');
+      // Start over runs it already; the same file goes back to what it was doing before Update link paused it.
+      if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
+      onClose();
+      onRelinkDone?.();
+      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id) }, 5000));
+      return;
+    }
+    haptic('fail');
+    if (out.kind === 'choose') setChoice(out.message);
+    else setMessage(out.message);
+  };
+
+  const keepOld = () => {
+    const d = relink?.download;
+    setChoice(null);
+    onClose();
+    onRelinkDone?.();
+    if (d && relink?.resume && d.state === 'paused') void resumeDownload(d.id);
+  };
+
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size) : null;
   const adding = phase === 'adding';
   const root = settings.storage.defaultPath;
@@ -172,12 +234,22 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
         {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
         {message ? <Banner tone="danger" title={message} /> : null}
+        {offerRelink && relink && choice == null ? (
+          <Button label={RELINK.useFor(relink.download.name)} icon="link" fullWidth loading={relinking} disabled={adding} onPress={() => void applyFoundLink(false)} />
+        ) : null}
+        {relink && choice != null ? <RelinkChoice message={choice} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} /> : null}
         <View style={styles.actions}>
           <Button label="Cancel" variant="ghost" onPress={onClose} disabled={adding} />
           {phase === 'error' ? (
             <Button label="Try again" onPress={() => setTries((n) => n + 1)} />
           ) : (
-            <Button label="Start" loading={adding} disabled={phase !== 'ready' || doesntFit || folderMissing} onPress={() => void start()} />
+            <Button
+              label="Start"
+              variant={offerRelink ? 'secondary' : 'primary'}
+              loading={adding}
+              disabled={phase !== 'ready' || doesntFit || folderMissing || relinking}
+              onPress={() => void start()}
+            />
           )}
         </View>
       </View>

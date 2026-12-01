@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -49,6 +49,9 @@ import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { reasonsForItem } from '../../utils/blocks/reasons';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
+import { openBrowser } from '../../utils/browser/openBrowser';
+import { RELINK, canOpenPageForLink, canUpdateLink, relinkOutcome } from '../../components/transfers/relink';
+import { RelinkChoice } from '../../components/transfers/RelinkChoice';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 
@@ -79,7 +82,7 @@ export default function DownloadScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { downloads } = useEngineTelemetry();
-  const { showNotice } = useEngineActions();
+  const { showNotice, pauseDownload, resumeDownload } = useEngineActions();
   const actions = useDownloadActions();
   const blockCtx = useLiveBlockContext();
   const subtitleAvail = useSubtitleAvailability();
@@ -92,6 +95,13 @@ export default function DownloadScreen() {
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Update link on a paused download (`specs/link-downloads`). All of it is memory only: leaving the page or Android
+  // closing Maglev leaves the download as the engine has it, paused with its progress.
+  const [linkOpen, setLinkOpen] = useState(false);
+  // Update link paused this download, so it runs again once it has a link, or when you keep the old one.
+  const [resumeAfter, setResumeAfter] = useState(false);
+  // The engine refused the link as another file: Keep the old link or Start over with this one.
+  const [choice, setChoice] = useState<{ message: string; url: string } | null>(null);
 
   // An id that is not in the list (removed, or a stale link) shows the missing state below.
   const d = useMemo(() => downloads.find((x) => x.id === id) ?? null, [downloads, id]);
@@ -101,7 +111,24 @@ export default function DownloadScreen() {
     setLink('');
     setLinkError(null);
     setBusy(false);
+    setLinkOpen(false);
+    setResumeAfter(false);
+    setChoice(null);
   }, [id]);
+
+  // A download that leaves its pause (you resumed it, it finished, it was removed) closes Update link and its choice.
+  const state = d?.state;
+  const prevState = useRef(state);
+  useEffect(() => {
+    const was = prevState.current;
+    prevState.current = state;
+    if (was === 'paused' && state !== 'paused') {
+      setLinkOpen(false);
+      setResumeAfter(false);
+      setChoice(null);
+      setLinkError(null);
+    }
+  }, [state]);
 
   // Opening the page of a finished download is a check point: Maglev looks at its file, so a file deleted outside
   // Maglev shows as such here rather than offering Open. The answer arrives with the next telemetry.
@@ -127,11 +154,76 @@ export default function DownloadScreen() {
       setLinkError(null);
       const res = await actions.newLink(d.id, text);
       setBusy(false);
-      if (res.ok) setLink('');
-      else setLinkError(res.code === 'FILE_CHANGED' ? 'That link is a different file.' : res.message || "Couldn't use that link.");
+      const out = relinkOutcome(res, d.state);
+      if (out.kind === 'error') {
+        setLinkError(out.message);
+        return;
+      }
+      if (out.kind === 'choose') {
+        setChoice({ message: out.message, url: text });
+        return;
+      }
+      setLink('');
+      if (d.state === 'paused') {
+        setLinkOpen(false);
+        // The same file: back to what it was doing before Update link.
+        if (resumeAfter) void resumeDownload(d.id);
+        setResumeAfter(false);
+        showNotice({ message: RELINK.updated }, 2500);
+      }
     },
-    [d, actions],
+    [d, actions, resumeAfter, resumeDownload, showNotice],
   );
+
+  // Update link: a downloading download is paused first and runs again afterwards.
+  const startUpdateLink = useCallback(async () => {
+    if (!d) return;
+    if (d.state === 'downloading') {
+      const ok = await pauseDownload(d.id);
+      if (!ok) return;
+      setResumeAfter(true);
+    }
+    setLink('');
+    setLinkError(null);
+    setChoice(null);
+    setLinkOpen(true);
+  }, [d, pauseDownload]);
+
+  // Keep the old link, or close Update link: nothing changed, so the download goes back to what it was doing.
+  const keepOldLink = useCallback(() => {
+    if (!d) return;
+    setChoice(null);
+    setLinkOpen(false);
+    setLink('');
+    setLinkError(null);
+    if (resumeAfter && d.state === 'paused') void resumeDownload(d.id);
+    setResumeAfter(false);
+  }, [d, resumeAfter, resumeDownload]);
+
+  const startOver = useCallback(async () => {
+    if (!d || !choice) return;
+    setBusy(true);
+    const res = await actions.newLink(d.id, choice.url, { restart: true });
+    setBusy(false);
+    if (!res.ok) {
+      setChoice(null);
+      setLinkError(res.message || RELINK.failed);
+      return;
+    }
+    setChoice(null);
+    setLinkOpen(false);
+    setResumeAfter(false);
+    setLink('');
+  }, [d, choice, actions]);
+
+  // Get a new link from the page: the browser opens it in a new tab and offers the found file for this download.
+  const linkFromPage = useCallback(() => {
+    if (!d?.pageUrl) return;
+    openBrowser(router, { url: d.pageUrl, newTab: true, relink: d.id, relinkResume: resumeAfter });
+    // The browser runs it again after, so this page does not.
+    setResumeAfter(false);
+    setLinkOpen(false);
+  }, [d, router, resumeAfter]);
 
   const pasteLink = useCallback(async () => {
     let clip = '';
@@ -208,6 +300,9 @@ export default function DownloadScreen() {
   // Share and the big Open need the file; a file deleted outside Maglev offers Download again and Remove from list instead.
   const fileThere = finished && !d.fileMissing;
   const problem = needsNewLink(d) ? linkProblem(d) : null;
+  const updating = !problem && linkOpen && d.state === 'paused';
+  const offerUpdate = !problem && !updating && canUpdateLink(d);
+  const fromPage = canOpenPageForLink(d);
   const host = sourceHost(d.urlDisplay);
 
   const removeNow = (deleteFiles: boolean) => {
@@ -291,21 +386,24 @@ export default function DownloadScreen() {
       {d.state === 'paused' && d.pausedBy === 'wifi_only' ? <Text style={[styles.hint, styles.block]}>{WIFI_ANYWAY_NOTE}</Text> : null}
       {caption ? <Text style={[styles.hint, styles.block]}>{caption}</Text> : null}
 
-      {/* Link problem: "Why it stopped" in WhyHeld's style, then the field and Paste / Update link. */}
-      {problem ? (
+      {/* Link problem: "Why it stopped" in WhyHeld's style, then the field and Paste / Update link.
+          Update link on a paused download shows the same field without the why. */}
+      {problem || updating ? (
         <View style={styles.block}>
-          <View style={styles.why} testID="why-stopped">
-            <Text style={styles.whyHeading} accessibilityRole="header">
-              Why it stopped
-            </Text>
-            <View style={styles.whyItem}>
-              <Text style={styles.whyTitle}>{problem.title}</Text>
-              <Text style={styles.whyBody}>{problem.body}</Text>
+          {problem ? (
+            <View style={styles.why} testID="why-stopped">
+              <Text style={styles.whyHeading} accessibilityRole="header">
+                Why it stopped
+              </Text>
+              <View style={styles.whyItem}>
+                <Text style={styles.whyTitle}>{problem.title}</Text>
+                <Text style={styles.whyBody}>{problem.body}</Text>
+              </View>
             </View>
-          </View>
-          <View style={styles.linkBox}>
+          ) : null}
+          <View style={problem ? styles.linkBox : styles.stack}>
             <TextField
-              label="Paste a new link to the same file"
+              label={RELINK.fieldLabel}
               value={link}
               onChangeText={(t) => {
                 setLink(t);
@@ -323,9 +421,12 @@ export default function DownloadScreen() {
                 <Button label="Paste" icon="clipboard" variant="secondary" fullWidth loading={busy} onPress={() => void pasteLink()} />
               </View>
               <View style={styles.half}>
-                <Button label="Update link" fullWidth disabled={!link.trim() || busy} onPress={() => void applyLink(link)} />
+                <Button label={RELINK.update} fullWidth disabled={!link.trim() || busy || choice != null} onPress={() => void applyLink(link)} />
               </View>
             </View>
+            {choice && d.state === 'paused' ? <RelinkChoice message={choice.message} busy={busy} onKeep={keepOldLink} onStartOver={() => void startOver()} /> : null}
+            {fromPage && !choice ? <Button label={RELINK.fromPage} icon="external" variant="secondary" fullWidth disabled={busy} onPress={linkFromPage} /> : null}
+            {updating && !choice ? <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={keepOldLink} /> : null}
           </View>
         </View>
       ) : null}
@@ -343,6 +444,7 @@ export default function DownloadScreen() {
             onPress={() => (a.kind === 'remove' ? removeNow(false) : actions.run(d, a))}
           />
         ))}
+        {offerUpdate ? <Button label={RELINK.update} icon="link" variant="secondary" fullWidth onPress={() => void startUpdateLink()} /> : null}
         {fileThere ? (
           <View style={styles.row}>
             <View style={styles.half}>
