@@ -790,6 +790,7 @@ export const updateCopy = {
     downloadSize: (size: string) => `Download · ${size}`,
     unsigned: "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
     later: 'Later',
+    openNetwork: 'Open network settings',
     skip: 'Skip this version',
     checkAgain: 'Check again',
     stillNewest: 'This is still the newest version.',
@@ -803,12 +804,17 @@ export const updateCopy = {
     confirm: 'Confirm on the screen Android shows.',
     ready: (version: string) => `Maglev ${version} is ready`,
   },
+  /** Two-sentence status lines on the card; they name the setting and the way out, so they run past the notice length. */
+  blockedBy: {
+    wifi: 'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
+    vpn: 'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
+  },
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
     restartWarning: 'Maglev restarts to finish. Downloads pick up where they left off.',
     downloadFailed: "Couldn't download the update. Try again.",
-    blocked: 'Your network settings block this download right now.',
+    blocked: "Can't download right now. Check your connection, then try again.",
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",
     cantInstallHere: "This update can't install on this phone.",
