@@ -9,7 +9,16 @@ import { Button, Chip, Screen, SectionHeader, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 
 /** Sub-screen shell: header with back, scrolling body, instant-apply content. */
-export function SettingsPage({ title, children }: { title: string; children: React.ReactNode }) {
+export function SettingsPage({
+  title,
+  children,
+  scrollToRef,
+}: {
+  title: string;
+  children: React.ReactNode;
+  /** Filled with the page's scroll function, so a control on the page can bring another part into view. */
+  scrollToRef?: React.MutableRefObject<((y: number, animated: boolean) => void) | null>;
+}) {
   const router = useRouter();
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -20,6 +29,7 @@ export function SettingsPage({ title, children }: { title: string; children: Rea
     return entry ? { title: entry.title, section: entry.section } : null;
   }, [focus]);
   const scrollTo = useCallback((y: number, animated: boolean) => scrollRef.current?.scrollTo({ y, animated }), []);
+  if (scrollToRef) scrollToRef.current = scrollTo;
   // Clear the param so coming back to this page does not scroll again.
   // A cold start can still be mounting the root navigator when the highlight ends; setParams then throws and closed the
   // app (on a phone, "Attempted to navigate before mounting the Root Layout", stack top setParams). Clearing the

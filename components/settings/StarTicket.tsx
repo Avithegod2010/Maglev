@@ -1,10 +1,10 @@
 import React, { useMemo, useRef } from 'react';
-import { Animated, Easing, Linking, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { updateStarState } from '../../utils/prefs/star';
 import { afterStarred } from '../../utils/star';
-import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { PressableScale } from '../ui';
+import { ThemeColors } from '../../constants/theme';
+import { TicketShell } from './TicketShell';
 import { useReduceMotion } from '../motion';
 
 export const REPO_URL = 'https://github.com/Kaos599/Maglev';
@@ -18,8 +18,6 @@ const starTicketCopy = {
   hint: 'Opens Maglev on GitHub',
 } as const;
 
-const NOTCH = 18;
-const DASHES = 9;
 const BURST_STEPS = 4;
 const BURST_MS = 480; // design-exception: a one-off celebration burst, longer than the 250 ms ceiling on purpose; linear because the sprite steps carry the pace
 const BURST_REACH = 34;
@@ -59,8 +57,8 @@ function stepped(progress: Animated.Value, reach: number): Animated.AnimatedInte
 
 /** A lime ticket asking for a GitHub star. The whole ticket is one button. */
 export function StarTicket() {
-  const { colors, dark } = useTheme();
-  const s = useMemo(() => makeStyles(colors, dark), [colors, dark]);
+  const { colors } = useTheme();
+  const s = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
   const progress = useRef(new Animated.Value(0)).current;
 
@@ -78,35 +76,16 @@ export function StarTicket() {
 
   return (
     <View style={s.wrap}>
-      <PressableScale
+      <TicketShell
+        top={starTicketCopy.top}
+        title={starTicketCopy.title}
+        body={starTicketCopy.body}
+        stub={starTicketCopy.stub}
+        stubIcon={<PixelStar color={colors.onAccent} />}
+        label={starTicketCopy.label}
+        hint={starTicketCopy.hint}
         onPress={open}
-        haptic="tap"
-        accessibilityRole="button"
-        accessibilityLabel={starTicketCopy.label}
-        accessibilityHint={starTicketCopy.hint}
-        style={s.ticket}
-      >
-        <View style={s.main}>
-          <Text style={s.top} numberOfLines={1}>
-            {starTicketCopy.top}
-          </Text>
-          <Text style={s.title} numberOfLines={1} adjustsFontSizeToFit>
-            {starTicketCopy.title}
-          </Text>
-          <Text style={s.body}>{starTicketCopy.body}</Text>
-        </View>
-        <View style={s.dashes}>
-          {Array.from({ length: DASHES }, (_, i) => (
-            <View key={i} style={s.dash} />
-          ))}
-        </View>
-        <View style={s.stub}>
-          <PixelStar color={colors.onAccent} />
-          <Text style={s.stubLabel}>{starTicketCopy.stub}</Text>
-        </View>
-        <View style={[s.notch, s.notchLeft]} />
-        <View style={[s.notch, s.notchRight]} />
-      </PressableScale>
+      />
       <View style={s.burst} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {DIRS.map(([dx, dy], i) => (
           <Animated.View
@@ -123,29 +102,9 @@ export function StarTicket() {
   );
 }
 
-// On the dark themes the lime fill gives dark text high contrast, so the top line and body can sit softer.
-// On light the fill is the darker accent and white text needs full opacity.
-const makeStyles = (c: ThemeColors, dark: boolean) =>
+const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     wrap: { alignSelf: 'stretch' },
-    ticket: {
-      flexDirection: 'row',
-      alignItems: 'stretch',
-      backgroundColor: c.accent,
-      borderRadius: radius.md,
-      minHeight: 96,
-    },
-    main: { flex: 1, paddingVertical: spacing.lg, paddingLeft: spacing.xl, paddingRight: spacing.md, gap: spacing.xs, justifyContent: 'center' },
-    top: { ...type.brand, fontSize: 9, letterSpacing: 0.5, color: c.onAccent, opacity: dark ? 0.7 : 1 }, // design-exception: ticket label in a fixed-size stub, 9 px Silkscreen
-    title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.onAccent },
-    body: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.onAccent, opacity: dark ? 0.8 : 1 },
-    dashes: { width: 2, marginVertical: spacing.md, justifyContent: 'space-between' },
-    dash: { width: 2, height: 4, backgroundColor: c.onAccent, opacity: 0.45 },
-    stub: { width: 76, alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
-    stubLabel: { ...type.brand, fontSize: type.size.xs, color: c.onAccent },
-    notch: { position: 'absolute', top: '50%', marginTop: -NOTCH / 2, width: NOTCH, height: NOTCH, borderRadius: NOTCH / 2, backgroundColor: c.bg },
-    notchLeft: { left: -NOTCH / 2 },
-    notchRight: { right: -NOTCH / 2 },
     burst: { position: 'absolute', right: 38, top: '50%', width: 0, height: 0 },
     spark: { position: 'absolute', width: 6, height: 6, left: -3, top: -3 },
     sparkLime: { backgroundColor: c.accent },

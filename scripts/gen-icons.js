@@ -21,6 +21,10 @@ const MAP = {
   'tab-search': 'search',
   'tab-feeds': 'rss',
   'tab-settings': 'settings-cog',
+  // support and about
+  heart: 'heart',
+  upi: 'qr-code',
+  code: 'code',
   // actions
   plus: 'plus',
   minus: 'minus',

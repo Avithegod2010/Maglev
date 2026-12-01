@@ -28,4 +28,34 @@ export const aboutExtrasCopy = {
     title: "What's new",
     none: 'There are no notes for this version.',
   },
+  support: {
+    title: 'Support Maglev',
+    intro: 'Maglev is free and has no ads. If it helps you, you can chip in.',
+    sponsors: { title: 'GitHub Sponsors', subtitle: 'Monthly or one-time', hint: 'Opens GitHub Sponsors' },
+    upi: {
+      title: 'UPI (India)',
+      subtitle: 'dayal.28@superyes · opens your UPI app',
+      hint: 'Opens your UPI app',
+      noApp: 'No UPI app found. UPI ID copied.',
+    },
+    ticket: {
+      top: 'FREE · NO ADS · OPEN SOURCE',
+      title: 'Enjoying Maglev? Support it',
+      body: 'GitHub Sponsors or UPI. Every bit keeps it going.',
+      stub: 'TIP',
+      label: 'Enjoying Maglev? Support it',
+      hint: 'Jumps to the Support Maglev card',
+    },
+  },
+  carousel: {
+    region: 'Promotions, 2 items',
+    slide: (n: number, total: number, name: string) => `${n} of ${total}: ${name}`,
+    starName: 'Give Maglev a star on GitHub',
+    supportName: 'Support Maglev',
+    show: (n: number, total: number) => `Show item ${n} of ${total}`,
+  },
 } as const;
+
+export const SPONSORS_URL = 'https://github.com/sponsors/Kaos599';
+export const UPI_ID = 'dayal.28@superyes';
+export const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=Maglev`;

@@ -1,0 +1,86 @@
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../../context/ThemeContext';
+import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { PressableScale } from '../ui';
+
+// Fixed so both tickets in the carousel are the same height and it never jumps. Fits a 2-line title and a 2-line body.
+const TICKET_HEIGHT = 112;
+const NOTCH = 18;
+const DASHES = 9;
+
+export interface TicketShellProps {
+  top: string;
+  title: string;
+  body: string;
+  /** Stub caption under the stub icon. */
+  stub: string;
+  /** The glyph above the caption. Drawn in the on-accent colour by the caller. */
+  stubIcon: React.ReactNode;
+  label: string;
+  hint: string;
+  onPress: () => void;
+}
+
+/** The lime ticket body shared by every About ticket: main text, perforation, stub and the two notches. The whole ticket is one button. */
+export function TicketShell({ top, title, body, stub, stubIcon, label, hint, onPress }: TicketShellProps) {
+  const { colors, dark } = useTheme();
+  const s = useMemo(() => makeStyles(colors, dark), [colors, dark]);
+  return (
+    <PressableScale
+      onPress={onPress}
+      haptic="tap"
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      style={s.ticket}
+    >
+      <View style={s.main}>
+        <Text style={s.top} numberOfLines={1}>
+          {top}
+        </Text>
+        <Text style={s.title} numberOfLines={2}>
+          {title}
+        </Text>
+        <Text style={s.body} numberOfLines={2}>
+          {body}
+        </Text>
+      </View>
+      <View style={s.dashes}>
+        {Array.from({ length: DASHES }, (_, i) => (
+          <View key={i} style={s.dash} />
+        ))}
+      </View>
+      <View style={s.stub}>
+        {stubIcon}
+        <Text style={s.stubLabel}>{stub}</Text>
+      </View>
+      <View style={[s.notch, s.notchLeft]} />
+      <View style={[s.notch, s.notchRight]} />
+    </PressableScale>
+  );
+}
+
+// On the dark themes the lime fill gives dark text high contrast, so the top line and body can sit softer.
+// On light the fill is the darker accent and white text needs full opacity.
+const makeStyles = (c: ThemeColors, dark: boolean) =>
+  StyleSheet.create({
+    ticket: {
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      backgroundColor: c.accent,
+      borderRadius: radius.md,
+      height: TICKET_HEIGHT,
+    },
+    main: { flex: 1, minWidth: 0, paddingVertical: spacing.md, paddingLeft: spacing.xl, paddingRight: spacing.md, gap: spacing.xs, justifyContent: 'center' },
+    top: { ...type.brand, fontSize: 9, letterSpacing: 0.5, color: c.onAccent, opacity: dark ? 0.7 : 1 }, // design-exception: ticket label in a fixed-size stub, 9 px Silkscreen
+    title: { ...type.bodyStrong, fontSize: type.size.xl, lineHeight: 22, color: c.onAccent },
+    body: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.onAccent, opacity: dark ? 0.8 : 1 },
+    dashes: { width: 2, marginVertical: spacing.md, justifyContent: 'space-between' },
+    dash: { width: 2, height: 4, backgroundColor: c.onAccent, opacity: 0.45 },
+    stub: { width: 76, alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
+    stubLabel: { ...type.brand, fontSize: type.size.xs, color: c.onAccent },
+    notch: { position: 'absolute', top: '50%', marginTop: -NOTCH / 2, width: NOTCH, height: NOTCH, borderRadius: NOTCH / 2, backgroundColor: c.bg },
+    notchLeft: { left: -NOTCH / 2 },
+    notchRight: { right: -NOTCH / 2 },
+  });
