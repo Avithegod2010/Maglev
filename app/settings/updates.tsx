@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -34,7 +34,9 @@ import {
   skipThisVersion,
   syncUpdateSchedule,
   useCheckNote,
+  recheckWifiWait,
   useRechecking,
+  wifiOnlyIsOn,
 } from '../../utils/update';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
@@ -222,6 +224,12 @@ export default function UpdatesSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [cardOpen, setCardOpen] = useState(false);
+  // Back from Settings > Network with Wi-Fi only turned off: a download that waited on it starts.
+  useFocusEffect(
+    useCallback(() => {
+      void recheckWifiWait();
+    }, []),
+  );
   const [unsignedAsk, setUnsignedAsk] = useState(false);
   const note = useCheckNote();
   const appVersion = Constants.expoConfig?.version ?? '—';
@@ -476,7 +484,8 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
   const blockedBy =
     (state.kind === 'downloadFailed' && state.code === 'BLOCKED') || state.kind === 'waitingForWifi' ? getBlockedBy() : null;
-  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly';
+  // From the setting as it is now: turned off, the wait is no longer about the rule.
+  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly' && wifiOnlyIsOn();
   // Reuses the settings-search focus param so the row that holds the download is scrolled to and highlighted.
   const openNetwork = () => {
     onClose();

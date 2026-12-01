@@ -19,9 +19,12 @@ import {
   blockedDownloadOutcome,
   blockReason,
   dropsFind,
+  addRefused,
   installStalled,
+  isRefused,
   isUploading,
   networkAllows,
+  RECHECK_ON,
   safeToInstall,
   type UpdateNet,
 } from './rules.ts';
@@ -79,6 +82,10 @@ function emit() {
  */
 let blockedBy: 'wifiOnly' | 'vpnOnly' | null = null;
 export const getBlockedBy = () => blockedBy;
+/** The Wi-Fi only setting right now, so the card never shows a rule the user has since turned off. */
+export const wifiOnlyIsOn = (): boolean => rules().wifiOnly;
+/** The card's way to re-read the network when its screen comes back into view. */
+export const recheckWifiWait = (): Promise<void> => pollWifi();
 /** Why the last check or install couldn't finish, with GitHub's retry time when it gave one. */
 let failure: { code: string; retryAt: number | null } | null = null;
 export const getFailure = () => failure;
@@ -194,18 +201,40 @@ async function loadSource(): Promise<void> {
  * network rules, and always lands on a result the About screen can show.
  */
 export function checkNow(opts: { manual: boolean }): Promise<boolean> {
-  return singleFlight(() => runCheckNow(opts));
+  return singleFlight(opts.manual ? 'manual' : 'auto', () => runCheckNow(opts));
 }
 
-/** A check asked for while one runs joins it, so two never fetch, route or write at once. */
-let inFlight: Promise<boolean> | null = null;
-function singleFlight(run: () => Promise<boolean>): Promise<boolean> {
-  if (inFlight) return inFlight;
+type FlightKey = 'auto' | 'manual' | 'unsigned' | 'recheck';
+let inFlight: { key: FlightKey; p: Promise<unknown> } | null = null;
+/**
+ * One check at a time. A call of the same kind joins the one running, and so does an automatic check that finds a
+ * manual one running. Any other kind waits for it to end and then runs its own: a manual tap must not be answered by
+ * an automatic check's rules, nor an unsigned request by a signed one.
+ */
+async function singleFlight<T>(key: FlightKey, run: () => Promise<T>): Promise<T> {
+  for (;;) {
+    const cur = inFlight;
+    if (!cur) break;
+    if (cur.key === key || (key === 'auto' && cur.key === 'manual')) return cur.p as Promise<T>;
+    await cur.p.catch(() => {});
+  }
   const p = run().finally(() => {
-    if (inFlight === p) inFlight = null;
+    if (inFlight?.p === p) inFlight = null;
   });
-  inFlight = p;
+  inFlight = { key, p };
   return p;
+}
+
+/** Which source answered the last check: `github` can't see a patch release published without the latest mark. */
+let checkSource: 'api' | 'github' = 'api';
+
+/**
+ * A check got an answer. Only an answer the API gave, or a find, spends the day: github.com's manifest saying "nothing
+ * new" may simply not see a patch release, so that one is tried again in an hour like a failure.
+ */
+function noteCheckDone(found: boolean): void {
+  if (checkSource === 'github' && !found) noteCheckFailed();
+  else updateUpdatePrefs({ lastCheckAt: Date.now() });
 }
 
 /** A failed check keeps the day's gate open and notes the time: the next automatic try is an hour away. */
@@ -220,9 +249,9 @@ async function runCheckNow(opts: { manual: boolean }): Promise<boolean> {
     managedCheck = { status: 'checking' };
     emit();
     try {
-      const info = await runCheck();
+      const info = await runCheck(t);
       managedCheck = info ? { status: 'newer', info } : { status: 'upToDate' };
-      updateUpdatePrefs({ lastCheckAt: Date.now() });
+      noteCheckDone(!!info);
     } catch {
       managedCheck = { status: 'failed' };
       noteCheckFailed();
@@ -232,9 +261,9 @@ async function runCheckNow(opts: { manual: boolean }): Promise<boolean> {
   }
   if (dispatch({ type: 'check' }, t).kind !== 'checking') return false;
   try {
-    const info = await runCheck();
+    const info = await runCheck(t);
     // Only a check that got an answer counts for the 24 h gate.
-    updateUpdatePrefs({ lastCheckAt: Date.now() });
+    noteCheckDone(!!info);
     const before = state;
     const after = dispatch({ type: 'checked', info, skippedVersion: getUpdatePrefs().skippedVersion, manual: opts.manual }, t);
     if (after !== before) {
@@ -257,7 +286,7 @@ async function runCheckNow(opts: { manual: boolean }): Promise<boolean> {
  */
 export function checkUnsignedNow(): Promise<boolean> {
   if (managedBy || signer === 'foreign') return Promise.resolve(false);
-  return singleFlight(async () => {
+  return singleFlight('unsigned', async () => {
     if (dispatch({ type: 'check' }, 'tap').kind !== 'checking') return false;
     const res = await maglevEngine.checkUpdateUnsigned(installedVersion()).catch(() => null);
     if (!res || !res.ok) {
@@ -294,12 +323,13 @@ const releasesFetch: FetchImpl = async (url, init) => {
  * at all (dev, web) does the app read the list itself. A failed native check throws: it never falls back to an
  * unsigned read on its own.
  */
-async function runCheck(): Promise<UpdateInfo | null> {
+async function runCheck(t: UpdateTrigger = 'auto'): Promise<UpdateInfo | null> {
   if (installedVersionCode === null) await loadSource();
   const res = await maglevEngine.checkUpdate(installedVersion());
   if (res.ok) {
     failure = null;
-    audit('auto', 'checkResult', state.kind, state.kind, res.source === 'github' ? `${res.reason}+github` : res.reason);
+    checkSource = res.source === 'github' ? 'github' : 'api';
+    audit(t, 'checkResult', state.kind, state.kind, res.source === 'github' ? `${res.reason}+github` : res.reason);
     checkNote = { reason: res.reason, newerAndroid: res.newerAndroid };
     dropPulled(res.pulled);
     emit();
@@ -307,9 +337,10 @@ async function runCheck(): Promise<UpdateInfo | null> {
   }
   if (res.code !== 'UNSUPPORTED' && res.code !== 'ENGINE_UNAVAILABLE') {
     failure = { code: res.code, retryAt: res.retryAt ?? null };
-    audit('auto', 'checkResult', state.kind, state.kind, res.code);
+    audit(t, 'checkResult', state.kind, state.kind, res.code);
     throw new Error(res.code);
   }
+  checkSource = 'api';
   return checkForUpdate(releasesFetch, { version: installedVersion(), versionCode: installedVersionCode ?? -1 });
 }
 
@@ -332,6 +363,8 @@ function dropPulled(pulled: readonly number[]): void {
 async function routeFound(t: UpdateTrigger = 'auto'): Promise<void> {
   if (state.kind !== 'available') return;
   const prefs = getUpdatePrefs();
+  // A file that just failed its checks isn't fetched again by itself; the card still offers it on a tap.
+  if (isRefused(getUpdatePrefs().refused, state.info.sha256, Date.now())) return;
   const net = await readNet();
   const unmetered = autoDownloadAllowed(net, rules());
   const next = dispatch({ type: 'route', mode: prefs.updateMode, unmetered }, t);
@@ -359,7 +392,10 @@ function stopWifiWatch() {
 }
 async function pollWifi(): Promise<void> {
   if (state.kind !== 'waitingForWifi') return stopWifiWatch();
-  if (autoDownloadAllowed(await readNet(), rules())) {
+  const net = await readNet();
+  // Wi-Fi only was the reason for the wait: once it is off (or the link is Wi-Fi), the tapped download goes ahead.
+  const ruleCleared = blockedBy === 'wifiOnly' && networkAllows(net, rules());
+  if (ruleCleared || autoDownloadAllowed(net, rules())) {
     const next = dispatch({ type: 'wifi' });
     if (next.kind === 'downloading') void runDownload(next.info);
     stopWifiWatch();
@@ -406,6 +442,11 @@ export async function syncUpdateSchedule(): Promise<void> {
     .catch(() => {});
 }
 
+/** A file that failed its checks is skipped by the automatic path for a day. */
+function refuse(sha256: string): void {
+  updateUpdatePrefs({ refused: addRefused(getUpdatePrefs().refused, sha256, Date.now()) });
+}
+
 async function runDownload(info: UpdateInfo, t: UpdateTrigger = 'auto'): Promise<void> {
   const res = await maglevEngine.downloadUpdate(info.apkUrl, info.sha256, info.size, rules().vpnOnly).catch(
     () => ({ ok: false as const, code: 'NETWORK', message: '' }),
@@ -416,9 +457,11 @@ async function runDownload(info: UpdateInfo, t: UpdateTrigger = 'auto'): Promise
     if (res.code === 'BLOCKED') blockedBy = 'vpnOnly';
     const gone = dropsFind(res.code);
     if (gone) updateUpdatePrefs({ pending: null, available: null });
+    if (res.code === 'UPDATE_INVALID') refuse(info.sha256);
     dispatch({ type: 'downloadFailed', code: res.code }, t);
-    // The find is gone (failed checks, can't install here, pulled): pick again at once, and the card offers no retry.
-    if (gone) void checkNow({ manual: false });
+    // The find is gone (can't install here, pulled, superseded): pick again at once, and the card offers no retry.
+    // Not for UPDATE_INVALID: the same file would come back and fail again, so its failure stays on the card.
+    if (RECHECK_ON.includes(res.code)) void checkNow({ manual: false });
     return;
   }
   // A manual unsigned find is never kept for a restart: it was shown once, for this session. A signed find and the
@@ -480,6 +523,7 @@ async function sendInstall(path: string, silent: boolean, stateSha: string, t: U
 function handleInstallResult(e: UpdateResultEvent): void {
   if (!e.ok) {
     if (e.code === 'MANAGED') return;
+    failure = { code: e.code, retryAt: e.retryAt ?? null };
     dispatch({ type: 'installFailed', code: e.code });
     afterInstallFailed(e.code);
   } else if (e.status === 'needs_user') {
@@ -496,9 +540,14 @@ function handleInstallResult(e: UpdateResultEvent): void {
  */
 async function reconcileInstall(): Promise<void> {
   if (state.kind !== 'installing' || installCalling) return;
-  const res = await maglevEngine.installStatus().catch(() => null);
+  const res = await maglevEngine.installStatus(false).catch(() => null);
   if (state.kind !== 'installing' || installCalling) return;
-  if (res && res.ok && res.result) return handleInstallResult(res.result);
+  if (res && res.ok && res.result) {
+    handleInstallResult(res.result);
+    // Only now, with it applied, is it forgotten natively.
+    void maglevEngine.installStatus(true).catch(() => {});
+    return;
+  }
   const live = res && res.ok ? res.live : null;
   if (!installStalled({ live, since: installingSince, now: Date.now() })) return;
   stalledSha = state.info.sha256;
@@ -511,8 +560,13 @@ async function reconcileInstall(): Promise<void> {
  */
 function afterInstallFailed(code: string): void {
   if (!dropsFind(code)) return;
+  const held = 'info' in state ? state.info : null;
   updateUpdatePrefs({ pending: null, available: null });
-  void checkNow({ manual: false });
+  if (code === 'UPDATE_INVALID') {
+    if (held) refuse(held.sha256);
+    return;
+  }
+  if (RECHECK_ON.includes(code)) void checkNow({ manual: false });
 }
 
 /** The card's "allow installs" button: opens the system screen. The install retries once on return. */
@@ -581,7 +635,11 @@ export function useRechecking(): boolean {
  * else is the pick now: the find is forgotten and the result is shown like any check (and, for the daily check,
  * routed by mode and network). A failed check keeps the find; the install checks again anyway.
  */
-async function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed' | null> {
+function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed' | null> {
+  return singleFlight('recheck', () => recheckFindNow(manual));
+}
+
+async function recheckFindNow(manual: boolean): Promise<'same' | 'changed' | 'failed' | null> {
   const kind = state.kind;
   const held = 'info' in state ? state.info : null;
   if (!held || rechecking || !HOLDING.includes(kind)) return null;
@@ -590,8 +648,8 @@ async function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed
   const t: UpdateTrigger = manual ? 'tap' : 'auto';
   let info: UpdateInfo | null;
   try {
-    info = await runCheck();
-    updateUpdatePrefs({ lastCheckAt: Date.now() });
+    info = await runCheck(t);
+    noteCheckDone(!!info);
   } catch {
     noteCheckFailed();
     return 'failed';

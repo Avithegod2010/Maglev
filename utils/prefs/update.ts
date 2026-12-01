@@ -15,6 +15,8 @@ export interface UpdatePrefs {
   lastCheckAt: number | null;
   /** Epoch ms of the last check that failed, or null. An automatic check may try again an hour after it. */
   lastCheckFailedAt: number | null;
+  /** Files that failed Maglev's checks, by SHA-256 and time: the automatic path skips them for a day. */
+  refused: { sha256: string; at: number }[];
   /**
    * The release the automatic check ignores, as `skipKey` gives it (the base versionCode, or a version name for an
    * older find). The manual check still shows it.
@@ -37,7 +39,7 @@ const UPDATE_MODES: readonly UpdateMode[] = ['ask', 'download', 'auto'];
 const KEY = 'maglev.update.prefs.v1';
 
 export function defaultUpdatePrefs(): UpdatePrefs {
-  return { updateMode: 'download', updateAutoCheck: true, lastCheckAt: null, lastCheckFailedAt: null, skippedVersion: null, pending: null, available: null, notifiedVersion: null, showHighlights: true, videoSitesAuto: true, videoSitesMobile: false };
+  return { updateMode: 'download', updateAutoCheck: true, lastCheckAt: null, lastCheckFailedAt: null, refused: [], skippedVersion: null, pending: null, available: null, notifiedVersion: null, showHighlights: true, videoSitesAuto: true, videoSitesMobile: false };
 }
 
 function normalizeInfo(raw: unknown): UpdateInfo | null {
@@ -76,6 +78,11 @@ export function normalizeUpdatePrefs(raw: unknown): UpdatePrefs {
     updateAutoCheck: o.updateAutoCheck !== false,
     lastCheckAt: typeof o.lastCheckAt === 'number' && Number.isFinite(o.lastCheckAt) ? o.lastCheckAt : null,
     lastCheckFailedAt: typeof o.lastCheckFailedAt === 'number' && Number.isFinite(o.lastCheckFailedAt) ? o.lastCheckFailedAt : null,
+    refused: Array.isArray(o.refused)
+      ? (o.refused as unknown[])
+          .filter((r): r is { sha256: string; at: number } => !!r && typeof (r as { sha256?: unknown }).sha256 === 'string' && /^[0-9a-f]{64}$/.test((r as { sha256: string }).sha256) && Number.isFinite((r as { at?: unknown }).at))
+          .slice(-8)
+      : [],
     skippedVersion: typeof o.skippedVersion === 'string' && o.skippedVersion !== '' ? o.skippedVersion : null,
     pending: info && p && typeof p.path === 'string' && p.path !== '' ? { info, path: p.path } : null,
     available: normalizeInfo(o.available),

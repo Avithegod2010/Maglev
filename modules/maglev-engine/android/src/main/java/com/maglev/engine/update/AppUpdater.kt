@@ -48,8 +48,6 @@ object AppUpdater {
     private const val PROGRESS_EVERY_MS = 250L
     private const val PREFS = "maglev_update"
     private const val KEY_INSTALLING = "installing_version"
-    /** With no fresh check possible, a file that passes `verify` still installs if a check succeeded this recently. */
-    private const val RECHECK_GRACE_MS = 24L * 60 * 60 * 1000
 
     /** Set by MaglevEngineModule on activity foreground and background. */
     @Volatile
@@ -514,7 +512,7 @@ object AppUpdater {
         if (!Regex("^[0-9a-fA-F]{64}$").matches(sha256)) return failure("UPDATE_INVALID", INVALID)
         val sha = sha256.lowercase()
         UpdateStore.clearIfUpdated(context)
-        UpdateStore.takeResult(context)
+        UpdateStore.clearResult(context)
         val offer = UpdateStore.offerFor(context, sha)
         val expect = expectFor(context, sha)
         // Only a release found through a verified manifest installs without a tap, whatever the caller asked.
@@ -533,16 +531,12 @@ object AppUpdater {
                 deleteRelease(context, sha)
                 return failure(againCode ?: "UPDATE_SUPERSEDED", "This update is no longer offered.")
             }
-            // Neither source answered. The file goes on to `verify` below, which holds it to the signed size, hash,
-            // versionCode, signer and the saved pulled list, so it may install when a check succeeded recently.
-            // Without one, wait: nothing says this release is still safe.
+            // No answer that settles it from the API or from github.com. Nothing says this release isn't pulled, so
+            // it waits: a file that passed its checks earlier is not proof of that.
             else -> {
-                if (!UpdateStore.checkedWithin(context, RECHECK_GRACE_MS)) {
-                    UpdateAudit.record(context, "system", "recheck", "installing", "refused", "CHECK_FIRST")
-                    return failure("CHECK_FIRST", "Couldn't check the update again. Try again later.")
-                        .plus("retryAt" to again.retryAt?.toDouble())
-                }
-                UpdateAudit.record(context, "system", "recheck", "installing", "installing", "grace:$againCode")
+                UpdateAudit.record(context, "system", "recheck", "installing", "refused", "CHECK_FIRST")
+                return failure("CHECK_FIRST", "Couldn't check the update again. Try again later.")
+                    .plus("retryAt" to again.retryAt?.toDouble())
             }
         }
         val refused = verify(context, file, expect)
@@ -562,6 +556,8 @@ object AppUpdater {
         val version = archive?.versionName
         val code = archive?.let { versionOf(it) } ?: 0L
         val installer = pm.packageInstaller
+        // A session left by an earlier try (a stuck confirm screen, a killed install) would hold its own copy of the file.
+        UpdateStore.installing(context)?.sessionId?.let { abandon(installer, it) }
         var sessionId = -1
         return try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -612,14 +608,15 @@ object AppUpdater {
 
     /**
      * For an install the app thinks is running: whether PackageInstaller still holds the committed session, and the
-     * result that arrived while JS wasn't listening (returned once). No session and no result means the install ended
+     * result that arrived while JS wasn't listening, for this session only. It stays stored until the app asks again
+     * with [consume] true, after it applied it. No session and no result means the install ended
      * without telling anyone, and the app offers Install again.
      */
-    fun installStatus(context: Context): Map<String, Any?> {
+    fun installStatus(context: Context, consume: Boolean): Map<String, Any?> {
         val now = UpdateStore.installing(context)
         val live = now != null && now.sessionId >= 0 &&
             try { context.packageManager.packageInstaller.getSessionInfo(now.sessionId) != null } catch (e: Exception) { false }
-        return linkedMapOf("ok" to true, "live" to live, "result" to UpdateStore.takeResult(context))
+        return linkedMapOf("ok" to true, "live" to live, "result" to UpdateStore.result(context, consume))
     }
 
     private fun abandon(installer: PackageInstaller, id: Int) {

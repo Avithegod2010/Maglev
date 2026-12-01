@@ -182,18 +182,11 @@ object UpdateStore {
 
     // region the last good check
 
-    /** A check that verified a signed manifest just succeeded: the install may go ahead if a recheck can't be made. */
+    /** A check that verified at least one signed manifest just succeeded (shown in the debug log). */
     fun markChecked(c: Context) = synchronized(lock) { prefs(c).edit().putLong(KEY_LAST_GOOD, System.currentTimeMillis()).apply() }
 
     /** Epoch ms of the last such check, or null. */
     fun lastChecked(c: Context): Long? = synchronized(lock) { prefs(c).getLong(KEY_LAST_GOOD, 0L).takeIf { it > 0L } }
-
-    /** True when a check succeeded in the last [ms]. A time in the future (the clock moved back) counts as no check. */
-    fun checkedWithin(c: Context, ms: Long): Boolean {
-        val at = lastChecked(c) ?: return false
-        val age = System.currentTimeMillis() - at
-        return age in 0..ms
-    }
 
     // endregion
 
@@ -203,25 +196,37 @@ object UpdateStore {
      * Keeps the install session's answer when [com.maglev.engine.EngineHost.emitter] is null (Maglev's JS isn't
      * running), so the next resume can show it instead of dropping it. Only the latest is kept.
      */
-    fun putResult(c: Context, body: Map<String, Any?>) = synchronized(lock) {
+    fun putResult(c: Context, body: Map<String, Any?>, sessionId: Int) = synchronized(lock) {
         put(c, KEY_RESULT, JSONObject().apply {
             put("ok", body["ok"] == true)
+            put("session", sessionId)
             (body["status"] as? String)?.let { put("status", it) }
             (body["code"] as? String)?.let { put("code", it) }
             (body["message"] as? String)?.let { put("message", it) }
         })
     }
 
-    /** The kept result as an `onUpdateResult` body, once; null when there is none. */
-    fun takeResult(c: Context): Map<String, Any?>? = synchronized(lock) {
-        val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
-        put(c, KEY_RESULT, null)
-        o?.let {
-            val out = linkedMapOf<String, Any?>("ok" to it.optBoolean("ok", false))
-            if (it.has("status")) out["status"] = it.optString("status")
-            if (it.has("code")) out["code"] = it.optString("code")
-            if (it.has("message")) out["message"] = it.optString("message")
-            out
+    fun clearResult(c: Context) = synchronized(lock) { put(c, KEY_RESULT, null) }
+
+    /**
+     * The kept result as an `onUpdateResult` body, only when it belongs to the session of the install in flight (a
+     * result from an earlier session is old news). Left stored unless [consume]: the app asks again with `consume`
+     * after it applied it, so a result it couldn't apply isn't lost.
+     */
+    fun result(c: Context, consume: Boolean): Map<String, Any?>? {
+        synchronized(lock) {
+            val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
+            val mine = o.optInt("session", -1) == (installing(c)?.sessionId ?: -2)
+            if (!mine) {
+                put(c, KEY_RESULT, null)
+                return null
+            }
+            if (consume) put(c, KEY_RESULT, null)
+            val out = linkedMapOf<String, Any?>("ok" to o.optBoolean("ok", false))
+            if (o.has("status")) out["status"] = o.optString("status")
+            if (o.has("code")) out["code"] = o.optString("code")
+            if (o.has("message")) out["message"] = o.optString("message")
+            return out
         }
     }
 

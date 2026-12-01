@@ -120,6 +120,10 @@ object UpdatePicker {
             val pulled: Set<Long>,
             /** True when the answer came from github.com's latest-release manifest, not from the API's list. */
             val viaGithub: Boolean = false,
+            /** With [viaGithub]: the tag of the latest-release manifest that was read, whatever it offered. */
+            val latestTag: String? = null,
+            /** With [viaGithub]: when the API said to ask again, so a failed install recheck can say so. */
+            val apiRetryAt: Long? = null,
         ) : Result()
         class Failed(val code: String, val retryAt: Long? = null) : Result()
     }
@@ -311,7 +315,8 @@ object UpdatePicker {
             for (p in m.pulled) learned[p.versionCode] = p.tag
         }
         UpdateStore.addPulled(c, learned)
-        UpdateStore.markChecked(c)
+        // A check that verified no manifest at all learned nothing, so it doesn't count as a good one.
+        if (manifests.isNotEmpty()) UpdateStore.markChecked(c)
         val pulled = UpdateStore.pulled(c)
         val gone = pulled + flagged(rows, installedBase) { manifests[it.id]?.versionCode }
         dropPulled(c, gone)
@@ -349,7 +354,7 @@ object UpdatePicker {
         val p = if (row == null) Pick(null, null)
         else pick(listOf(row), mapOf(row.id to m), pulled, UpdateStore.cantInstall(c), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList(), installed)
         p.offer?.let { UpdateStore.rememberOffer(c, it) }
-        return Result.Found(p.offer, if (p.offer != null) "found" else "none", p.newerAndroid, pulled, viaGithub = true)
+        return Result.Found(p.offer, if (p.offer != null) "found" else "none", p.newerAndroid, pulled, viaGithub = true, latestTag = m.tag, apiRetryAt = why.retryAt)
     }
 
     /**
@@ -579,11 +584,13 @@ object UpdatePicker {
      * Right before a session opens: the release behind [sha256] is still what a fresh check offers, the same way it
      * was found, and not pulled. [Rechecked.code] is null when it is; otherwise `UPDATE_PULLED`, `UPDATE_SUPERSEDED`
      * (something else is the pick now), or the check's own failure (`NETWORK`, `RATE_LIMITED`, …), which means no
-     * answer was had from the API or from github.com.
+     * answer was had that settles it, and the install waits.
      *
      * The API is asked first. Behind a rate limit the signed check has already fallen back to github.com's manifest
-     * ([Result.Found.viaGithub]); that manifest names only the latest release, which can be older than a patch release
-     * found through the API, so a different offer there supersedes this one only when it is newer.
+     * ([Result.Found.viaGithub]). That manifest names only the latest release, and a pull doesn't touch it: pulling flips
+     * a release to prerelease and moves the latest mark, but the pulled list is only written by the next release. So
+     * the fallback clears an install in one case: the latest release IS the one being installed, which then isn't
+     * pulled. A newer latest supersedes it; an older or different one says nothing about it, and the install waits.
      */
     fun recheck(context: Context, sha256: String): Rechecked {
         val c = context.applicationContext
@@ -593,16 +600,18 @@ object UpdatePicker {
             is Result.Failed -> if (was.mode == MODE_MANUAL) recheckManualViaGithub(c, was, res) else Rechecked(res.code, res.retryAt)
             is Result.Found -> when {
                 was.versionCode / 10 in res.pulled -> Rechecked("UPDATE_PULLED")
-                res.offer?.sha256 == sha256.lowercase() -> Rechecked(null)
-                res.viaGithub -> if ((res.offer?.versionCode ?: 0L) / 10 > was.versionCode / 10) Rechecked("UPDATE_SUPERSEDED") else Rechecked(null)
-                else -> Rechecked("UPDATE_SUPERSEDED")
+                !res.viaGithub -> if (res.offer?.sha256 == sha256.lowercase()) Rechecked(null) else Rechecked("UPDATE_SUPERSEDED")
+                (res.offer?.versionCode ?: 0L) / 10 > was.versionCode / 10 -> Rechecked("UPDATE_SUPERSEDED")
+                res.latestTag == was.tag -> Rechecked(null)
+                else -> Rechecked("NETWORK", res.apiRetryAt)
             }
         }
     }
 
     /**
-     * A manual find reads the API's tag list, which is out of reach here. github.com's signed manifest still holds the
-     * pulled list and the newest release, so it answers the two questions that matter before an install.
+     * A manual find reads the API's tag list, which is out of reach here. github.com's signed manifest holds the pulled
+     * list and the latest release; the same rule as [recheck] applies: only the latest release being this very one
+     * clears it.
      */
     private fun recheckManualViaGithub(c: Context, was: Offer, why: Result.Failed): Rechecked {
         val m = fallbackManifest(UpdateKeys.pinned()) ?: return Rechecked(why.code, why.retryAt)
@@ -612,7 +621,8 @@ object UpdatePicker {
         return when {
             base in UpdateStore.pulled(c) -> Rechecked("UPDATE_PULLED")
             m.versionCode > base -> Rechecked("UPDATE_SUPERSEDED")
-            else -> Rechecked(null)
+            m.tag == was.tag -> Rechecked(null)
+            else -> Rechecked(why.code, why.retryAt)
         }
     }
 

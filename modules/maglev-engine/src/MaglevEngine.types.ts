@@ -927,9 +927,9 @@ export interface MaglevEngineApi {
   checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
   /**
    * For an install the app thinks is running: `live` while PackageInstaller holds the committed session, `result` an
-   * onUpdateResult body that arrived while JS wasn't listening (returned once).
+   * onUpdateResult body that arrived while JS wasn't listening, for this session; kept until asked again with `consume` true.
    */
-  installStatus(): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
+  installStatus(consume: boolean): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
   /** One line in the updater's audit trail (last 40 events, in the exported debug log). Codes and state names only. */
   recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult>;
   /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
@@ -1059,7 +1059,7 @@ export interface UpdateProgressEvent {
 /** From the install session. `ok: true` carries `status`; `ok: false` carries a code and a plain message. */
 export type UpdateResultEvent =
   | { ok: true; status: 'needs_user' | 'installed' }
-  | { ok: false; code: string; message: string };
+  | { ok: false; code: string; message: string; retryAt?: number };
 
 export type CodecSupport = 'hardware' | 'software' | 'none' | 'unknown';
 

@@ -91,8 +91,33 @@ export function blockedDownloadOutcome(reason: 'wifiOnly' | 'vpnOnly' | null): '
 /** How long Installing may go without a result before the card offers Install again. */
 export const INSTALL_WAIT_MS = 2 * 60_000;
 
-/** On resume: an install with no live Android session, or none answering for two minutes, did not finish. */
+/**
+ * On resume: an install with no live Android session did not finish. While Android says the session is live, time alone
+ * proves nothing (a slow install, a confirm screen). Only when the session can't be read do two minutes count.
+ */
 export function installStalled(args: { live: boolean | null; since: number | null; now: number }): boolean {
-  if (args.live === false) return true;
+  if (args.live !== null) return !args.live;
   return args.since !== null && args.now - args.since >= INSTALL_WAIT_MS;
+}
+
+/** After these the find is gone and the next check picks again at once. Not UPDATE_INVALID: see [REFUSE_MS]. */
+export const RECHECK_ON: readonly string[] = ['CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'];
+
+/**
+ * A file that failed its checks (UPDATE_INVALID: wrong size or hash) is not remembered natively, so a check would find
+ * the same release and download it again for ever. The refused hash is remembered here for a day: the automatic path
+ * skips that exact file, and a manual check or a tap may still try it.
+ */
+export const REFUSE_MS = 24 * 60 * 60 * 1000;
+export interface Refused {
+  sha256: string;
+  at: number;
+}
+export function isRefused(list: readonly Refused[], sha256: string, now: number): boolean {
+  return list.some((r) => r.sha256 === sha256 && r.at <= now && now - r.at < REFUSE_MS);
+}
+/** Adds one refusal, drops expired ones, keeps the newest 8. */
+export function addRefused(list: readonly Refused[], sha256: string, now: number): Refused[] {
+  const live = list.filter((r) => r.sha256 !== sha256 && r.at <= now && now - r.at < REFUSE_MS);
+  return [...live, { sha256, at: now }].slice(-8);
 }
