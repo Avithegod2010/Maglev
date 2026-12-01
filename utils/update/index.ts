@@ -20,6 +20,7 @@ import {
   blockReason,
   dropsFind,
   addRefused,
+  INSTALL_WAIT_MS,
   installStalled,
   isRefused,
   isUploading,
@@ -97,6 +98,26 @@ let installingSince: number | null = null;
 let installCalling = false;
 /** Android's session id for the install this app started; events about any other session are old news. */
 let installSession: number | null = null;
+/**
+ * While Installing, the same reconcile as a resume runs every couple of minutes. An answer Android sends for a session
+ * Maglev no longer has a record of (a background check dropped a pulled release, say) is ignored natively, and with
+ * Maglev in front no resume comes, so without this the card could wait for ever.
+ */
+let installWatch: ReturnType<typeof setTimeout> | null = null;
+function armInstallWatch(): void {
+  if (installWatch) clearTimeout(installWatch);
+  installWatch = setTimeout(() => {
+    installWatch = null;
+    if (state.kind !== 'installing') return;
+    void reconcileInstall().finally(() => {
+      if (state.kind === 'installing') armInstallWatch();
+    });
+  }, INSTALL_WAIT_MS);
+}
+function stopInstallWatch(): void {
+  if (installWatch) clearTimeout(installWatch);
+  installWatch = null;
+}
 
 /** One line of the audit trail (the last 40 updater events, in the exported debug log). Never throws. */
 function audit(trigger: UpdateTrigger, event: string, from: string, to: string, code: string | null = null): void {
@@ -121,8 +142,13 @@ function dispatch(e: UpdateEvent, trigger: UpdateTrigger = 'auto'): UpdateState 
     state = next;
     if (next.kind !== 'waitingForWifi' && next.kind !== 'downloadFailed') blockedBy = null;
     if (next.kind !== 'readyAsk' && next.kind !== 'ready' && next.kind !== 'installing') stalledSha = null;
-    if (next.kind === 'installing' && before.kind !== 'installing') installingSince = Date.now();
-    else if (next.kind !== 'installing') installingSince = null;
+    if (next.kind === 'installing' && before.kind !== 'installing') {
+      installingSince = Date.now();
+      armInstallWatch();
+    } else if (next.kind !== 'installing') {
+      installingSince = null;
+      stopInstallWatch();
+    }
     if (next.kind !== 'installing' && next.kind !== 'needsUser' && next.kind !== 'needsPermission') installSession = null;
     // Progress ticks four times a second; the rest is what a report needs.
     if (e.type !== 'progress') audit(trigger, e.type, before.kind, next.kind, codeOf(e));

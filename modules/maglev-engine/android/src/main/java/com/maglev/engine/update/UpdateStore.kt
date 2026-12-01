@@ -197,10 +197,13 @@ object UpdateStore {
      * Keeps the install session's answer when [com.maglev.engine.EngineHost.emitter] is null (Maglev's JS isn't
      * running), so the next resume can show it instead of dropping it. Only the latest is kept.
      */
-    fun putResult(c: Context, body: Map<String, Any?>, sessionId: Int) = synchronized(lock) {
+    fun putResult(c: Context, body: Map<String, Any?>, sessionId: Int, recordCleared: Boolean = false) = synchronized(lock) {
         put(c, KEY_RESULT, JSONObject().apply {
             put("ok", body["ok"] == true)
             put("session", sessionId)
+            // The receiver forgot the install itself (Android refused it for good) after matching this session to it,
+            // so the missing install record must not make this result look like an earlier session's.
+            if (recordCleared) put("recordCleared", true)
             put("at", System.currentTimeMillis())
             (body["status"] as? String)?.let { put("status", it) }
             (body["code"] as? String)?.let { put("code", it) }
@@ -220,7 +223,8 @@ object UpdateStore {
     fun result(c: Context, consumeId: Long?): Map<String, Any?>? {
         synchronized(lock) {
             val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
-            val mine = o.optInt("session", -1) == (installing(c)?.sessionId ?: -2)
+            val rec = installing(c)
+            val mine = o.optInt("session", -1) == (rec?.sessionId ?: -2) || (rec == null && o.optBoolean("recordCleared", false))
             if (!mine) {
                 put(c, KEY_RESULT, null)
                 return null

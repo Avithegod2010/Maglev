@@ -70,7 +70,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     UpdateStore.rememberCantInstall(app, now.versionCode, "android refused: $status")
                     AppUpdater.deleteRelease(app, now.sha256)
                     UpdateStore.setInstalling(app, null)
-                    emit(app, sessionOf(intent), failure("CANT_INSTALL_HERE", "This update can't install on this phone."))
+                    emit(app, sessionOf(intent), failure("CANT_INSTALL_HERE", "This update can't install on this phone."), recordCleared = true)
                 } else {
                     emit(app, sessionOf(intent), failure("INSTALL_FAILED", "Android didn't install the update."))
                 }
@@ -128,11 +128,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
      * Tells the app. With no JS listening (the emitter is null) the result is kept for the next resume instead of dropped,
      * and either way it goes in the audit trail.
      */
-    private fun emit(app: Context, session: Int, body: Map<String, Any?>) {
+    private fun emit(app: Context, session: Int, body: Map<String, Any?>, recordCleared: Boolean = false) {
         UpdateAudit.record(app, "system", "installResult", "installing", (body["status"] as? String) ?: "failed", body["code"] as? String)
         val emitter = EngineHost.emitter
         // The app drops an event for a session other than the one it started, so every event names its session.
-        if (emitter == null) UpdateStore.putResult(app, body, session) else emitter.invoke("onUpdateResult", body + ("sessionId" to session.toDouble()))
+        if (emitter == null) UpdateStore.putResult(app, body, session, recordCleared) else emitter.invoke("onUpdateResult", body + ("sessionId" to session.toDouble()))
     }
 
     companion object {
