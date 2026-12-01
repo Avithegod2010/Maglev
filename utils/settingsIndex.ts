@@ -85,10 +85,10 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "about-upi",
-    "UPI (India)",
+    "UPI",
     "about",
     "About",
-    ["donate", "sponsor", "support", "tip", "upi", "pay", "india", "money"],
+    ["donate", "sponsor", "support", "tip", "upi", "pay", "money"],
   ),
   e(
     "about-crash-log",

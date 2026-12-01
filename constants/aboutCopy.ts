@@ -44,7 +44,7 @@ export const aboutExtrasCopy = {
       linkFailed: (url: string) => `Couldn't open the link. ${url}`,
     },
     upi: {
-      title: 'UPI (India)',
+      title: 'UPI',
       subtitle: 'dayal.28@superyes',
       hint: 'Opens the UPI payment options',
       noApp: 'No UPI app found. UPI ID copied.',
