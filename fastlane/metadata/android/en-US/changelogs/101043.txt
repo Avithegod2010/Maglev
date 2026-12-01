@@ -1,0 +1,3 @@
+- Subtitles: a simpler sheet for a single video, with an edit mode for the name and its own Search.
+- One row per release lists every source; a failed download tries the next source; matches are tagged "Probably fits".
+- Fewer wrong-language rows, a clear "No results", and Back closes the "Other" list first.
