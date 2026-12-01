@@ -76,8 +76,8 @@ export function isOpaqueFileName(name?: string | null): boolean {
 }
 
 /**
- * Default display name for an HLS/DASH stream: webpage document title first, then the item's captured page title,
- * then stream metadata title (`res.title`), and finally the manifest filename stem.
+ * Default display name for an HLS/DASH stream: the item's captured page title first, then the current webpage
+ * title, then stream metadata title (`res.title`), and finally the manifest filename stem.
  */
 export function preferredStreamName(args: {
   pageTitle?: string | null;
@@ -86,10 +86,10 @@ export function preferredStreamName(args: {
   itemName?: string | null;
   pageUrl?: string | null;
 }): string {
-  const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
-  if (fromPage) return fromPage;
   const fromItemPage = usablePageTitle(args.itemPageTitle, args.pageUrl);
   if (fromItemPage) return fromItemPage;
+  const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
+  if (fromPage) return fromPage;
   const fromProbe = usablePageTitle(args.probeTitle, args.pageUrl);
   if (fromProbe) return fromProbe;
   const rawItem = (args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, '');

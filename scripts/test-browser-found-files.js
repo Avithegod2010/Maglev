@@ -165,27 +165,27 @@ async function main() {
     d.usablePageTitle('Live: News / Ep 4?', 'https://site.test/watch') === 'Live_ News _ Ep 4_',
   );
   check(
-    'stream priority: webpage title beats DASH probe title and manifest name',
+    'stream priority: captured itemPageTitle beats current tab title, DASH probe title, and manifest name',
     d.preferredStreamName({
-      pageTitle: 'Sunset Over The Ridge',
-      itemPageTitle: 'Item Title',
+      pageTitle: 'Current Tab Title',
+      itemPageTitle: 'Sunset Over The Ridge',
       probeTitle: 'Dash Manifest Title',
       itemName: 'master.m3u8',
       pageUrl: 'https://site.test/watch',
     }) === 'Sunset Over The Ridge',
   );
   check(
-    'stream priority: falls back to itemPageTitle, then probeTitle, then stripped manifest name',
+    'stream priority: falls back to current pageTitle, then probeTitle, then stripped manifest name',
     d.preferredStreamName({
-      pageTitle: 'https://site.test/watch',
-      itemPageTitle: 'Captured Page Title',
+      pageTitle: 'Live Page Title',
+      itemPageTitle: 'https://site.test/watch',
       probeTitle: 'Dash Manifest Title',
       itemName: 'master.m3u8',
       pageUrl: 'https://site.test/watch',
-    }) === 'Captured Page Title'
+    }) === 'Live Page Title'
       && d.preferredStreamName({
-        pageTitle: '',
-        itemPageTitle: 'site.test/watch',
+        pageTitle: 'site.test/watch',
+        itemPageTitle: '',
         probeTitle: 'Dash Manifest Title',
         itemName: 'master.m3u8',
         pageUrl: 'https://site.test/watch',
@@ -227,7 +227,7 @@ async function main() {
         && /editedRef\.current/.test(ss)
         && /preferredFoundFileName\(/.test(fd)
         && /pageTitle\?: string/.test(fd)
-        && /pageTitle=\{page\?\.title \|\| streamItem\?\.pageTitle\}/.test(br)
+        && /pageTitle=\{streamItem\?\.pageTitle \|\| page\?\.title\}/.test(br)
         && /pageTitle: item\.pageTitle \|\| page\?\.title \|\| ''/.test(br),
     );
   }

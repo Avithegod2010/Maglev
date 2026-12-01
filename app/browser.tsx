@@ -1214,7 +1214,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <StreamSheet
         item={streamItem}
-        pageTitle={page?.title || streamItem?.pageTitle}
+        pageTitle={streamItem?.pageTitle || page?.title}
         pageUrl={page?.url}
         userAgent={page?.userAgent}
         onClose={() => setStreamItem(null)}
