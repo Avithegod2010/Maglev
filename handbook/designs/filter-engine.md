@@ -1,10 +1,21 @@
 # Design: a filter engine for full ad-block lists
 
-Status: proposal, for discussion on issue #279. No code yet.
+Status: design agreed, state charts waiting for approval (issue #279). No code yet. Ad-block ships in 1.4, after the 1.2 updater and the 1.3 beta channel.
 
 Today Maglev's browser blocks whole domains. It reads one hosts-style list (StevenBlack, about 42,000 domains), keeps it as a `DomainSet` in Kotlin, and refuses a subresource in `shouldInterceptRequest` when its host, or a parent of it, is on the list. A small fixed CSS string hides a few common ad boxes. That misses most of what EasyList and uBlock Origin's lists do: path rules (`/ads/banner*.js`), first-party scripts, exceptions (`@@`), per-site element hiding, and scriptlets that defuse anti-adblock and pop-up scripts.
 
-This page compares ways to support real filter lists and recommends one.
+This page compares ways to support real filter lists, recommends one, and sets out the phases and state machines for it.
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| 1 | Engine: Brave's adblock-rust inside maglev-core (option A below). |
+| 2 | Default lists: all seven on by default. EasyList, EasyPrivacy, and uBlock Origin's filters, privacy, badware, unbreak and quick fixes. |
+| 3 | The APK carries the text of all seven lists (about +2.0 MB), so blocking works from the first launch, offline. |
+| 4 | The document-start bridge (`addDocumentStartJavaScript` plus a JavaScript interface) is accepted, although pages can detect it. |
+| 5 | StevenBlack's hosts list stays, as an optional list that is off by default. It is not in the APK. |
+| 6 | Ad-block ships in 1.4. |
 
 ## What is there today
 
@@ -148,7 +159,7 @@ Library size, built for `aarch64-linux-android` with NDK 27 as its own `.so`: **
 
 Phone estimates: mid-range Android phones run single-threaded Rust roughly 3 to 8 times slower than an M-class Mac. That gives a compile of about 0.2 to 0.6 s in the background job, 10 to 35 µs per request on the request threads (a page with 150 requests spends a few ms in total, spread over threads), and the same memory. Orbit reports about 17 MB for a loaded engine on a phone, which fits with our 9.5 MB plus the resources file.
 
-Disk: list texts (6.8 MB), the engine in use (8.1 MB) and the previous engine kept for rollback (8.1 MB), about 23 MB in `filesDir`.
+Disk: list texts (6.8 MB) and the engine in use (8.1 MB), about 15 MB in `filesDir`. During an update, the staged texts and new engine add up to the same again for a moment.
 
 ## License fit
 
@@ -189,7 +200,7 @@ The hard part is timing. Scriptlets must run before the page's own scripts, and 
 | Register a per-origin start script when a navigation starts (`shouldOverrideUrlLoading`) and remove it after | not always: the call is on the UI thread and races the new document | No bridge object. Misses redirects and iframes from other origins. |
 | A start script that asks through `addWebMessageListener` and gets the answer back by message | no, the answer is asynchronous | Fine for CSS and generic hiding, too late for most scriptlets. |
 
-Proposal: the first way for specific CSS and scriptlets, with the reply cached per origin in Kotlin (an LRU of about 64 entries) so each frame load costs one JNI call at most. The procedural filter runner and the generic hider (a `MutationObserver` that collects new class and id names and asks `filtersHiddenIds` for matching generic selectors, in batches) run in an isolated world through `addJavaScriptOnEvent` when `JS_INJECTION_IN_FRAME_AND_WORLD` is supported, so the page can't tamper with them, and talk back through a `WebMessageListener` in that world. Scriptlets have to stay in the page's world, because they patch the page's own objects. Where `DOCUMENT_START_SCRIPT` is missing (very old WebView), we fall back to today's `evaluateJavascript` in `onPageStarted` and accept that scriptlets come late.
+Decided: the first way for specific CSS and scriptlets, with the reply cached per origin in Kotlin (an LRU of about 64 entries) so each frame load costs one JNI call at most. The procedural filter runner and the generic hider (a `MutationObserver` that collects new class and id names and asks `filtersHiddenIds` for matching generic selectors, in batches) run in an isolated world through `addJavaScriptOnEvent` when `JS_INJECTION_IN_FRAME_AND_WORLD` is supported, so the page can't tamper with them, and talk back through a `WebMessageListener` in that world. Scriptlets have to stay in the page's world, because they patch the page's own objects. Where `DOCUMENT_START_SCRIPT` is missing (very old WebView), we fall back to today's `evaluateJavascript` in `onPageStarted` and accept that scriptlets come late.
 
 This needs androidx.webkit 1.16 or later (we have 1.14.0). Whether a `addJavascriptInterface` object is reachable from an isolated world is not documented; it doesn't matter for this design, but it is an open question to check on a phone.
 
@@ -198,7 +209,7 @@ This needs androidx.webkit 1.16 or later (we have 1.14.0). Whether a `addJavascr
 ### Where state lives
 
 - **Rust**: one `ArcSwap<Engine>` (or a `RwLock` around it) in maglev-core. A swap replaces the pointer; checks in flight finish on the old engine.
-- **Kotlin**: `FilterStore` replaces `BlocklistStore` for the browser, keeps the per-origin cosmetic cache, the per-site switch and the counters. `DomainSet` stays for the miner list and as the fallback described below.
+- **Kotlin**: `FilterStore` replaces `BlocklistStore` for the browser, keeps the per-origin cosmetic cache, the per-site switch and the counters. `DomainSet` stays for the miner list only.
 - **JavaScript (React Native)**: settings screens and the signed sources file.
 
 ## Update pipeline
@@ -213,26 +224,29 @@ Upstream lists are not signed. EasyList and uBO publish over https only, and non
 4. **Canaries**: the new engine must still block a short fixed set of known ad URLs (for example `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js` as a script from a third-party page) and must not block a fixed set of plain pages and scripts (`https://www.wikipedia.org/`, a first-party `app.js`). Zephium added the same guard after a list stopped blocking known ads ([Zephium 1.0.5](https://github.com/zephium-browser/Zephium/releases/tag/v1.0.5)).
 5. **Load test**: the compiled file is written, read back and deserialized before it is used.
 
-**Scriptlet and redirect resources are code** that runs in every page. They don't come from list hosts. They ship inside the APK, built in CI from a pinned uBO release plus brave/adblock-resources, and can be updated between releases only through the signed `sources.json` channel Maglev already has (`utils/lists/check.ts`: Ed25519 signature, serial only goes up), carrying a resources URL and its SHA-256. Lists can name only scriptlets that exist in that file, and `trusted-*` scriptlets need a permission we grant only to uBO's own lists, as uBO does.
+**Scriptlet and redirect resources are code** that runs in every page. They don't come from list hosts. They ship inside the APK, built in CI from a pinned uBO release plus brave/adblock-resources, and can be updated between releases only through the signed `sources.json` channel Maglev already has (`utils/lists/check.ts`: Ed25519 signature, serial only goes up), carrying a resources URL and its SHA-256. Lists can name only scriptlets that exist in that file. Privileged scriptlets (the ones uBO marks `requiresTrust`, which can rewrite page text or set cookies) get their own permission bit when the resources are built. The set is read from uBO's source, not guessed from the `trusted-` prefix: some privileged ones have no prefix (`prevent-clipboard-write`, the `rpnt` alias), and one with the prefix is not privileged (`trusted-prevent-xhr`). Only uBO's own lists, fetched from uBO's own hosts or taken from the APK, compile with that permission, as uBO does. EasyList, EasyPrivacy, StevenBlack and any list you add never get it.
 
 On disk, in `filesDir/browser/filters/`:
 
 ```
-lists/<id>.txt          raw list text, with "# updated-at:" inside (as today)
-engine.bin              the engine in use
-engine.prev.bin         the last engine that loaded and passed canaries
-engine.new.bin          being written; deleted on start
-meta.json               list ids, addresses, validators, engine format version
+gen-<n>/lists/<id>.txt  one generation: the list texts, with "# updated-at:" inside (as today)
+gen-<n>/engine.bin      and the engine compiled from exactly those texts, with a checksum and the crate version
+current                 names the generation in use; replaced with one atomic rename
+staging/                an update's checked texts and engine.new.bin; deleted at every start
 ```
 
-An app update can bring a newer adblock-rust whose binary format differs. `meta.json` holds the crate version; on a mismatch, or when `engine.bin` fails to load, Maglev compiles again from `lists/*.txt` in the background and blocks with the bundled fallback meanwhile.
+An update builds the next generation in `staging/`, and the rename of `current` promotes texts and engine together. Android can close Maglev at any step: the old generation is whole until the rename, and the new one after it. The previous generation is deleted once the new one has loaded.
 
-**Bundled copy.** The APK carries the preprocessed text of the default lists (about 1.2 MB gzip for set A, 2.0 MB for set B; assets are compressed in the APK). It does not carry a compiled engine, because the format is tied to the crate version and the text compresses better. First launch compiles it in the background (well under a second); until then, the existing `DomainSet` of the bundled hosts list blocks, so a fresh install is never unprotected.
+There is no `engine.prev.bin`. The texts are the backup: when `engine.bin` is missing, fails its checksum, or has another crate's format (after an app update), Maglev compiles the stored texts again, and pages wait for it. If the stored texts no longer compile on the new crate, Maglev goes back to the texts in the APK, and the daily job fetches newer ones.
+
+**Bundled copy.** The APK carries the preprocessed text of all seven default lists (2.0 MB gzip; assets are compressed in the APK). CI compiles them with the same adblock-rust as the APK and runs the canaries on the result, so they always build. The APK does not carry a compiled engine: its format is tied to the crate version, and the text compresses better (3.4 MB gzip for the engine). First launch compiles the texts before the first page loads; that takes well under a second on a phone (to be measured in phase 1). The first page waits for it, so a fresh install, even offline, never browses unblocked. Today's code does not hold that: `BlocklistStore.matcher()` waits 3 seconds, then lets requests through with an empty set.
+
+**"Updated" and "Checked".** A list's "Updated" line moves only when an engine built from a new text passes its canaries and is swapped in. A 304 or a refused download leaves it. Settings can also show "Checked 2 h ago", the last time the list's host answered, so a list that rarely changes doesn't look stuck.
 
 ## Settings and screens
 
-- **Browser › Blocking** (`browser-blocking.tsx`): "Block ads and trackers" stays the main switch. Under it, one row "Filter lists" with a count ("5 lists, updated 3 h ago").
-- **Filter lists** (replaces `browser-blocklists.tsx`): a list picker with sections "Ads" (EasyList, uBO filters), "Privacy" (EasyPrivacy, uBO privacy), "Security" (uBO badware), "Fixes" (uBO unbreak and quick fixes, always on with uBO filters), "Regional" (off by default) and "Your lists" (custom https addresses, as today). Each row: name, rule count, updated time, a switch. "Update now" for all.
+- **Browser › Blocking** (`browser-blocking.tsx`): "Block ads and trackers" stays the main switch. Under it, one row "Filter lists" with a count ("7 lists, updated 3 h ago").
+- **Filter lists** (replaces `browser-blocklists.tsx`): a list picker with sections "Ads" (EasyList, uBO filters), "Privacy" (EasyPrivacy, uBO privacy), "Security" (uBO badware), "Fixes" (uBO unbreak and quick fixes), "Hosts" (StevenBlack, off by default), "Regional" (off by default) and "Your lists" (custom https addresses, as today). The seven default lists are on after install. Each row: name, rule count, updated time, a switch. "Update now" for all. A switch rebuilds the engine from the texts on the phone at once, with no download; while it runs, the screen says "Applying changes" in plain text, and the next page waits for it. Switching on a list that isn't on the phone (StevenBlack, a regional list) downloads it first; pages keep the current engine until it is in.
 - **Per site** (`SiteSettingsSheet.tsx`): today's "allow ads on this site" becomes "Blocking on this site": on, off. Off stops network blocking, element hiding and scriptlets for that site, and reloads it. The blocked counter shows "12 blocked on this page".
 - **Something broke**: a "Reload without blocking" item in the page menu, which turns it off for the site, so a broken checkout is one tap away.
 - **Settings › Updates**: the ad list row becomes "Filter lists", with the same "Updated" line.
@@ -242,97 +256,145 @@ Copy rules from `constants/copy.ts` apply: plain words, no "Shields", no brand n
 
 ## State machines
 
-Both need a TLA+ model in `specs/filter-lists/` before code, following [state-machines.md](../state-machines.md). These sketches are for the owner to approve first.
+The TLA+ models are in [`specs/filter-lists/`](../../specs/filter-lists/), following [state-machines.md](../state-machines.md): what each rule means, the designs tried and rejected, and phone checks. `node scripts/check-models.js specs/filter-lists` runs them. These three charts are for the owner to approve before code.
 
-### List lifecycle
+### 1. A list's life: bundled, updating, checked, in use
 
 ```mermaid
 stateDiagram-v2
-  state "Engine in use (passed its checks), previous kept" as InUse
-  state "Fetching changed lists" as Fetching
-  state "Fetched, checking shape and size" as Fetched
-  state "Compiling engine.new.bin" as Compiling
-  state "Compiled, canaries and load test" as Testing
-  state "Swapping: engine.bin to engine.prev.bin, new to engine.bin" as Swapping
-  state "Fallback: bundled hosts list, compiling bundled lists" as Fallback
-  [*] --> Fallback: first launch, or engine.bin missing or wrong format
-  [*] --> InUse: engine.bin loads
-  Fallback --> InUse: bundled lists compiled and tested
-  InUse --> Fetching: daily job, Update now, list picker change
-  Fetching --> InUse: every list unchanged (304), or network error
-  Fetching --> Fetched: at least one list changed
-  Fetched --> InUse: refused (too small, shrank by half, too many bad lines); old list text kept
-  Fetched --> Compiling: passes
-  Compiling --> InUse: compile fails or Android kills Maglev; engine.new.bin deleted at next start
-  Compiling --> Testing: written and synced
-  Testing --> InUse: canary fails; new list text rolled back to the copy the engine was built from
-  Testing --> Swapping: passes
-  Swapping --> InUse: both renames done, pointer swapped in Rust
-  InUse --> InUse: engine.bin fails to load at start: engine.prev.bin renamed back
+  state "In the APK (bundled text, version of the build)" as Bundled
+  state "In use - text and engine in the current generation" as InUse
+  state "Fetching (conditional request, https only)" as Fetching
+  state "Staged - passed transport, shape and shrink checks" as Staged
+  state "Compiled into engine.new.bin, beside the one in use" as Compiled
+  state "Verified - read back, loads, canaries pass" as Verified
+  [*] --> Bundled: install or app update
+  Bundled --> InUse: first launch compiles it (pages wait)
+  InUse --> Fetching: daily job (Maglev open or closed), or Update now
+  Fetching --> InUse: 304 or network error - nothing changes, Checked moves
+  Fetching --> InUse: refused (cut short, HTML, too small, under half) - old text kept
+  Fetching --> Staged: passes
+  Staged --> InUse: compile fails or runs over budget - staging deleted
+  Staged --> Compiled: compiled with the other lists
+  Compiled --> InUse: a canary fails - rolled back, staging deleted
+  Compiled --> Verified: passes
+  Verified --> InUse: one rename promotes texts and engine, Updated moves
+  Fetching --> InUse: you switch a list - update dropped, tried again later
+  Staged --> InUse: Android closes Maglev - staging deleted at next start
+  InUse --> Bundled: stored texts don't compile after an app update - back to the APK's
 ```
 
-Rules to prove:
-
-| Rule | In plain words |
-|---|---|
-| `AlwaysBlocking` | While blocking is on, some engine or the fallback set is in use. Never nothing. |
-| `KeepLastGood` | The engine in use passed the shape, size, canary and load checks. A failed or killed update leaves it. |
-| `TextMatchesEngine` | The list texts on disk are the ones the engine in use was built from, or the next compile will rebuild from them (so a format change can always recompile). |
-| `TimeIsReal` | Each list's "Updated" time is when that text passed its checks. |
-| `NoHalfSwap` | A request check never sees a half-written engine (the swap is one pointer store after a synced file). |
-
-Designs to reject in the model: compiling straight over `engine.bin` (a kill leaves a broken file and no blocking until a recompile), swapping before the canaries (a list that stopped blocking ads goes live), keeping no previous engine (a file that won't load at start leaves only the fallback for a day).
-
-### Per page
+### 2. The engine: at start and when lists change
 
 ```mermaid
 stateDiagram-v2
-  state "Navigation starts" as Nav
-  state "Site off: no checks, no scripts" as Off
-  state "Document start: specific CSS and scriptlets in" as Start
-  state "Loading: requests checked" as Loading
-  state "Ready: generic hider and procedural runner watching" as Ready
+  state "No engine (pages wait)" as None
+  state "Loading engine.bin (about 1 ms)" as Loading
+  state "Compiling the stored texts (well under 1 s)" as Rebuild
+  state "In use" as InUse
+  state "Rebuilding for a switch (next page waits)" as Switch
+  [*] --> None: Maglev starts
+  None --> Loading: current generation found
+  None --> Rebuild: first launch - texts from the APK
+  Loading --> InUse: checksum, crate version and lists match
+  Loading --> Rebuild: missing, damaged, other format, or other lists
+  Rebuild --> InUse: compiled, canaries pass, pointer swapped
+  Rebuild --> Rebuild: stored texts fail on this app version - use the APK's texts
+  InUse --> Switch: you switch a list on or off
+  Switch --> Switch: another switch - start again
+  Switch --> InUse: compiled and swapped
+  InUse --> InUse: an update is swapped in (pages don't wait)
+  InUse --> [*]: Android closes Maglev
+```
+
+Pages read the engine through one `ArcSwap` in Rust, so a check in flight finishes on the engine it started with, and the next one sees the new engine whole.
+
+### 3. One page: network, element hiding, scriptlets
+
+```mermaid
+stateDiagram-v2
+  state "Navigation - main-frame request waits for an engine built from the lists on now" as Nav
+  state "Site off - ads let through, miners still blocked, no Maglev script" as Off
+  state "Document start, each frame - start script asks MaglevFilters.forUrl, adds CSS and scriptlets, returns" as Start
+  state "Page scripts run, every request checked by the engine" as Running
+  state "Loaded - generic hider and procedural runner watch new nodes" as Watching
   [*] --> Nav
-  Nav --> Off: site is on the off list, or blocking is off
-  Nav --> Start: blocking on; start script asks forUrl(url)
-  Start --> Loading
-  Loading --> Ready: DOMContentLoaded
-  Ready --> Ready: new nodes: generic selectors asked in batches
-  Loading --> Nav: redirect or new navigation
-  Ready --> Nav: new navigation
+  Nav --> Off: blocking off, or off for this site
+  Nav --> Start: blocking on
+  Start --> Running: start script returns (WebView waited for it)
+  Running --> Start: a new iframe is created
+  Running --> Watching: DOMContentLoaded
+  Watching --> Watching: new nodes - generic selectors asked in batches
+  Running --> Nav: redirect or new navigation
+  Watching --> Nav: new navigation
   Off --> Nav: new navigation
-  Ready --> Nav: user turns blocking off for the site (reload)
-  Off --> Nav: user turns blocking on for the site (reload)
+  Watching --> Nav: you flip the site switch (reload)
+  Off --> Nav: you flip the site switch (reload)
 ```
+
+The bridge answers with the switch of the page the WebView shows, not of the frame's own address, so an ad iframe on a site you switched off gets nothing. Phase 1 has the Nav, Off and Running states (network only). Phase 2 adds Start with CSS and Watching. Phase 3 adds scriptlets to Start.
+
+### Rules the models prove
 
 | Rule | In plain words |
 |---|---|
-| `OffMeansOff` | On a site that is off, no request is blocked for ads (miners still are) and no Maglev filter script runs. |
-| `EngineConsistentPerPage` | One page's checks may span an engine swap, but never mix the per-site switch's old and new value: the switch only changes with a reload. |
-| `CountIsHonest` | The page counter counts each blocked request once, and resets on navigation. |
+| `NeverEmpty` | A page never loads without an engine. From the first launch on there is always one, built from the lists in the APK if nothing newer is there. |
+| `NoHalfEngine` | Pages never read an engine that is still being built. |
+| `KeepLastGood` | A refused, corrupt or cut-short download never replaces a stored list, and the engine in use passed the canaries. |
+| `UpdatedOnSwap` | A list's "Updated" line moves only when a verified engine built from its new text is swapped in. |
+| `EngineMatchesTexts` | With nothing running, the engine in use is built from the texts on the phone. |
+| `ListOffNextPage` | A page that starts after a list is switched off never uses that list. |
+| `ScriptletsFirst` | In every frame of a page with blocking on, Maglev's CSS and scriptlets are in before the page's own scripts start. |
+| `OffMeansOff` | On a site switched off, no ad request is blocked and no Maglev CSS or scriptlet goes into any frame. |
+| `PageFollowsSwitch` | The page on screen runs with the value the site switch shows. |
+
+Rejected designs, each kept as a `.cfg` that must fail: today's 3-second wait (`Today`), no lists in the APK (`DownloadFirst`), writing a download over the stored list before checking it (`SaveThenCheck`), no canaries (`NoCanary`), "Updated" at download time (`TimeAtDownload`), rules loaded into the live engine (`BuildInPlace`), texts promoted before their engine (`TextsFirst`), a switch that waits for a restart (`NeedsRestart`) or doesn't hold the next page (`NoWaitForRebuild`), today's late main-frame-only CSS (`OnPageStarted`), an asynchronous bridge (`AsyncReply`), frames judged by their own address (`FrameOrigin`), and a site switch without a reload (`NoReload`).
+
+### The earlier draft (#300)
+
+PR #300 modelled the same feature in `specs/adblock-lists/`. Kept from it: one generation of texts and engine promoted by one rename, the scriptlet permission rule (uBO's `requiresTrust` set, only for uBO's own lists from uBO's own hosts), list switches that apply without a restart, and "Updated" set at the swap. Changed: #300 shipped an engine compiled by CI and let pages wait up to 8 s for it; here the APK ships the texts (smaller, and not tied to the crate's format) and pages wait for the phone's compile, which always succeeds on the bundled texts. Its notes on update sources (uBO's CDN order, patches, `! Expires:`, refusing an older copy from a lagging mirror) still apply to phase 1 and are not repeated here.
 
 ## Phases
 
-Each phase ships on its own, behind the main switch, and is tested on a phone before the next starts.
+The plan puts all three phases in 1.4 (see open question 1). Each lands on `dev` behind the main switch, goes out on the beta channel, and passes phone checks before the next one starts.
 
-**Phase 1: network rules (the biggest win).** adblock-rust in maglev-core, JNI calls, `!#include` and `!#if` preprocessing, the update pipeline above with compile, canaries and rollback, request type guessing, first-party matching, `$redirect` resources (redirects only: they are small files and carry no scriptlets), service-worker requests, `$document` block page for GET navigations, the list picker. Default lists: EasyList, EasyPrivacy, uBO filters, uBO privacy, uBO badware, uBO unbreak, uBO quick fixes. StevenBlack becomes optional. TLA+ model for the list lifecycle first. Rough size: 3 to 4 weeks of work.
+**Phase 1: network rules (the biggest win).**
+- adblock-rust 0.13.6 in maglev-core, without `single-thread`. JNI calls `filtersLoad`, `filtersCheck`, `filtersCompile`.
+- The seven default lists, preprocessed (`!#include`, `!#if` for Android Chromium) and bundled in the APK. CI compiles them and runs the canaries on every build.
+- The update pipeline: staging, checks, compile, canaries, generation swap, "Updated" and "Checked". `ListsUpdateWorker` now ends in a compile.
+- Pages wait for the first engine. The ad `DomainSet` goes; the miner list stays.
+- Request type guessing, first-party matching (the shortcut that skips the page's own host goes), `$redirect` resources, `$important`, `$badfilter`, service-worker requests, the `$document` block page for GET navigations.
+- Filter lists screen with the seven on and StevenBlack optional and off; list switches rebuild at once.
+- Per-site "Blocking on this site" and "Reload without blocking".
+- Rough size: 3 to 4 weeks.
 
-**Phase 2: element hiding.** The document-start script with the sync bridge for specific selectors, a stylesheet with `display:none!important`, the generic hider for class and id selectors with a `MutationObserver`, `$generichide` and `$elemhide`, and our own runner for procedural filters in an isolated world (written for Maglev under GPL-3.0; uBO's procedural runner is also GPL-3.0 and could be adapted). Bump androidx.webkit to 1.16+. Per-page model. Rough size: 2 to 3 weeks.
+**Phase 2: element hiding.**
+- androidx.webkit 1.14 to 1.16 or later.
+- The document-start script and the `MaglevFilters` bridge for specific CSS, with a per-origin reply cache (about 64 entries), size and rate caps.
+- A stylesheet with `display:none!important`, `$generichide` and `$elemhide`.
+- The generic hider (class and id selectors through a `MutationObserver`) and our procedural filter runner, in an isolated world where `JS_INJECTION_IN_FRAME_AND_WORLD` exists.
+- Fallback to `evaluateJavascript` in `onPageStarted` on WebViews without `DOCUMENT_START_SCRIPT`.
+- Rough size: 2 to 3 weeks.
 
-**Phase 3: scriptlets.** Resources built in CI from a pinned uBO release and brave/adblock-resources, shipped in the APK, updated through the signed sources file. Scriptlets injected at document start in the page's world, `trusted-*` only from uBO lists, a per-site off that covers them. A `WebSocket` wrapper scriptlet for `$websocket` rules. Main-frame `$removeparam` in `shouldOverrideUrlLoading`. Rough size: 2 to 3 weeks, then ongoing upkeep as uBO adds scriptlets.
+**Phase 3: scriptlets.**
+- Resources built in CI from a pinned uBO release and brave/adblock-resources, shipped in the APK, updated only through the signed sources file.
+- Scriptlets through the same start script, in the page's world. Privileged ones only for uBO's own lists from uBO's hosts.
+- A `WebSocket` wrapper scriptlet for `$websocket` rules. Main-frame `$removeparam` in `shouldOverrideUrlLoading`.
+- Rough size: 2 to 3 weeks, then upkeep as uBO adds scriptlets.
 
 ## Risks
 
 | Risk | What we do |
 |---|---|
-| Site breakage from first-party and cosmetic rules (the lists are tuned for uBO in desktop Chromium) | Ship uBO's unbreak and quick fixes. The per-site off switch and "Reload without blocking" are in phase 1, not later. Filters for `env_mobile` are applied. |
-| A list update stops blocking, or blocks everything | Shape and shrink checks, canaries, previous engine kept. |
-| A scriptlet bug or a malicious resource runs in every page | Resources never come from list hosts. They are in the APK or signed by Maglev's key. `trusted-*` gated. |
-| Anti-adblock arms race (the owner's worry on #279) | That is the lists' maintainers' job; daily updates pick up their fixes. Maglev's part is to apply lists faithfully and update daily. |
-| adblock-rust changes its API or binary format | Pin the version exactly like other crates in maglev-core. Recompile from list text on a format change. |
-| Memory on 2 GB phones | About 10 MB for set B. Regional lists off by default. Compile only in the background job, where its 40 to 60 MB peak is short. |
-| Request-thread latency | Checks are microseconds; cosmetic replies cached per origin. Measure on a slow phone in phase 1 before turning it on by default. |
-| The sync JS bridge lets pages detect Maglev | It returns only public list data, with size and rate caps. Revisit if WebView gains per-URL start scripts. |
+| Site breakage from first-party and cosmetic rules (the lists are tuned for uBO in desktop Chromium) | Ship uBO's unbreak and quick fixes, on by default. The per-site off switch and "Reload without blocking" are in phase 1. Filters for `env_mobile` are applied. |
+| A list update stops blocking, or blocks everything | Shape and shrink checks, canaries, and one generation promoted only after they pass. |
+| A scriptlet bug or a malicious resource runs in every page | Resources never come from list hosts. They are in the APK or signed by Maglev's key. Privileged scriptlets only for uBO's own lists. |
+| Anti-adblock arms race | That is the lists' maintainers' job; daily updates pick up their fixes. Maglev's part is to apply lists faithfully and update daily. |
+| adblock-rust changes its API or binary format | Pin the version exactly like other crates in maglev-core. Recompile from list text on a format change; fall back to the APK's texts if that fails. |
+| The first page waits too long on a slow phone | Measure the first-launch compile on a slow phone in phase 1. If it is over about a second, see open question 2. |
+| Memory on 2 GB phones | About 10 MB for the seven lists. Regional lists off by default. A compile peaks at 40 to 60 MB for well under a second: at first launch, after a list switch, after an app update, and in the daily job. |
+| Request-thread latency | Checks are microseconds; cosmetic replies cached per origin. Measure on a slow phone in phase 1. |
+| The bridge lets pages detect Maglev | Accepted. It returns only public list data, with size and rate caps. Revisit if WebView gains per-URL start scripts. |
 | uBO syntax adblock-rust lacks (`:remove()`, `:style()`, `:watch-attr`, `:matches-media`, HTML filters) | Those rules are dropped at parse; count them in the "bad lines" share, which should stay low. |
 | F-Droid build | adblock-rust has only crates.io dependencies, built from source like the rest of maglev-core. The CI Node step for resources runs on tagged sources and its output is committed, so F-Droid needs no network. |
 
@@ -340,13 +402,12 @@ Each phase ships on its own, behind the main switch, and is tested on a phone be
 
 Option A: Brave's adblock-rust 0.13.6 inside maglev-core, called over JNI, built without the `single-thread` feature.
 
-It is the only option that gives network rules, element hiding and scriptlets from one engine that someone else keeps current, and its costs are measured and small: about 1.1 MB of APK per ABI, about 9.5 MB of memory for EasyList, EasyPrivacy and all of uBO's main lists, a 1 ms load from the compiled file and a few microseconds per request. It is MPL-2.0, which sits inside a GPL-3.0 app without trouble, and the lists it reads are GPL-3.0 already. Other WebView browsers ship the same design today.
+It is the only option that gives network rules, element hiding and scriptlets from one engine that someone else keeps current, and its costs are measured and small: about 1.1 MB of APK per ABI plus 2.0 MB of bundled lists, about 9.5 MB of memory for all seven lists, a 1 ms load from the compiled file and a few microseconds per request. It is MPL-2.0, which sits inside a GPL-3.0 app without trouble, and the lists it reads are GPL-3.0 already. Other WebView browsers ship the same design today.
 
-Start with phase 1 only. It fixes most of what #279 asks for (first-party ad scripts and path rules) with the least new risk, and it reuses #267's update shape. Phase 2 and 3 follow after phone checks show phase 1 is fast and doesn't break sites.
+## Open questions
 
-Open questions for the owner:
+1. Does 1.4 wait for all three phases, or ship with phase 1 and bring element hiding and scriptlets in a later 1.4.x?
+2. If the first-launch compile is over about a second on a slow phone, is it fine to also ship a CI-compiled engine for the bundled lists (about +3.4 MB more) so the first page doesn't wait?
+3. Show a "Checked 2 h ago" line next to "Updated" in Filter lists, or "Updated" only?
 
-1. Default lists: the seven above, or EasyList and EasyPrivacy only, with uBO's lists one tap away? (Set A costs 7 MB of memory, set B 9.5 MB.)
-2. Bundle set B's text in the APK (+2.0 MB) or set A's (+1.2 MB), with the rest downloaded on first Wi-Fi?
-3. Is a detectable `MaglevFilters` bridge object acceptable for phase 2 and 3, given the timing it buys?
-4. Keep StevenBlack as an optional list, or drop it once EasyList and EasyPrivacy are in?
+To check on a phone, not for the owner: whether a JavaScript interface object is reachable from an isolated world (phase 2 doesn't need it), and the real compile time and memory for the seven lists.

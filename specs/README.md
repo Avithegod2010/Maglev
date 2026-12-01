@@ -54,4 +54,5 @@ Start from [`_template/`](_template/). It is a working model, so `npm run models
 | [`download-files/`](download-files/) | How a finished link download behaves when its file is deleted outside Maglev, comes back, or can't be reached: "File deleted outside Maglev", Download again and Remove from list. |
 | [`download-timing/`](download-timing/) | How the detail row and Timing sheet agree for transfers that finish in under a second, in seconds, or in hours. |
 | [`subtitle-search/`](subtitle-search/) | Picking a subtitle while sources are still being asked, the sheet taking a video over from automatic subtitles, and Use best match for a season pack. |
+| [`filter-lists/`](filter-lists/) | The browser's ad-block engine: list texts in the APK, the daily update with canaries and one atomic swap, list switches that apply on the next page, and when CSS and scriptlets reach each frame. |
 | [`_template/`](_template/) | Pausable downloads. The example to copy, with one design that passes and one that was rejected. |
