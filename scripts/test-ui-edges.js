@@ -56,7 +56,7 @@ function check(name, cond, extra) {
   check('case and Windows separators do not matter', has('A\\M.MKV', 'en', ['a\\m.EN.SRT']));
   check('the message uses the language helper', C.alreadyHasCopy('en') === 'This video already has English subtitles.' && C.alreadyHasCopy('de') === 'This video already has German subtitles.');
   const sheet = read('components/subtitles/SubtitleSheet.tsx');
-  check('the sheet says it instead of "No English subtitles found." when a file exists', /hasExistingSubtitle\(target\.existing\.videoPath, state\.language, target\.existing\.files\) \? alreadyHasCopy\(state\.language\) : errorCopy\('nothing'/.test(sheet));
+  check('the sheet says it instead of "No English subtitles found." when a file exists', /hasExistingSubtitle\(target\.existing\.videoPath, state\.language, target\.existing\.files\)/.test(sheet) && /hasCopy \? alreadyHasCopy\(state\.language\) : noSubtitlesFound\(state\.language\)/.test(sheet));
   const F = await import('../components/subtitles/flow.ts');
   const vid = { path: 'M/M.mkv', length: 10, progressBytes: 10, index: 0 };
   const tt = F.torrentTarget('abc', '/storage/x', vid, [vid, { path: 'M/M.en.srt' }]);

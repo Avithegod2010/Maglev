@@ -12,7 +12,8 @@
  * other sources are still being asked. A pick (downloading, name-taken) runs while the search goes on, and the
  * answers that land meanwhile are kept, so the list is complete when the pick comes back to it.
  */
-import { defaultSelection, forLanguage, type RankedSubtitle } from '../../utils/subtitles/rank.ts';
+import { defaultSelection, forLanguage, squash, type RankedSubtitle } from '../../utils/subtitles/rank.ts';
+import type { SubtitleCandidate } from '../../utils/subtitles/types.ts';
 import type { SubtitleSourceStatus } from '../../utils/subtitles/search.ts';
 import type { SaveChoice } from '../../utils/subtitles/naming.ts';
 import { parseName, parsedText, parseTyped } from '../../utils/subtitles/parseName.ts';
@@ -56,7 +57,7 @@ export interface SheetState {
   copiesFull: boolean;
   /** The typed text the search uses instead of the file name, or null for the file name. Lives only while the sheet is open. */
   searchName: string | null;
-  /** The "Searching for" row is a text field. */
+  /** The sheet is in its edit mode: the name field, the chips and Search. The list and the Download bar are hidden. */
   editing: boolean;
   /** What is in that field. */
   draft: string;
@@ -88,7 +89,44 @@ export type SheetEvent =
   | { type: 'CANCEL_EDIT' }
   | { type: 'CLOSE' };
 
-export const rowKey = (r: RankedSubtitle): string => `${r.candidate.providerId}:${r.candidate.id}`;
+/** One source's copy of a release: `providerId:id`. */
+export const candidateKey = (c: Pick<SubtitleCandidate, 'providerId' | 'id'>): string => `${c.providerId}:${c.id}`;
+export const rowKey = (r: RankedSubtitle): string => candidateKey(r.candidate);
+
+/**
+ * One row of the list: a release, and every source that has it, best first. The first source is the one a
+ * download uses; the others are tried in order if it fails.
+ */
+export interface SheetRow extends RankedSubtitle {
+  sources: SubtitleCandidate[];
+}
+
+// Copies of one release from different sources share a row. A hearing-impaired copy stays its own row, because the
+// preference setting chooses between them.
+const releaseKey = (c: SubtitleCandidate): string => [c.language, c.hearingImpaired ? 'hi' : '', squash(c.releaseName)].join('|');
+
+/**
+ * Folds rows with the same release name into one, keeping the ranked order: a merged row sits where its best copy
+ * ranks, and lists the other copies' sources after it. Nothing a source found is dropped.
+ */
+export function mergeRows(ranked: readonly RankedSubtitle[]): SheetRow[] {
+  const out: SheetRow[] = [];
+  const at = new Map<string, SheetRow>();
+  for (const r of ranked) {
+    const k = releaseKey(r.candidate);
+    const had = at.get(k);
+    if (had) had.sources.push(r.candidate);
+    else {
+      const row: SheetRow = { ...r, sources: [r.candidate] };
+      at.set(k, row);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+/** True when this row holds the copy with this key. A row keeps a choice even when a better copy joins it later. */
+export const rowHas = (r: SheetRow, key: string): boolean => r.sources.some((c) => candidateKey(c) === key);
 
 /** The rows are on screen and answer to taps: still searching or done. */
 export const showsList = (phase: SheetPhase): boolean => phase === 'searching' || phase === 'results';
@@ -128,9 +166,9 @@ export function tabsOf(s: Pick<SheetState, 'languages' | 'extra'>): string[] {
   return s.extra && !s.languages.includes(s.extra) ? [...s.languages, s.extra] : s.languages;
 }
 
-/** The rows of the active tab, already grouped and ordered. */
-export function rowsOf(s: Pick<SheetState, 'ranked' | 'language'>): RankedSubtitle[] {
-  return forLanguage(s.ranked, s.language);
+/** The rows of the active tab, already grouped and ordered, one per release. */
+export function rowsOf(s: Pick<SheetState, 'ranked' | 'language'>): SheetRow[] {
+  return mergeRows(forLanguage(s.ranked, s.language));
 }
 
 /** What the active tab shows: still looking, rows, or nothing found for it. */
@@ -139,31 +177,45 @@ export function tabStatus(s: Pick<SheetState, 'ranked' | 'language' | 'searchDon
   return s.searchDone ? 'nothing' : 'searching';
 }
 
-/** True when the tab has rows but none is in "Fits this file" (the "Nothing fits this file" box). */
+/** True when the tab has rows but none is a fingerprint match ("Fits this file"). */
 export function nothingFits(s: Pick<SheetState, 'ranked' | 'language'>): boolean {
   const rows = rowsOf(s);
   return rows.length > 0 && !rows.some((r) => r.group === 'fits');
 }
 
+/**
+ * True when the tab has rows but none is a fingerprint match or a release-name match ("Probably fits"): one line
+ * above the list says the timing may be off. With a "Probably fits" row on screen the line stays away.
+ */
+export function nothingLooksRight(s: Pick<SheetState, 'ranked' | 'language'>): boolean {
+  const rows = rowsOf(s);
+  return rows.length > 0 && !rows.some((r) => r.group === 'fits' || r.group === 'probably');
+}
+
 /** The chosen row, if it is on the active tab. */
-export function selectedRow(s: Pick<SheetState, 'ranked' | 'language' | 'selectedKey'>): RankedSubtitle | null {
-  if (!s.selectedKey) return null;
-  return rowsOf(s).find((r) => rowKey(r) === s.selectedKey) ?? null;
+export function selectedRow(s: Pick<SheetState, 'ranked' | 'language' | 'selectedKey'>): SheetRow | null {
+  const key = s.selectedKey;
+  if (!key) return null;
+  return rowsOf(s).find((r) => rowHas(r, key)) ?? null;
 }
 
-/** True while the Download button is on screen: the list shows (off until a row is chosen), or a download runs. */
+/**
+ * True while the Download bar is on screen: on the list (off until a row is chosen), or while a download runs. The
+ * edit mode puts Search in its place, and with nothing found there is nothing to download, so no bar.
+ */
 export function showsDownload(s: SheetState): boolean {
-  return showsList(s.phase) || s.phase === 'downloading';
+  if (s.phase === 'downloading') return true;
+  return showsList(s.phase) && !s.editing && tabStatus(s) !== 'nothing';
 }
 
-/** Download is enabled only on the list with a row chosen (and shows a spinner while a download runs). */
+/** Download is enabled only on the list, outside the edit mode, with a row chosen (and shows a spinner while a download runs). */
 export function canDownload(s: SheetState): boolean {
-  return showsList(s.phase) && selectedRow(s) !== null;
+  return showsList(s.phase) && !s.editing && selectedRow(s) !== null;
 }
 
 /** The rows of the active tab that did not fail in this sheet. */
-function untriedRows(s: Pick<SheetState, 'ranked' | 'language' | 'failedKeys'>): RankedSubtitle[] {
-  return rowsOf(s).filter((r) => !s.failedKeys.includes(rowKey(r)));
+function untriedRows(s: Pick<SheetState, 'ranked' | 'language' | 'failedKeys'>): SheetRow[] {
+  return rowsOf(s).filter((r) => !s.failedKeys.some((k) => rowHas(r, k)));
 }
 
 // The default selection never lands on a row that already failed.
@@ -177,6 +229,9 @@ function withDefault(s: SheetState): SheetState {
 /** Errors that come from the save, not from the chosen row: the same row may still be fine. */
 const SAVE_STAGE_ERRORS = new Set(['CANT_WRITE', 'NO_SPACE', 'VERIFY_FAILED', 'REPLACE_DENIED', 'missing']);
 
+/** A save-stage error: another source of the same row would fail the same way, so it is not tried. */
+export const isSaveStageError = (code: string): boolean => SAVE_STAGE_ERRORS.has(code);
+
 function startSearch(s: SheetState): SheetState {
   return { ...s, phase: 'searching', ranked: [], sources: [], searchDone: false, selectedKey: null, picked: false, error: null, failedKeys: [], noneLeft: false, copiesFull: false };
 }
@@ -189,7 +244,10 @@ export function draftTitleOk(draft: string): boolean {
   return parseTyped(draft).title !== '';
 }
 
-/** The words of the name a search runs on, plain form (collapsed row) or typing form (field). */
+/**
+ * The words of the name a search runs on, plain form ("Casino Royale (2006)") or typing form ("Casino Royale 2006").
+ * The field opens on the plain form, the same text the row shows; `parseTyped` reads it back the same way.
+ */
 export function searchText(fileName: string, searchName: string | null, typing = false): string {
   return parsedText(searchName ? parseTyped(searchName) : parseName(fileName), typing);
 }
@@ -212,7 +270,7 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
     case 'NOTICE_NOT_NOW':
     case 'CLOSE':
       return CLOSED;
-    // The "Searching for" row. Only while there is a search step to edit.
+    // The edit mode. Only while there is a search to edit: the list, or nothing found.
     case 'EDIT_NAME':
       return s.phase === 'results' || s.phase === 'searching' ? { ...s, editing: true, draft: e.draft } : s;
     case 'CANCEL_EDIT':
@@ -246,8 +304,8 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
       return withDefault(next);
     }
     case 'SELECT':
-      // One pick at a time: a tap while a pick runs is not a second pick.
-      return showsList(s.phase) ? { ...s, selectedKey: e.key, picked: true, error: null, noneLeft: false } : s;
+      // One pick at a time: a tap while a pick runs is not a second pick. The edit mode hides the rows.
+      return showsList(s.phase) && !s.editing ? { ...s, selectedKey: e.key, picked: true, error: null, noneLeft: false } : s;
     case 'PICK_ANOTHER': {
       // The next row that has not failed; none left says so.
       if (!showsList(s.phase)) return s;
@@ -257,7 +315,7 @@ export function sheetReducer(s: SheetState, e: SheetEvent): SheetState {
         : { ...s, selectedKey: null, picked: true, error: null, noneLeft: true };
     }
     case 'DOWNLOAD':
-      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false, editing: false, draft: '' } : s;
+      return canDownload(s) ? { ...s, phase: 'downloading', error: null, pendingChoice: null, noneLeft: false } : s;
     case 'DOWNLOAD_FAILED': {
       if (s.phase !== 'downloading') return s;
       const failedKeys = s.selectedKey && !SAVE_STAGE_ERRORS.has(e.error.code) && !s.failedKeys.includes(s.selectedKey) ? [...s.failedKeys, s.selectedKey] : s.failedKeys;

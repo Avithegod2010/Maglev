@@ -1,8 +1,8 @@
-# Subtitles sheet: one tap on the pencil opens the "Searching for" field once rows are on screen, and Back leaves the
-# field before it closes the sheet. Needs a source that finds subtitles for the Sintel trailer, and the network.
+# Subtitles sheet: one tap on the pencil opens the edit mode ("Search for", the field and Search) once rows are on
+# screen, and Back leaves the edit mode before it closes the sheet. Needs a source that finds subtitles for the Sintel trailer, and the network.
 # Selectors: video card = components/transfers/DownloadCard.tsx:94 (label "<name>, <status>, ..."); the detail screen's
-#   Subtitles card has testID "subtitles-row" (components/subtitles/SubtitlesRow.tsx); a result row's label is
-#   "<release>, Fits|Probably|Out of sync, <source>" and the pencil's label is CHANGE_NAME_LABEL (utils/subtitles/copy.ts).
+#   Subtitles card has testID "subtitles-row" (components/subtitles/SubtitlesRow.tsx); a result row has testID
+#   "subtitle-result" (components/subtitles/SubtitleSheet.tsx) and the pencil's label is CHANGE_NAME_LABEL (utils/subtitles/copy.ts).
 # Manual only, like every flow here. Not part of any run until it has been checked on an emulator.
 appId: com.maglev
 name: subtitles-name-field
@@ -31,14 +31,21 @@ name: subtitles-name-field
     id: "subtitles-row"
 # Wait for a result row: the sheet has grown by now, which is when the pencil used to miss a tap.
 - extendedWaitUntil:
-    visible: ".*, (Fits|Probably|Out of sync), .*"
+    visible:
+      id: "subtitle-result"
     timeout: 90000
 - tapOn: "Change the name to search for"
-- assertVisible: "Searching for"
+# The edit mode hides the rows and the Download bar, and puts Search in the bar's place.
+- assertVisible: "Search for"
 - assertVisible: "Search"
-# Back 1 hides the keyboard, Back 2 leaves the field; the sheet stays.
+- assertVisible: "Use the file name instead"
+- assertNotVisible:
+    id: "subtitle-result"
+# Back 1 hides the keyboard, Back 2 leaves the edit mode; the sheet stays and the rows are back.
 - back
 - back
 - assertVisible: "Change the name to search for"
 - assertNotVisible: "Search"
+- assertVisible:
+    id: "subtitle-result"
 - assertVisible: "Subtitles"
