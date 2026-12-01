@@ -683,6 +683,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         name: e.name || nameFromUrl(e.url),
         size: e.size,
         pageUrl: e.referer || d.page?.url || '',
+        pageTitle: d.page?.title ?? '',
         userAgent: e.userAgent || d.page?.userAgent || '',
       });
     },
@@ -751,7 +752,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const downloadLink = useCallback(
     (url: string) => {
       const d = getData(activeIdRef.current);
-      setTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', userAgent: d.page?.userAgent ?? '' });
+      setTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', pageTitle: d.page?.title ?? '', userAgent: d.page?.userAgent ?? '' });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -834,6 +835,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       name: item.name,
       size: item.size,
       pageUrl: item.pageUrl || page?.url || '',
+      pageTitle: item.pageTitle || page?.title || '',
       referer: item.referer,
       userAgent: item.userAgent || page?.userAgent || '',
       installer: isInstaller(item),
@@ -1212,7 +1214,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <StreamSheet
         item={streamItem}
-        pageTitle={page?.title}
+        pageTitle={page?.title || streamItem?.pageTitle}
         pageUrl={page?.url}
         userAgent={page?.userAgent}
         onClose={() => setStreamItem(null)}

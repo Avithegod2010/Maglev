@@ -24,6 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const f = await import('../components/browser/foundFilter.ts');
   const s = await import('../utils/foundSize.ts');
+  const d = await import('../components/browser/defaultName.ts');
   const { formatBytes } = await import('../constants/format.ts');
 
   console.log('size label');
@@ -147,6 +148,88 @@ async function main() {
   {
     const src = read('components/browser/useFoundSize.ts');
     check('streams are probed through the engine, not guessed', /probeStream/.test(src) && /streamEstimate\(/.test(src));
+  }
+
+  console.log('default filenames from webpage title');
+  check(
+    'usablePageTitle drops empty and raw WebView URL titles',
+    d.usablePageTitle('', 'https://site.test/v/1') === ''
+      && d.usablePageTitle('https://site.test/v/1', 'https://site.test/v/1') === ''
+      && d.usablePageTitle('http://site.test/v/1', 'https://site.test/v/1') === ''
+      && d.usablePageTitle('site.test/v/1', 'https://site.test/v/1') === ''
+      && d.usablePageTitle('www.site.test/v/1', 'https://site.test/v/1') === ''
+      && d.usablePageTitle('about:blank', 'about:blank') === '',
+  );
+  check(
+    'usablePageTitle cleans unsafe path characters while keeping readable text',
+    d.usablePageTitle('Live: News / Ep 4?', 'https://site.test/watch') === 'Live_ News _ Ep 4_',
+  );
+  check(
+    'stream priority: webpage title beats DASH probe title and manifest name',
+    d.preferredStreamName({
+      pageTitle: 'Sunset Over The Ridge',
+      itemPageTitle: 'Item Title',
+      probeTitle: 'Dash Manifest Title',
+      itemName: 'master.m3u8',
+      pageUrl: 'https://site.test/watch',
+    }) === 'Sunset Over The Ridge',
+  );
+  check(
+    'stream priority: falls back to itemPageTitle, then probeTitle, then stripped manifest name',
+    d.preferredStreamName({
+      pageTitle: 'https://site.test/watch',
+      itemPageTitle: 'Captured Page Title',
+      probeTitle: 'Dash Manifest Title',
+      itemName: 'master.m3u8',
+      pageUrl: 'https://site.test/watch',
+    }) === 'Captured Page Title'
+      && d.preferredStreamName({
+        pageTitle: '',
+        itemPageTitle: 'site.test/watch',
+        probeTitle: 'Dash Manifest Title',
+        itemName: 'master.m3u8',
+        pageUrl: 'https://site.test/watch',
+      }) === 'Dash Manifest Title'
+      && d.preferredStreamName({
+        pageTitle: '',
+        itemPageTitle: '',
+        probeTitle: '',
+        itemName: 'stream.mpd',
+        pageUrl: 'https://site.test/watch',
+      }) === 'stream',
+  );
+  check(
+    'opaque direct filenames use pageTitle + ext (generic stems, hashes, UUIDs, timestamps)',
+    d.preferredFoundFileName({ pageTitle: 'Mountain Dawn 4K', itemName: 'video.mp4', pageUrl: 'https://wallpaper.app/w/1' }) === 'Mountain Dawn 4K.mp4'
+      && d.preferredFoundFileName({ pageTitle: 'Mountain Dawn 4K', probeName: 'a1b2c3d4e5f67890.mp4', itemName: 'video.mp4', pageUrl: 'https://wallpaper.app/w/1' }) === 'Mountain Dawn 4K.mp4'
+      && d.preferredFoundFileName({ pageTitle: 'Mountain Dawn 4K', probeName: '550e8400-e29b-41d4-a716-446655440000.mp4', pageUrl: 'https://wallpaper.app/w/1' }) === 'Mountain Dawn 4K.mp4'
+      && d.preferredFoundFileName({ pageTitle: 'Mountain Dawn 4K', probeName: '1732800000.webp', pageUrl: 'https://wallpaper.app/w/1' }) === 'Mountain Dawn 4K.webp'
+      && d.preferredFoundFileName({ pageTitle: 'Mountain Dawn 4K', probeName: 'a8f3k9m2p5q7z1x4.mp4', pageUrl: 'https://wallpaper.app/w/1' }) === 'Mountain Dawn 4K.mp4',
+  );
+  check(
+    'meaningful human filenames stay intact even when the page has a title',
+    !d.isOpaqueFileName('Big_Buck_Bunny_360_10s_1MB.mp4')
+      && !d.isOpaqueFileName('ubuntu-24.04-desktop-amd64.iso')
+      && d.preferredFoundFileName({ pageTitle: 'Test Video Page', probeName: 'Big_Buck_Bunny_360_10s_1MB.mp4', pageUrl: 'https://example.com' }) === 'Big_Buck_Bunny_360_10s_1MB.mp4'
+      && d.preferredFoundFileName({ pageTitle: 'Download Ubuntu', probeName: 'ubuntu-24.04.iso', pageUrl: 'https://ubuntu.com' }) === 'ubuntu-24.04.iso',
+  );
+  check(
+    'opaque filename with unusable URL title keeps original filename',
+    d.preferredFoundFileName({ pageTitle: 'https://wallpaper.app/w/1', probeName: 'video.mp4', pageUrl: 'https://wallpaper.app/w/1' }) === 'video.mp4',
+  );
+  {
+    const ss = read('components/browser/StreamSheet.tsx');
+    const fd = read('components/browser/FoundDownload.tsx');
+    const br = read('app/browser.tsx');
+    check(
+      'StreamSheet, FoundDownload, and browser screen wire webpage titles',
+      /preferredStreamName\(/.test(ss)
+        && /editedRef\.current/.test(ss)
+        && /preferredFoundFileName\(/.test(fd)
+        && /pageTitle\?: string/.test(fd)
+        && /pageTitle=\{page\?\.title \|\| streamItem\?\.pageTitle\}/.test(br)
+        && /pageTitle: item\.pageTitle \|\| page\?\.title \|\| ''/.test(br),
+    );
   }
 
   if (failed) {
