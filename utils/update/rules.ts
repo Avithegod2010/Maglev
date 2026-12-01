@@ -92,13 +92,20 @@ export function blockedDownloadOutcome(reason: 'wifiOnly' | 'vpnOnly' | null): '
 export const INSTALL_WAIT_MS = 2 * 60_000;
 
 /**
- * On resume: an install with no live Android session did not finish. While Android says the session is live, time alone
- * proves nothing (a slow install, a confirm screen). Only when the session can't be read do two minutes count.
+ * On resume: an install with no live Android session did not finish. While Android says the session is live, a slow
+ * install or a confirm screen is normal, so only a long silence ([INSTALL_LIVE_MAX_MS]) counts. When the session can't
+ * be read at all, two minutes do.
  */
 export function installStalled(args: { live: boolean | null; since: number | null; now: number }): boolean {
-  if (args.live !== null) return !args.live;
-  return args.since !== null && args.now - args.since >= INSTALL_WAIT_MS;
+  if (args.live === false) return true;
+  const waited = args.since !== null ? args.now - args.since : 0;
+  // A session that stays live with no answer for half an hour is stuck too: Install tries again, over a fresh session.
+  if (args.live === true) return waited >= INSTALL_LIVE_MAX_MS;
+  return waited >= INSTALL_WAIT_MS;
 }
+
+/** The longest a live session may go without an answer before the card offers Install again. */
+export const INSTALL_LIVE_MAX_MS = 30 * 60_000;
 
 /** After these the find is gone and the next check picks again at once. Not UPDATE_INVALID: see [REFUSE_MS]. */
 export const RECHECK_ON: readonly string[] = ['CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'];

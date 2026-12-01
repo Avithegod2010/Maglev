@@ -95,6 +95,8 @@ export const getInstallStalled = (): boolean => stalledSha !== null;
 let installingSince: number | null = null;
 /** An install call is on its way to Android; its session doesn't exist yet, so resume must not call it stalled. */
 let installCalling = false;
+/** Android's session id for the install this app started; events about any other session are old news. */
+let installSession: number | null = null;
 
 /** One line of the audit trail (the last 40 updater events, in the exported debug log). Never throws. */
 function audit(trigger: UpdateTrigger, event: string, from: string, to: string, code: string | null = null): void {
@@ -121,6 +123,7 @@ function dispatch(e: UpdateEvent, trigger: UpdateTrigger = 'auto'): UpdateState 
     if (next.kind !== 'readyAsk' && next.kind !== 'ready' && next.kind !== 'installing') stalledSha = null;
     if (next.kind === 'installing' && before.kind !== 'installing') installingSince = Date.now();
     else if (next.kind !== 'installing') installingSince = null;
+    if (next.kind !== 'installing' && next.kind !== 'needsUser' && next.kind !== 'needsPermission') installSession = null;
     // Progress ticks four times a second; the rest is what a report needs.
     if (e.type !== 'progress') audit(trigger, e.type, before.kind, next.kind, codeOf(e));
     emit();
@@ -204,7 +207,7 @@ export function checkNow(opts: { manual: boolean }): Promise<boolean> {
   return singleFlight(opts.manual ? 'manual' : 'auto', () => runCheckNow(opts));
 }
 
-type FlightKey = 'auto' | 'manual' | 'unsigned' | 'recheck';
+type FlightKey = 'auto' | 'manual' | 'unsigned' | 'recheck:auto' | 'recheck:manual';
 let inFlight: { key: FlightKey; p: Promise<unknown> } | null = null;
 /**
  * One check at a time. A call of the same kind joins the one running, and so does an automatic check that finds a
@@ -394,7 +397,7 @@ async function pollWifi(): Promise<void> {
   if (state.kind !== 'waitingForWifi') return stopWifiWatch();
   const net = await readNet();
   // Wi-Fi only was the reason for the wait: once it is off (or the link is Wi-Fi), the tapped download goes ahead.
-  const ruleCleared = blockedBy === 'wifiOnly' && networkAllows(net, rules());
+  const ruleCleared = blockedBy === 'wifiOnly' && !rules().wifiOnly && networkAllows(net, rules());
   if (ruleCleared || autoDownloadAllowed(net, rules())) {
     const next = dispatch({ type: 'wifi' });
     if (next.kind === 'downloading') void runDownload(next.info);
@@ -504,6 +507,7 @@ async function sendInstall(path: string, silent: boolean, stateSha: string, t: U
   const pending = getUpdatePrefs().pending;
   const sha256 = pending && pending.path === path ? pending.info.sha256 : stateSha;
   installCalling = true;
+  installSession = null;
   const res = await maglevEngine.installUpdate(path, silent, sha256).catch(
     () => ({ ok: false as const, code: 'INSTALL_FAILED', message: '' }),
   ).finally(() => {
@@ -516,11 +520,14 @@ async function sendInstall(path: string, silent: boolean, stateSha: string, t: U
     afterInstallFailed(res.code);
     return;
   }
+  if (typeof res.sessionId === 'number') installSession = res.sessionId;
   dispatch({ type: 'installStatus', status: res.status }, t);
 }
 
 /** What the install session said, live or replayed after the app was away. */
 function handleInstallResult(e: UpdateResultEvent): void {
+  // The session an earlier try left behind answers ABORTED when it is abandoned: not this install's result.
+  if (typeof e.sessionId === 'number' && installSession !== null && e.sessionId !== installSession) return;
   if (!e.ok) {
     if (e.code === 'MANAGED') return;
     failure = { code: e.code, retryAt: e.retryAt ?? null };
@@ -540,12 +547,12 @@ function handleInstallResult(e: UpdateResultEvent): void {
  */
 async function reconcileInstall(): Promise<void> {
   if (state.kind !== 'installing' || installCalling) return;
-  const res = await maglevEngine.installStatus(false).catch(() => null);
+  const res = await maglevEngine.installStatus(null).catch(() => null);
   if (state.kind !== 'installing' || installCalling) return;
   if (res && res.ok && res.result) {
     handleInstallResult(res.result);
     // Only now, with it applied, is it forgotten natively.
-    void maglevEngine.installStatus(true).catch(() => {});
+    if (typeof res.result.resultId === 'number') void maglevEngine.installStatus(res.result.resultId).catch(() => {});
     return;
   }
   const live = res && res.ok ? res.live : null;
@@ -636,7 +643,7 @@ export function useRechecking(): boolean {
  * routed by mode and network). A failed check keeps the find; the install checks again anyway.
  */
 function recheckFind(manual = false): Promise<'same' | 'changed' | 'failed' | null> {
-  return singleFlight('recheck', () => recheckFindNow(manual));
+  return singleFlight(manual ? 'recheck:manual' : 'recheck:auto', () => recheckFindNow(manual));
 }
 
 async function recheckFindNow(manual: boolean): Promise<'same' | 'changed' | 'failed' | null> {
@@ -658,7 +665,11 @@ async function recheckFindNow(manual: boolean): Promise<'same' | 'changed' | 'fa
     emit();
   }
   if (state.kind !== kind || !('info' in state) || state.info.sha256 !== held.sha256) return null;
-  if (info && info.sha256 === held.sha256) return 'same';
+  if (info && info.sha256 === held.sha256) {
+    // Still the pick: a find that waited (a refused file whose day has passed, say) is routed now, not tomorrow.
+    if (!manual && state.kind === 'available') await routeFound(t);
+    return 'same';
+  }
   updateUpdatePrefs({ pending: null, available: null });
   if (kind === 'waitingForWifi') stopWifiWatch();
   void maglevEngine.clearUpdateNotice('available').catch(() => {});

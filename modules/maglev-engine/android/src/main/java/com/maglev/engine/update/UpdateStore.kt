@@ -28,6 +28,7 @@ object UpdateStore {
     private const val KEY_INSTALLING = "installing"
     private const val KEY_LAST_GOOD = "last_good_check"
     private const val KEY_RESULT = "install_result"
+    private const val KEY_REFUSED = "refused"
     /** "Install automatically" stops trying after this many FAILURE_BLOCKED answers; a tap still installs. */
     const val RETRY_LIMIT = 2
     /** Offers kept for installs still to come: the newest few are plenty (a check makes one). */
@@ -200,9 +201,11 @@ object UpdateStore {
         put(c, KEY_RESULT, JSONObject().apply {
             put("ok", body["ok"] == true)
             put("session", sessionId)
+            put("at", System.currentTimeMillis())
             (body["status"] as? String)?.let { put("status", it) }
             (body["code"] as? String)?.let { put("code", it) }
             (body["message"] as? String)?.let { put("message", it) }
+            (body["retryAt"] as? Number)?.let { put("retryAt", it.toDouble()) }
         })
     }
 
@@ -210,10 +213,11 @@ object UpdateStore {
 
     /**
      * The kept result as an `onUpdateResult` body, only when it belongs to the session of the install in flight (a
-     * result from an earlier session is old news). Left stored unless [consume]: the app asks again with `consume`
-     * after it applied it, so a result it couldn't apply isn't lost.
+     * result from an earlier session is old news). It carries `resultId`. It is forgotten only when [consumeId] is that
+     * id: the app asks again with it after applying the result, so one it couldn't apply isn't lost, and one that
+     * arrived in between isn't thrown away with it.
      */
-    fun result(c: Context, consume: Boolean): Map<String, Any?>? {
+    fun result(c: Context, consumeId: Long?): Map<String, Any?>? {
         synchronized(lock) {
             val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
             val mine = o.optInt("session", -1) == (installing(c)?.sessionId ?: -2)
@@ -221,13 +225,41 @@ object UpdateStore {
                 put(c, KEY_RESULT, null)
                 return null
             }
-            if (consume) put(c, KEY_RESULT, null)
-            val out = linkedMapOf<String, Any?>("ok" to o.optBoolean("ok", false))
+            val id = o.optLong("at", 0L)
+            if (consumeId != null && consumeId == id) put(c, KEY_RESULT, null)
+            val out = linkedMapOf<String, Any?>("ok" to o.optBoolean("ok", false), "resultId" to id.toDouble(), "sessionId" to o.optInt("session", -1).toDouble())
             if (o.has("status")) out["status"] = o.optString("status")
             if (o.has("code")) out["code"] = o.optString("code")
             if (o.has("message")) out["message"] = o.optString("message")
+            if (o.has("retryAt")) out["retryAt"] = o.optDouble("retryAt")
             return out
         }
+    }
+
+    // endregion
+
+    // region files that failed their checks
+
+    /** A download whose bytes failed the signed size or hash: the background job leaves that exact file alone for a day. */
+    fun rememberRefused(c: Context, sha256: String) = synchronized(lock) {
+        val o = obj(c, KEY_REFUSED)
+        o.put(sha256.lowercase(), System.currentTimeMillis())
+        while (o.length() > 8) {
+            var oldest: String? = null
+            var at = Long.MAX_VALUE
+            for (k in o.keys()) {
+                val t = o.optLong(k, 0L)
+                if (t < at) { at = t; oldest = k }
+            }
+            o.remove(oldest ?: break)
+        }
+        put(c, KEY_REFUSED, o)
+    }
+
+    /** True when [sha256] failed its checks in the last [ms]. A time in the future counts as old. */
+    fun isRefused(c: Context, sha256: String, ms: Long): Boolean = synchronized(lock) {
+        val age = System.currentTimeMillis() - obj(c, KEY_REFUSED).optLong(sha256.lowercase(), 0L)
+        age in 0 until ms
     }
 
     // endregion

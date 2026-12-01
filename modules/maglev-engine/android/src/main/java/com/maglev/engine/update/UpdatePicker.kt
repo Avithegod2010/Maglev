@@ -122,6 +122,8 @@ object UpdatePicker {
             val viaGithub: Boolean = false,
             /** With [viaGithub]: the tag of the latest-release manifest that was read, whatever it offered. */
             val latestTag: String? = null,
+            /** With [viaGithub]: that manifest's own base versionCode, even when it offered nothing for this phone. */
+            val latestCode: Long? = null,
             /** With [viaGithub]: when the API said to ask again, so a failed install recheck can say so. */
             val apiRetryAt: Long? = null,
         ) : Result()
@@ -354,7 +356,7 @@ object UpdatePicker {
         val p = if (row == null) Pick(null, null)
         else pick(listOf(row), mapOf(row.id to m), pulled, UpdateStore.cantInstall(c), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList(), installed)
         p.offer?.let { UpdateStore.rememberOffer(c, it) }
-        return Result.Found(p.offer, if (p.offer != null) "found" else "none", p.newerAndroid, pulled, viaGithub = true, latestTag = m.tag, apiRetryAt = why.retryAt)
+        return Result.Found(p.offer, if (p.offer != null) "found" else "none", p.newerAndroid, pulled, viaGithub = true, latestTag = m.tag, latestCode = m.versionCode, apiRetryAt = why.retryAt)
     }
 
     /**
@@ -601,8 +603,9 @@ object UpdatePicker {
             is Result.Found -> when {
                 was.versionCode / 10 in res.pulled -> Rechecked("UPDATE_PULLED")
                 !res.viaGithub -> if (res.offer?.sha256 == sha256.lowercase()) Rechecked(null) else Rechecked("UPDATE_SUPERSEDED")
-                (res.offer?.versionCode ?: 0L) / 10 > was.versionCode / 10 -> Rechecked("UPDATE_SUPERSEDED")
-                res.latestTag == was.tag -> Rechecked(null)
+                // The manifest's own code: the latest may exist without an offer for this phone (minSdk, ABI, refused).
+                (res.latestCode ?: 0L) > was.versionCode / 10 -> Rechecked("UPDATE_SUPERSEDED")
+                sameTag(res.latestTag, was.tag) -> Rechecked(null)
                 else -> Rechecked("NETWORK", res.apiRetryAt)
             }
         }
@@ -613,6 +616,16 @@ object UpdatePicker {
      * list and the latest release; the same rule as [recheck] applies: only the latest release being this very one
      * clears it.
      */
+    /**
+     * Two tags name the same release: signed offers carry the manifest's tag and manual ones the release's, both written
+     * `v<major>.<minor>`, but a case or `v` difference must not make the latest release look like a stranger.
+     */
+    fun sameTag(a: String?, b: String?): Boolean {
+        fun norm(t: String?) = t?.trim()?.lowercase()?.removePrefix("v")
+        val x = norm(a)
+        return x != null && x.isNotEmpty() && x == norm(b)
+    }
+
     private fun recheckManualViaGithub(c: Context, was: Offer, why: Result.Failed): Rechecked {
         val m = fallbackManifest(UpdateKeys.pinned()) ?: return Rechecked(why.code, why.retryAt)
         learnPulled(c, m)
@@ -621,7 +634,7 @@ object UpdatePicker {
         return when {
             base in UpdateStore.pulled(c) -> Rechecked("UPDATE_PULLED")
             m.versionCode > base -> Rechecked("UPDATE_SUPERSEDED")
-            m.tag == was.tag -> Rechecked(null)
+            sameTag(m.tag, was.tag) -> Rechecked(null)
             else -> Rechecked(why.code, why.retryAt)
         }
     }

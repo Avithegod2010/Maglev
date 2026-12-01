@@ -55,6 +55,9 @@ object UpdateSchedule {
 
     enum class Outcome { DONE, TRY_AGAIN }
 
+    /** How long a file that failed its checks is left alone (the same day as REFUSE_MS in utils/update/rules.ts). */
+    private const val REFUSED_MS = 24L * 60 * 60 * 1000
+
     /** What the app's settings say, pushed by the app whenever they change. */
     class Config(
         val autoCheck: Boolean,
@@ -178,6 +181,10 @@ object UpdateSchedule {
         if (!autoDownloadAllowed(net, cfg)) {
             // Mobile data: wait for an unmetered network, like the app's "Waiting for Wi-Fi".
             try { enqueueWifiRun(c) } catch (t: Throwable) { Log.w(TAG, "could not wait for Wi-Fi: ${t.message}") }
+            return Outcome.DONE
+        }
+        if (UpdateStore.isRefused(c, release.sha256, REFUSED_MS)) {
+            UpdateAudit.record(c, "worker", "download", "found", "skipped", "REFUSED")
             return Outcome.DONE
         }
         val res2 = AppUpdater.download(c, release.apkUrl, release.sha256, release.size, cfg.vpnOnly)

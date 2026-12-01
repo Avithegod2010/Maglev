@@ -952,13 +952,13 @@ class MaglevEngineModule : Module() {
             }
         }
         // For an install the app thinks is running: `{ ok: true, live, result }`. `result` is an onUpdateResult body that
-        // arrived while JS wasn't listening, for this session; kept until asked again with `consume` true.
-        AsyncFunction("installStatus") { consume: Boolean, promise: Promise ->
+        // arrived while JS wasn't listening, for this session; kept until asked again with its `resultId`.
+        AsyncFunction("installStatus") { consumeId: Double?, promise: Promise ->
             val c = context
             if (c == null) {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
-                EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consume)) }
+                EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong())) }
             }
         }
         // One line in the updater's audit trail (the last 40 events, written into the exported debug log).

@@ -180,6 +180,8 @@ object AppUpdater {
             }
             return mapOf("ok" to true, "path" to done.absolutePath)
         } catch (e: UpdateException) {
+            // A file that failed its checks isn't fetched again by the background job for a day.
+            if (e.code == "UPDATE_INVALID") UpdateStore.rememberRefused(context, sha256)
             if (e.code == "UPDATE_INVALID" || e.code == "CANT_INSTALL_HERE") {
                 part.delete()
                 etagFile(part).delete()
@@ -557,7 +559,9 @@ object AppUpdater {
         val code = archive?.let { versionOf(it) } ?: 0L
         val installer = pm.packageInstaller
         // A session left by an earlier try (a stuck confirm screen, a killed install) would hold its own copy of the file.
+        // Forgotten at once, so the abandoned session's ABORTED answer can't pass for this install's (see the receiver).
         UpdateStore.installing(context)?.sessionId?.let { abandon(installer, it) }
+        UpdateStore.setInstalling(context, null)
         var sessionId = -1
         return try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -588,7 +592,7 @@ object AppUpdater {
                 UpdateStore.setInstalling(context, UpdateStore.Installing(code, sha, offer?.mode ?: UpdatePicker.MODE_BACKUP, file.absolutePath, id))
                 session.commit(pi.intentSender)
             }
-            mapOf("ok" to true, "status" to "started")
+            mapOf("ok" to true, "status" to "started", "sessionId" to id.toDouble())
         } catch (e: IOException) {
             abandon(installer, sessionId)
             clearInstalling(context)
@@ -609,14 +613,14 @@ object AppUpdater {
     /**
      * For an install the app thinks is running: whether PackageInstaller still holds the committed session, and the
      * result that arrived while JS wasn't listening, for this session only. It stays stored until the app asks again
-     * with [consume] true, after it applied it. No session and no result means the install ended
+     * with that result's `resultId`, after it applied it. No session and no result means the install ended
      * without telling anyone, and the app offers Install again.
      */
-    fun installStatus(context: Context, consume: Boolean): Map<String, Any?> {
+    fun installStatus(context: Context, consumeId: Long?): Map<String, Any?> {
         val now = UpdateStore.installing(context)
         val live = now != null && now.sessionId >= 0 &&
             try { context.packageManager.packageInstaller.getSessionInfo(now.sessionId) != null } catch (e: Exception) { false }
-        return linkedMapOf("ok" to true, "live" to live, "result" to UpdateStore.result(context, consume))
+        return linkedMapOf("ok" to true, "live" to live, "result" to UpdateStore.result(context, consumeId))
     }
 
     private fun abandon(installer: PackageInstaller, id: Int) {

@@ -1556,7 +1556,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async checkUpdate(): Promise<EngineResult<UpdateCheck>> {
     return this.updateUnavailable();
   }
-  public async installStatus(_consume: boolean): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+  public async installStatus(_consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
     return { ok: true, live: false, result: null } as EngineResult<{ live: boolean; result: UpdateResultEvent | null }>;
   }
   public async recordUpdateEvent(): Promise<EngineResult> {

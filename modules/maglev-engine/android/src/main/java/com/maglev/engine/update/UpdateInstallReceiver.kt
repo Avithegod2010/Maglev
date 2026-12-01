@@ -18,6 +18,13 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         if (intent.action == ACTION_INSTALL) return startInstall(app, intent)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val now = UpdateStore.installing(app)
+        // A status about another session than the install in flight is old news: the one `install` abandoned before it
+        // opened this one answers ABORTED, and that must not clear this install's state or cancel it in the app.
+        val about = sessionOf(intent)
+        if (about >= 0 && about != (now?.sessionId ?: -1)) {
+            UpdateAudit.record(app, "system", "installResult", "other", "ignored", "STALE_SESSION")
+            return
+        }
         if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) UpdateStore.clearSession(app)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -94,7 +101,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 val res = AppUpdater.install(app, path, false, sha)
                 UpdateAudit.record(app, "notification", "install", "readyAsk", (res["status"] as? String) ?: "failed", res["code"] as? String)
                 if (res["ok"] != true) {
-                    emit(app, sessionOf(intent), res)
+                    emit(app, (res["sessionId"] as? Number)?.toInt() ?: -1, res)
                     // After these the file is gone and the release is no longer offered: no notice to tap again.
                     if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
                 } else if (res["status"] == "needs_permission") {
@@ -124,7 +131,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     private fun emit(app: Context, session: Int, body: Map<String, Any?>) {
         UpdateAudit.record(app, "system", "installResult", "installing", (body["status"] as? String) ?: "failed", body["code"] as? String)
         val emitter = EngineHost.emitter
-        if (emitter == null) UpdateStore.putResult(app, body, session) else emitter.invoke("onUpdateResult", body)
+        // The app drops an event for a session other than the one it started, so every event names its session.
+        if (emitter == null) UpdateStore.putResult(app, body, session) else emitter.invoke("onUpdateResult", body + ("sessionId" to session.toDouble()))
     }
 
     companion object {
