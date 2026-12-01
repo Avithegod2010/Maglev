@@ -1886,7 +1886,12 @@ impl Downloads {
             .ok_or_else(EngineError::not_found)?;
         let paused = matches!(state, State::Paused(_));
         if state != State::NeedsLink && !paused {
-            return Err(EngineError::new(ErrorCode::InvalidState, "Pause the download first, then give it a new link"));
+            let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
+                "Pause the download first, then give it a new link"
+            } else {
+                "This download doesn't need a new link"
+            };
+            return Err(EngineError::new(ErrorCode::InvalidState, msg));
         }
         if opts.restart && !paused {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a paused download can start over with a new link"));

@@ -668,6 +668,11 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
 }
 
 export interface UrlProbe {
@@ -999,7 +1004,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Events
