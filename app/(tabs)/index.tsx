@@ -30,6 +30,7 @@ import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
 import { BlockBanner } from '../../components/transfers/BlockBanner';
+import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot } from 'maglev-engine';
@@ -568,6 +569,8 @@ export default function TransfersScreen() {
           />
         </View>
       ) : null}
+
+      <VideoWorkBanners />
 
       {!nothingHere ? (
         <BlockBanner

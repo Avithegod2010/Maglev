@@ -990,6 +990,17 @@ export interface MaglevEngineApi {
   videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
   /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
   videoSitesResolvePlaylist(url: string, start?: number, readId?: string): Promise<EngineResult<{ json: string }>>;
+  /**
+   * Starts the durable playlist queue in Kotlin: only the picked entries, one quality for all. The queue is on disk
+   * before this answers. JS never adds a playlist's videos itself.
+   */
+  videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
+  /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
+  videoQueueStop(id: string): Promise<EngineResult<{}>>;
+  /** Every playlist queue and background video job that still has something to show. */
+  videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
+  /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
+  videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */
@@ -1134,4 +1145,46 @@ export interface ActiveBlock {
   resumesAtMs?: number | null;
   /** Epoch ms when this block started (Kotlin's clock). */
   sinceMs: number;
+}
+
+export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+
+export interface VideoQueueRequest {
+  title: string;
+  pageUrl: string;
+  quality: VideoQueueQuality;
+  folder?: string;
+  entries: { id: string; title: string; url: string }[];
+}
+
+export type VideoQueueEntryResult =
+  | 'waiting' | 'reading' | 'adding' | 'added' | 'duplicate' | 'failed' | 'timeout' | 'no_space' | 'stopped';
+
+export interface VideoQueueEntry {
+  id: string;
+  title: string;
+  url: string;
+  result: VideoQueueEntryResult;
+  /** The read's error code, set with `failed`. */
+  code?: string;
+}
+
+export interface VideoQueue {
+  id: string;
+  title: string;
+  pageUrl: string;
+  state: 'running' | 'stopped' | 'full' | 'done';
+  total: number;
+  done: number;
+  entries: VideoQueueEntry[];
+}
+
+export interface VideoJob {
+  id: string;
+  url: string;
+  title: string;
+  state: 'waiting' | 'reading' | 'failed';
+  code: string;
+  message: string;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
 }

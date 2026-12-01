@@ -51,6 +51,9 @@ import type {
   UpdateScheduleConfig,
   BackgroundRelease,
   UpdateCheck,
+  VideoQueueRequest,
+  VideoQueue,
+  VideoJob,
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
@@ -673,6 +676,30 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
     return sim.videoSitesResolvePlaylist(url, start, readId);
+  }
+  public videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (NativeModule) return this.callNative('videoQueueStart', queue);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
+    return sim.videoQueueStart(queue);
+  }
+  public videoQueueStop(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoQueueStop', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoQueueStop(id);
+  }
+  public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
+    if (NativeModule) return this.callNative('videoWorkList');
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>);
+    return sim.videoWorkList();
+  }
+  public videoWorkDismiss(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoWorkDismiss', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoWorkDismiss(id);
   }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;

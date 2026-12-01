@@ -131,6 +131,23 @@ class MaglevEngineModule : Module() {
     }
 
     /** Runs a video site lookup off the main thread. Failures resolve as `{ ok: false, code, message }`. */
+    /** Runs a video-work call off the main thread; its disk writes are synced, so they don't belong on the UI thread. */
+    private fun videoWork(promise: Promise, block: (android.content.Context) -> Map<String, Any?>) {
+        val c = context
+        if (c == null) {
+            promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
+            return
+        }
+        EngineHost.ioScope.launch {
+            val result = try {
+                block(c)
+            } catch (t: Throwable) {
+                Json.failure("INTERNAL", t.message ?: "Video work failed")
+            }
+            promise.resolve(Json.camelize(result))
+        }
+    }
+
     private fun videoSitesLookup(promise: Promise, lookup: (android.content.Context) -> String) {
         val c = context
         if (c == null) {
@@ -786,6 +803,24 @@ class MaglevEngineModule : Module() {
         AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, promise: Promise ->
             videoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url, start ?: 1, readId ?: VideoSites.newHolder()) }
         }
+
+        // The playlist queue and the Quick card's background jobs: kept on disk, run under the foreground service.
+        AsyncFunction("videoQueueStart") { queue: Map<String, Any?>, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.start(it, queue) }
+        }
+
+        AsyncFunction("videoQueueStop") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
+        }
+
+        AsyncFunction("videoWorkList") { promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoWork.list(it) }
+        }
+
+        AsyncFunction("videoWorkDismiss") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoWork.dismiss(it, id) }
+        }
+
         // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->
             val c = context

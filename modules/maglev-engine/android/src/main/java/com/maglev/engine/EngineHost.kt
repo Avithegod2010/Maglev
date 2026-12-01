@@ -346,6 +346,8 @@ object EngineHost {
         startPolling()
         pollNow()
         emitStorageStatus()
+        // A playlist queue or a background video job left on disk carries on now that the engine runs.
+        com.maglev.engine.videosites.VideoWork.resume(c)
         return LinkedHashMap(res).apply { put("storage", storageStatus()) }
     }
 
@@ -388,7 +390,9 @@ object EngineHost {
             p.edit().putInt(KEY_KILLS, p.getInt(KEY_KILLS, 0) + 1).apply()
         }
         // "Not wanted" used to stop the restart outright. It still does: a count of 0 vetoes the restart.
-        val wanted = p.getBoolean(KEY_WANTED, false)
+        // Video work on disk (a playlist queue, a Quick card's Download) is work too, or it would wait for the next app open.
+        val videoWork = com.maglev.engine.videosites.VideoWork.busy(c)
+        val wanted = p.getBoolean(KEY_WANTED, false) || videoWork
         val intent = RestartInput(
             userShutdown = p.getBoolean(KEY_USER_SHUTDOWN, false),
             userPausedAll = p.getBoolean(KEY_USER_PAUSED_ALL, false),
@@ -415,7 +419,7 @@ object EngineHost {
         // Link downloads count like torrents, or a restart with only a download running stops the service.
         val summary = summarize(allTransfers(torrents, downloads), list["streaming"] == true)
         notifyNeedsLink(downloads)
-        val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule
+        val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule + (if (videoWork) 1 else 0)
         if (RestartPolicy.decide(intent.copy(activeTorrents = counted)) == RestartDecision.StayStopped) {
             setWanted(c, false)
             stopService()
@@ -1076,7 +1080,7 @@ object EngineHost {
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
-        val realWork = s.busy > 0 || s.pausedByRules > 0
+        val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
         val holdingPaused = holdForPaused && s.pausedByUser > 0
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.

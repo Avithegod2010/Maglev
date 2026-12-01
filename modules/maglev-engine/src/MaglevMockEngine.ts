@@ -52,6 +52,9 @@ import type {
   UpdateCheck,
   UpdateResultEvent,
   UrlProbe,
+  VideoQueueRequest,
+  VideoQueue,
+  VideoJob,
 } from './MaglevEngine.types.ts';
 import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
 import { blocksChanged } from './blocksDiff.ts';
@@ -871,6 +874,18 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public videoSitesResolvePlaylist(_url: string, _start?: number, _readId?: string): Promise<EngineResult<{ json: string }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
+  }
+  public videoQueueStart(_queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
+  }
+  public videoQueueStop(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
+  public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
+    return Promise.resolve({ ok: true, queues: [], jobs: [] });
+  }
+  public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
   }
   public videoSitesVersion(): Promise<string | null> {
     return Promise.resolve(null);

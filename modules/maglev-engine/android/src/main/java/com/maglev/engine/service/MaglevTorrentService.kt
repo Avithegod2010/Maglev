@@ -38,6 +38,9 @@ class MaglevTorrentService : Service() {
         const val ACTION_RESTART = "com.maglev.engine.action.RESTART"
         /** Hourly worker or network change: clear no_peers tags. */
         const val ACTION_RESOLVE_RETRY = "com.maglev.engine.action.RESOLVE_RETRY"
+        /** The playlist queue notification's Stop adding. */
+        const val ACTION_STOP_QUEUE = "com.maglev.engine.action.STOP_QUEUE"
+        const val EXTRA_QUEUE_ID = "com.maglev.engine.extra.QUEUE_ID"
 
         /**
          * API 34+ foreground type. specialUse has no 6-hour cap (dataSync does on Android 15).
@@ -114,6 +117,10 @@ class MaglevTorrentService : Service() {
             ACTION_SHUTDOWN -> EngineHost.shutdownFromNotification()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()
             ACTION_DRAIN_FEED_ADDS -> EngineHost.drainFeedAdds()
+            ACTION_STOP_QUEUE -> intent.getStringExtra(EXTRA_QUEUE_ID)?.let { id ->
+                val c = applicationContext
+                Thread({ com.maglev.engine.videosites.PlaylistQueue.stop(c, id) }, "maglev-queue-stop").start()
+            }
             else -> Unit
         }
         // Sticky so Android restarts us after a kill. EngineHost stops the service itself when nothing is wanted.

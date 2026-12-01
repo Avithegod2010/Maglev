@@ -1056,3 +1056,64 @@ export const customSizeCopy = {
     order: 'Smallest must be less than largest',
   },
 } as const;
+
+/** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
+export const PLAYLIST_COPY = {
+  title: 'Choose videos',
+  reading: 'Reading the playlist…',
+  readFailedTitle: "Couldn't read this playlist",
+  tryAgain: 'Try again',
+  back: 'Back',
+  picked: (n: number, total: number) => `${n} of ${total} picked`,
+  showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
+  selectAll: 'Select all',
+  clear: 'Clear',
+  pickRange: 'Pick a range',
+  rangeTitle: 'Pick a range',
+  from: 'From',
+  to: 'To',
+  pickThese: 'Pick these',
+  rangeHelper: "Adds to what's already picked.",
+  rangeError: (total: number) => `Use numbers from 1 to ${total}, with From first.`,
+  loadMore: 'Load 100 more',
+  loadingMore: 'Loading…',
+  qualityLabel: 'Quality for all',
+  qualities: { best: 'Best', '720p': '720p', '480p': '480p', audio: 'Audio only' },
+  unavailable: "Can't be downloaded",
+  pickAtLeastOne: 'Pick at least one video',
+  download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  starting: 'Starting…',
+  startFailed: "Couldn't start the list. Try again.",
+  /** A queue that is running: `at` is the video being added. */
+  adding: (at: number, total: number) => `Adding ${at} of ${total}…`,
+  stopAdding: 'Stop adding',
+  stopping: 'Stopping…',
+  resultsTitle: 'Results',
+  done: 'Done',
+  gone: "This list isn't here any more.",
+  results: {
+    added: 'Added',
+    duplicate: 'Already in Maglev',
+    timeout: 'Took too long',
+    no_space: 'Not added: storage full',
+    stopped: 'Not added: you stopped',
+    waiting: 'Waiting',
+    reading: 'Reading…',
+    adding: 'Adding…',
+  },
+  /** The line on Transfers and the top of the result list once a queue has ended. */
+  summary: {
+    done: (added: number, total: number, notAdded: number) =>
+      notAdded > 0
+        ? `Added ${added} of ${total}. ${notAdded} couldn't be downloaded.`
+        : `Added ${added} of ${total}.`,
+    full: (added: number, total: number) => `Storage full. Added ${added} of ${total}.`,
+    stopped: (added: number, total: number) => `Stopped. Added ${added} of ${total}.`,
+  },
+  showDetails: 'Show details',
+  dismiss: 'Dismiss',
+  openJob: 'Open',
+  jobWaiting: 'Waiting to start…',
+  jobReading: 'Reading the video…',
+  jobFailedTitle: "Couldn't add the video",
+} as const;

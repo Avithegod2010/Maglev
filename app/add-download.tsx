@@ -22,6 +22,7 @@ import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
+import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
@@ -172,6 +173,11 @@ export default function AddDownloadScreen() {
       if (!isDownloadLink(input)) {
         setMessage(INVALID_TEXT);
         setPhase('input');
+        return;
+      }
+      // A playlist link opens the picker instead of being read as one video.
+      if (isYouTubePlaylistUrl(input)) {
+        router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
       resetState();

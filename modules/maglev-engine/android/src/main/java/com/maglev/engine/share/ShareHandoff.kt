@@ -40,7 +40,7 @@ object ShareHandoff {
     private val TORRENT_TYPES = setOf("application/x-bittorrent", "application/x-torrent")
 
     /** The routes Maglev's own taps may open through the card. The card is exported, so nothing else is accepted. */
-    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/updates|torrent/[^/?#\\s]+|(add-torrent|search)\\?\\S*)$")
+    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/updates|torrent/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options)\\?\\S*)$")
 
     private val lock = Any()
 

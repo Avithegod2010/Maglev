@@ -1,0 +1,286 @@
+package com.maglev.engine.videosites
+
+import org.json.JSONObject
+import kotlin.math.ln
+import kotlin.math.pow
+
+/**
+ * The quality pick for a read, in Kotlin, for the work that runs with no screen: the Quick card's line, its background
+ * job and the playlist queue. It follows `buildVideoSiteInfo` in utils/videoSites.ts row for row (the default sound:
+ * the original language, Normal sound, Small sound at 144p and 240p), and VideoSiteInfoTest runs it on the same saved
+ * reads scripts/test-video-sites.js uses, so the two picks can't drift apart unseen.
+ */
+object VideoSiteInfo {
+    data class Part(val url: String, val headers: Map<String, String>, val size: Long?)
+
+    data class Option(
+        val id: String,
+        val height: Int?,
+        val audioOnly: Boolean,
+        val extractAudio: Boolean,
+        val ext: String,
+        val estBytes: Long?,
+        val video: Part,
+        val audio: Part?,
+    )
+
+    data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
+
+    const val MAX_QUALITIES = 6
+    const val MAX_VIDEO_HEIGHT = 1080
+    private const val SMALL_SOUND_MAX_HEIGHT = 240
+
+    private class Cand(val f: JSONObject, val index: Int)
+
+    private fun num(o: JSONObject, k: String): Double? {
+        if (!o.has(k) || o.isNull(k)) return null
+        val v = o.opt(k) as? Number ?: return null
+        val d = v.toDouble()
+        return if (d.isFinite() && d > 0) d else null
+    }
+
+    private fun str(o: JSONObject, k: String): String? = if (!o.has(k) || o.isNull(k)) null else o.optString(k, "")
+
+    private fun shortEdge(f: JSONObject): Int? {
+        val h = num(f, "height")
+        val w = num(f, "width")
+        return (if (h != null && w != null) minOf(h, w) else h)?.toInt()
+    }
+
+    private fun isFile(f: JSONObject): Boolean {
+        val url = str(f, "url") ?: return false
+        return url.startsWith("https://", ignoreCase = true) && str(f, "protocol") == "https"
+    }
+
+    private enum class Kind { AUDIO, VIDEO, SINGLE }
+
+    private fun kindOf(f: JSONObject): Kind {
+        val v = str(f, "vcodec")
+        if (v == "none") return Kind.AUDIO
+        if (str(f, "acodec") == "none" && !v.isNullOrEmpty()) return Kind.VIDEO
+        return Kind.SINGLE
+    }
+
+    private fun quality(c: Cand): Double = num(c.f, "tbr") ?: num(c.f, "abr") ?: 0.0
+
+    private fun best(list: List<Cand>): Cand? {
+        var top: Cand? = null
+        for (c in list) {
+            val t = top
+            if (t == null || quality(c) > quality(t) || (quality(c) == quality(t) && c.index > t.index)) top = c
+        }
+        return top
+    }
+
+    private fun smallest(list: List<Cand>): Cand? {
+        var low: Cand? = null
+        for (c in list) {
+            val l = low
+            if (quality(c) > 0 && (l == null || quality(c) < quality(l))) low = c
+        }
+        return low
+    }
+
+    private fun part(f: JSONObject): Part {
+        val headers = LinkedHashMap<String, String>()
+        f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
+        return Part(str(f, "url") ?: "", headers, num(f, "filesize")?.toLong())
+    }
+
+    private fun sizeOf(f: JSONObject): Long? = (num(f, "filesize") ?: num(f, "filesize_approx"))?.toLong()
+
+    private fun sizeOrRate(f: JSONObject, duration: Double?): Long? {
+        sizeOf(f)?.let { return it }
+        val kbps = num(f, "tbr") ?: return null
+        return if (duration != null) Math.round(kbps * 1000 * duration / 8) else null
+    }
+
+    /** X's plain files list a peak bitrate; the playlist copy of the same height has the real average. See videoSites.ts. */
+    private fun xSizeOf(f: JSONObject, formats: List<JSONObject>, duration: Double?): Long? {
+        num(f, "filesize")?.let { return it.toLong() }
+        val h = shortEdge(f) ?: return null
+        if (duration == null) return null
+        val hls = formats.firstOrNull { shortEdge(it) == h && str(it, "vcodec") != "none" && str(it, "protocol") == "m3u8_native" && num(it, "tbr") != null }
+        val kbps = hls?.let { num(it, "tbr") } ?: return null
+        return Math.round(kbps * 1000 * duration / 8)
+    }
+
+    private fun rankOf(c: Cand): Double? {
+        if (!c.f.has("language_preference") || c.f.isNull("language_preference")) return null
+        val v = (c.f.opt("language_preference") as? Number)?.toDouble() ?: return null
+        return if (v.isFinite()) v else null
+    }
+
+    private fun canExtractM4a(f: JSONObject): Boolean {
+        val ext = str(f, "ext")
+        if (ext != "mp4" && ext != "m4v") return false
+        val ac = (str(f, "acodec") ?: "").trim().lowercase()
+        if (ac.isEmpty() || ac == "none") return true
+        return ac.startsWith("mp4a") || ac.startsWith("aac")
+    }
+
+    /** The quality list of a trimmed read, as utils/videoSites.ts builds it with the default sound. */
+    fun build(r: JSONObject): Info {
+        val arr = r.optJSONArray("formats")
+        val raw = ArrayList<JSONObject>()
+        if (arr != null) for (i in 0 until arr.length()) raw += arr.optJSONObject(i) ?: JSONObject()
+        val isX = str(r, "extractor_key") == "Twitter"
+        val all = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isFile(it.f) }
+        val savableAudio = all.filter {
+            kindOf(it.f) == Kind.AUDIO && (str(it.f, "ext") == "m4a" || (str(it.f, "acodec") ?: "").startsWith("mp4a")) &&
+                !(str(it.f, "format_id") ?: "").endsWith("-drc")
+        }
+        fun topOf(list: List<Cand>): Double? = list.mapNotNull { rankOf(it) }.maxOrNull()
+        val topRank = topOf(all.filter { kindOf(it.f) == Kind.AUDIO })
+        fun isTop(c: Cand, rank: Double?) = rank == null || rankOf(c) == rank
+        val savableRank = if (savableAudio.any { isTop(it, topRank) }) topRank else topOf(savableAudio)
+        val ranked = savableAudio.any { rankOf(it) != null }
+        // The default track: the original's language (or the top rank's), never an audio description.
+        val description = { c: Cand -> Regex("descri", RegexOption.IGNORE_CASE).containsMatchIn(str(c.f, "format_note") ?: "") }
+        val pool0 = savableAudio.filter { isTop(it, savableRank) }
+        val ownLanguage = if (ranked) {
+            val lead = pool0.firstOrNull { !description(it) } ?: pool0.firstOrNull()
+            val key = lead?.let { (str(it.f, "language") ?: "").lowercase() to description(it) }
+            pool0.filter { key == null || ((str(it.f, "language") ?: "").lowercase() to description(it)) == key }
+        } else {
+            pool0
+        }
+        val stereo = ownLanguage.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
+        val audioPool = if (stereo.isNotEmpty()) stereo else ownLanguage
+        val audio = best(audioPool)
+        val lowest = smallest(audioPool)
+        val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
+        val videos = all.filter {
+            kindOf(it.f) == Kind.VIDEO && str(it.f, "ext") == "mp4" && Regex("^avc[13]").containsMatchIn(str(it.f, "vcodec") ?: "") && shortEdge(it.f) != null
+        }
+        val singles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") && isTop(it, topRank) }
+
+        val heights = LinkedHashSet<Int?>()
+        singles.forEach { heights += shortEdge(it.f) }
+        if (audio != null) videos.forEach { heights += shortEdge(it.f) }
+        val ordered = heights.filter { it == null || it <= MAX_VIDEO_HEIGHT }.sortedByDescending { it ?: -1 }.take(MAX_QUALITIES)
+
+        val duration = num(r, "duration")
+        val options = ArrayList<Option>()
+        val extractable = ArrayList<Option>()
+        for (h in ordered) {
+            val single = best(singles.filter { shortEdge(it.f) == h })
+            val video = if (single != null) null else best(videos.filter { shortEdge(it.f) == h })
+            if (single != null) {
+                val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
+                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)
+                options += o
+                if (canExtractM4a(single.f)) extractable += o
+            } else if (video != null && audio != null) {
+                val sound = if (h != null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio != null) smallAudio else audio
+                val v = sizeOf(video.f)
+                val a = sizeOf(sound.f)
+                options += Option(
+                    "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
+                    if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
+                )
+            }
+        }
+        if (audio != null) {
+            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null)
+        } else if (extractable.isNotEmpty()) {
+            var from: Option? = null
+            for (o in extractable) {
+                val p = from
+                if (p == null) { from = o; continue }
+                if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
+                if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
+            }
+            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null) }
+        }
+        val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
+        return Info(
+            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options,
+        )
+    }
+
+    /**
+     * The row for a quality setting: `best` is the tallest (up to 1080p), `1080p`/`720p`/`480p`/`360p` the tallest at or
+     * under it (else the smallest), `audio` Audio only. Null when the read has no row Maglev can save, or for `ask`.
+     */
+    fun pick(info: Info, quality: String): Option? {
+        if (info.options.isEmpty()) return null
+        if (quality == "audio") return info.options.firstOrNull { it.audioOnly }
+        val videos = info.options.filter { !it.audioOnly }
+        if (videos.isEmpty()) return null
+        if (quality == "best") return videos.first()
+        val want = quality.removeSuffix("p").toIntOrNull() ?: return null
+        val tall = videos.filter { it.height != null }
+        return tall.filter { it.height!! <= want }.maxByOrNull { it.height!! }
+            ?: tall.minByOrNull { it.height!! }
+            ?: videos.first()
+    }
+
+    /** A title made safe as a file name (as `cleanTitle` in utils/videoSites.ts). */
+    fun cleanTitle(title: String): String = title
+        .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("[\\u0000-\\u001f\\u007f\\\\/:*?\"<>|]"), "_")
+        .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF]"), "")
+        .replace(Regex("[ _]{2,}")) { if (it.value.contains(' ')) " " else "_" }
+        .replace(Regex("^[\\s._]+|[\\s._]+$"), "")
+
+    /** The file name, as `suggestedBaseName` builds it, plus the extension. */
+    fun fileName(info: Info, o: Option): String {
+        val site = cleanTitle(info.site)
+        val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id }).ifEmpty { "Video" }
+        val title = cleanTitle(info.title)
+        val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
+        return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext
+    }
+
+    /** The headers the engine understands, from a part's own (as `engineHeaders`). */
+    private fun engineHeaders(p: Part): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in p.headers) {
+            when (k.lowercase()) {
+                "cookie" -> out["Cookie"] = v
+                "referer" -> out["Referer"] = v
+                "user-agent" -> out["User-Agent"] = v
+                "origin" -> out["Origin"] = v
+            }
+        }
+        return out
+    }
+
+    /** `addDownload` options for a row, the same ones the add screen sends. */
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>()
+        opts["headers"] = engineHeaders(o.video)
+        opts["pageUrl"] = pageUrl
+        opts["name"] = fileName(info, o)
+        if (folder != null) opts["folder"] = folder
+        val a = o.audio
+        if (a != null) {
+            fun side(p: Part): Map<String, Any?> = if (p.size != null) mapOf("url" to p.url, "size" to p.size) else mapOf("url" to p.url)
+            opts["parts"] = mapOf("video" to side(o.video), "audio" to side(a))
+        } else if (o.extractAudio) {
+            opts["extractAudio"] = true
+        }
+        return opts
+    }
+
+    /** "1080p · about 240 MB", "1080p" when the size is unknown: the Quick card's quality line. */
+    fun line(o: Option): String {
+        val prefix = when {
+            o.audioOnly -> "Audio only"
+            o.height != null -> "${o.height}p"
+            else -> "Video"
+        }
+        return if (o.estBytes != null) "$prefix · about ${bytes(o.estBytes)}" else prefix
+    }
+
+    /** As `formatBytes` in constants/format.ts. */
+    fun bytes(n: Long): String {
+        if (n < 1) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
+        var v = n / 1024.0.pow(i)
+        if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
+        return "${if (i == 0 || v >= 99.95) "%.0f".format(v) else "%.1f".format(v)} ${units[i]}"
+    }
+}
