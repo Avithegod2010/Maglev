@@ -81,7 +81,13 @@ jobs:
           # Same rule as the Gradle cache: only dev and main pushes write it.
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
+
       - name: Run tests
+        # MAGLEV_FILTER_LISTS: the bundled lists compile with this adblock-rust and pass the canaries (filters::tests).
+        env:
+          MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
 
       - name: Run TLS verifier shim tests
@@ -288,6 +294,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
+
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
@@ -471,6 +480,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
 
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean

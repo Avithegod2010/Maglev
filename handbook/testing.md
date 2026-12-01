@@ -78,7 +78,7 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 | Workflow | When | Job | What it runs |
 |---|---|---|---|
 | `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual | **Models** | Runs first. Installs Java and runs `npm run models` (see [Models](#models)). Every other job in this file waits for it, so when a model fails nothing else runs |
-| | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. Clippy runs but does not block |
+| | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. The job first fetches the seven filter lists the APK carries (`scripts/build-filter-lists.js`) and the filter tests compile them and run the canaries. Clippy runs but does not block |
 | | | **JS checks** | `npm run typecheck`, `npm test`, `npm run test:assistant`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI. Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
 | | | **Build APK** | Prebuild and release build signed with the public test key, a check that every APK carries the test key and the expected app id (`com.maglev.pr` for pull requests into `dev` and other branches, `com.maglev` for `dev`, `main` and pull requests into `main`), versionCode check (base × 10 + ABI digit), then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`) |
