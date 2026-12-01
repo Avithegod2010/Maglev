@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/brand/readme-header.svg" alt="Maglev, an open-source Android app that downloads almost any link: videos, files and torrents" width="100%">
+<img src="assets/brand/readme-header.svg" alt="Maglev, an open-source Android app that downloads videos, files and torrents" width="100%">
 
 <p>
   <a href="#download"><strong>Download</strong></a> &middot;
@@ -26,11 +26,6 @@
 </p>
 
 <p>
-  <a href="https://www.saashub.com/maglev-downloader"><img src="https://cdn-b.saashub.com/img/badges/approved-dark.png" alt="Maglev on SaaSHub" height="32"></a>
-  <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="32"></a>
-</p>
-
-<p>
   <a href="https://github.com/Kaos599/Maglev/releases"><img src="https://raw.githubusercontent.com/machiav3lli/oandbackupx/034b226cea5c1b30eb4f6a6f313e4dadcbb0ece4/badge_github.png" alt="Download the Maglev APK from GitHub" height="68"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Add Maglev to Obtainium for automatic updates" height="68"></a>
   <a href="https://rookieenough.github.io/Orion-Data/redirect.html?id=maglev"><img src="assets/readme/orion-badge.png" alt="Get Maglev on Orion Store" height="68"></a>
@@ -43,15 +38,17 @@
 ## Screenshots
 
 <div align="center">
-  <img src="store/images/canon/browser.png" alt="Video downloader for Android: the videos and files Maglev found on a web page" width="31%">
-  <img src="store/images/canon/stream-sheet.png" alt="HLS and m3u8 downloader for Android: choosing a stream's quality and audio" width="31%">
-  <img src="store/images/canon/search.png" alt="Torrent search for Android: results from several sources in one list" width="31%">
+  <img src="store/images/canon/any-link.png" alt="Any link downloader for Android: YouTube, Instagram, X, torrents and magnets in one downloads list, each with its own progress" width="31%">
+  <img src="store/images/canon/quality.png" alt="YouTube video downloader for Android: pick 1080p, 720p or a smaller size, or audio only, and see each file size before saving" width="31%">
+  <img src="store/images/canon/search.png" alt="Torrent search app for Android: one search across many torrent sites, results from every source in one list" width="31%">
 </div>
 <div align="center">
-  <img src="store/images/canon/transfers.png" alt="Android download manager: torrents and links with speed and time left" width="31%">
-  <img src="store/images/canon/feeds.png" alt="RSS torrent auto-download on Android: feeds with download rules" width="31%">
-  <img src="store/images/canon/assistant.png" alt="An assistant that asks first: a proposed download waiting for confirmation" width="31%">
+  <img src="store/images/canon/browser.png" alt="Video downloader for Android with a built-in browser: play a video on any page, then save it from the files tray" width="31%">
+  <img src="store/images/canon/subtitles.png" alt="Subtitle downloader for Android: subtitles from several sources in one tap, the best match first" width="31%">
+  <img src="store/images/canon/feeds.png" alt="RSS torrent feeds for Android: follow a feed and new releases download automatically" width="31%">
 </div>
+
+<p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
 
 ---
 
