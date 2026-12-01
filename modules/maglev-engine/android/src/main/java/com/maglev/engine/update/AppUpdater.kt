@@ -113,7 +113,7 @@ object AppUpdater {
         if (!Regex("^[0-9a-fA-F]{64}$").matches(sha256)) return failure("UPDATE_INVALID", INVALID)
         val want = sha256.lowercase()
         // A signed offer's size is the manifest's; the caller's number is only used when nothing better is known.
-        val expect = expectFor(context, want).let { if (it.size > 0) it else Expect(want, size.coerceAtLeast(0L), it.versionCode, it.signed) }
+        val expect = expectFor(context, want).let { if (it.size > 0) it else Expect(want, size.coerceAtLeast(0L), it.versionCode, it.signed, it.base) }
         var task: FutureTask<Map<String, Any?>>? = null
         var mine = false
         while (true) {
@@ -276,8 +276,18 @@ object AppUpdater {
                 var total = -1L
                 when (code) {
                     206 -> {
+                        val range = c.getHeaderField("Content-Range")
+                        // Bytes that don't start where the file on disk ends can't be appended: start over once.
+                        val start = range?.substringAfter("bytes ", "")?.substringBefore('-')?.trim()?.toLongOrNull()
+                        if (start != from) {
+                            if (restarted) throw UpdateException("NETWORK", "Couldn't download the update.")
+                            part.delete()
+                            tagFile.delete()
+                            restarted = true
+                            continue
+                        }
                         append = true
-                        total = c.getHeaderField("Content-Range")?.substringAfter('/', "")?.toLongOrNull() ?: -1L
+                        total = range?.substringAfter('/', "")?.toLongOrNull() ?: -1L
                     }
                     200 -> {
                         // The server ignored Range, the file changed (If-Range), or there was nothing to resume: start from zero.
@@ -500,7 +510,9 @@ object AppUpdater {
         UpdateStore.clearIfUpdated(context)
         val offer = UpdateStore.offerFor(context, sha)
         val expect = expectFor(context, sha)
-        if (silent && offer != null && UpdateStore.blockedCount(context, offer.versionCode) >= UpdateStore.RETRY_LIMIT) {
+        // Only a release found through a verified manifest installs without a tap, whatever the caller asked.
+        val quiet = silent && offer?.mode == UpdatePicker.MODE_SIGNED
+        if (quiet && offer != null && UpdateStore.blockedCount(context, offer.versionCode) >= UpdateStore.RETRY_LIMIT) {
             return failure("INSTALL_BLOCKED", "Android blocked the update. Tap to try again.")
         }
         // A fresh check right before the session: still the pick, and not pulled. No check, no install: wait.
@@ -534,7 +546,7 @@ object AppUpdater {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(PACKAGE)
             params.setSize(file.length())
-            if (silent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (quiet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -563,6 +575,7 @@ object AppUpdater {
         } catch (e: IOException) {
             abandon(installer, sessionId)
             clearInstalling(context)
+            UpdateStore.setInstalling(context, null)
             if ((e.message ?: "").contains("ENOSPC") || (e.message ?: "").contains("No space left")) {
                 failure("STORAGE_FULL", "There isn't enough space to install the update.")
             } else {
@@ -571,6 +584,7 @@ object AppUpdater {
         } catch (e: Exception) {
             abandon(installer, sessionId)
             clearInstalling(context)
+            UpdateStore.setInstalling(context, null)
             failure("INSTALL_FAILED", "Android didn't install the update.")
         }
     }

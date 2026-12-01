@@ -127,6 +127,7 @@ const release = (tag, over = {}) => ({
   check('Idle -> Checking', kind(run([{ type: 'check' }])) === 'checking');
   check('Checking -> UpToDate', kind(run([{ type: 'check' }, { type: 'checked', info: null, skippedVersion: null, manual: true }])) === 'upToDate');
   check('Checking -> Available', kind(run(found)) === 'available');
+  check('a stale find goes back to Checking; Downloading ignores it', (() => { const av = run(found); return kind(m.reduce(av, { type: 'stale' })) === 'checking' && kind(m.reduce(m.reduce(av, { type: 'download' }), { type: 'stale' })) === 'downloading'; })());
   check('Checking -> CheckFailed', kind(run([{ type: 'check' }, { type: 'checkFailed' }])) === 'checkFailed');
   check('CheckFailed can check again', kind(run([{ type: 'check' }, { type: 'checkFailed' }, { type: 'check' }])) === 'checking');
   check('a check is ignored while checking', kind(run([{ type: 'check' }, { type: 'check' }])) === 'checking');

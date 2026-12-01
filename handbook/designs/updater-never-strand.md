@@ -164,7 +164,7 @@ A pull does two things at once:
 - it marks the release a prerelease on GitHub, which 1.1 to 1.1.2 and the new updater both skip right away;
 - it adds the release to `pulled` in every manifest signed from then on.
 
-The phone keeps the union of the `pulled` lists from every verified manifest it has ever seen, for good. Between a pull and the next release, the prerelease flag is all the phone has; it is not signed, so it is used only to **skip** a release, never to install one. Un-pulling a release means publishing a new one.
+The phone keeps the union of the `pulled` lists from every verified manifest it has ever seen, for good. Between a pull and the next release, the prerelease flag is all the phone has; it is not signed, so it is used only to **skip** a release, never to install one. A check that sees the flag on a newer release also takes away what the phone holds for it (the saved find, its file, a confirm screen still waiting), and saves nothing (`LifeFlagOnlySkips.cfg`, 9 steps). Un-pulling a release means publishing a new one.
 
 Taking only the newest manifest's list is not enough: someone who deletes that manifest and clears the flag brings a pulled release back (`TrustNonSticky.cfg`, 10 steps).
 

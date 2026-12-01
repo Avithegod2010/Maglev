@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
@@ -102,7 +103,8 @@ object UpdatePicker {
         /**
          * [reason]: `found`; `none` (nothing newer that installs here); `unverified` (the newest release has no
          * manifest that checks out, so nothing is offered); `noKey` (this build pins no update key).
-         * [pulled]: base versionCodes of every pulled release known so far, so the app can drop a saved find.
+         * [pulled]: base versionCodes of every pulled release known so far (the signed union, plus newer releases
+         * GitHub marks prerelease right now), so the app can drop a saved find. Only for taking things away.
          */
         class Found(val offer: Offer?, val reason: String, val newerAndroid: NewerAndroid?, val pulled: Set<Long>) : Result()
         class Failed(val code: String, val retryAt: Long? = null) : Result()
@@ -266,11 +268,14 @@ object UpdatePicker {
                 if (row.draft) continue
                 val m = try {
                     manifestOf(c, row, keys, seen)
+                } catch (e: MalformedURLException) {
+                    // An address that can't be read never will be: the same as a missing manifest.
+                    null
                 } catch (e: IOException) {
-                    // A release at or below the installed version can't be the offer, and every newer manifest
-                    // carries the whole pulled list, so its failed download doesn't stop the check.
+                    // A prerelease, or a release at or below the installed version, can't be the offer, and every newer
+                    // manifest carries the whole pulled list, so its failed download doesn't stop the check.
                     val tagBase = ReleasePicker.baseCode(row.tag)
-                    if (tagBase != null && tagBase <= installedBase) continue
+                    if (row.prerelease || (tagBase != null && tagBase <= installedBase)) continue
                     return Result.Failed("NETWORK")
                 } ?: continue
                 manifests[row.id] = m
@@ -284,16 +289,35 @@ object UpdatePicker {
         for (m in manifests.values) for (p in m.pulled) learned[p.versionCode] = p.tag
         UpdateStore.addPulled(c, learned)
         val pulled = UpdateStore.pulled(c)
-        dropPulled(c, pulled)
+        val gone = pulled + flagged(rows, installedBase) { manifests[it.id]?.versionCode }
+        dropPulled(c, gone)
         val p = pick(rows, manifests, pulled, UpdateStore.cantInstall(c), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList(), installed)
         p.offer?.let { UpdateStore.rememberOffer(c, it) }
         val newest = rows.firstOrNull { !it.draft && !it.prerelease }
+        // The installed release itself (or an older one) without a manifest hides nothing: that is up to date.
+        val newestBase = newest?.let { manifests[it.id]?.versionCode ?: ReleasePicker.baseCode(it.tag) }
         val reason = when {
             p.offer != null -> "found"
-            newest != null && manifests[newest.id] == null -> "unverified"
+            newest != null && manifests[newest.id] == null && (newestBase == null || newestBase > installedBase) -> "unverified"
             else -> "none"
         }
-        return Result.Found(p.offer, reason, p.newerAndroid, pulled)
+        return Result.Found(p.offer, reason, p.newerAndroid, gone)
+    }
+
+    /**
+     * Base codes of releases newer than the installed one that GitHub marks prerelease. Between a pull and the next
+     * signed manifest, that flag is all a phone has. It is not signed, so it only ever takes things away (a find, a
+     * downloaded file, a waiting confirm screen) and is never saved as pulled: clearing it must not bring back
+     * anything a signed list holds, and setting it must not hide a release for good.
+     */
+    private fun flagged(rows: List<Row>, installedBase: Long, signedCode: (Row) -> Long?): Set<Long> {
+        val out = HashSet<Long>()
+        for (row in rows) {
+            if (row.draft || !row.prerelease) continue
+            val code = signedCode(row) ?: ReleasePicker.baseCode(row.tag) ?: continue
+            if (code > installedBase) out.add(code)
+        }
+        return out
     }
 
     private fun cacheDir(c: Context) = File(c.filesDir, "update-manifests").also { it.mkdirs() }
@@ -404,11 +428,19 @@ object UpdatePicker {
                 AppUpdater.deleteRelease(c, i.sha256)
                 UpdateStore.setInstalling(c, null)
                 AppUpdater.clearInstalling(c)
+                UpdateNotices.clear(c, "ready")
             }
         }
         // Any file of a pulled release goes, unless it is downloading right now; the recheck before any install still refuses it.
         for (o in UpdateStore.offers(c)) if (o.versionCode / 10 in pulled) AppUpdater.deleteRelease(c, o.sha256)
-        UpdateSchedule.foundCode(c)?.let { if (it / 10 in pulled) UpdateSchedule.clearFound(c) }
+        UpdateSchedule.foundCode(c)?.let {
+            if (it / 10 in pulled) {
+                UpdateSchedule.clearFound(c)
+                // The job's notices were about this release; their Install would only be refused now.
+                UpdateNotices.clear(c, "available")
+                UpdateNotices.clear(c, "ready")
+            }
+        }
     }
 
     // endregion
@@ -429,6 +461,8 @@ object UpdatePicker {
         val list = try { JSONArray((res as ReleaseFeed.Result.Ok).body) } catch (_: Exception) { return Result.Failed("HTTP_STATUS") }
         val pulled = UpdateStore.pulled(c)
         val digit = installed % 10
+        val gone = pulled + flagged(listRows(list), installed / 10) { null }
+        dropPulled(c, gone)
         var best: ReleasePicker.Release? = null
         for (k in 0 until list.length()) {
             val r = ReleasePicker.parseRelease(list.opt(k), appVersion, installed) ?: continue
@@ -440,7 +474,18 @@ object UpdatePicker {
             Offer(r.version, r.tag, r.notes, r.pageUrl, r.apkUrl, r.sha256, r.size, (ReleasePicker.baseCode(r.tag) ?: 0L) * 10 + digit, 0, mode)
         }
         offer?.let { UpdateStore.rememberOffer(c, it) }
-        return Result.Found(offer, if (offer != null) "found" else "none", null, pulled)
+        return Result.Found(offer, if (offer != null) "found" else "none", null, gone)
+    }
+
+    /** The draft and prerelease flags and tags of 1.1.2's list, for [flagged]. */
+    private fun listRows(list: JSONArray): List<Row> {
+        val out = ArrayList<Row>()
+        for (k in 0 until list.length()) {
+            val r = list.opt(k) as? JSONObject ?: continue
+            val tag = r.opt("tag_name") as? String ?: continue
+            out.add(Row(0L, tag, r.opt("draft") == true, r.opt("prerelease") == true, "", "", emptyList()))
+        }
+        return out
     }
 
     // endregion
