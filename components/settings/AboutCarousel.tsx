@@ -129,7 +129,10 @@ export function AboutCarousel({
     setResetKey((k) => k + 1);
     goTo(indexRef.current + delta);
   };
-  const measure = (h: number) => setTicketMin((m) => Math.max(m, Math.ceil(h)));
+  // The measured height already includes the floor we set, and on some screens it comes back a fraction above it.
+  // Rounding that up and feeding it back made the tickets grow on every layout pass until they filled the screen,
+  // so only a ticket that is clearly taller than the floor (its own content) raises it.
+  const measure = (h: number) => setTicketMin((m) => (h > m + 1 ? Math.ceil(h) : m));
 
   return (
     <View
