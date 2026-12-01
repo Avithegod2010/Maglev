@@ -50,6 +50,7 @@ import type {
   UpdateResultEvent,
   UpdateScheduleConfig,
   BackgroundRelease,
+  UpdateCheck,
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
@@ -640,6 +641,19 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public probeStream(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
     return this.route('probeStream', url, options, timeoutMs);
   }
+  /** Kotlin reads the page; the engine is not involved, so this skips `route` and its restart rule. */
+  public resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null } = {},
+    timeoutMs = 12_000,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>> {
+    if (NativeModule) return this.callNative('resolveFreshStreamLink', frameUrl, foundUrl, userAgent, options.cookie ?? null, options.referer ?? null, timeoutMs);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Maglev can't read that page here.", 'NOT_FOUND') as EngineResult<{ url: string; userAgent: string }>);
+    return sim.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, timeoutMs);
+  }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.route('addDownload', url, options);
   }
@@ -858,7 +872,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public cancelUpdateDownload(): Promise<EngineResult> {
     return this.updateCall('cancelUpdateDownload');
   }
-  public installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user' }>> {
+  public installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user'; sessionId?: number }>> {
     return this.updateCall('installUpdate', path, silent, sha256);
   }
   public openInstallPermissionSettings(): Promise<EngineResult> {
@@ -881,6 +895,21 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>> {
     return this.updateCall('takeBackgroundUpdate');
+  }
+  public checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdate', appVersion);
+  }
+  public installStatus(consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+    return this.updateCall('installStatus', consumeId);
+  }
+  public recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult> {
+    return this.updateCall('recordUpdateEvent', trigger, event, from, to, code);
+  }
+  public checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdateUnsigned', appVersion);
+  }
+  public updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>> {
+    return this.updateCall('updateMemory');
   }
   public onUpdateProgress(listener: (e: UpdateProgressEvent) => void): Unsubscribe {
     if (!NativeModule) return () => {};

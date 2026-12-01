@@ -34,6 +34,8 @@ The exact calls and JSON between the layers are in [engine-boundary.md](engine-b
 
 Rule of thumb: if it needs an Android API, it goes in Kotlin. If it decides what a transfer does next, it goes in Rust. If a person reads it, it goes in TypeScript.
 
+Work that runs with no screen open (background jobs, timers, notification actions, the in-app updater) lives in Kotlin or Rust.
+
 ## A download, start to finish
 
 Here is a link download from the Add screen. A torrent follows the same path with `resolveMetadata` and `addTorrent` in place of `probeUrl` and `addDownload`.
@@ -149,7 +151,7 @@ native/maglev-core/        Rust engine. src/ for the code, vendor/ for patched l
 plugins/                   Expo config plugins: ABI splits, signing, share intents, app icons, backup rules.
 scripts/                   Checks (test-*.js), generators (gen-icons, gen-licenses), release tools.
 .maestro/                  End-to-end flows run on an emulator in CI.
-.github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), e2e.yml, pages.yml, audit.yml.
+.github/workflows/         ci.yml (every push and PR), release-apk.yml (tags), pull-release.yml (manual), e2e.yml, pages.yml, audit.yml.
 release-notes/             One file per version.
 lists/                     The signed list of search sources, trackers and ad lists the app fetches.
 site/                      The project website, published by pages.yml.

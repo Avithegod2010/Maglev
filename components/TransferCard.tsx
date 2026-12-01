@@ -11,7 +11,7 @@ import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from "./ui";
 import { useMotion } from "./ui/useMotion";
-import { torrentCardAction, torrentProgressPercent, torrentStatus } from "./transfers/model";
+import { torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
@@ -22,6 +22,8 @@ import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
 import { sameCardIcon, type CardIconModel } from "./subtitles/flow";
 import { torrentCardGlyph } from "../utils/cardIcon";
 import { DEFAULT_NAME_LINES, type NameLines } from "../utils/prefs/transfers";
+
+const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: "Pause", kind: "pause" };
 
 /**
  * Name (two lines by default), one bar, one status line. At the default font size the height never changes
@@ -154,7 +156,9 @@ function TransferCardImpl({
   const etaLabel = formatEta(t.state === "DOWNLOADING" ? t.etaSeconds : -1, prevEta);
   etaRef.current = etaLabel === "—" ? null : { id: t.id, label: etaLabel };
   const blockCtx = useBlockContext();
-  const action = torrentCardAction(t, blockCtx);
+  // A resume you just tapped offers Pause at once, so a quick second tap undoes it (a tapped pause
+  // already shows the row as paused, with Resume).
+  const action = t.pendingAction === "resume" ? PAUSE_ACTION : torrentCardAction(t, blockCtx);
   // Play sits left of the state button; the card has no file list, so it needs a media file name (cardCanPlay).
   const showPlay = !!onPlay && !selectionMode && cardCanPlay(t);
   const statusOpts = useStatusOpts(t.id, t.state === "DOWNLOADING" && !t.lastKnown ? t.downloadSpeedBytes : 0, {
@@ -188,7 +192,10 @@ function TransferCardImpl({
   // Optimistic action in flight (or the saved list before the engine answers): the button dims
   // and stops taking presses. No spinner, no fake progress; the next engine update settles it.
   const actionBusy = !!t.pending || !!t.lastKnown;
-  const canAct = !!action && !selectionMode && !actionBusy;
+  // Pause and Resume keep taking taps while one is in flight: the last tap wins (EngineContext queues it).
+  const tapAction = action?.kind === "pause" || action?.kind === "resume";
+  const buttonBusy = tapAction ? !!t.lastKnown : actionBusy;
+  const canAct = !!action && !selectionMode && !buttonBusy;
   const playRight = spacing.sm + (action ? touch.min : 0);
   const a11yActions = [
     { name: "activate", label: selectionMode ? (selected ? "Deselect" : "Select") : "Open" },
@@ -288,7 +295,7 @@ function TransferCardImpl({
         <View style={styles.actionAnchor}>
           <IconButton
             icon={action.icon}
-            disabled={actionBusy}
+            disabled={buttonBusy}
             accessibilityLabel={`${action.label} ${t.name}`}
             onPress={() => {
               switch (action.kind) {
@@ -360,6 +367,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.totalSizeBytes === y.totalSizeBytes &&
     x.etaSeconds === y.etaSeconds &&
     x.pending === y.pending &&
+    x.pendingAction === y.pendingAction &&
     x.lastKnown === y.lastKnown
   );
 }

@@ -13,6 +13,7 @@ import com.maglev.engine.browser.BlocklistStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
+import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
@@ -31,6 +32,9 @@ import com.maglev.engine.update.ReleaseFeed
 import com.maglev.engine.update.ReleaseSigner
 import com.maglev.engine.update.UpdateSchedule
 import com.maglev.engine.update.UpdateNotices
+import com.maglev.engine.update.UpdateAudit
+import com.maglev.engine.update.UpdatePicker
+import com.maglev.engine.update.UpdateStore
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.VideoSitesUpdater
 import com.maglev.engine.util.Json
@@ -145,6 +149,18 @@ class MaglevEngineModule : Module() {
         }
     }
 
+    /** Re-reads a found stream's player page and finds a fresh link to the same playlist. Off the main thread; never throws. */
+    private fun resolveFreshStreamLink(promise: Promise, frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long) {
+        EngineHost.ioScope.launch {
+            val result: Map<String, Any?> = try {
+                StreamLinkRefresh.resolve(frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs)
+            } catch (t: Throwable) {
+                Json.failure("NETWORK", "Couldn't read the page.")
+            }
+            promise.resolve(result)
+        }
+    }
+
     private fun decodeBase64(b64: String): ByteArray = try {
         android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
     } catch (e: IllegalArgumentException) {
@@ -250,6 +266,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("probeStream") { url: String, options: Map<String, Any?>?, timeoutMs: Double, promise: Promise ->
             io(promise) { EngineHost.probeStream(url, options ?: emptyMap(), timeoutMs.toLong()) }
+        }
+        // Not through the engine: Kotlin reads the player page. `{ ok: true, url, userAgent }` or NOT_FOUND (no fresh link), NETWORK, INVALID_SOURCE.
+        AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
+            resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
         }
         AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
@@ -887,6 +907,41 @@ class MaglevEngineModule : Module() {
                 }
             }
         }
+        // The picker: signed manifests first, 1.1.2's list reader only if that throws. `{ ok: true, info, reason,
+        // newerAndroid, pulled }`; errors NETWORK, HTTP_STATUS, RATE_LIMITED (with retryAt).
+        AsyncFunction("checkUpdate") { appVersion: String, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, appVersion).toMap() }) }
+            }
+        }
+        // Settings > Updates > "Check GitHub without the update signature": tags and GitHub's digests, after a warning.
+        // Same answer as checkUpdate. Writes nothing to the trusted memory.
+        AsyncFunction("checkUpdateUnsigned") { appVersion: String, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch {
+                    val r = try { UpdatePicker.checkUnsigned(c, appVersion, UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
+                    promise.resolve(with(UpdatePicker) { r.toMap() })
+                }
+            }
+        }
+        // What the updater remembers: `{ ok: true, pulled, cantInstall }` (base codes, APK codes), so a saved find can be dropped.
+        AsyncFunction("updateMemory") { promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch {
+                    UpdateStore.clearIfUpdated(c)
+                    promise.resolve(mapOf("ok" to true, "pulled" to UpdateStore.pulled(c).map { it.toDouble() }, "cantInstall" to UpdateStore.cantInstall(c).map { it.toDouble() }))
+                }
+            }
+        }
         // What the background check found since the last call, then forgotten: `{ ok: true, info, path }`.
         AsyncFunction("takeBackgroundUpdate") { promise: Promise ->
             val c = context
@@ -895,6 +950,21 @@ class MaglevEngineModule : Module() {
             } else {
                 EngineHost.ioScope.launch { promise.resolve(UpdateSchedule.takeFound(c)) }
             }
+        }
+        // For an install the app thinks is running: `{ ok: true, live, result }`. `result` is an onUpdateResult body that
+        // arrived while JS wasn't listening, for this session; kept until asked again with its `resultId`.
+        AsyncFunction("installStatus") { consumeId: Double?, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
+            } else {
+                EngineHost.ioScope.launch { promise.resolve(AppUpdater.installStatus(c, consumeId?.toLong())) }
+            }
+        }
+        // One line in the updater's audit trail (the last 40 events, written into the exported debug log).
+        AsyncFunction("recordUpdateEvent") { trigger: String, event: String, from: String, toState: String, code: String?, promise: Promise ->
+            context?.let { UpdateAudit.record(it, trigger, event, from, toState, code) }
+            promise.resolve(mapOf("ok" to true))
         }
         AsyncFunction("clearUpdateNotice") { kind: String, promise: Promise ->
             context?.let { UpdateNotices.clear(it, kind) }

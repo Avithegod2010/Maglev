@@ -95,7 +95,7 @@
     {
       "id": "subtitles",
       "title": "Subtitles for the videos you download",
-      "text": "Open a finished download, or a video inside a torrent, and tap Find subtitles. Maglev asks 21 free sources, with no account, and groups what it finds as Fits this file, Probably fits and May be out of sync. The subtitle is saved next to the video, so your player picks it up.",
+      "text": "Open a finished download, or a video inside a torrent, and tap Find subtitles. Maglev has 21 free sources, with no account. The two broadest are on by default and you can switch on regional ones. It groups what it finds as Fits this file, Probably fits and May be out of sync. The subtitle is saved next to the video, so your player picks it up.",
       "specs": [
         "Open a finished link download's menu in Transfers, a torrent's options, or the ⋯ next to a video in its Files tab",
         "Saved as <video name>.<lang>.srt (or .ass or .vtt). If that name exists, you choose Replace or Keep both",
@@ -220,7 +220,7 @@
     ],
     [
       "Can Maglev download subtitles?",
-      "Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev searches 21 free sources with no account and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes."
+      "Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev has 21 free sources with no account (the two broadest are on by default, regional ones are a switch away) and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes."
     ],
     [
       "Can Maglev download Instagram Reels?",

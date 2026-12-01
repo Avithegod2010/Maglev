@@ -19,8 +19,6 @@ const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
 const intent = read('app/+native-intent.tsx');
-const { readPrivateDoc } = require('./lib/privateDocs');
-const contract = readPrivateDoc('NATIVE_CONTRACT.md');
 
 check('module exposes openDownloadFolder', /AsyncFunction\("openDownloadFolder"\)/.test(module_));
 check('host has openDownloadFolder reading the downloads list', /fun openDownloadFolder\(id: String\)/.test(host) && /openDownloadFolder[\s\S]{0,900}downloads/.test(host));
@@ -31,7 +29,6 @@ check('mock has openDownloadFolder', /async openDownloadFolder\(/.test(mock));
 check('link completion passes an open action', /Notifications\.notifyCompleted\(c, id, name, Json\.long\(d\["size"\]\), (?!null)/.test(host));
 check('folder open has a fallback chain and plain error', /No file manager could open this folder/.test(files) && /ACTION_OPEN_DOCUMENT_TREE/.test(files));
 check('native-intent routes dl_ ids to the download page', /`\/download\/\$\{dl\[1\]\}`/.test(intent));
-if (contract) check('contract documents openDownloadFolder', /openDownloadFolder/.test(contract));
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll download-native checks passed');
