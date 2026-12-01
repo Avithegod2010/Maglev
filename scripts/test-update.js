@@ -268,6 +268,22 @@ const release = (tag, over = {}) => ({
   const mck = fs.readFileSync(cp.join(__dirname, '../modules/maglev-engine/src/MaglevMockEngine.ts'), 'utf8');
   check('the bridge and the mock carry installStatus(consumeId) and recordUpdateEvent', /public installStatus\(consumeId: number \| null\)/.test(brg) && /public recordUpdateEvent\(/.test(brg) && /async installStatus\(_consumeId: number \| null\)/.test(mck) && /async recordUpdateEvent\(\)/.test(mck));
   check('the unsigned manual check stays: a warning, never kept, never silent', /updateCopy\.unsigned\.dialogBody/.test(upUi) && /manual: true \}, 'tap'\)/.test(upIdx) && /checkNote = \{ reason: res\.reason, newerAndroid: null \}/.test(upIdx));
+  {
+    const hook = fs.readFileSync(cp.join(__dirname, '../components/settings/updates/useHasUpdate.ts'), 'utf8');
+    const types = fs.readFileSync(cp.join(__dirname, '../modules/maglev-engine/src/MaglevEngine.types.ts'), 'utf8');
+    const mf = fs.readFileSync(cp.join(__dirname, 'update-manifest.js'), 'utf8');
+    const mach = fs.readFileSync(cp.join(__dirname, '../utils/update/machine.ts'), 'utf8');
+    const rl = fs.readFileSync(cp.join(__dirname, '../utils/update/rules.ts'), 'utf8');
+    const bnd = fs.readFileSync(cp.join(__dirname, '../handbook/engine-boundary.md'), 'utf8');
+    const instF = (code) => ({ kind: 'installFailed', info: { version: '9.9', sha256: 'a'.repeat(64), size: 1 }, path: '/x.apk', code });
+    const dlF = (code) => ({ kind: 'downloadFailed', info: { version: '9.9', sha256: 'a'.repeat(64), size: 1 }, code });
+    check('Later on a failure that dropped its find goes back to Idle (install or download); one that keeps it does not', ['UPDATE_INVALID', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED'].every((c) => m.reduce(instF(c), { type: 'dismissFailure' }).kind === 'idle' && m.reduce(dlF(c), { type: 'dismissFailure' }).kind === 'idle') && m.reduce(instF('INSTALL_FAILED'), { type: 'dismissFailure' }).kind === 'installFailed' && m.reduce(dlF('NETWORK'), { type: 'dismissFailure' }).kind === 'available');
+    check('a failure that dropped its find is no update: Check for updates shows, and the card offers Check again and its Later dismisses', /const dropped = \(update\.kind === 'downloadFailed' \|\| update\.kind === 'installFailed'\) && dropsFind\(update\.code\);/.test(hook) && /const info = dropped \? null : updateInfoOf\(update\);/.test(hook) && /if \(failed\) dismissFailure\(\);/.test(upUi) && /failed && dropsFind\(state\.code\) \? \(\s*<Button\s*label=\{c\.checkAgain\}[\s\S]*?dismissFailure\(\);\s*onClose\(\);\s*void checkNow\(\{ manual: true \}\);/.test(upUi));
+    check('the updater codes are EngineErrorCodes and the rate-limit check needs no cast', ['RATE_LIMITED', 'MANAGED', 'FOREIGN_BUILD', 'CANT_INSTALL_HERE', 'UPDATE_PULLED', 'UPDATE_SUPERSEDED', 'CHECK_FIRST', 'INSTALL_BLOCKED', 'UPDATE_INVALID', 'STORAGE_FULL', 'INSTALL_FAILED', 'INSTALL_CANCELLED'].every((c) => types.includes(`| '${c}'`)) && !/'RATE_LIMITED' as string/.test(upIdx));
+    check('check-release loads the published tags before its local verify, like sign and verify', /cmd === 'sign' \|\| cmd === 'verify' \|\| cmd === 'check-release'\) \{\s*\/\/[^\n]*\n?[\s\S]{0,40}try \{\s*await R\.loadPublishedTags\(\);/.test(mf) || /cmd === 'sign' \|\| cmd === 'verify' \|\| cmd === 'check-release'\)[\s\S]{0,200}R\.loadPublishedTags\(\)/.test(mf));
+    check('dropping a pulled find in the app clears its available and ready notices', /function dropPulled[\s\S]*?clearUpdateNotice\('available'\)[\s\S]*?clearUpdateNotice\('ready'\)[\s\S]*?\n\}/.test(upIdx));
+    check('a live session with no answer stalls after 30 min, and the comments and the boundary say so', /INSTALL_LIVE_MAX_MS = 30 \* 60_000/.test(rl) && /thirty minutes passed with no answer while the session stays\s+\*?\s*live/.test(upIdx) && /no answer for thirty minutes while the session/.test(mach) && /after thirty minutes with no answer while the session stays live/.test(bnd));
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

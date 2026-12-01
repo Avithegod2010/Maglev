@@ -342,7 +342,7 @@ const releasesFetch: FetchImpl = async (url, init) => {
     return { ok: true, status: 200, json: async () => JSON.parse(res.body) as unknown };
   }
   if (res && res.code !== 'UNSUPPORTED' && res.code !== 'ENGINE_UNAVAILABLE') {
-    return { ok: false, status: res.code === ('RATE_LIMITED' as string) ? 429 : 0, json: async () => null };
+    return { ok: false, status: res.code === 'RATE_LIMITED' ? 429 : 0, json: async () => null };
   }
   return fetch(url, init) as unknown as ReturnType<FetchImpl>;
 };
@@ -383,6 +383,9 @@ function dropPulled(pulled: readonly number[]): void {
   const p = getUpdatePrefs();
   if (gone(p.pending?.info) || gone(p.available)) {
     updateUpdatePrefs({ pending: gone(p.pending?.info) ? null : p.pending, available: gone(p.available) ? null : p.available });
+    // Their Install or Download would only be refused now.
+    void maglevEngine.clearUpdateNotice('available').catch(() => {});
+    void maglevEngine.clearUpdateNotice('ready').catch(() => {});
     const keep = getUpdatePrefs();
     void maglevEngine.cleanupUpdates(keep.pending?.path ?? null, (keep.pending?.info ?? keep.available)?.sha256 ?? null).catch(() => {});
   }
@@ -567,8 +570,9 @@ function handleInstallResult(e: UpdateResultEvent): void {
 }
 
 /**
- * On resume while Installing: replay a result that arrived while Maglev wasn't listening; else, if Android holds no
- * session for it or two minutes passed with no answer, the install didn't finish. Back to Ready with Install, never a
+ * On resume while Installing (and every two minutes in front): replay a result that arrived while Maglev wasn't
+ * listening; else, if Android holds no session for it, or thirty minutes passed with no answer while the session stays
+ * live (two when the session can't be read), the install didn't finish. Back to Ready with Install, never a
  * silent retry and never a dead end.
  */
 async function reconcileInstall(): Promise<void> {
@@ -623,8 +627,12 @@ export function skipThisVersion(): void {
   }
 }
 
-/** "Later": the card closes; nothing changes in the machine. */
-export function dismissDownloadFailure(): void {
+/**
+ * "Later" on a failed card. A failed download goes back to its find; a failure that dropped the find (pulled,
+ * superseded, can't install here, failed checks) leaves nothing to show, so the card is done and Check for updates
+ * comes back.
+ */
+export function dismissFailure(): void {
   dispatch({ type: 'dismissFailure' }, 'tap');
 }
 

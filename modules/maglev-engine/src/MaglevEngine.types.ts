@@ -232,7 +232,20 @@ export type EngineErrorCode =
   | 'SITE_NEEDS_LOGIN'
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
-  | 'VIDEO_SITES_UNAVAILABLE';
+  | 'VIDEO_SITES_UNAVAILABLE'
+  /** App updates: checks, downloads and installs. */
+  | 'RATE_LIMITED'
+  | 'MANAGED'
+  | 'FOREIGN_BUILD'
+  | 'CANT_INSTALL_HERE'
+  | 'UPDATE_PULLED'
+  | 'UPDATE_SUPERSEDED'
+  | 'CHECK_FIRST'
+  | 'INSTALL_BLOCKED'
+  | 'UPDATE_INVALID'
+  | 'STORAGE_FULL'
+  | 'INSTALL_FAILED'
+  | 'INSTALL_CANCELLED';
 
 /** Progress of a magnet looking for its metadata. */
 export interface ResolveActivity {

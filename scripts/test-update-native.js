@@ -196,5 +196,9 @@ check('installStatus asks PackageInstaller for the committed session; the sessio
 check('audit: last 40 kept in memory and in SharedPreferences, fields cleaned, printed under "Updates" in the debug log', /const val MAX = 40/.test(audit) && /putString\(KEY, arr\.toString\(\)\)/.test(audit) && /private var cache/.test(audit) && /it in "_\.:\+>-"/.test(audit) && /== Updates ==/.test(dlog) && /UpdateAudit\.dump\(c\)/.test(dlog) && /AsyncFunction\("recordUpdateEvent"\)/.test(mod));
 check('audit: the worker, the install receiver, the notification install and the recheck write to it', /UpdateAudit\.record\(\s*c, "worker", "check"/.test(worker) && /"worker", "download"/.test(worker) && /"installResult"/.test(rcv) && /"notification", "install"/.test(rcv) && /"recheck"/.test(upd));
 
+check('when the confirm screen cannot open in front, it waits in a notification and the app still hears needs_user', /catch \(e: Exception\) \{[^}]*?UpdateNotices\.showConfirm\(app, AppUpdater\.installingVersion\(app\), confirm\)\s*emit\(app, sessionOf\(intent\), mapOf\("ok" to true, "status" to "needs_user"\)\)/.test(rcv));
+check('dropping a pulled offer clears the available and ready notices even with no session or install record', /droppedOffer = true[\s\S]*?if \(droppedOffer\) \{\s*UpdateNotices\.clear\(c, "available"\)\s*UpdateNotices\.clear\(c, "ready"\)/.test(pick));
+check('ReleaseFeed has no unused forget()', !/fun forget\(/.test(feed));
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

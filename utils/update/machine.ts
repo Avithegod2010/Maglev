@@ -8,9 +8,11 @@
  *   Available -> (ask) Waiting | (download/auto, Wi-Fi) Downloading | (mobile data) WaitingForWifi -> Downloading
  *   Downloading -> Ready(path) | DownloadFailed(code) -> Available | WaitingForWifi (a tapped Download that Wi-Fi only refuses)
  *   Ready -> (auto, safe) Installing | (else) ReadyAsk -> Installing (tap)
- *   Installing -> ReadyAsk (the install never finished: no session, or no answer for two minutes)
+ *   Installing -> ReadyAsk (the install never finished: no session, no answer for thirty minutes while the session
+ *     stays live, or for two when it can't be read)
  *   Installing -> NeedsPermission -> Installing (returned, or a tap) | NeedsUser | Done | InstallFailed
  *   DownloadFailed | InstallFailed -> Checking (the next check fetches a fresh file)
+ *   DownloadFailed | InstallFailed -> Idle (Later, when the failure dropped the find: nothing is left to offer)
  *   Available | Waiting | WaitingForWifi | ReadyAsk -> Checking (stale: the daily check no longer picks that find)
  *   Available | Ready | InstallFailed | NeedsUser | NeedsPermission -> Skipped(version)
  *   Any -> Managed
@@ -18,6 +20,7 @@
  */
 import type { ManagedBy } from 'maglev-engine';
 import { skipKey, type UpdateInfo } from './check.ts';
+import { dropsFind } from './rules.ts';
 
 export type UpdateMode = 'ask' | 'download' | 'auto';
 
@@ -131,6 +134,8 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
     case 'downloadFailed':
       return s.kind === 'downloading' ? { kind: 'downloadFailed', info: s.info, code: e.code } : s;
     case 'dismissFailure':
+      // A failure that dropped the find has nothing left to offer: back to Idle, where Check for updates shows.
+      if ((s.kind === 'downloadFailed' || s.kind === 'installFailed') && dropsFind(s.code)) return { kind: 'idle' };
       return s.kind === 'downloadFailed' ? { kind: 'available', info: s.info } : s;
     case 'readyRoute':
       // From readyAsk too: an automatic install that waited for a safe moment tries again.

@@ -38,7 +38,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                         app.startActivity(confirm)
                         emit(app, sessionOf(intent), mapOf("ok" to true, "status" to "needs_user"))
                     } catch (e: Exception) {
+                        // The confirm screen waits in a notification instead; the app must still leave Installing.
                         UpdateNotices.showConfirm(app, AppUpdater.installingVersion(app), confirm)
+                        emit(app, sessionOf(intent), mapOf("ok" to true, "status" to "needs_user"))
                     }
                 } else {
                     UpdateNotices.showConfirm(app, AppUpdater.installingVersion(app), confirm)

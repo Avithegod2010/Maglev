@@ -17,7 +17,7 @@ import type { UpdateState } from '../../utils/update/machine';
 import {
   checkNow,
   checkUnsignedNow,
-  dismissDownloadFailure,
+  dismissFailure,
   downloadNow,
   firstUpdateAsks,
   getBlockedBy,
@@ -569,10 +569,21 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
           label={c.later}
           variant="ghost"
           onPress={() => {
-            if (state.kind === 'downloadFailed') dismissDownloadFailure();
+            if (failed) dismissFailure();
             onClose();
           }}
         />
+        {failed && dropsFind(state.code) ? (
+          <Button
+            label={c.checkAgain}
+            variant="ghost"
+            onPress={() => {
+              dismissFailure();
+              onClose();
+              void checkNow({ manual: true });
+            }}
+          />
+        ) : null}
         {canRecheck ? (
           <Button label={c.checkAgain} variant="ghost" loading={rechecking} disabled={rechecking} onPress={recheck} />
         ) : null}

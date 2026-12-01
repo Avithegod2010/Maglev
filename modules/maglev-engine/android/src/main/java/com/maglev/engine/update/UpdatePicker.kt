@@ -519,7 +519,16 @@ object UpdatePicker {
             }
         }
         // Any file of a pulled release goes, unless it is downloading right now; the recheck before any install still refuses it.
-        for (o in UpdateStore.offers(c)) if (o.versionCode / 10 in pulled) AppUpdater.deleteRelease(c, o.sha256)
+        var droppedOffer = false
+        for (o in UpdateStore.offers(c)) if (o.versionCode / 10 in pulled) {
+            AppUpdater.deleteRelease(c, o.sha256)
+            droppedOffer = true
+        }
+        // A notice about a dropped find would only lead to a refusal, with or without a session or install record.
+        if (droppedOffer) {
+            UpdateNotices.clear(c, "available")
+            UpdateNotices.clear(c, "ready")
+        }
         UpdateSchedule.foundCode(c)?.let {
             if (it / 10 in pulled) {
                 UpdateSchedule.clearFound(c)
