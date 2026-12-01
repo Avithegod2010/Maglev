@@ -2,8 +2,9 @@ import React from 'react';
 import { View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { aboutExtrasCopy } from '../../constants/aboutCopy';
-import { PixelIcon } from '../PixelIcon';
-import { TicketShell } from './TicketShell';
+import { PixelSprite, TicketShell } from './TicketShell';
+
+const HEART_ROWS = ['.###..###.', '##########', '##########', '##########', '.########.', '.########.', '..######..', '...####...', '....##....', '....##....'];
 
 const t = aboutExtrasCopy.support.ticket;
 
@@ -17,7 +18,7 @@ export function SupportTicket({ onPress }: { onPress: () => void }) {
         title={t.title}
         body={t.body}
         stub={t.stub}
-        stubIcon={<PixelIcon name="card-text" size={24} color={colors.onAccent} />}
+        stubIcon={<PixelSprite rows={HEART_ROWS} color={colors.onAccent} />}
         label={t.label}
         hint={t.hint}
         onPress={onPress}

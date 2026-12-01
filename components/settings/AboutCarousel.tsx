@@ -2,9 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, AppState, PanResponder, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, touch } from '../../constants/theme';
+import { ThemeColors, spacing } from '../../constants/theme';
 import { aboutExtrasCopy } from '../../constants/aboutCopy';
-import { PressableScale } from '../ui';
 import { animateTo, useReduceMotion } from '../motion';
 import { StarTicket } from './StarTicket';
 import { SupportTicket } from './SupportTicket';
@@ -22,7 +21,7 @@ const SWIPE_FRACTION = 0.2;
 
 /**
  * The two About tickets in a swipeable row with auto-advance.
- * A finger on the carousel holds the rotation; after a swipe or square tap the 5 s timer restarts from zero.
+ * A finger on the carousel holds the rotation; after a swipe the 5 s timer restarts from zero.
  * With Reduce motion on nothing moves by itself and the switch is instant.
  */
 export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
@@ -108,16 +107,19 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
     [x, goTo],
   );
 
-  const pickSquare = (i: number) => {
-    setResetKey((k) => k + 1);
-    goTo(i);
-  };
-
   return (
     <View
       style={s.root}
-      role="region"
+      accessible
+      accessibilityRole="adjustable"
       accessibilityLabel={copy.region}
+      accessibilityValue={{ text: copy.position(index + 1, COUNT) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => {
+        const step = e.nativeEvent.actionName === 'increment' ? 1 : -1;
+        setResetKey((k) => k + 1);
+        goTo(indexRef.current + step);
+      }}
       onTouchStart={() => setHolding(true)}
       onTouchEnd={() => setHolding(false)}
       onTouchCancel={() => setHolding(false)}
@@ -134,16 +136,7 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
       </View>
       <View style={s.controls}>
         {Array.from({ length: COUNT }, (_, i) => (
-          <PressableScale
-            key={i}
-            onPress={() => pickSquare(i)}
-            accessibilityRole="button"
-            accessibilityLabel={copy.show(i + 1, COUNT)}
-            accessibilityState={{ selected: i === index }}
-            style={s.control}
-          >
-            <View style={[s.square, i === index && s.squareOn]} />
-          </PressableScale>
+          <View key={i} style={[s.square, i === index && s.squareOn]} />
         ))}
       </View>
     </View>
@@ -152,13 +145,13 @@ export function AboutCarousel({ onSupport }: { onSupport: () => void }) {
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    root: { alignSelf: 'stretch', gap: spacing.xs },
+    root: { alignSelf: 'stretch' },
     // Bleeds to the screen edges so the ticket notches, which stick out of the ticket, are not clipped.
     viewport: { overflow: 'hidden', marginHorizontal: -spacing.lg },
     track: { flexDirection: 'row' },
     slide: { paddingHorizontal: spacing.lg },
-    controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
-    control: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
+    // Compact on purpose: the squares sit 8 px apart, 12 px under the tickets, and the page gap supplies the rest.
+    controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md },
     square: { width: 8, height: 8, borderWidth: 1, borderColor: c.textMuted },
     squareOn: { backgroundColor: c.accent, borderColor: c.accent },
   });

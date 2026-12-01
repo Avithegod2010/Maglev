@@ -9,6 +9,23 @@ const TICKET_HEIGHT = 112;
 const NOTCH = 18;
 const DASHES = 9;
 
+const SPRITE_PX = 2.4;
+
+/** A 10x10 pixel sprite drawn with Views: the brand fonts have no star or heart glyph, and every ticket stub shares this size and position. */
+export function PixelSprite({ rows, color }: { rows: readonly string[]; color: string }) {
+  return (
+    <View style={{ width: SPRITE_PX * 10, height: SPRITE_PX * 10 }} accessible={false}>
+      {rows.flatMap((row, y) =>
+        row.split('').map((ch, x) =>
+          ch === '#' ? (
+            <View key={`${x}-${y}`} style={{ position: 'absolute', left: x * SPRITE_PX, top: y * SPRITE_PX, width: SPRITE_PX + 0.2, height: SPRITE_PX + 0.2, backgroundColor: color }} />
+          ) : null,
+        ),
+      )}
+    </View>
+  );
+}
+
 export interface TicketShellProps {
   top: string;
   title: string;

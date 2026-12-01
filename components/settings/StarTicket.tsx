@@ -4,7 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { updateStarState } from '../../utils/prefs/star';
 import { afterStarred } from '../../utils/star';
 import { ThemeColors } from '../../constants/theme';
-import { TicketShell } from './TicketShell';
+import { PixelSprite, TicketShell } from './TicketShell';
 import { useReduceMotion } from '../motion';
 
 export const REPO_URL = 'https://github.com/Kaos599/Maglev';
@@ -24,22 +24,10 @@ const BURST_REACH = 34;
 /** Eight directions, in whole-pixel steps. */
 const DIRS: readonly [number, number][] = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 
-/** 10x10 pixel star, drawn with Views: the brand fonts have no star glyph. */
 const STAR_ROWS = ['....##....', '....##....', '...####...', '##########', '.########.', '..######..', '..######..', '.###..###.', '.##....##.', '##......##'];
-const STAR_PX = 2.4;
 
 function PixelStar({ color }: { color: string }) {
-  return (
-    <View style={{ width: STAR_PX * 10, height: STAR_PX * 10 }} accessible={false}>
-      {STAR_ROWS.flatMap((row, y) =>
-        row.split('').map((ch, x) =>
-          ch === '#' ? (
-            <View key={`${x}-${y}`} style={{ position: 'absolute', left: x * STAR_PX, top: y * STAR_PX, width: STAR_PX + 0.2, height: STAR_PX + 0.2, backgroundColor: color }} />
-          ) : null,
-        ),
-      )}
-    </View>
-  );
+  return <PixelSprite rows={STAR_ROWS} color={color} />;
 }
 
 /** Progress 0..1 turned into a few hard steps, so the squares hop outward like pixels. */
