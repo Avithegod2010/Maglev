@@ -85,13 +85,17 @@ const DAY = 24 * 60 * 60 * 1000;
   console.log('[wiring]');
   const about = read('app/settings/about.tsx');
   const ticket = read('components/settings/StarTicket.tsx');
-  check('About keeps its star ticket, and starring from it stops the prompt', /<StarTicket \/>/.test(about) && /afterStarred/.test(ticket) && /openURL\(REPO_URL\)/.test(ticket));
+  check('About keeps its star ticket, and starring from it stops the prompt', /<AboutCarousel /.test(about) && /<StarTicket\b/.test(read('components/settings/AboutCarousel.tsx')) && /afterStarred/.test(ticket) && /openURL\(REPO_URL\)/.test(ticket));
   const layout = read('app/_layout.tsx');
   check('the card is mounted once at the app root', (layout.match(/<StarPrompt \/>/g) || []).length === 1);
   const prompt = read('components/StarPrompt.tsx');
   check('the card opens the repo and records the outcomes', /Linking\.openURL\(REPO_URL\)/.test(prompt) && /afterNotNow/.test(prompt) && /afterNever/.test(prompt) && /afterStarred/.test(prompt));
   check('Back and the scrim count as Not now', /onClose=\{notNow\}/.test(prompt));
-  check('no payment links in the app copy', !/buymeacoffee|ko-fi|paypal|patreon|sponsor/i.test(read('constants/copy.ts') + prompt + about));
+  // The star prompt and the shared copy never ask for money. About has its own Support card, on purpose.
+  check('no payment links in the app copy', !/buymeacoffee|ko-fi|paypal|patreon|sponsor/i.test(read('constants/copy.ts') + prompt));
+  // The money links live in aboutCopy (and the About screen and UPI sheet that import it), never in the star prompt or shared copy.
+  const moneyLink = /github\.com\/sponsors|upi:\/\/|superyes/i;
+  check('the support links appear only in aboutCopy and what imports it', moneyLink.test(read('constants/aboutCopy.ts')) && !moneyLink.test(read('constants/copy.ts') + prompt));
   check('sheets report to the overlay tracker', /useOverlayTracking/.test(read('components/ui/Sheet.tsx')) && /useOverlayTracking/.test(read('components/browser/FloatingSheet.tsx')));
 
   console.log('[copy]');

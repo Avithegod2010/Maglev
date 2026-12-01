@@ -21,6 +21,7 @@ const search = strip(read('app/(tabs)/search.tsx'));
 const tabs = strip(read('components/tabs/TabsSection.tsx'));
 const detail = strip(read('app/torrent/[id].tsx'));
 const ticket = strip(read('components/settings/StarTicket.tsx'));
+const shell = strip(read('components/settings/TicketShell.tsx'));
 const chip = strip(read('components/ui/Chip.tsx'));
 const theme = read('constants/theme.ts');
 const press = read('components/ui/PressableScale.tsx');
@@ -51,7 +52,7 @@ console.log('Tabs, detail, ticket, chip');
 check('TabsSection announces "moved to position"', /moved to position/.test(tabs));
 check('peer and tracker keys do not use the render index', !/keyExtractor=\{\(item, i\)/.test(detail) && !/\}-\$\{i\}`/.test(detail));
 check('StarTicket burst hidden from a11y', /s\.burst\}[^>]*accessibilityElementsHidden[^>]*no-hide-descendants/.test(ticket));
-check('StarTicket text is full strength on light', /dark \? 0\.7 : 1/.test(ticket) && /dark \? 0\.8 : 1/.test(ticket));
+check('StarTicket text is full strength on light', /dark \? 0\.7 : 1/.test(shell) && /dark \? 0\.8 : 1/.test(shell));
 check('Chip has a radio role with checked state', /role\?: 'button' \| 'radio'/.test(chip) && /checked: selected/.test(chip));
 
 console.log('Tokens and motion');
