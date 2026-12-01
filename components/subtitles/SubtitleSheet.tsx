@@ -12,7 +12,6 @@ import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders } from '../../utils/subtitles/providers';
 import { buildQuery, searchSubtitles, type PreparedSubtitle } from '../../utils/subtitles/search';
 import { acceptPrivacy, effectiveLanguages, needsPrivacyNotice } from '../../utils/subtitles/prefs';
-import { GROUP_LABEL } from '../../utils/subtitles/rank';
 import { LANGUAGES, languageName } from '../../utils/subtitles/languages';
 import {
   CANCEL_EDIT_BUTTON,
@@ -26,7 +25,9 @@ import {
   NO_OTHER_ROWS,
   NAME_TAKEN_ACTIONS,
   NAME_TAKEN_TITLE,
+  FITS_THIS_FILE,
   NOT_THIS_RELEASE,
+  PROBABLY_FITS,
   NOTICE_CONTINUE,
   NOTICE_NOT_NOW,
   CHANGE_NAME_LABEL,
@@ -63,7 +64,7 @@ import {
   type SaveRunResult,
   type SubtitleTarget,
 } from './flow';
-import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, isSaveStageError, nothingFits, rowHas, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsDownload, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
+import { CLOSED, canDownload, cardStateFor, draftTitleOk, handBackOf, isSaveStageError, nothingLooksRight, rowHas, rowKey, rowsOf, searchNote, searchText, selectedRow, sheetReducer, showsDownload, showsList, tabStatus, tabsOf, type SheetState } from './sheetMachine';
 import { SubtitleSkeleton } from './SubtitleSkeleton';
 import { forgetState, recordState } from './stateStore';
 import { beginWrite, handBack, holdVideo, markSaved, writesDone } from '../../utils/subtitles/requests';
@@ -539,7 +540,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             {searchingSources(asked, state.sources.length)}
           </Text>
         ) : null}
-        {state.searchDone && status === 'rows' && nothingFits(state) ? (
+        {state.searchDone && status === 'rows' && nothingLooksRight(state) ? (
           <Text style={styles.hint}>
             {`${NOT_THIS_RELEASE} `}
             <Text style={styles.warn}>{TIMING_MAY_BE_OFF}</Text>
@@ -573,7 +574,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
               const key = rowKey(r);
               const on = state.selectedKey !== null && rowHas(r, state.selectedKey);
               const c = r.candidate;
-              const fits = r.group === 'fits';
+              const tag = r.group === 'fits' ? FITS_THIS_FILE : r.group === 'probably' ? PROBABLY_FITS : null;
               const names = Array.from(new Set(r.sources.map((x) => nameOf(x.providerId))));
               const rest = [c.hearingImpaired ? HEARING_IMPAIRED_TAG : null, ...names].filter(Boolean).join(' · ');
               return (
@@ -585,15 +586,15 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
                   scaleTo={0.99}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: on, disabled: busy }}
-                  accessibilityLabel={[c.releaseName, fits ? GROUP_LABEL.fits : null, rest].filter(Boolean).join(', ')}
+                  accessibilityLabel={[c.releaseName, tag, rest].filter(Boolean).join(', ')}
                   style={[styles.row, on && styles.rowOn]}
                 >
                   <Text style={styles.release} numberOfLines={2} ellipsizeMode="middle">
                     {c.releaseName}
                   </Text>
                   <Text style={styles.meta} numberOfLines={1}>
-                    {fits ? <Text style={styles.fit}>{GROUP_LABEL.fits}</Text> : null}
-                    {fits ? ' · ' : ''}
+                    {tag ? <Text style={r.group === 'fits' ? styles.fit : undefined}>{tag}</Text> : null}
+                    {tag && rest ? ' · ' : ''}
                     {rest}
                   </Text>
                 </PressableScale>

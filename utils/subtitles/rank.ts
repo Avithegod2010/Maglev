@@ -2,6 +2,7 @@
  * Grouping and order of subtitle results. Pure.
  */
 import { languageRank } from './languages.ts';
+import { FITS_THIS_FILE, PROBABLY_FITS } from './copy.ts';
 import { parseRelease } from './parseName.ts';
 import type { SubtitleCandidate, SubtitleQuery } from './types.ts';
 
@@ -10,8 +11,8 @@ export type SubtitleGroup = 'fits' | 'probably' | 'maybe';
 const GROUP_ORDER: readonly SubtitleGroup[] = ['fits', 'probably', 'maybe'];
 /** Group tags shown on the rows. */
 export const GROUP_LABEL: Record<SubtitleGroup, string> = {
-  fits: 'Fits this file',
-  probably: 'Probably fits',
+  fits: FITS_THIS_FILE,
+  probably: PROBABLY_FITS,
   maybe: 'May be out of sync',
 };
 

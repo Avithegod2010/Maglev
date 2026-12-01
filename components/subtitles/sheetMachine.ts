@@ -177,10 +177,19 @@ export function tabStatus(s: Pick<SheetState, 'ranked' | 'language' | 'searchDon
   return s.searchDone ? 'nothing' : 'searching';
 }
 
-/** True when the tab has rows but none is in "Fits this file": one line above the list says the timing may be off. */
+/** True when the tab has rows but none is a fingerprint match ("Fits this file"). */
 export function nothingFits(s: Pick<SheetState, 'ranked' | 'language'>): boolean {
   const rows = rowsOf(s);
   return rows.length > 0 && !rows.some((r) => r.group === 'fits');
+}
+
+/**
+ * True when the tab has rows but none is a fingerprint match or a release-name match ("Probably fits"): one line
+ * above the list says the timing may be off. With a "Probably fits" row on screen the line stays away.
+ */
+export function nothingLooksRight(s: Pick<SheetState, 'ranked' | 'language'>): boolean {
+  const rows = rowsOf(s);
+  return rows.length > 0 && !rows.some((r) => r.group === 'fits' || r.group === 'probably');
 }
 
 /** The chosen row, if it is on the active tab. */

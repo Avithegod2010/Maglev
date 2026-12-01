@@ -46,6 +46,9 @@ export const searchEndLine = (total: number, found: number, noAnswer: number): s
 // Notes under the results. An unfinished file has no fingerprint, so it is matched by name only.
 export const NOTE_MATCHED_BY_NAME = 'Matched by name. Exact matching works once the file finishes.';
 export const NOTE_MATCHED_BY_TYPED = 'Matched by the name you typed.';
+/** Row tags: a fingerprint match, and a release-name match without one (shown quieter, in the normal row colour). */
+export const FITS_THIS_FILE = 'Fits this file';
+export const PROBABLY_FITS = 'Probably fits';
 /** The line above the rows when none of them is for this exact release. The second sentence is the warning. */
 export const NOT_THIS_RELEASE = 'None of these are for this exact release.';
 export const TIMING_MAY_BE_OFF = 'Timing may be off.';
