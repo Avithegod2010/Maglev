@@ -17,6 +17,7 @@ export const RELINK = {
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
+  blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
   useFor: (name: string) => `Use this link for ${name}`,
 } as const;
 
@@ -70,6 +71,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string; message?: strin
     if (state === 'paused') return { kind: 'choose', message: withStop(res.message || RELINK.differentFile) };
     return { kind: 'error', message: RELINK.differentFile };
   }
+  if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
   return { kind: 'error', message: res.message || RELINK.failed };
 }
 
