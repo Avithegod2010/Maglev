@@ -1,0 +1,3 @@
+- Subtitles: a name field in the sheet, a faster search, and a Download bar that shows search progress.
+- Pause all is respected by VPN and schedule pauses; a Pause is no longer undone in the background; the last Pause or Resume tap wins.
+- Streams from sites that tie a link to your browser's User-Agent now download.

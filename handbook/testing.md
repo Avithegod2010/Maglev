@@ -132,18 +132,9 @@ To read logs for FAIL lines, use `grep -n FAIL`.
 
 ## Checks that skip
 
-The maintainer keeps some design notes in a gitignored `docs/` folder, so they aren't in this repository. A few checks compare code to those notes.
+A check can skip part of itself when the machine cannot see something it needs. Today that is the compiled `.so`, which is gitignored: the "real engine, not a simulator" size check is skipped locally and enforced by CI (see above).
 
-`scripts/lib/privateDocs.js` handles it:
-
-- **No `docs/` folder** (a public checkout, any contributor's clone, and CI): the document comparison is skipped with a line that starts `skip document checks:`. The rest of that script still runs.
-- **A `docs/` folder that lacks the document**: the check throws. A partial checkout is never mistaken for a pass. Under `CI=1` it skips instead.
-
-`run-checks.js` shows these as `SKIP` with the reason and ends with a list. `SKIP` here means "part of this check did not run". Everything in the same script that does not need the document still ran and passed, because a script that failed would be `FAIL`.
-
-Nine checks read a document: `test-backup`, `test-download-native`, `test-font-style`, `test-peer-timeout`, `test-rules-override`, `test-service-downloads`, `test-stream-contract`, `test-stream-headers`, `test-private-docs`. `test-p3-reality-contracts` also skips one contract that needs the document, and the `.so` check described above.
-
-Is a skipping run still worth anything? Yes. The skipped part only checks that prose and code agree. The code-side assertions (the wiring, the types, the values) are the ones that catch regressions, and they are the same ones CI runs, because CI has no `docs/` either. A maintainer with `docs/` checked out gets a few more assertions than a contributor or CI does.
+`run-checks.js` shows these as `SKIP` with the reason and ends with a list. `SKIP` here means "part of this check did not run". Everything else in the same script still ran and passed, because a script that failed would be `FAIL`.
 
 ## Models
 

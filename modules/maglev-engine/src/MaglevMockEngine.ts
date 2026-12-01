@@ -854,6 +854,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public probeStream(_url: string, _options: DownloadOptions = {}, _timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
     return Promise.resolve({ ok: false, code: 'STREAM_UNSUPPORTED', message: "Maglev can't save this kind of stream yet." });
   }
+  /** Dev and web only. The simulator has no browser page to read. */
+  public resolveFreshStreamLink(_frameUrl: string, _foundUrl: string, _userAgent: string, _options: { cookie?: string | null; referer?: string | null } = {}, _timeoutMs = 12_000): Promise<EngineResult<{ url: string; userAgent: string }>> {
+    return Promise.resolve({ ok: false, code: 'NOT_FOUND', message: "Maglev can't read that page here." });
+  }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.downloads.add(url, options);
   }

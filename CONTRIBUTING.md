@@ -74,6 +74,7 @@ In the description, say what you ran and paste the output that matters, and give
 - **Touch targets of at least 44 × 44.**
 - **No analytics, ads or tracking libraries,** and nothing that sends data anywhere except where the user asked.
 - **Every setting has to do something.** It is saved and reaches the code it controls: the Rust engine, the Kotlin side, or the screen itself for a display-only setting such as the font style. A toggle that changes nothing won't be merged.
+- **Code goes in the layer that owns it.** Screens and copy in TypeScript, Android and anything that runs with no screen open in Kotlin, transfer decisions in Rust. [Architecture](handbook/architecture.md#the-three-layers) has the table.
 - **State changes come with a model.** A new feature, or a change to how something moves between states, needs a small TLA+ model in `specs/<feature>/` that passes `npm run models`. Layout, copy and pure functions don't. [State machines](handbook/state-machines.md) shows how to write one.
 - **Comments say the rule, not where it came from.** Explain why the code does what it does in a sentence. Don't point at planning documents that aren't in this repository.
 
