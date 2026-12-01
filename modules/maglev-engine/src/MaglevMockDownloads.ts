@@ -159,6 +159,7 @@ export class MockDownloads {
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");
+    if (o.extractAudio && o.parts) return fail('INVALID_ARGUMENT', "Those download options aren't valid");
     return null;
   }
 
@@ -185,7 +186,12 @@ export class MockDownloads {
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const folder = options?.folder || this.hooks.folder();
     for (const i of this.items.values()) {
-      if (i.url === check.url && i.folder === folder && i.state !== 'finished') {
+      if (
+        i.url === check.url
+        && i.folder === folder
+        && i.state !== 'finished'
+        && (i.extractAudio === true) === (options?.extractAudio === true)
+      ) {
         return fail('DUPLICATE', 'This link is already in your downloads', { id: i.id });
       }
     }
@@ -209,6 +215,7 @@ export class MockDownloads {
       notice: null,
       limit: options?.downLimitBps ?? 0,
       pageUrl: cleanPageUrl(options?.pageUrl),
+      ...(options?.extractAudio ? { extractAudio: true } : {}),
       resolveTicks: 1,
       probeFail: probeFailure(check.url),
       sawExpire: false,

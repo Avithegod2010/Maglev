@@ -63,6 +63,51 @@ export interface VideoSitePart {
   size: number | null;
 }
 
+/** #352's two sound qualities: Small is the smallest track when it is clearly smaller, Normal the best. */
+export type SoundQuality = 'small' | 'normal';
+
+export interface VideoSiteAudioOption {
+  tier: SoundQuality;
+  id: string;
+  /** "Small · 4 MB", "Normal · 10 MB", or "Small" / "Normal" when the size is unknown. */
+  label: string;
+  abrKbps: number | null;
+  estBytes: number | null;
+  part: VideoSitePart;
+}
+
+/**
+ * One sound language a video offers, with the sound qualities that language has. A dubbed video lists every language;
+ * the original is the one the site ranks 10 (YouTube's `language_preference`).
+ */
+export interface VideoSiteAudioTrack {
+  /** Stable within one read: the language code, plus `#ad` for an audio description track. */
+  key: string;
+  /** The site's language code ("en", "es-419"), or null when it gives none. */
+  language: string | null;
+  /** `language_preference`: original 10, the site's default 5, other dubs -1, audio description -10. Null when unranked. */
+  rank: number | null;
+  /** Only at rank 10. A track ranked 5 is the site's default, shown without a tag. */
+  isOriginal: boolean;
+  /** "Audio description", from `format_note`. */
+  isDescription: boolean;
+  /** Where the site first listed it, for "Track 3" when it has no language. */
+  position: number;
+  tiers: VideoSiteAudioOption[];
+}
+
+/** A subtitle language the site offers. `auto` tracks are the ones it made automatically: listed, never picked by default. */
+export interface VideoSiteSubtitle {
+  language: string;
+  auto: boolean;
+}
+
+/** The sound a download uses: a track (by key) and a quality. Null fields take the defaults. */
+export interface SoundPick {
+  track?: string | null;
+  quality?: SoundQuality | null;
+}
+
 export interface VideoSiteOption {
   id: string;
   /** "1080p · about 240 MB", "Audio only · 8 MB". */
@@ -71,11 +116,17 @@ export interface VideoSiteOption {
   height: number | null;
   /** True for the audio-only row. */
   audioOnly: boolean;
+  /** True when Audio only fetches one combined video file and copies its sound track into `.m4a` (#352). */
+  extractAudio?: boolean;
+  /** The video part's size when the sound comes separately, so a sound change updates the total. */
+  videoEstBytes?: number | null;
   ext: string;
   estBytes: number | null;
   video: VideoSitePart;
   /** Set when the video file has no sound: the engine fetches both and joins them. */
   audio: VideoSitePart | null;
+  /** The sound quality this row uses, when the sound comes as its own file. */
+  sound?: SoundQuality | null;
 }
 
 export interface VideoSiteInfo {
@@ -86,6 +137,16 @@ export interface VideoSiteInfo {
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
+  /** The sound qualities of the track in use (#352's chips). Empty on sites that only offer whole files. */
+  audioOptions: VideoSiteAudioOption[];
+  /** Every sound language, original first. Empty on sites that only offer whole files. */
+  audioTracks: VideoSiteAudioTrack[];
+  /** The key of the track `options` use. */
+  trackKey: string | null;
+  /** The site's subtitles: its own tracks first, then the automatic ones. */
+  subtitles: VideoSiteSubtitle[];
+  /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
+  postVideos: number | null;
 }
 
 export type VideoSiteErrorCode =
@@ -153,7 +214,9 @@ interface RawFormat {
   tbr?: number | null;
   abr?: number | null;
   audio_channels?: number | null;
+  language?: string | null;
   language_preference?: number | null;
+  format_note?: string | null;
   protocol?: string;
   http_headers?: Record<string, string>;
 }
@@ -212,6 +275,9 @@ function smallest(list: Cand[]): Cand | null {
 /** 144p and 240p get the small sound track; see `buildVideoSiteInfo`. */
 const SMALL_SOUND_MAX_HEIGHT = 240;
 
+/** "Best" means up to 1080p in 1.3: taller pictures aren't offered even when the site lists them. */
+export const MAX_VIDEO_HEIGHT = 1080;
+
 function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
 }
@@ -248,24 +314,92 @@ function labelFor(prefix: string, est: number | null): string {
   return est ? `${prefix} · about ${formatBytes(est)}` : `${prefix} · —`;
 }
 
-/** The quality list for a page, from the trimmed format list. Never invents a size. */
-export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
+/** #352's chip label: "Small · 4 MB", or the word alone when the size is unknown. */
+function audioChipLabel(word: string, est: number | null): string {
+  return est ? `${word} · ${formatBytes(est)}` : word;
+}
+
+const rankOf = (c: Cand): number | null =>
+  typeof c.fmt.language_preference === 'number' && Number.isFinite(c.fmt.language_preference) ? c.fmt.language_preference : null;
+
+const isDescriptionTrack = (f: RawFormat): boolean => /descri/i.test(f.format_note ?? '');
+
+/** A sound track's key: its language code (or its rank when it has none), and `#ad` for audio description. */
+function trackKeyOf(c: Cand): string {
+  const lang = (c.fmt.language ?? '').trim().toLowerCase();
+  const base = lang || (rankOf(c) !== null ? `rank${rankOf(c)}` : 'default');
+  return isDescriptionTrack(c.fmt) ? `${base}#ad` : base;
+}
+
+/** True when a single file's container and sound can be copied straight into `.m4a` (#352). */
+function canExtractM4a(f: RawFormat): boolean {
+  if (f.ext !== 'mp4' && f.ext !== 'm4v') return false;
+  const ac = (f.acodec ?? '').trim().toLowerCase();
+  if (!ac || ac === 'none') return true;
+  return /^(?:mp4a|aac)/.test(ac);
+}
+
+function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
+  let picked: VideoSiteOption | null = null;
+  for (const o of list) {
+    if (!picked) {
+      picked = o;
+      continue;
+    }
+    if (o.estBytes !== null && (picked.estBytes === null || o.estBytes < picked.estBytes)) {
+      picked = o;
+      continue;
+    }
+    if (o.estBytes === picked.estBytes && o.height !== null && (picked.height === null || o.height < picked.height)) {
+      picked = o;
+    }
+  }
+  return picked;
+}
+
+/** The two sound qualities of one language: Normal is its best track, Small its smallest when clearly smaller. */
+function tiersOf(pool: Cand[]): { normal: Cand; small: Cand | null } | null {
+  // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
+  // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
+  const stereo = pool.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  const use = stereo.length > 0 ? stereo : pool;
+  const normal = best(use);
+  if (!normal) return null;
+  const low = smallest(use);
+  return { normal, small: low && low !== normal && quality(low) <= quality(normal) * 0.75 ? low : null };
+}
+
+function audioOption(tier: SoundQuality, c: Cand): VideoSiteAudioOption {
+  const est = sizeOf(c.fmt);
+  return {
+    tier,
+    id: String(c.fmt.format_id ?? `audio-${c.index}`),
+    label: audioChipLabel(tier === 'small' ? 'Small' : 'Normal', est),
+    abrKbps: num(c.fmt.abr) ?? num(c.fmt.tbr),
+    estBytes: est,
+    part: part(c.fmt),
+  };
+}
+
+/**
+ * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
+ * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
+ * Small sound at 144p and 240p.
+ */
+export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
   const rawFormats: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
   const isX = r.extractor_key === 'Twitter';
-  const all: Cand[] = (Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [])
+  const all: Cand[] = rawFormats
     .map((fmt, index) => ({ fmt, index }))
     .filter((c) => c.fmt && isFile(c.fmt));
 
-  const audioCands = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
-  // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
-  // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
+  const savableAudio = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
   // A video with dubbed tracks lists every language at every bitrate, and the best bitrate can be a dub. yt-dlp ranks
   // the tracks in language_preference (YouTube: original 10, default 5, other dubs -1, audio description -10). The top
   // rank is taken over every audio track, not only the m4a ones we can save, so a dub can't win just because the
   // original came in another container. A track without a rank counts as lowest when others have one; sites that
-  // rank nothing (X, Instagram, Reddit) keep every track.
-  const rankOf = (c: Cand): number | null => (typeof c.fmt.language_preference === 'number' && Number.isFinite(c.fmt.language_preference) ? c.fmt.language_preference : null);
+  // rank nothing (X, Instagram, Reddit) keep every track as one.
   const topOf = (list: Cand[]): number | null => {
     const ranks = list.map(rankOf).filter((n): n is number => n !== null);
     return ranks.length > 0 ? Math.max(...ranks) : null;
@@ -273,36 +407,84 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const topRank = topOf(all.filter((c) => kindOf(c.fmt) === 'audio'));
   const isTop = (c: Cand, rank: number | null): boolean => rank === null || rankOf(c) === rank;
   // When the original has no m4a track, take the best-ranked language that does, rather than any track at all.
-  const savableRank = audioCands.some((c) => isTop(c, topRank)) ? topRank : topOf(audioCands);
-  const ownLanguage = audioCands.filter((c) => isTop(c, savableRank));
-  const stereoAudio = ownLanguage.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
-  const audioPool = stereoAudio.length > 0 ? stereoAudio : ownLanguage;
-  const audio = best(audioPool);
+  const savableRank = savableAudio.some((c) => isTop(c, topRank)) ? topRank : topOf(savableAudio);
+  const ranked = savableAudio.some((c) => rankOf(c) !== null);
+
+  // Every savable language, each with its own Small and Normal. Unranked sites give one track.
+  const groups = new Map<string, Cand[]>();
+  for (const c of savableAudio) {
+    const key = ranked ? trackKeyOf(c) : 'default';
+    const list = groups.get(key);
+    if (list) list.push(c);
+    else groups.set(key, [c]);
+  }
+  const audioTracks: VideoSiteAudioTrack[] = [];
+  for (const [key, list] of groups) {
+    const t = tiersOf(list);
+    if (!t) continue;
+    const first = list.reduce((a, b) => (a.index < b.index ? a : b));
+    const rank = ranked ? rankOf(first) : null;
+    audioTracks.push({
+      key,
+      language: ranked ? ((first.fmt.language ?? '').trim() || null) : null,
+      rank,
+      isOriginal: rank === 10,
+      isDescription: isDescriptionTrack(first.fmt),
+      position: first.index,
+      tiers: [...(t.small ? [audioOption('small', t.small)] : []), audioOption('normal', t.normal)],
+    });
+  }
+  // The default: the original (rank 10), else the top-ranked savable track, else the site's first listed track.
+  const defaultTrack =
+    audioTracks.find((t) => savableRank !== null && t.rank === savableRank && !t.isDescription)
+    ?? audioTracks.find((t) => savableRank !== null && t.rank === savableRank)
+    ?? [...audioTracks].sort((a, b) => a.position - b.position)[0]
+    ?? null;
+  const chosen = (pick.track ? audioTracks.find((t) => t.key === pick.track) : null) ?? defaultTrack;
+  const chosenCands = chosen ? (groups.get(chosen.key) ?? []) : [];
+  const chosenTiers = tiersOf(chosenCands);
+  const audio = chosenTiers?.normal ?? null;
   // People pick 144p or 240p to save data, and there the sound is most of the file: YouTube's 128 kbps track is
   // about twice the size of a 144p picture. Those qualities get the smallest track when it is clearly smaller
   // (YouTube's 48 kbps one). 360p and up keep the normal track, and so does Audio only, which is the row for
-  // people who want the sound.
-  const lowest = smallest(audioPool);
-  const smallAudio = audio && lowest && quality(lowest) <= quality(audio) * 0.75 ? lowest : audio;
+  // people who want the sound. A quality picked by hand applies to every row.
+  const smallAudio = chosenTiers?.small ?? audio;
+  const soundFor = (h: number | null): Cand | null => {
+    if (!audio) return null;
+    if (pick.quality === 'small') return smallAudio;
+    if (pick.quality === 'normal') return audio;
+    return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
+  };
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && c.fmt.ext === 'mp4' && /^avc[13]/.test(c.fmt.vcodec ?? '') && shortEdge(c.fmt));
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
-  // top language is kept, so a dubbed single file can't stand in for the original at its height.
-  const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v') && isTop(c, topRank));
+  // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
+  // original's can't stand in for a dub you picked).
+  const chosenRank = chosen && chosen !== defaultTrack ? chosen.rank : topRank;
+  const chosenLang = chosen && chosen !== defaultTrack ? chosen.language : null;
+  const singles = all.filter((c) => {
+    if (kindOf(c.fmt) !== 'single' || (c.fmt.ext !== 'mp4' && c.fmt.ext !== 'm4v')) return false;
+    if (chosenLang) return (c.fmt.language ?? '').trim().toLowerCase() === chosenLang.toLowerCase();
+    return isTop(c, chosenRank);
+  });
 
   const heights = new Set<number | null>();
   for (const c of singles) heights.add(shortEdge(c.fmt));
   if (audio) for (const c of videos) heights.add(shortEdge(c.fmt));
-  const ordered = [...heights].sort((a, b) => (b ?? -1) - (a ?? -1)).slice(0, MAX_QUALITIES);
+  const ordered = [...heights]
+    .filter((h) => h === null || h <= MAX_VIDEO_HEIGHT)
+    .sort((a, b) => (b ?? -1) - (a ?? -1))
+    .slice(0, MAX_QUALITIES);
 
+  const duration = num(r.duration);
   const options: VideoSiteOption[] = [];
+  const extractable: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
     const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
-      const duration = num(r.duration);
       const est = (isX ? xSizeOf(single.fmt, rawFormats, duration) : sizeOf(single.fmt)) ?? sizeOrRate(single.fmt, duration);
-      options.push({
+      const opt: VideoSiteOption = {
         id: String(single.fmt.format_id ?? `single-${single.index}`),
         label: labelFor(prefix, est),
         height: h,
@@ -311,9 +493,12 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         estBytes: est,
         video: part(single.fmt),
         audio: null,
-      });
-    } else if (video && audio) {
-      const sound = h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
+      };
+      options.push(opt);
+      if (canExtractM4a(single.fmt)) extractable.push(opt);
+    } else if (video) {
+      const sound = soundFor(h);
+      if (!sound) continue;
       const v = sizeOf(video.fmt);
       const a = sizeOf(sound.fmt);
       const est = v !== null && a !== null ? v + a : null;
@@ -322,36 +507,185 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         label: labelFor(prefix, est),
         height: h,
         audioOnly: false,
+        videoEstBytes: v,
         ext: 'mp4',
         estBytes: est,
         video: part(video.fmt),
         audio: part(sound.fmt),
+        sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
       });
     }
   }
   if (audio) {
-    const est = sizeOf(audio.fmt);
+    const sound = pick.quality === 'small' && smallAudio ? smallAudio : audio;
+    const est = sizeOf(sound.fmt);
     options.push({
-      id: `audio-${audio.fmt.format_id ?? audio.index}`,
+      id: `audio-${sound.fmt.format_id ?? sound.index}`,
       label: labelFor('Audio only', est),
       height: null,
       audioOnly: true,
       ext: 'm4a',
       estBytes: est,
-      video: part(audio.fmt),
+      video: part(sound.fmt),
       audio: null,
+      sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
     });
+  } else if (extractable.length > 0) {
+    // Sites that only offer whole files (X, Instagram, and the seven hosts added in 1.3): Audio only downloads the
+    // smallest whole file and copies its sound out, so the label says what is downloaded, not what is kept.
+    const from = pickSmallestSingle(extractable);
+    if (from) {
+      options.push({
+        id: `audio-extract-${from.id}`,
+        label: from.estBytes ? `Audio only · downloads about ${formatBytes(from.estBytes)}` : 'Audio only · —',
+        height: null,
+        audioOnly: true,
+        extractAudio: true,
+        ext: 'm4a',
+        estBytes: from.estBytes,
+        video: from.video,
+        audio: null,
+      });
+    }
   }
 
   const title = typeof r.title === 'string' ? r.title.trim() : '';
+  const count = typeof r.playlist_count === 'number' && r.playlist_count > 1 ? Math.floor(r.playlist_count) : null;
   return {
     title,
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
     thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
-    durationSec: num(r.duration),
+    durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,
+    audioOptions: chosen?.tiers ?? [],
+    audioTracks: orderTracks(audioTracks),
+    trackKey: chosen?.key ?? null,
+    subtitles: subtitlesOf(r),
+    postVideos: count,
   };
+}
+
+/** The default sound quality for a row: Small at 144p and 240p when the track has one, else Normal (#352). */
+export function defaultSoundQuality(option: VideoSiteOption | null | undefined, audioOptions: readonly VideoSiteAudioOption[]): SoundQuality {
+  if (option && !option.audioOnly && option.height !== null && option.height <= SMALL_SOUND_MAX_HEIGHT && audioOptions.some((a) => a.tier === 'small')) {
+    return 'small';
+  }
+  return 'normal';
+}
+
+/** The rows with every separate sound file switched to [tier] of the track in use, keeping row ids stable (#352). */
+export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): VideoSiteOption[] {
+  const pickedAudio = info.audioOptions.find((a) => a.tier === tier) ?? info.audioOptions[0];
+  if (!pickedAudio) return info.options;
+  return info.options.map((o) => {
+    if (o.audio !== null) {
+      const vBytes = o.videoEstBytes ?? null;
+      const aBytes = pickedAudio.estBytes;
+      const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
+      const prefix = o.height ? `${o.height}p` : 'Video';
+      return { ...o, audio: pickedAudio.part, estBytes, label: labelFor(prefix, estBytes), sound: pickedAudio.tier };
+    }
+    if (o.audioOnly && !o.extractAudio) {
+      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, label: labelFor('Audio only', pickedAudio.estBytes), sound: pickedAudio.tier };
+    }
+    return o;
+  });
+}
+
+/**
+ * The sound quality to keep when the language changes: the same level when the new language has it, else the
+ * nearest one, Normal before Small.
+ */
+export function soundAfterLanguageChange(track: VideoSiteAudioTrack | null | undefined, current: SoundQuality): SoundQuality {
+  const has = (q: SoundQuality) => track?.tiers.some((t) => t.tier === q) ?? false;
+  if (has(current)) return current;
+  return has('normal') ? 'normal' : 'small';
+}
+
+/** The phone's language, for the order of the language list. */
+function phoneLanguage(): string {
+  try {
+    return (Intl.DateTimeFormat().resolvedOptions().locale || 'en').split('-')[0].toLowerCase();
+  } catch {
+    return 'en';
+  }
+}
+
+/** Original first, then the phone's language, then A to Z by name, then audio description last. */
+function orderTracks(tracks: VideoSiteAudioTrack[]): VideoSiteAudioTrack[] {
+  const mine = phoneLanguage();
+  const group = (t: VideoSiteAudioTrack) => (t.isDescription ? 3 : t.isOriginal ? 0 : (t.language ?? '').toLowerCase().split('-')[0] === mine ? 1 : 2);
+  return [...tracks].sort((a, b) => group(a) - group(b) || soundLanguageName(a).localeCompare(soundLanguageName(b)) || a.position - b.position);
+}
+
+/** Language names for when the JS engine has no `Intl.DisplayNames`. */
+const LANGUAGE_NAMES: Record<string, string> = {
+  ar: 'Arabic', bn: 'Bengali', cs: 'Czech', da: 'Danish', de: 'German', el: 'Greek', en: 'English', es: 'Spanish',
+  fa: 'Persian', fi: 'Finnish', fil: 'Filipino', fr: 'French', he: 'Hebrew', hi: 'Hindi', hu: 'Hungarian',
+  id: 'Indonesian', it: 'Italian', ja: 'Japanese', kn: 'Kannada', ko: 'Korean', ml: 'Malayalam', mr: 'Marathi',
+  ms: 'Malay', nl: 'Dutch', no: 'Norwegian', pa: 'Punjabi', pl: 'Polish', pt: 'Portuguese', ro: 'Romanian',
+  ru: 'Russian', sv: 'Swedish', ta: 'Tamil', te: 'Telugu', th: 'Thai', tr: 'Turkish', uk: 'Ukrainian', ur: 'Urdu',
+  vi: 'Vietnamese', zh: 'Chinese',
+};
+
+/** A language code as a name in the app's language ("es-419" → "Spanish (Latin America)"), else the code. */
+export function languageName(code: string | null | undefined): string {
+  const c = (code ?? '').trim();
+  if (!c) return '';
+  try {
+    const DN = (Intl as unknown as { DisplayNames?: new (l: string[], o: { type: string }) => { of(x: string): string | undefined } }).DisplayNames;
+    if (DN) {
+      const name = new DN(['en'], { type: 'language' }).of(c);
+      if (name && name.toLowerCase() !== c.toLowerCase()) return name;
+    }
+  } catch {
+    // Fall through to the table.
+  }
+  return LANGUAGE_NAMES[c.toLowerCase().split('-')[0]] ?? c;
+}
+
+/** A track's name for the list: its language, or "Track 3" when it has none. */
+export function soundLanguageName(t: VideoSiteAudioTrack): string {
+  return languageName(t.language) || `Track ${t.position + 1}`;
+}
+
+/** The Sound language row's value: "English (original)", "English · Audio description". */
+export function soundLanguageLabel(t: VideoSiteAudioTrack): string {
+  const name = soundLanguageName(t);
+  if (t.isDescription) return `${name} · Audio description`;
+  return t.isOriginal ? `${name} (original)` : name;
+}
+
+/** The tag a row shows in the language sheet: Original only at rank 10, Dubbed for the other ranked tracks. */
+export function soundLanguageTag(t: VideoSiteAudioTrack): 'Original' | 'Dubbed' | 'Audio description' | null {
+  if (t.isDescription) return 'Audio description';
+  if (t.isOriginal) return 'Original';
+  return t.rank !== null && t.rank < 5 ? 'Dubbed' : null;
+}
+
+function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {
+  const keys = (o: unknown): string[] => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o as object) : []);
+  const own = keys(r.subtitles);
+  const auto = keys(r.automatic_captions).filter((l) => !own.includes(l));
+  return [...own.map((language) => ({ language, auto: false })), ...auto.map((language) => ({ language, auto: true }))];
+}
+
+/**
+ * The subtitle languages picked by default when Save subtitles is on: the video's original language and the
+ * person's subtitle languages (Settings → Subtitles), from the site's own tracks only. Automatic tracks are never
+ * picked by default.
+ */
+export function defaultSubtitlePicks(info: VideoSiteInfo, userLanguages: readonly string[]): string[] {
+  const base = (l: string) => l.toLowerCase().split('-')[0];
+  const original = info.audioTracks.find((t) => t.isOriginal)?.language ?? null;
+  const want = [original, ...userLanguages].filter((l): l is string => !!l).map(base);
+  const out: string[] = [];
+  for (const w of want) {
+    const hit = info.subtitles.find((s) => !s.auto && base(s.language) === w && !out.includes(s.language));
+    if (hit) out.push(hit.language);
+  }
+  return out;
 }
 
 /** Why a file name can't be used, or null when it can. The screen and the default-name builder share this check. */

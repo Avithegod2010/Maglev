@@ -69,20 +69,91 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const surroundSizes = ytSurround.options.map((o) => o.estBytes);
   check('youtube surround: sizes decrease monotonically', surroundSizes.every((s, i) => s !== null && (i === 0 || surroundSizes[i - 1] >= s)), surroundSizes);
 
-  // ---- X: plain MP4 files that already have sound
+  // ---- X: plain MP4 files that already have sound, plus Audio only (extracted from the smallest video)
   const x = V.buildVideoSiteInfo(fixture('x'));
-  check('x: two single files, tallest first', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256', x.options.map((o) => o.id));
+  check('x: two single files, tallest first, then extracted Audio only', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256,null:audio-extract-http-256', x.options.map((o) => o.id));
   check('x: no second file', x.options.every((o) => o.audio === null));
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
-  check('x: HLS formats are skipped, no Audio only', !x.options.some((o) => o.id.startsWith('hls') || o.label.startsWith('Audio')));
+  check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
+  const xAud = x.options[x.options.length - 1];
+  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · downloads about '));
   check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
+
+  // ---- WebM / non-M4A single sources are never picked for .m4a extraction
+  const webmMix = V.buildVideoSiteInfo({
+    title: 'WebM Mix',
+    formats: [
+      { format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 240, filesize: 500_000, protocol: 'https' },
+      { format_id: 'm_opus', url: 'https://v.test/m.mp4', ext: 'mp4', vcodec: 'avc1.4D4015', acodec: 'opus', height: 240, filesize: 600_000, protocol: 'https' },
+      { format_id: 'm_aac', url: 'https://v.test/ok.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, filesize: 1_200_000, protocol: 'https' },
+    ],
+  });
+  const mixAud = webmMix.options.find((o) => o.audioOnly);
+  check('extractAudio skips WebM and Opus-in-MP4 and picks MP4 AAC only', mixAud?.id === 'audio-extract-m_aac' && mixAud?.video.url === 'https://v.test/ok.mp4', mixAud);
+  const webmOnly = V.buildVideoSiteInfo({
+    title: 'WebM Only',
+    formats: [{ format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 360, filesize: 900_000, protocol: 'https' }],
+  });
+  check('WebM-only site offers no incompatible .m4a extraction option', !webmOnly.options.some((o) => o.extractAudio));
 
   // ---- Instagram: formats 0/1/2 are plain files; the dash-*v video-only ones have no audio partner and are skipped
   const ig = V.buildVideoSiteInfo(fixture('instagram'));
-  check('instagram: one single-file option (no height known)', ig.options.length === 1 && ig.options[0].audio === null && ig.options[0].height === null, ig.options.map((o) => o.id));
+  check('instagram: single-file option plus extracted Audio only', ig.options.length === 2 && ig.options[0].audio === null && ig.options[0].height === null && ig.options[1].audioOnly && ig.options[1].extractAudio === true && ig.options[1].ext === 'm4a', ig.options.map((o) => o.id));
   check('instagram: the best (last) plain file wins', ig.options[0].id === '2', ig.options[0].id);
   check('instagram: dash video-only files are never offered', !ig.options.some((o) => o.id.startsWith('dash')));
   check('instagram: label shows a dash when the size is unknown', ig.options[0].label === 'Video · —', ig.options[0].label);
+
+  // ---- sound quality picker (#289)
+  const ytSmallAud = yt.audioOptions.find((a) => a.tier === 'small');
+  const ytNormAud = yt.audioOptions.find((a) => a.tier === 'normal');
+  check('youtube: exposes both Small and Normal audio options', !!ytSmallAud && !!ytNormAud && ytSmallAud.part.url !== ytNormAud.part.url && (ytSmallAud.estBytes ?? 0) < (ytNormAud.estBytes ?? 0), yt.audioOptions);
+  const yt240 = yt.options.find((o) => o.height === 240);
+  check('defaultSoundQuality follows height threshold', V.defaultSoundQuality(top, yt.audioOptions) === 'normal' && V.defaultSoundQuality(yt240, yt.audioOptions) === 'small' && V.defaultSoundQuality(aud, yt.audioOptions) === 'normal');
+  const withSmallSound = V.applySoundQuality(yt, 'small');
+  const small1080 = withSmallSound.find((o) => o.height === 1080);
+  const smallAudioOnly = withSmallSound.find((o) => o.audioOnly);
+  check(
+    'applySoundQuality updates 1080p and Audio only sizes/tracks live while keeping option ids stable',
+    small1080?.id === top.id
+      && small1080?.audio?.url === ytSmallAud?.part.url
+      && small1080?.estBytes === top.video.size + ytSmallAud.estBytes
+      && small1080?.label !== top.label
+      && smallAudioOnly?.id === aud.id
+      && smallAudioOnly?.video.url === ytSmallAud?.part.url
+      && smallAudioOnly?.estBytes === ytSmallAud?.estBytes
+      && smallAudioOnly?.label !== aud.label,
+  );
+  const withNormSound = V.applySoundQuality(yt, 'normal');
+  const norm240 = withNormSound.find((o) => o.height === 240);
+  check('applySoundQuality normal upgrades 240p audio and updates its size', norm240?.audio?.url === ytNormAud?.part.url && norm240?.estBytes > yt240?.estBytes);
+  check('combined-site audioOptions is empty', x.audioOptions.length === 0 && ig.audioOptions.length === 0);
+
+  // ---- dubbed video: every language kept, original first, sound quality follows the language
+  const dub = (id, lang, pref, abr, note) => ({ format_id: id, url: `https://a.test/${id}.m4a`, ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', audio_channels: 2, abr, tbr: abr, filesize: abr * 1000, language: lang, language_preference: pref, format_note: note ?? '', protocol: 'https' });
+  const dubbed = {
+    title: 'Dubbed', id: 'd', duration: 60, extractor_key: 'Youtube',
+    formats: [
+      dub('139-es', 'es', -1, 48), dub('140-es', 'es', -1, 129), dub('139-en', 'en', 10, 48), dub('140-en', 'en', 10, 129),
+      dub('140-hi', 'hi', -1, 129), dub('140-ad', 'en', -10, 129, 'English - audio description'),
+      { format_id: '137', url: 'https://a.test/137.mp4', ext: 'mp4', vcodec: 'avc1.640028', acodec: 'none', height: 1080, width: 1920, tbr: 4000, filesize: 4_000_000, protocol: 'https' },
+      { format_id: '160', url: 'https://a.test/160.mp4', ext: 'mp4', vcodec: 'avc1.4d400c', acodec: 'none', height: 144, width: 256, tbr: 80, filesize: 80_000, protocol: 'https' },
+    ],
+  };
+  const d0 = V.buildVideoSiteInfo(dubbed);
+  check('dubbed: every language is kept', d0.audioTracks.length === 4, d0.audioTracks.map((t) => t.key));
+  check('dubbed: the original comes first and is the default', d0.audioTracks[0].isOriginal && d0.trackKey === 'en' && d0.options[0].audio.url.endsWith('140-en.m4a'));
+  check('dubbed: audio description comes last', d0.audioTracks[3].isDescription && V.soundLanguageTag(d0.audioTracks[3]) === 'Audio description');
+  check('dubbed: Original only at rank 10, other ranked tracks are Dubbed', V.soundLanguageLabel(d0.audioTracks[0]) === 'English (original)' && d0.audioTracks.filter((t) => V.soundLanguageTag(t) === 'Dubbed').length === 2);
+  const dEs = V.buildVideoSiteInfo(dubbed, { track: 'es' });
+  check('dubbed: picking Spanish uses its tracks for every row', dEs.options.filter((o) => !o.audioOnly).every((o) => o.audio.url.includes('-es')) && dEs.options.find((o) => o.audioOnly).video.url.endsWith('140-es.m4a'));
+  const hi = d0.audioTracks.find((t) => t.key === 'hi');
+  check('dubbed: a language with one quality keeps the nearest level', V.soundAfterLanguageChange(hi, 'small') === 'normal' && V.soundAfterLanguageChange(d0.audioTracks[0], 'small') === 'small');
+  const dSmall = V.buildVideoSiteInfo(dubbed, { quality: 'small' });
+  check('dubbed: a picked quality applies to every row', dSmall.options.filter((o) => o.audio).every((o) => o.audio.url.endsWith('139-en.m4a')));
+  check('above 1080p is never offered', !V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: 1440, protocol: 'https' }] }).options.some((o) => (o.height ?? 0) > 1080));
+  const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
+  check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
+  check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);
 
   // ---- odd input
   const empty = V.buildVideoSiteInfo({});
@@ -143,6 +214,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
   check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoSiteUrl'));
+  check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
   const mh = await import('../utils/browser/mediaHit.ts');
@@ -172,6 +244,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
   check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 2160p.mp4') === null);
   check('pick: no height (Instagram) takes the only plain video', R.pickSameOption(ig, 'Reel.mp4')?.id === '2');
+  check('pick: .m4a on combined site picks its audio extraction option', R.pickSameOption(x, 'Post.m4a')?.extractAudio === true && R.pickSameOption(ig, 'Reel.m4a')?.extractAudio === true);
   check('pick: no height on a page of many qualities gives null', R.pickSameOption(yt, 'Clip.mp4') === null);
   const dl = (o) => ({ id: 'd1', state: 'needs_link', name: 'A 1080p.mp4', pageUrl: 'https://www.youtube.com/watch?v=1', error: { code: 'LINK_REFUSED' }, ...o });
   const t0 = 1_000_000_000;
