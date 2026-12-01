@@ -41,7 +41,7 @@ VARIABLES
   fixedAt,    \* ghost: the folder as first fixed, "unset" until then
   shown,      \* what the Add screen said: "none", "pending" ("sorted by type when ..."), or a folder
   fellBack,   \* TRUE when the type folder couldn't be used and the file went to the download folder
-  rowNote,    \* TRUE when the row says "Done · Saved in Maglev" and the detail page says why
+  rowNote,    \* TRUE when the row says "Done · Saved to the Maglev folder" and the detail page says why
   bytesIn,    \* where the first byte went: "none", "staging" or a folder
   fileAt,     \* where the file is for you: "none", "staging" (private) or a folder
   sub,        \* where a subtitle you saved for it went: "none" or a folder

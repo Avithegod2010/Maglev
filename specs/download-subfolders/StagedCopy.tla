@@ -21,7 +21,7 @@ VARIABLES
   main,       \* the document at the file's own name: "none", "partial" or "complete"
   alt,        \* a document at a free name beside it ("a (1).mp4"): "none", "partial" or "complete"
   into,       \* where the copy went: "none", "type" or "picked" (the picked folder itself, the fallback)
-  rowNote,    \* the row says "Done · Saved in Maglev" (here: in the picked folder) and the detail says why
+  rowNote,    \* the row says "Done · Saved to the Maglev folder" (here: in the picked folder) and the detail says why
   step,       \* the copy in progress: "idle", "writingMain", "writingAlt"; memory
   started,    \* the created document recorded on disk before writing: "none", "main", "alt"
   copied      \* the copied marker, on disk (memory in a rejected design)
