@@ -337,6 +337,8 @@ Already in `AGENTS.md` (true today): the legacy promises, absolute; `make_latest
 - Keep the original APK signing key while any supported Android is below 13.
 - The `beta` prerelease is never drafted, never marked latest, never pulled, and takes one of 1.1.2's 20 places: the window check counts 19.
 
+**Beta channel rule.** The beta channel (`com.maglev.beta`) never publishes a file named `maglev-update.json` and never uses the stable update keys: a beta file with that name, or one signed by a stable key, could be read as the stable manifest or pass for it. Stable phones learn the pulled list only from stable releases, meaning neither a prerelease nor a draft, so nothing the beta publishes can add to, or hide from, that list.
+
 ## Decisions
 
 Decided by the owner on 2026-11-30.
