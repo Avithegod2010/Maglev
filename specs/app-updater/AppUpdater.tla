@@ -162,8 +162,13 @@ YouGoHome ==
 \* that failed its checks is fetched afresh instead of waiting for a restart.
 YouOrMaglevCheck ==
   /\ app = "front"
+  \* From the stepping stone, a find waiting on the card is checked again too
+  \* (the daily recheck, or "Check again" on the card). The code leaves the
+  \* card alone when the same release is still the pick; going back to
+  \* Checking every time is the wider behaviour, so every rule that holds here
+  \* holds for the code.
   /\ ui \in {"idle", "upToDate", "checkFailed", "skipped"} \cup
-            (IF DESIGN = "today" THEN {} ELSE {"downloadFailed", "installFailed"})
+            (IF DESIGN = "today" THEN {} ELSE {"downloadFailed", "installFailed", "available", "waiting", "waitingForWifi", "readyAsk"})
   /\ ui' = "checking"
   /\ UNCHANGED <<Rigid, app, net, released, found, skipped, file, stale, dl, restored, meteredAuto, unverified, restoreSkip>>
 

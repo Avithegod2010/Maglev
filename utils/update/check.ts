@@ -1,6 +1,9 @@
 /**
- * Update check. Pure: no React Native imports, so Node tests run it.
- * The request carries no token and nothing but the app version in its User-Agent.
+ * Update check helpers. Pure: no React Native imports, so Node tests run it.
+ *
+ * On a phone the check is the native picker (`checkUpdate`, UpdatePicker.kt), which reads each release's signed
+ * manifest. `checkForUpdate` below is 1.1.2's list reader by tag; the app runs it only where there is no native
+ * module (dev and web). The request carries no token and nothing but the app version in its User-Agent.
  */
 
 /**
@@ -28,6 +31,47 @@ export interface UpdateInfo {
   /** 64 lowercase hex characters. */
   sha256: string;
   size: number;
+  /** The APK's versionCode (base × 10 + ABI digit). Absent from 1.1.2's list reader and from finds saved by 1.1.2. */
+  versionCode?: number;
+  /** The release's minSdk from its signed manifest; absent when unknown. */
+  minSdk?: number;
+  /**
+   * How it was found: `signed` (a verified manifest), `backup` (1.1.2's list reader, because the signed check
+   * crashed) or `manual` (Check GitHub without the update signature). Absent means unsigned. Only a signed find may
+   * install on its own or be skipped.
+   */
+  mode?: 'signed' | 'backup' | 'manual';
+}
+
+/** True only for a find that came from a verified manifest. */
+export function isSigned(info: Pick<UpdateInfo, 'mode'>): boolean {
+  return info.mode === 'signed';
+}
+
+/** The base versionCode (major × 10,000 + minor × 100 + patch) of a find, or null when it can't be told. */
+export function baseCodeOf(info: Pick<UpdateInfo, 'versionCode' | 'tag'>): number | null {
+  if (typeof info.versionCode === 'number' && info.versionCode > 0) return Math.floor(info.versionCode / 10);
+  const t = parseTag(info.tag);
+  return t && t.minor < 100 && t.patch < 100 ? t.major * 10_000 + t.minor * 100 + t.patch : null;
+}
+
+/**
+ * What "Skip this version" stores and the checks compare: the base versionCode when the find knows it, else the
+ * version name. The background job's `skipKey` in UpdateCheckWorker.kt is the same rule.
+ */
+export function skipKey(info: Pick<UpdateInfo, 'versionCode' | 'version'>): string {
+  return typeof info.versionCode === 'number' && info.versionCode > 0 ? String(Math.floor(info.versionCode / 10)) : info.version;
+}
+
+/**
+ * True when a saved find is newer than the installed copy: by versionCode when both are known (the new updater never
+ * reads the tag, which may have any shape), else by tag as 1.1.2 did.
+ */
+export function isNewerFind(info: Pick<UpdateInfo, 'versionCode' | 'tag'>, installed: { version: string; versionCode: number | null }): boolean {
+  if (typeof info.versionCode === 'number' && info.versionCode > 0 && typeof installed.versionCode === 'number' && installed.versionCode > 0) {
+    return info.versionCode > installed.versionCode;
+  }
+  return isNewer(info.tag, installed.version);
 }
 
 export interface Installed {
@@ -180,6 +224,14 @@ export async function checkForUpdate(
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Android's version number for an API level: 24 → "7", 27 → "8.1", 32 → "12L", 36 → "16". */
+export function androidName(api: number): string {
+  const names: Readonly<Record<number, string>> = {
+    21: '5', 22: '5.1', 23: '6', 24: '7', 25: '7.1', 26: '8', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16',
+  };
+  return names[api] ?? (api > 36 ? String(api - 20) : String(api));
 }
 
 /** Release notes as plain text: markdown marks removed, trimmed, at most [max] characters. */

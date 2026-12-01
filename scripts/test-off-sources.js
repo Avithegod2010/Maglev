@@ -84,7 +84,8 @@ function check(name, cond) {
   m = M.rowModel({ ...base, phase: 'saved', language: 'en', offSources: 2 });
   check('row: other phases ignore the count', !m.extra && !/off/.test(m.line));
   const sheet = read('components/subtitles/SubtitleSheet.tsx');
-  check('single sheet: nothing block has the line, the action and keeps "Other language"', /offSourcesLine\(offSources\.count, offSources\.animeName\)/.test(sheet) && /TURN_ON_MORE_SOURCES/.test(sheet) && /errorCopy\('nothing'\)\.action/.test(sheet));
+  check('single sheet: nothing block counts the sources that are off, names an anime one to TalkBack and keeps "Other language"', /turnOnMoreSources\(offSources\.count\)/.test(sheet) && /offSourcesLine\(offSources\.count, offSources\.animeName\)/.test(sheet) && /errorCopy\('nothing'\)\.action/.test(sheet));
+  check('single sheet: the action counts the sources', copy.turnOnMoreSources(1) === 'Turn on 1 more source' && copy.turnOnMoreSources(3) === 'Turn on 3 more sources');
   check('single sheet: opens the sources screen and searches again on return', /subtitle-sources/.test(sheet) && /useIsFocused/.test(sheet) && /RETRY_SEARCH/.test(sheet));
   const multi = read('components/subtitles/MultiSubtitleSheet.tsx');
   check('multi sheet: summary tail links to the sources screen', /offSourcesTail\(offSources\.count\)/.test(multi) && /subtitle-sources/.test(multi));

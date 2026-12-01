@@ -12,6 +12,8 @@ export interface ListRowProps {
   /** 'danger' paints the subtitle in the danger colour (an error the row can't fix itself). */
   subtitleTone?: 'danger';
   icon?: PixelIconName;
+  /** 'accent' paints the icon in the accent colour, for the one row that should stand out. */
+  iconTone?: 'accent';
   /** Muted trailing text; shown with a chevron when the row is pressable. */
   value?: string;
   /** Trailing control (e.g. Toggle). Replaces value and chevron. */
@@ -39,6 +41,7 @@ function ListRowBody({
   subtitle,
   subtitleTone,
   icon,
+  iconTone,
   value,
   accessory,
   onPress,
@@ -57,7 +60,7 @@ function ListRowBody({
     <>
       {icon ? (
         <View style={styles.tile}>
-          <PixelIcon name={icon} size={16} color={destructive ? colors.danger : colors.textMuted} />
+          <PixelIcon name={icon} size={16} color={destructive ? colors.danger : iconTone === 'accent' ? colors.accent : colors.textMuted} />
         </View>
       ) : null}
       <View style={styles.text}>

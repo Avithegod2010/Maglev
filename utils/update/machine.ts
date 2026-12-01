@@ -6,16 +6,21 @@
  *
  *   Idle -> Checking -> UpToDate | Available(info) | CheckFailed
  *   Available -> (ask) Waiting | (download/auto, Wi-Fi) Downloading | (mobile data) WaitingForWifi -> Downloading
- *   Downloading -> Ready(path) | DownloadFailed(code) -> Available
+ *   Downloading -> Ready(path) | DownloadFailed(code) -> Available | WaitingForWifi (a tapped Download that Wi-Fi only refuses)
  *   Ready -> (auto, safe) Installing | (else) ReadyAsk -> Installing (tap)
+ *   Installing -> ReadyAsk (the install never finished: no session, no answer for thirty minutes while the session
+ *     stays live, or for two when it can't be read)
  *   Installing -> NeedsPermission -> Installing (returned, or a tap) | NeedsUser | Done | InstallFailed
  *   DownloadFailed | InstallFailed -> Checking (the next check fetches a fresh file)
+ *   DownloadFailed | InstallFailed -> Idle (Later, when the failure dropped the find: nothing is left to offer)
+ *   Available | Waiting | WaitingForWifi | ReadyAsk -> Checking (stale: the daily check no longer picks that find)
  *   Available | Ready | InstallFailed | NeedsUser | NeedsPermission -> Skipped(version)
  *   Any -> Managed
  *   Any but Managed -> ForeignBuild (signed with another key: it never downloads)
  */
 import type { ManagedBy } from 'maglev-engine';
-import type { UpdateInfo } from './check.ts';
+import { skipKey, type UpdateInfo } from './check.ts';
+import { dropsFind } from './rules.ts';
 
 export type UpdateMode = 'ask' | 'download' | 'auto';
 
@@ -50,6 +55,8 @@ export type UpdateEvent =
   | { type: 'restore'; info: UpdateInfo; path: string }
   | { type: 'checked'; info: UpdateInfo | null; skippedVersion: string | null; manual: boolean }
   | { type: 'checkFailed' }
+  /** A check while a find waited on the card says it is no longer the pick (pulled, or something else is). */
+  | { type: 'stale' }
   /** After an automatic check found a version: route it by mode and network. */
   | { type: 'route'; mode: UpdateMode; unmetered: boolean }
   /** The user tapped Download (or Retry). */
@@ -57,6 +64,10 @@ export type UpdateEvent =
   /** Wi-Fi came back while waiting. */
   | { type: 'wifi' }
   | { type: 'progress'; bytes: number; total: number }
+  /** A tapped Download that the Wi-Fi only rule refuses waits for Wi-Fi, like an automatic one on mobile data. */
+  | { type: 'holdForWifi' }
+  /** Installing with no live Android session and no result: back to asking. */
+  | { type: 'installStalled' }
   | { type: 'downloaded'; path: string }
   | { type: 'downloadFailed'; code: string }
   /** DownloadFailed returns to Available. */
@@ -96,10 +107,12 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
     case 'checked':
       if (s.kind !== 'checking') return s;
       if (!e.info) return { kind: 'upToDate' };
-      if (!e.manual && e.skippedVersion === e.info.version) return { kind: 'skipped', version: e.info.version };
+      if (!e.manual && e.skippedVersion === skipKey(e.info)) return { kind: 'skipped', version: e.info.version };
       return { kind: 'available', info: e.info };
     case 'checkFailed':
       return s.kind === 'checking' ? { kind: 'checkFailed' } : s;
+    case 'stale':
+      return s.kind === 'available' || s.kind === 'waiting' || s.kind === 'waitingForWifi' || s.kind === 'readyAsk' ? { kind: 'checking' } : s;
     case 'route':
       if (s.kind !== 'available') return s;
       if (e.mode === 'ask') return { kind: 'waiting', info: s.info };
@@ -112,11 +125,17 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
       return s.kind === 'waitingForWifi' ? { kind: 'downloading', info: s.info, bytes: 0, total: s.info.size } : s;
     case 'progress':
       return s.kind === 'downloading' ? { ...s, bytes: e.bytes, total: e.total > 0 ? e.total : s.total } : s;
+    case 'holdForWifi':
+      return s.kind === 'downloading' ? { kind: 'waitingForWifi', info: s.info } : s;
+    case 'installStalled':
+      return s.kind === 'installing' ? { kind: 'readyAsk', info: s.info, path: s.path } : s;
     case 'downloaded':
       return s.kind === 'downloading' ? { kind: 'ready', info: s.info, path: e.path } : s;
     case 'downloadFailed':
       return s.kind === 'downloading' ? { kind: 'downloadFailed', info: s.info, code: e.code } : s;
     case 'dismissFailure':
+      // A failure that dropped the find has nothing left to offer: back to Idle, where Check for updates shows.
+      if ((s.kind === 'downloadFailed' || s.kind === 'installFailed') && dropsFind(s.code)) return { kind: 'idle' };
       return s.kind === 'downloadFailed' ? { kind: 'available', info: s.info } : s;
     case 'readyRoute':
       // From readyAsk too: an automatic install that waited for a safe moment tries again.
@@ -161,7 +180,23 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
 /** The 24 h gate for the automatic check. */
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-export function autoCheckDue(args: { now: number; lastCheckAt: number | null; autoCheck: boolean; managedBy: ManagedBy | null }): boolean {
+/** After a failed automatic check, the next waits at least this long. */
+export const RETRY_AFTER_FAILURE_MS = 60 * 60 * 1000;
+
+/**
+ * `lastCheckAt` is the last check that succeeded; `lastFailAt` the last that failed. A failure doesn't use up the day:
+ * another automatic try is due an hour later.
+ */
+export function autoCheckDue(args: {
+  now: number;
+  lastCheckAt: number | null;
+  autoCheck: boolean;
+  managedBy: ManagedBy | null;
+  lastFailAt?: number | null;
+}): boolean {
   if (!args.autoCheck || args.managedBy !== null) return false;
-  return args.lastCheckAt === null || args.lastCheckAt > args.now || args.now - args.lastCheckAt >= CHECK_INTERVAL_MS;
+  const dayPassed = args.lastCheckAt === null || args.lastCheckAt > args.now || args.now - args.lastCheckAt >= CHECK_INTERVAL_MS;
+  if (!dayPassed) return false;
+  const f = args.lastFailAt;
+  return !(typeof f === 'number' && f <= args.now && args.now - f < RETRY_AFTER_FAILURE_MS);
 }

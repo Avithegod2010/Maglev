@@ -58,10 +58,10 @@ Requires Android 7.0 or later. Direct downloads for `v1.1.3` (or browse [all rel
 
 | APK (`v1.1.3`) | Device | Download |
 | --- | --- | --- |
-| `Maglev-v1.1.3-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.1.3/Maglev-v1.1.3-arm64-v8a.apk) |
-| `Maglev-v1.1.3-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.1.3/Maglev-v1.1.3-armeabi-v7a.apk) |
-| `Maglev-v1.1.3-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.1.3/Maglev-v1.1.3-x86_64.apk) |
-| `Maglev-v1.1.3-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.1.3/Maglev-v1.1.3-universal.apk) |
+| `Maglev-v1.2-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-arm64-v8a.apk) |
+| `Maglev-v1.2-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-armeabi-v7a.apk) |
+| `Maglev-v1.2-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-x86_64.apk) |
+| `Maglev-v1.2-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-universal.apk) |
 
 <details>
 <summary>Verify APK signature and SHA-256 checksums</summary>
@@ -72,7 +72,7 @@ Every release APK is built by GitHub Actions and signed with the same key. Its S
 c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
 ```
 
-Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.1.3/SHA256SUMS) file:
+Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.2/SHA256SUMS) file:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
