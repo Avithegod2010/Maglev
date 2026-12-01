@@ -143,7 +143,9 @@ Full 10-app matrix with sources on the [comparison page](https://harshdayal.dev/
 
 Maglev is free, open source, and has no ads. Support development globally or via UPI in India:
 
-<table width="100%">
+<div align="center">
+
+<table>
   <tr>
     <td width="50%" align="center" valign="middle">
       <p><strong>Global</strong></p>
@@ -166,6 +168,8 @@ Maglev is free, open source, and has no ads. Support development globally or via
     </td>
   </tr>
 </table>
+
+</div>
 
 ---
 
