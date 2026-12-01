@@ -304,7 +304,8 @@ async function checkRelease(opts) {
 async function main() {
   const opts = args(process.argv.slice(2));
   const cmd = opts._[0];
-  if (cmd === 'sign' || cmd === 'verify') {
+  // check-release verifies the manifest locally first, which runs the same key guards.
+  if (cmd === 'sign' || cmd === 'verify' || cmd === 'check-release') {
     // The key guards ignore a tag that was never published; if the list can't be read they count every tag instead.
     try {
       await R.loadPublishedTags();

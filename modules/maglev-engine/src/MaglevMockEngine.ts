@@ -50,6 +50,7 @@ import type {
   InstallSource,
   UpdateNetwork,
   UpdateCheck,
+  UpdateResultEvent,
   UrlProbe,
 } from './MaglevEngine.types.ts';
 import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
@@ -1554,6 +1555,12 @@ export class MaglevMockEngine implements MaglevEngineApi {
   /** Dev and web: no signed check; the app falls back to its own list reader. */
   public async checkUpdate(): Promise<EngineResult<UpdateCheck>> {
     return this.updateUnavailable();
+  }
+  public async installStatus(_consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+    return { ok: true, live: false, result: null } as EngineResult<{ live: boolean; result: UpdateResultEvent | null }>;
+  }
+  public async recordUpdateEvent(): Promise<EngineResult> {
+    return ok();
   }
   public async checkUpdateUnsigned(): Promise<EngineResult<UpdateCheck>> {
     return this.updateUnavailable();

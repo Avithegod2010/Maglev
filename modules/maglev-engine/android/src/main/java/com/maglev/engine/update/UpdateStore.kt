@@ -14,7 +14,8 @@ import org.json.JSONObject
  *
  * The rest is bookkeeping for one release on its way in: the offer the last check made (so an install knows how it
  * was found and what it expects), the session waiting on Android's confirm screen, the `FAILURE_BLOCKED` count, and
- * what is being installed right now. The unsigned paths write none of the trusted memory.
+ * what is being installed right now, when a signed check last succeeded, and an install result that arrived while the app
+ * wasn't listening. The unsigned paths write none of the trusted memory.
  */
 object UpdateStore {
     private const val PREFS = "maglev_update_trust"
@@ -25,6 +26,9 @@ object UpdateStore {
     private const val KEY_OFFERS = "offers"
     private const val KEY_SESSION = "session"
     private const val KEY_INSTALLING = "installing"
+    private const val KEY_LAST_GOOD = "last_good_check"
+    private const val KEY_RESULT = "install_result"
+    private const val KEY_REFUSED = "refused"
     /** "Install automatically" stops trying after this many FAILURE_BLOCKED answers; a tap still installs. */
     const val RETRY_LIMIT = 2
     /** Offers kept for installs still to come: the newest few are plenty (a check makes one). */
@@ -139,18 +143,23 @@ object UpdateStore {
 
     // region the install in flight
 
-    /** What was committed to PackageInstaller: the APK's versionCode and SHA-256, and how it was found. */
-    class Installing(val versionCode: Long, val sha256: String, val mode: String, val path: String)
+    /**
+     * What was committed to PackageInstaller: the APK's versionCode and SHA-256, how it was found, and the session's id
+     * (-1 when unknown), so the app can ask whether Android still holds that session.
+     */
+    class Installing(val versionCode: Long, val sha256: String, val mode: String, val path: String, val sessionId: Int = -1)
 
     fun setInstalling(c: Context, i: Installing?) = synchronized(lock) {
-        put(c, KEY_INSTALLING, i?.let { JSONObject().put("versionCode", it.versionCode).put("sha256", it.sha256).put("mode", it.mode).put("path", it.path) })
+        put(c, KEY_INSTALLING, i?.let {
+            JSONObject().put("versionCode", it.versionCode).put("sha256", it.sha256).put("mode", it.mode).put("path", it.path).put("sessionId", it.sessionId)
+        })
     }
 
     fun installing(c: Context): Installing? {
         synchronized(lock) {
         val o = prefs(c).getString(KEY_INSTALLING, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
         val sha = o.optString("sha256").ifEmpty { return null }
-        return Installing(o.optLong("versionCode", 0L), sha, o.optString("mode", UpdatePicker.MODE_SIGNED), o.optString("path"))
+        return Installing(o.optLong("versionCode", 0L), sha, o.optString("mode", UpdatePicker.MODE_SIGNED), o.optString("path"), o.optInt("sessionId", -1))
         }
     }
 
@@ -168,6 +177,93 @@ object UpdateStore {
         val id = o.optInt("id", -1)
         return if (id < 0) null else id to o.optLong("versionCode", 0L)
         }
+    }
+
+    // endregion
+
+    // region the last good check
+
+    /** A check that verified at least one signed manifest just succeeded (shown in the debug log). */
+    fun markChecked(c: Context) = synchronized(lock) { prefs(c).edit().putLong(KEY_LAST_GOOD, System.currentTimeMillis()).apply() }
+
+    /** Epoch ms of the last such check, or null. */
+    fun lastChecked(c: Context): Long? = synchronized(lock) { prefs(c).getLong(KEY_LAST_GOOD, 0L).takeIf { it > 0L } }
+
+    // endregion
+
+    // region an install result nobody was listening for
+
+    /**
+     * Keeps the install session's answer when [com.maglev.engine.EngineHost.emitter] is null (Maglev's JS isn't
+     * running), so the next resume can show it instead of dropping it. Only the latest is kept.
+     */
+    fun putResult(c: Context, body: Map<String, Any?>, sessionId: Int, recordCleared: Boolean = false) = synchronized(lock) {
+        put(c, KEY_RESULT, JSONObject().apply {
+            put("ok", body["ok"] == true)
+            put("session", sessionId)
+            // The receiver forgot the install itself (Android refused it for good) after matching this session to it,
+            // so the missing install record must not make this result look like an earlier session's.
+            if (recordCleared) put("recordCleared", true)
+            put("at", System.currentTimeMillis())
+            (body["status"] as? String)?.let { put("status", it) }
+            (body["code"] as? String)?.let { put("code", it) }
+            (body["message"] as? String)?.let { put("message", it) }
+            (body["retryAt"] as? Number)?.let { put("retryAt", it.toDouble()) }
+        })
+    }
+
+    fun clearResult(c: Context) = synchronized(lock) { put(c, KEY_RESULT, null) }
+
+    /**
+     * The kept result as an `onUpdateResult` body, only when it belongs to the session of the install in flight (a
+     * result from an earlier session is old news). It carries `resultId`. It is forgotten only when [consumeId] is that
+     * id: the app asks again with it after applying the result, so one it couldn't apply isn't lost, and one that
+     * arrived in between isn't thrown away with it.
+     */
+    fun result(c: Context, consumeId: Long?): Map<String, Any?>? {
+        synchronized(lock) {
+            val o = prefs(c).getString(KEY_RESULT, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: return null
+            val rec = installing(c)
+            val mine = o.optInt("session", -1) == (rec?.sessionId ?: -2) || (rec == null && o.optBoolean("recordCleared", false))
+            if (!mine) {
+                put(c, KEY_RESULT, null)
+                return null
+            }
+            val id = o.optLong("at", 0L)
+            if (consumeId != null && consumeId == id) put(c, KEY_RESULT, null)
+            val out = linkedMapOf<String, Any?>("ok" to o.optBoolean("ok", false), "resultId" to id.toDouble(), "sessionId" to o.optInt("session", -1).toDouble())
+            if (o.has("status")) out["status"] = o.optString("status")
+            if (o.has("code")) out["code"] = o.optString("code")
+            if (o.has("message")) out["message"] = o.optString("message")
+            if (o.has("retryAt")) out["retryAt"] = o.optDouble("retryAt")
+            return out
+        }
+    }
+
+    // endregion
+
+    // region files that failed their checks
+
+    /** A download whose bytes failed the signed size or hash: the background job leaves that exact file alone for a day. */
+    fun rememberRefused(c: Context, sha256: String) = synchronized(lock) {
+        val o = obj(c, KEY_REFUSED)
+        o.put(sha256.lowercase(), System.currentTimeMillis())
+        while (o.length() > 8) {
+            var oldest: String? = null
+            var at = Long.MAX_VALUE
+            for (k in o.keys()) {
+                val t = o.optLong(k, 0L)
+                if (t < at) { at = t; oldest = k }
+            }
+            o.remove(oldest ?: break)
+        }
+        put(c, KEY_REFUSED, o)
+    }
+
+    /** True when [sha256] failed its checks in the last [ms]. A time in the future counts as old. */
+    fun isRefused(c: Context, sha256: String, ms: Long): Boolean = synchronized(lock) {
+        val age = System.currentTimeMillis() - obj(c, KEY_REFUSED).optLong(sha256.lowercase(), 0L)
+        age in 0 until ms
     }
 
     // endregion

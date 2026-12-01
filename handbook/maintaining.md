@@ -90,6 +90,10 @@ When a release is broken, run **Pull a release** (`.github/workflows/pull-releas
 
 Never pull by hand in the web UI: it skips the checks, and ticking "Set as latest release" on a tag that isn't `v<major>.<minor>` strands 0.23 to 1.0.
 
+## When the GitHub API can't be reached
+
+Phones check releases through `api.github.com`, which allows 60 requests an hour per address. When it is rate limited, down or blocked, the app reads the latest release's signed `maglev-update.json` from `github.com/<owner>/<repo>/releases/latest/download/` instead, which has no such limit, and checks it with the same pinned keys. Two things follow for releasing. The latest mark decides what that fallback sees, so keep it on the newest `v<major>.<minor>` release as [Pulling a release](#pulling-a-release) already does; a patch release without the mark is found only through the API. A pull is not visible on this path until the next release's manifest lists it, so before an install the fallback clears only the latest release itself; any other pending release waits until the API answers. So behind an `api.github.com` block a phone takes only a `v<major>.<minor>` release: a patch tag has no latest mark, so the same-tag rule fails closed and the install waits. That is intended. Every manifest must keep carrying the whole `pulled` list. A rehearsal fork retargets the owner and name with `scripts/rehearsal-retarget.js`, like the repository id.
+
 ## Update key
 
 The update key signs every release's `maglev-update.json`. It decides which release should install: it can hide a release, pull one, or change its minSdk, but it can never make a foreign or older APK install (the APK signing key and Android decide that). It is a different key from the APK signing key and from `LISTS_SIGNING_KEY`, so a leak of one never signs for the other.

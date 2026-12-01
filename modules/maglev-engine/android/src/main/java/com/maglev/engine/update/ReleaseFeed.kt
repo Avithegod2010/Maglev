@@ -146,11 +146,4 @@ object ReleaseFeed {
         }
         return ms.coerceIn(60_000L, MAX_WAIT_MS)
     }
-
-    /** Forgets the kept lists and the wait, after Maglev was updated (another version reads the list differently). */
-    fun forget(context: Context) {
-        val c = context.applicationContext
-        c.cacheDir.listFiles()?.forEach { if (it.name.startsWith("update-feed")) it.delete() }
-        prefs(c).edit().clear().apply()
-    }
 }

@@ -55,6 +55,9 @@ object UpdateSchedule {
 
     enum class Outcome { DONE, TRY_AGAIN }
 
+    /** How long a file that failed its checks is left alone (the same day as REFUSE_MS in utils/update/rules.ts). */
+    private const val REFUSED_MS = 24L * 60 * 60 * 1000
+
     /** What the app's settings say, pushed by the app whenever they change. */
     class Config(
         val autoCheck: Boolean,
@@ -156,6 +159,10 @@ object UpdateSchedule {
         val net = AppUpdater.network(c)
         if (!networkAllows(net, cfg)) return Outcome.DONE
         val res = UpdatePicker.check(c)
+        UpdateAudit.record(
+            c, "worker", "check", "idle", if (res is UpdatePicker.Result.Found) (res.offer?.let { "found" } ?: "none") else "failed",
+            if (res is UpdatePicker.Result.Failed) res.code else if ((res as UpdatePicker.Result.Found).viaGithub) "github" else "api",
+        )
         if (res is UpdatePicker.Result.Failed) {
             // A rate limit waits for GitHub's time; only a dropped connection is worth another try soon.
             return if (res.code == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
@@ -176,7 +183,12 @@ object UpdateSchedule {
             try { enqueueWifiRun(c) } catch (t: Throwable) { Log.w(TAG, "could not wait for Wi-Fi: ${t.message}") }
             return Outcome.DONE
         }
+        if (UpdateStore.isRefused(c, release.sha256, REFUSED_MS)) {
+            UpdateAudit.record(c, "worker", "download", "found", "skipped", "REFUSED")
+            return Outcome.DONE
+        }
         val res2 = AppUpdater.download(c, release.apkUrl, release.sha256, release.size, cfg.vpnOnly)
+        UpdateAudit.record(c, "worker", "download", "found", if (res2["ok"] == true) "ready" else "failed", res2["code"] as? String)
         if (res2["ok"] != true) return if (res2["code"] == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
         val path = res2["path"] as? String ?: return Outcome.DONE
         saveFound(c, release, path)
