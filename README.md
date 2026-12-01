@@ -141,7 +141,7 @@ Full 10-app matrix with sources on the [comparison page](https://harshdayal.dev/
 
 ## Sponsor
 
-Maglev is free, open source, and has no ads. Support development globally or via UPI in India:
+Maglev is free, open source, and has no ads. Support development with GitHub Sponsors or UPI:
 
 <div align="center">
 
@@ -160,7 +160,7 @@ Maglev is free, open source, and has no ads. Support development globally or via
       <p>One-time tips via Ko-fi (coming soon).</p>
     </td>
     <td width="50%" align="center" valign="middle">
-      <p><strong>India (UPI)</strong></p>
+      <p><strong>UPI</strong></p>
       <p>
         <img src="assets/readme/support-upi.svg" alt="Support Maglev with UPI: scan QR or pay dayal.28@superyes" width="230">
       </p>
