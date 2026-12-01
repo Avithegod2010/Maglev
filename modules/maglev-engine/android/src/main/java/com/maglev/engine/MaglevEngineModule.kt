@@ -131,7 +131,7 @@ class MaglevEngineModule : Module() {
     }
 
     /** Runs a video site lookup off the main thread. Failures resolve as `{ ok: false, code, message }`. */
-    private fun videoSitesResolve(promise: Promise, url: String) {
+    private fun videoSitesLookup(promise: Promise, lookup: (android.content.Context) -> String) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -139,7 +139,7 @@ class MaglevEngineModule : Module() {
         }
         EngineHost.ioScope.launch {
             val result: Map<String, Any?> = try {
-                linkedMapOf("ok" to true, "json" to VideoSites.resolve(c, url))
+                linkedMapOf("ok" to true, "json" to lookup(c))
             } catch (e: VideoSites.VideoSitesException) {
                 Json.failure(e.code, e.message ?: e.code)
             } catch (t: Throwable) {
@@ -773,8 +773,18 @@ class MaglevEngineModule : Module() {
 
         // The page's video files as trimmed yt-dlp JSON text: `{ ok: true, json }`. Errors: SITE_NOT_SUPPORTED,
         // SITE_NEEDS_LOGIN, SITE_FAILED, VIDEO_SITES_UNAVAILABLE. Starts the library on the first call, off the main thread.
-        AsyncFunction("videoSitesResolve") { url: String, promise: Promise ->
-            videoSitesResolve(promise, url)
+        // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel.
+        AsyncFunction("videoSitesResolve") { url: String, readId: String?, promise: Promise ->
+            videoSitesLookup(promise) { VideoSites.resolve(it, url, readId ?: VideoSites.newHolder()) }
+        }
+
+        AsyncFunction("videoSitesCancel") { readId: String ->
+            mapOf("ok" to true, "killed" to VideoSites.cancel(readId))
+        }
+
+        // A playlist's entries, 100 at a time from [start] (1-based).
+        AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, promise: Promise ->
+            videoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url, start ?: 1, readId ?: VideoSites.newHolder()) }
         }
         // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->

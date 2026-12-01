@@ -974,8 +974,15 @@ export interface MaglevEngineApi {
     options: { cookie?: string | null; referer?: string | null },
     timeoutMs: number,
   ): Promise<EngineResult<{ url: string; userAgent: string }>>;
-  /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
-  videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
+  /**
+   * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
+   * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused.
+   */
+  videoSitesResolve(url: string, readId?: string): Promise<EngineResult<{ json: string }>>;
+  /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
+  videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
+  /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
+  videoSitesResolvePlaylist(url: string, start?: number, readId?: string): Promise<EngineResult<{ json: string }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */

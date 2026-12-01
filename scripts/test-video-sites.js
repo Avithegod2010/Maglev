@@ -108,15 +108,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // ---- error copy
   const M = V.VIDEO_SITE_MESSAGES;
   check('login error asks to sign in and offers the browser', /signed-in/.test(M.SITE_NEEDS_LOGIN) && V.errorOffersBrowser('SITE_NEEDS_LOGIN'));
-  check('unsupported site offers the browser', V.errorOffersBrowser('SITE_NOT_SUPPORTED') && /Open it in the browser/.test(M.SITE_NOT_SUPPORTED));
+  check('unsupported site offers the browser', V.errorOffersBrowser('SITE_NOT_SUPPORTED') && /Open it in Maglev's browser/.test(M.SITE_NOT_SUPPORTED));
   check('a failed read offers Try again, not the browser', !V.errorOffersBrowser('SITE_FAILED') && M.SITE_FAILED === "Couldn't read this video. Try again.");
   check('a native message wins, a missing one falls back', V.videoSiteErrorMessage('SITE_FAILED', 'Custom') === 'Custom' && V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', '') === M.SITE_NEEDS_LOGIN && V.videoSiteErrorMessage('???') === M.SITE_FAILED);
   check('no jargon in any message', Object.values(M).every((m) => !/yt-dlp|python|codec|format|extractor|ffmpeg/i.test(m)));
 
   // ---- wiring (source checks)
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
-  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT')) check(`kotlin has ${code}`, kt.includes(`"${code}"`));
-  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NEEDS_LOGIN', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE']) {
+  // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'READ_TIMEOUT')) check(`kotlin has ${code}`, kt.includes(`"${code}"`));
+  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NEEDS_LOGIN', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
@@ -124,7 +125,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('AsyncFunction("videoSitesResolve")') && mod.includes('AsyncFunction("videoSitesVersion")'));
-  check('module resolves off the main thread', /private fun videoSitesResolve[\s\S]*?EngineHost\.ioScope\.launch/.test(mod));
+  check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /AsyncFunction\("videoSitesResolve"\)[\s\S]{0,300}videoSitesLookup/.test(mod));
+  check('module can kill a read and list a playlist', mod.includes('AsyncFunction("videoSitesCancel")') && mod.includes('AsyncFunction("videoSitesResolvePlaylist")'));
+  check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
+  check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
+  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
+  check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
   const rsOpts = read('native/maglev-core/src/http_dl/driver.rs');
@@ -147,8 +153,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u \} \}\)\}/.test(read('app/browser.tsx')));
   const share = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
-  check('shared video-site page goes straight to the add sheet', /WEB_PAGE && isVideoSite\(host\(cls\.source\)\)\)[\s\S]{0,400}maglev:\/\/add-download\?url=/.test(share));
-  check('share host list matches the app list', ['youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'instagram.com', 'reddit.com', 'vimeo.com', 'tiktok.com'].every((h) => share.includes(`"${h}"`)));
+  check('shared video-site page goes straight to the add sheet', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,400}maglev:\/\/add-download\?url=/.test(share));
+  check('the share card reads the shared host list, not a copy', !/VIDEO_SITE_HOSTS = listOf/.test(share) && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt').includes('"videoHosts.json"'));
   // On a phone, R8 stripped commons-compress's reflectively registered zip classes and
   // init failed with "class X is not a concrete class" ("Video sites aren't available in this build").
   const rules = read('modules/maglev-engine/android/consumer-rules.pro');

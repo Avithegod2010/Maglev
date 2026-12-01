@@ -1,46 +1,59 @@
-// Video sites (prototype). Pure helpers: which links are video pages, and the
-// quality list built from the format list the native side reads from the page. Plain node can import this file.
+// Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
+// native side reads from the page. Plain node can import this file.
 import { formatBytes } from '../constants/format.ts';
+import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 
-/** Hosts whose links are video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). */
-export const VIDEO_SITE_HOSTS: readonly string[] = [
-  'youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'instagram.com', 'reddit.com', 'vimeo.com', 'tiktok.com',
-];
+/**
+ * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
+ * constants/videoHosts.json, shared with Kotlin; the longest name is tried first so clips.twitch.tv beats twitch.tv.
+ */
+const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
+export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
+const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 6;
 
-export function videoSiteHost(url: string): string | null {
+function hostOf(url: string): string {
   const m = /^https?:\/\/(?:[^/?#@]*@)?(\[[^\]]+\]|[^/?#:]+)/i.exec((url ?? '').trim());
-  const host = m ? m[1].toLowerCase() : '';
+  return m ? m[1].toLowerCase().replace(/\.$/, '') : '';
+}
+
+export function videoSiteHost(url: string): string | null {
+  const host = hostOf(url);
   if (!host) return null;
-  const hit = VIDEO_SITE_HOSTS.find((h) => host === h || host.endsWith(`.${h}`));
-  return hit ?? null;
+  const hit = RULES.find((h) => host === h.host || host.endsWith(`.${h.host}`));
+  return hit?.host ?? null;
+}
+
+/** The site's own name ("YouTube", "Twitch"), or null off the list. */
+export function videoSiteName(url: string): string | null {
+  const host = videoSiteHost(url);
+  return host ? (RULES.find((h) => h.host === host)?.name ?? null) : null;
 }
 
 export function isVideoSiteUrl(url: string): boolean {
   return videoSiteHost(url) !== null;
 }
 
-/** Paths that are one video on each video site (a watch page, a Reel, a post), not a feed, profile or home page. */
-const VIDEO_PAGE_PATHS: Record<string, RegExp> = {
-  'youtube.com': /^\/(watch\b|shorts\/[\w-]+|live\/[\w-]+)/,
-  'youtu.be': /^\/[\w-]{6,}/,
-  'x.com': /^\/[^/]+\/status\/\d+/,
-  'twitter.com': /^\/[^/]+\/status\/\d+/,
-  'instagram.com': /^\/(?:[^/]+\/)?(reels?|p|tv)\/[\w-]+/,
-  'reddit.com': /^\/r\/[^/]+\/comments\/\w+/,
-  'vimeo.com': /^\/(?:[^/]+\/)*\d{5,}/,
-  'tiktok.com': /^\/@[^/]+\/video\/\d+/,
-};
+function pathOf(url: string): string {
+  const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec((url ?? '').trim());
+  return m?.[1] || '/';
+}
+
+/**
+ * True for one video's page on a video site (or a YouTube playlist), not a channel, profile or feed. Those take the
+ * server check like any other link, so a shared channel never turns into Download for its newest video.
+ */
+export function isVideoLink(url: string): boolean {
+  const host = videoSiteHost(url);
+  if (!host) return false;
+  return PAGE_PATHS[host]?.test(pathOf(url)) ?? false;
+}
 
 /** True for the page of one video on a video site, so the browser can offer that page's video even when the site plays it as a stream the page scan can't see. */
 export function isVideoPageUrl(url: string): boolean {
-  const host = videoSiteHost(url);
-  if (!host) return false;
-  const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec((url ?? '').trim());
-  const path = m?.[1] || '/';
-  return VIDEO_PAGE_PATHS[host]?.test(path) ?? false;
+  return isVideoLink(url) && !/^\/playlist\/?$/.test(pathOf(url));
 }
 
 /** One file to fetch. `size` is set only when the site states it exactly (it lets the engine fetch in ranged chunks). */
@@ -76,17 +89,19 @@ export interface VideoSiteInfo {
 }
 
 export type VideoSiteErrorCode =
-  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE' | 'VIDEO_SITES_OUTDATED';
+  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE'
+  | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
+  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS';
 
 /** Plain-English messages. The native side sends the same ones; these cover a missing or unknown message. */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
-  SITE_NOT_SUPPORTED: "Maglev can't read this site. Open it in the browser to find the video.",
-  SITE_NEEDS_LOGIN: 'This site only shows the video to signed-in people. Open it in the browser, sign in and play it.',
+  SITE_NOT_SUPPORTED: "No video Maglev can read here. Open it in Maglev's browser to find the video.",
+  SITE_NEEDS_LOGIN: "This site only shows the video to signed-in people. Open it in Maglev's browser, sign in and play it.",
   SITE_FAILED: "Couldn't read this video. Try again.",
   /** The page has no video at all (a text or picture post). Nothing to retry and nothing to find in the browser. */
-  SITE_NO_VIDEO: 'No video found in this post.',
+  SITE_NO_VIDEO: "There's nothing here to download.",
   /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
-  SITE_NO_FORMAT: "Maglev can't find a video it can save on this page. Open it in the browser to find the video.",
+  SITE_NO_FORMAT: "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy.",
   VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
   /**
    * The read failed while the copy that came with the app still runs (a fresh install that hasn't reached Wi-Fi yet).
@@ -94,6 +109,15 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
    */
   VIDEO_SITES_OUTDATED:
     'Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now.',
+  /** Only HLS or DASH pieces: the browser's Find videos can save the stream. */
+  SITE_STREAM_ONLY: "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.",
+  SITE_PROTECTED: "The site locks this video, so Maglev can't save it.",
+  SITE_UNAVAILABLE: 'It may be private, removed or blocked where you are.',
+  SITE_UPCOMING: "Try again once it's out.",
+  STREAM_LIVE: 'Maglev can save it once the stream has ended.',
+  PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
+  READ_TIMEOUT: "The site didn't answer in time. Try again.",
+  LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */

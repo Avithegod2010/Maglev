@@ -863,7 +863,13 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.downloads.add(url, options);
   }
   /** Dev and web only. The simulator can't read video pages, so it says so instead of inventing qualities. */
-  public videoSitesResolve(_url: string): Promise<EngineResult<{ json: string }>> {
+  public videoSitesResolve(_url: string, _readId?: string): Promise<EngineResult<{ json: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
+  }
+  public videoSitesCancel(_readId: string): Promise<EngineResult<{ killed: boolean }>> {
+    return Promise.resolve({ ok: true, killed: false });
+  }
+  public videoSitesResolvePlaylist(_url: string, _start?: number, _readId?: string): Promise<EngineResult<{ json: string }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
   }
   public videoSitesVersion(): Promise<string | null> {

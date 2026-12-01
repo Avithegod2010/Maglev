@@ -40,4 +40,35 @@ class VideoSitesTest {
         assertEquals("A", out.getString("title"))
         assertTrue(out.getJSONArray("formats").length() == 1)
     }
+
+    /** The host list is shared with TypeScript, so every pattern must also be valid Java regex. */
+    @Test fun everyHostPatternReadsInJava() {
+        val text = java.io.File("../../../constants/videoHosts.json").readText()
+        val list = VideoHosts.parse(text)
+        assertEquals(JSONObject(text).getJSONArray("hosts").length(), list.size)
+        fun page(u: String) = VideoHosts.videoPage(list, u)?.name
+        assertEquals("YouTube", page("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals(null, page("https://www.youtube.com/@channel"))
+        assertEquals("Twitch", page("https://clips.twitch.tv/SomeClipSlug"))
+        assertEquals(null, page("https://www.twitch.tv/somechannel"))
+        assertEquals("Facebook", page("https://www.facebook.com/share/v/1AbCdEf/"))
+        assertEquals(null, page("https://www.linkedin.com/feed/"))
+        assertEquals("LinkedIn", page("https://www.linkedin.com/posts/someone_activity-123"))
+        assertEquals("dQw4w9WgXcQ", VideoHosts.youTubeId("https://youtu.be/dQw4w9WgXcQ?t=3"))
+        assertTrue(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=PL123"))
+        assertFalse(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=RDabc"))
+    }
+
+    @Test fun streamOnlyLockedLiveAndUpcomingAreTheirOwnErrors() {
+        fun fmts(vararg p: Pair<String, Boolean>) = JSONObject().put(
+            "formats", org.json.JSONArray(p.map { JSONObject().put("protocol", it.first).put("has_drm", it.second) }),
+        )
+        assertEquals(VideoSites.STREAM_ONLY, VideoSites.checkReadable(fmts("m3u8_native" to false, "http_dash_segments" to false))?.code)
+        assertEquals(VideoSites.PROTECTED, VideoSites.checkReadable(fmts("https" to true, "m3u8_native" to true))?.code)
+        assertEquals(null, VideoSites.checkReadable(fmts("https" to false, "m3u8_native" to false)))
+        assertEquals(VideoSites.LIVE, VideoSites.checkReadable(JSONObject().put("is_live", true))?.code)
+        assertEquals(VideoSites.UPCOMING, VideoSites.checkReadable(JSONObject().put("live_status", "is_upcoming"))?.code)
+        // A private video is unavailable, not a sign-in.
+        assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.classify("ERROR: Private video. Sign in if you've been granted access").code)
+    }
 }

@@ -211,6 +211,11 @@ function withShareIntents(config) {
       const dir = path.join(c.modRequest.platformProjectRoot, 'app', 'src', 'main', 'java', ...PACKAGE.split('.'));
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'MaglevShareIntent.kt'), KOTLIN);
+      // The video sites and their page paths: one file for TypeScript and Kotlin (videosites/VideoHosts.kt reads the
+      // asset), so the share card and the app always agree on what a video link is.
+      const assets = path.join(c.modRequest.platformProjectRoot, 'app', 'src', 'main', 'assets');
+      fs.mkdirSync(assets, { recursive: true });
+      fs.copyFileSync(path.join(c.modRequest.projectRoot, 'constants', 'videoHosts.json'), path.join(assets, 'videoHosts.json'));
       return c;
     },
   ]);

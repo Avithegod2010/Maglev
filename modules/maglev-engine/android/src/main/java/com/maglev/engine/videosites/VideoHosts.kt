@@ -1,0 +1,100 @@
+package com.maglev.engine.videosites
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONObject
+
+/**
+ * The video sites Maglev reads, and which paths on them are one video. The list is `constants/videoHosts.json`, the
+ * same file TypeScript imports; `plugins/withShareIntents.js` copies it into the APK's assets at prebuild, so the two
+ * can't drift. A link on a known host whose path doesn't match (a channel, a profile, a feed) is not a video page and
+ * takes the server check like any other link, so a shared channel never turns into Download for its newest video.
+ */
+object VideoHosts {
+    data class Host(val host: String, val name: String, val path: Regex)
+
+    private const val ASSET = "videoHosts.json"
+    private const val TAG = "MaglevVideoHosts"
+
+    @Volatile private var cached: List<Host>? = null
+
+    /** The list, longest host name first so `clips.twitch.tv` wins over `twitch.tv`. Empty when the asset can't be read. */
+    fun all(context: Context): List<Host> {
+        cached?.let { return it }
+        val list = try {
+            context.assets.open(ASSET).use { parse(it.readBytes().toString(Charsets.UTF_8)) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't read $ASSET: ${t.message}")
+            emptyList()
+        }
+        cached = list
+        return list
+    }
+
+    /** Parses the JSON file. Entries with a bad pattern are skipped, never guessed. */
+    internal fun parse(text: String): List<Host> {
+        val arr = JSONObject(text).optJSONArray("hosts") ?: return emptyList()
+        val out = ArrayList<Host>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val host = o.optString("host", "").lowercase()
+            val path = o.optString("path", "")
+            if (host.isEmpty() || path.isEmpty()) continue
+            val re = try { Regex(path) } catch (e: Exception) { continue }
+            out += Host(host, o.optString("name", host), re)
+        }
+        return out.sortedByDescending { it.host.length }
+    }
+
+    /** The host part of an http(s) link, lowercased, without a user, port or trailing dot. Null for anything else. */
+    fun hostOf(url: String?): String? {
+        val m = Regex("^https?://(?:[^/?#@]*@)?(\\[[^\\]]+\\]|[^/?#:]+)", RegexOption.IGNORE_CASE).find(url?.trim() ?: return null) ?: return null
+        return m.groupValues[1].lowercase().trimEnd('.').ifEmpty { null }
+    }
+
+    /** The path of an http(s) link, without the query or fragment. "/" when it has none. */
+    fun pathOf(url: String): String {
+        val m = Regex("^https?://[^/?#]+(/[^?#]*)?", RegexOption.IGNORE_CASE).find(url.trim())
+        return m?.groupValues?.getOrNull(1)?.ifEmpty { null } ?: "/"
+    }
+
+    /** The known video site [url] is on, whatever its path. */
+    fun siteOf(list: List<Host>, url: String?): Host? {
+        val h = hostOf(url) ?: return null
+        return list.firstOrNull { h == it.host || h.endsWith(".${it.host}") }
+    }
+
+    /** The site when [url] is one video's page on it (its path rule matches), else null. */
+    fun videoPage(list: List<Host>, url: String?): Host? {
+        val site = siteOf(list, url) ?: return null
+        return if (site.path.containsMatchIn(pathOf(url!!))) site else null
+    }
+
+    fun videoPage(context: Context, url: String?): Host? = videoPage(all(context), url)
+
+    /** The YouTube video id of a watch, shorts, live or youtu.be link, for the picture the card shows before the read. */
+    fun youTubeId(url: String?): String? {
+        val u = url?.trim() ?: return null
+        val h = hostOf(u) ?: return null
+        val id = when {
+            h == "youtu.be" -> pathOf(u).trimStart('/').substringBefore('/')
+            h == "youtube.com" || h.endsWith(".youtube.com") -> {
+                val p = pathOf(u)
+                Regex("^/(?:shorts|live)/([\\w-]+)").find(p)?.groupValues?.get(1)
+                    ?: if (p.startsWith("/watch")) Regex("[?&]v=([\\w-]+)").find(u)?.groupValues?.get(1) else null
+            }
+            else -> null
+        }
+        return id?.takeIf { Regex("^[\\w-]{6,32}$").matches(it) }
+    }
+
+    /** A YouTube playlist page (`/playlist?list=…`), not an automatic mix (`RD…`). Playlists are YouTube-only in 1.3. */
+    fun isYouTubePlaylist(url: String?): Boolean {
+        val u = url?.trim() ?: return false
+        val h = hostOf(u) ?: return false
+        if (h != "youtube.com" && !h.endsWith(".youtube.com")) return false
+        if (!Regex("^/playlist/?$").matches(pathOf(u))) return false
+        val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
+        return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
+    }
+}

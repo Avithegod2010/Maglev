@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.maglev.engine.EngineHost
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.videosites.VideoHosts
 import java.util.concurrent.Executors
 import kotlin.math.ln
 import kotlin.math.pow
@@ -103,9 +104,10 @@ class QuickShareActivity : Activity() {
         if (original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
         // A web page can start a BROWSABLE VIEW, so that one always shows the card and never earns the trusted mark below.
         val fromBrowser = original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE)
-        // Video sites (prototype): a shared YouTube, X or Instagram page goes straight to the add sheet, which
-        // reads the video and lists qualities. Same host list as utils/videoSites.ts VIDEO_SITE_HOSTS.
-        if (!fromBrowser && cls.kind == ShareKind.WEB_PAGE && isVideoSite(host(cls.source))) {
+        // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) goes straight to
+        // the add sheet, which reads the video and lists qualities. A channel or a feed on the same site doesn't match
+        // its path rule and takes the server check below.
+        if (!fromBrowser && cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
             // The stored entry carries this exact link as trusted, so the add screen reads it at once. A maglev:// link
             // from a web page or another app never gets a mark and still waits for a tap.
             launchApp("maglev://add-download?url=" + Uri.encode(cls.source ?: ""), cls.source)
@@ -276,11 +278,6 @@ class QuickShareActivity : Activity() {
     // endregion
 
     // region state
-
-    private fun isVideoSite(host: String?): Boolean {
-        val h = host?.lowercase() ?: return false
-        return VIDEO_SITE_HOSTS.any { h == it || h.endsWith(".$it") }
-    }
 
     private fun host(url: String?): String? = url?.let {
         val h = Regex("^https?://([^/?#]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.substringAfterLast('@')
@@ -557,8 +554,6 @@ class QuickShareActivity : Activity() {
     private enum class Unsure { BUSY, FAILED }
 
     private companion object {
-        val VIDEO_SITE_HOSTS = listOf("youtube.com", "youtu.be", "x.com", "twitter.com", "instagram.com", "reddit.com", "vimeo.com", "tiktok.com")
-
         const val TAG = "MaglevShare"
 
         /** How long the card asks a server what a link is before it gives up and says it could not check. */

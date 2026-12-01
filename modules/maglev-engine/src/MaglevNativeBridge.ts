@@ -658,11 +658,21 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route('addDownload', url, options);
   }
   // Video sites (prototype). They do not need the engine, so they skip `route` and its restart rule.
-  public videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>> {
-    if (NativeModule) return this.callNative('videoSitesResolve', url);
+  public videoSitesResolve(url: string, readId?: string): Promise<EngineResult<{ json: string }>> {
+    if (NativeModule) return this.callNative('videoSitesResolve', url, readId ?? null);
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
-    return sim.videoSitesResolve(url);
+    return sim.videoSitesResolve(url, readId);
+  }
+  public videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>> {
+    if (NativeModule) return this.callNative('videoSitesCancel', readId);
+    return Promise.resolve({ ok: true, killed: false });
+  }
+  public videoSitesResolvePlaylist(url: string, start?: number, readId?: string): Promise<EngineResult<{ json: string }>> {
+    if (NativeModule) return this.callNative('videoSitesResolvePlaylist', url, start ?? null, readId ?? null);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
+    return sim.videoSitesResolvePlaylist(url, start, readId);
   }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;
