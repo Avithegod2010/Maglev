@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { getBlocklistInfo } from 'maglev-engine';
 import { browserTabs } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { spacing } from '../../constants/theme';
@@ -12,6 +11,7 @@ import type { PixelIconName } from '../../components/PixelIcon';
 import { blockedSiteRows, loadPopupLog, type PopupLog } from '../../utils/browser/popupLog';
 import { relativeTime } from '../../utils/feeds';
 import { useBrowserPrefs, type PopupPolicy } from '../../utils/prefs/browser';
+import { newestUpdate, useFilterStatus } from '../../utils/filters';
 
 const POPUP_CHOICES: { value: PopupPolicy; title: string; line: string; icon: PixelIconName }[] = [
   { value: 'ask', title: browserTabs.settings.ask, line: browserSettingsCopy.popupLines.ask, icon: 'bell' },
@@ -29,20 +29,11 @@ export default function BrowserBlockingSettings() {
   const router = useRouter();
   const [prefs, setPrefs] = useBrowserPrefs();
   const [log, setLog] = useState<PopupLog>(() => loadPopupLog());
-  const [listUpdated, setListUpdated] = useState<number | null>(null);
   const copy = browserSettingsCopy.blocking;
   // The log changes on the list and detail screens, so read it again whenever this screen comes back.
   useFocusEffect(useCallback(() => setLog(loadPopupLog()), []));
-  // When the block list was last updated; unknown (no native engine, built-in list) keeps the plain subtitle.
-  useEffect(() => {
-    let live = true;
-    void getBlocklistInfo().then((res) => {
-      if (live && res.ok) setListUpdated(res.updatedAt ?? null);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
+  // When the newest list in use was updated; unknown (no native engine yet) keeps the plain subtitle.
+  const listUpdated = newestUpdate(useFilterStatus());
   const blockedSites = blockedSiteRows(prefs.popupBlockHosts, log).length;
   const h = browserSettingsCopy.headers;
 

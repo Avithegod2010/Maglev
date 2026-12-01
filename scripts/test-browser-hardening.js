@@ -106,7 +106,7 @@ check('hint: copy is plain', h.foundHintText(1) === 'Maglev found 1 file on this
 // ---- Kotlin and screen wiring (source checks) ----
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const view = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'));
-const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BlocklistStore.kt'));
+const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MinerList.kt'));
 const screen = read('app/browser.tsx');
 check('kotlin: download event carries tapped, from the rule', /"tapped" to tapped/.test(view) && /DownloadRules\.tapped\(tapAge\(\), dlTapUses, pendingUserNav, /.test(view));
 check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), webView\.copyBackForwardList\(\)\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
@@ -135,7 +135,8 @@ check('miners asset: header names source and MIT licence', /Source: https:\/\/ra
 check('miners asset: declared count matches, valid unique domains', Number(/Domains: (\d+)/.exec(head)[1]) === domains.length && new Set(domains).size === domains.length && domains.length >= 100
   && domains.every((d) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d)));
 check('miners asset: well-known CoinHive hosts are listed', domains.includes('coinhiveproxy.com') && domains.includes('authedmine.com'));
-check('store: mining domains join every list, bundled or downloaded, with no new setting', /loadMiners\(context\)/.test(store) && (store.match(/withMiners\(/g) || []).length >= 4 && !/DomainSet\(all\)|DomainSet\(domains\)/.test(store.replace(/private fun withMiners[^\n]*/, '')));
+check('miners: checked on every subresource before the ad-block switch, Allowed sites or a visit exemption', /ASSET = "miners\.txt"/.test(store)
+  && /MinerList\.matcher\(\)\.matches\(host\)/.test(view) && view.indexOf('MinerList.matcher()') < view.indexOf('if (host != null && blockingOn(page))'));
 check('build script exists', fs.existsSync(path.join(ROOT, 'scripts/build-miners.js')));
 check('Kotlin JVM test exists', fs.existsSync(path.join(ROOT, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/BrowserHardeningTest.kt')));
 

@@ -851,9 +851,8 @@ export const listsCopy = {
   checkNow: 'Check now',
   checking: 'Checking',
   adList: {
-    title: 'Ad block list',
-    info: (domains: number | string, when: string) => `${domains} domains · updated ${when}`,
-    builtIn: (domains: number | string) => `${domains} domains · built in`,
+    title: 'Filter lists',
+    updated: (when: string) => `Updated ${when}`,
   },
   sources: {
     title: 'Search sources and trackers',
@@ -869,7 +868,7 @@ export const listsCopy = {
   },
   /** Sentences shown under a row. */
   hints: {
-    autoUpdateSubtitle: 'Ad block list, search sources and trackers, once a day.',
+    autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
   },

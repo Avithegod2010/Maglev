@@ -6,19 +6,22 @@ import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import { SEARCH_ENGINES, type SearchEngine } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
+import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 
 export { toBrowserUrl, SEARCH_ENGINES } from '../browserUrl.ts';
 export type { SearchEngine, BrowserTarget } from '../browserUrl.ts';
 
-/** The upstream address of the bundled list (its header says where it came from). */
-export const DEFAULT_BLOCKLIST_URL = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
+/** The address of the one list Maglev used before 1.4 (StevenBlack). Read only to move old settings over. */
+export const DEFAULT_BLOCKLIST_URL = STEVENBLACK_URL;
 
 export interface BrowserPrefs {
   adBlock: boolean;
-  /** Sites the user allowed ads on, without `www.`. */
+  /** Allowed sites: "Blocking on this site" is off on these (and their subdomains), without `www.`. */
   allowAdsHosts: string[];
-  /** https addresses of block lists. */
-  blocklistUrls: string[];
+  /** The filter lists switched on: ids from utils/filters/catalog.ts, and `custom-…` for an address in customLists. */
+  filterLists: string[];
+  /** https addresses of hosts files added before 1.4. Each is a list under Hosts, on while its id is in filterLists. */
+  customLists: string[];
   desktopMode: boolean;
   /** Hide video and audio under 1 MB and images under 50 KB in the found-files list. */
   hideSmallFiles: boolean;
@@ -88,7 +91,8 @@ export function defaultBrowserPrefs(): BrowserPrefs {
   return {
     adBlock: true,
     allowAdsHosts: [],
-    blocklistUrls: [DEFAULT_BLOCKLIST_URL],
+    filterLists: [...DEFAULT_FILTER_LISTS],
+    customLists: [],
     desktopMode: false,
     hideSmallFiles: true,
     searchEngine: 'duckduckgo',
@@ -122,11 +126,16 @@ function normalizeSiteList(v: unknown): string[] {
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const urls = strings(o.blocklistUrls).filter((u) => /^https:\/\/\S+$/i.test(u));
+  // Saved by 1.3 or older: the list addresses become filter lists, once (the old field is not written back).
+  const lists = Array.isArray(o.filterLists)
+    ? { filterLists: [...new Set(strings(o.filterLists))], customLists: [...new Set(strings(o.customLists).filter((u) => /^https:\/\/\S+$/i.test(u)))] }
+    : migrateBlocklistUrls(strings(o.blocklistUrls));
   return {
     adBlock: o.adBlock !== false,
+    // Sites allowed to show ads before 1.4 are Allowed sites now: the same list, the same matching.
     allowAdsHosts: [...new Set(strings(o.allowAdsHosts).map((h) => h.toLowerCase()))],
-    blocklistUrls: urls.length ? urls : d.blocklistUrls,
+    filterLists: lists.filterLists,
+    customLists: lists.customLists,
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
     searchEngine: (SEARCH_ENGINES as readonly unknown[]).includes(o.searchEngine) ? (o.searchEngine as SearchEngine) : d.searchEngine,

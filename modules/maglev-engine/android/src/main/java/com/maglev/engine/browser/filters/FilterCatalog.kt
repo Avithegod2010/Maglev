@@ -1,0 +1,75 @@
+package com.maglev.engine.browser.filters
+
+/**
+ * Where a list's text lives on GitHub, for jsDelivr's copy (`cdn.jsdelivr.net/gh/<repo>@<commit>/<path>`), which is
+ * only ever taken at a commit at least a day old (see [FilterFetch]).
+ */
+data class GitHubSource(val repo: String, val branch: String, val path: String)
+
+/**
+ * One filter list Maglev knows. [floor] is the fewest rules a downloaded copy may have, about 40% of what the list had
+ * when this was written: far enough below normal that a real list never trips it, high enough that a page of HTML or a
+ * list cut short does.
+ */
+data class FilterList(
+    val id: String,
+    val url: String,
+    /** `standard` (ABP and uBlock Origin syntax) or `hosts`. */
+    val format: String,
+    /** The APK carries its text (assets/filters/<id>.txt) and it is on by default. */
+    val bundled: Boolean,
+    val github: GitHubSource?,
+    val floor: Int,
+)
+
+/**
+ * The lists in Settings › Filter lists. The ids are Maglev's own and never come from a list's address, so a copy of a
+ * list served from anywhere else can never pass for one of these. Same ids and addresses as
+ * scripts/build-filter-lists.js, which fetches the bundled texts at build time.
+ */
+object FilterCatalog {
+    private const val UBO = "https://ublockorigin.github.io/uAssets/filters/"
+
+    val builtIn: List<FilterList> = listOf(
+        FilterList("easylist", "https://easylist.to/easylist/easylist.txt", "standard", true, GitHubSource("easylist/easylist", "gh-pages", "easylist.txt"), 30_000),
+        FilterList("ubo-filters", "${UBO}filters.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/filters.txt"), 8_000),
+        FilterList("easyprivacy", "https://easylist.to/easylist/easyprivacy.txt", "standard", true, GitHubSource("easylist/easylist", "gh-pages", "easyprivacy.txt"), 20_000),
+        FilterList("ubo-privacy", "${UBO}privacy.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/privacy.txt"), 500),
+        FilterList("ubo-badware", "${UBO}badware.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/badware.txt"), 1_500),
+        FilterList("ubo-unbreak", "${UBO}unbreak.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/unbreak.txt"), 800),
+        FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 50),
+        FilterList("stevenblack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "hosts", false, GitHubSource("StevenBlack/hosts", "master", "hosts"), 20_000),
+    )
+
+    val bundledIds: Set<String> = builtIn.filter { it.bundled }.map { it.id }.toSet()
+
+    /** Lists the blocked page names first when several hold a rule for the same address: the most specific reason. */
+    val reasonOrder: List<String> = listOf("ubo-badware", "easyprivacy", "ubo-privacy", "easylist", "ubo-filters", "ubo-quick-fixes", "ubo-unbreak", "stevenblack")
+
+    /** The fewest rules a list address added before 1.4 may have: these were hosts files, often short. */
+    private const val CUSTOM_FLOOR = 10
+
+    fun builtIn(id: String): FilterList? = builtIn.firstOrNull { it.id == id }
+
+    /** A list address added before 1.4: a hosts file, as Maglev always read them. */
+    fun custom(id: String, url: String): FilterList = FilterList(id, url, "hosts", false, githubOf(url), CUSTOM_FLOOR)
+
+    /**
+     * The repository, branch and path of a file on raw.githubusercontent.com, in both raw forms (`<ref>/<path>` and
+     * `refs/heads/<ref>/<path>`), or null for any other address.
+     */
+    fun githubOf(url: String): GitHubSource? {
+        val m = Regex("^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/(.+)$", RegexOption.IGNORE_CASE).find(url.trim()) ?: return null
+        val (user, repo, rest) = m.destructured
+        val parts = rest.split('/')
+        val (ref, path) = if (parts.size >= 4 && parts[0] == "refs" && (parts[1] == "heads" || parts[1] == "tags")) {
+            parts[2] to parts.drop(3).joinToString("/")
+        } else if (parts.size >= 2) {
+            parts[0] to parts.drop(1).joinToString("/")
+        } else {
+            return null
+        }
+        if (ref.isEmpty() || path.isEmpty() || path.contains('?') || path.contains('#')) return null
+        return GitHubSource("$user/$repo", ref, path)
+    }
+}

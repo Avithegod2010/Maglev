@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
-import { getBlocklistInfo, resetBlocklist, type BlocklistErrorCode, type BlocklistInfo } from 'maglev-engine';
+import type { FilterErrorCode } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -11,11 +11,10 @@ import { listsCopy, notices } from '../../constants/copy';
 import { Button, IconButton, ListRow } from '../../components/ui';
 import { Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { getDefaultBlocklistUrls } from '../../utils/prefs/lists';
-import { updateAdList } from '../../utils/lists';
+import { DEFAULT_FILTER_LISTS, customListId, newestUpdate, updateFiltersNow, useFilterStatus } from '../../utils/filters';
 import { hostOf, isHttpsUrl } from '../../utils/browserUrl';
 
-const listErrorText = (code: BlocklistErrorCode): string =>
+const listErrorText = (code: FilterErrorCode | string): string =>
   (notices.browser.listError as Record<string, string>)[code] ?? notices.browser.listError.OTHER;
 
 function formatDate(ms: number): string {
@@ -32,56 +31,36 @@ export default function BrowserBlocklistSettings() {
   const s = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useMaglevEngine();
   const [prefs, setPrefs] = useBrowserPrefs();
-  const [info, setInfo] = useState<BlocklistInfo | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const filters = useFilterStatus();
+  const unavailable = filters == null;
   const [updating, setUpdating] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-
-  const refresh = useCallback(async () => {
-    const res = await getBlocklistInfo();
-    if (res.ok) {
-      setInfo(res);
-      setUnavailable(false);
-    } else {
-      setUnavailable(true);
-    }
-  }, []);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
 
   const update = async () => {
     haptic('tap');
     setUpdating(true);
-    // Update now always downloads in full (conditional: false), unlike the daily check.
-    const res = await updateAdList({ conditional: false });
+    const res = await updateFiltersNow();
     setUpdating(false);
-    if (res.ok) {
-      setInfo(res);
+    if (res.ok && (res.result.kind === 'upToDate' || res.result.kind === 'updated' || res.result.kind === 'stopped')) {
       haptic('done');
-      showNotice({ message: res.changed === false ? listsCopy.browser.upToDate : notices.browser.listUpdated(res.domains.toLocaleString()) }, 3000);
+      showNotice({ message: res.result.kind === 'updated' ? notices.browser.listUpdated(String(filters?.lists.filter((l) => l.on).length ?? 0)) : listsCopy.browser.upToDate }, 3000);
     } else {
       haptic('fail');
-      showNotice({ message: listErrorText(res.code) });
+      const code = res.ok ? (res.result.kind === 'refused' ? 'LIST_INVALID' : 'NETWORK') : res.code;
+      showNotice({ message: listErrorText(code) });
     }
   };
 
-  const reset = async () => {
+  const reset = () => {
     haptic('tap');
-    const res = await resetBlocklist();
-    // The default address now in force: the source list's, else the built-in one.
-    setPrefs({ blocklistUrls: getDefaultBlocklistUrls() });
-    if (res.ok) {
-      setInfo(res);
-      showNotice({ message: notices.browser.listReset }, 3000);
-    } else {
-      haptic('fail');
-      showNotice({ message: listErrorText(res.code) });
-    }
+    setPrefs({ filterLists: [...DEFAULT_FILTER_LISTS], customLists: [] });
+    showNotice({ message: notices.browser.listReset }, 3000);
   };
 
-  const status = info ? (info.updatedAt != null ? `Updated ${formatDate(info.updatedAt)}` : 'Built-in list') : '—';
-  const source = prefs.blocklistUrls.length === 1 ? hostOf(prefs.blocklistUrls[0]) : `${prefs.blocklistUrls.length} lists`;
+  const listsOn = prefs.filterLists.length;
+  const newest = newestUpdate(filters);
+  const status = newest != null ? `Updated ${formatDate(newest)}` : '—';
+  const source = `${listsOn} lists`;
 
   return (
     <SettingsPage title={browserSettingsCopy.sections.blocklists}>
@@ -89,7 +68,7 @@ export default function BrowserBlocklistSettings() {
 
       <Section title={browserSettingsCopy.headers.blockList} caption={unavailable ? browserSettingsCopy.blocklists.unavailable : undefined}>
         <Card>
-          <ListRow title="Domains" value={info ? info.domains.toLocaleString() : '—'} />
+          <ListRow title="Domains" value={String(listsOn)} />
           <ListRow title="Status" value={status} />
           <ListRow title="Source" value={source} />
           <View style={s.actions}>
@@ -100,7 +79,7 @@ export default function BrowserBlocklistSettings() {
 
       <Section title={browserSettingsCopy.headers.listAddresses} caption={browserSettingsCopy.blocklists.addressesCaption}>
         <Card>
-          {prefs.blocklistUrls.map((u) => (
+          {prefs.customLists.map((u) => (
             <View key={u} style={s.urlRow}>
               <Text style={s.url} numberOfLines={2}>
                 {u}
@@ -108,16 +87,15 @@ export default function BrowserBlocklistSettings() {
               <IconButton
                 icon="close"
                 accessibilityLabel={`Remove ${hostOf(u)}`}
-                disabled={prefs.blocklistUrls.length <= 1}
                 onPress={() => {
                   haptic('tap');
-                  setPrefs({ blocklistUrls: prefs.blocklistUrls.filter((x) => x !== u) });
+                  setPrefs({ customLists: prefs.customLists.filter((x) => x !== u), filterLists: prefs.filterLists.filter((id) => id !== customListId(u)) });
                 }}
               />
             </View>
           ))}
           <ListRow icon="plus" title="Add list address" onPress={() => setAddOpen(true)} />
-          <ListRow icon="retry" title="Reset to built-in list" onPress={() => void reset()} />
+          <ListRow icon="retry" title="Reset to built-in list" onPress={reset} />
         </Card>
       </Section>
 
@@ -132,7 +110,7 @@ export default function BrowserBlocklistSettings() {
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {
           setAddOpen(false);
-          if (!prefs.blocklistUrls.includes(raw)) setPrefs({ blocklistUrls: [...prefs.blocklistUrls, raw] });
+          if (!prefs.customLists.includes(raw)) setPrefs({ customLists: [...prefs.customLists, raw], filterLists: [...prefs.filterLists, customListId(raw)] });
           showNotice({ message: notices.browser.listAddressAdded }, 2500);
         }}
       />

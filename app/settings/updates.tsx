@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
-import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
+import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
@@ -42,7 +42,8 @@ import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { checkListsNow, setListsAutoCheck, useListsState } from '../../utils/lists';
 import { getVideoSitesReport, type VideoSitesReport } from '../../utils/videoSitesStatus';
-import { adListTimeCopy, videoSitesCopy } from '../../constants/selfUpdateCopy';
+import { videoSitesCopy } from '../../constants/selfUpdateCopy';
+import { newestUpdate, useFilterStatus } from '../../utils/filters';
 import { adBusy, sourcesBusy, type AdState, type SourcesState } from '../../utils/lists/machine';
 import { relativeTime } from '../../utils/feeds';
 import type { PixelIconName } from '../../components/PixelIcon';
@@ -240,27 +241,12 @@ export default function UpdatesSettings() {
   const foreign = !managedBy && (update.kind === 'foreignBuild' || isForeignBuild());
   const lists = useListsState();
   const [listPrefs] = useListPrefs();
-  const [adInfo, setAdInfo] = useState<BlocklistInfo | null>(null);
+  const filterStatus = useFilterStatus();
   const listsChecking = sourcesBusy(lists) || adBusy(lists);
 
-  // The ad list facts come from native; read them again after each check.
-  useEffect(() => {
-    let alive = true;
-    void getBlocklistInfo().then((r) => {
-      if (alive && r.ok) setAdInfo(r);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [lists.ad]);
-
-  const adLine = adInfo
-    ? adInfo.updatedAt != null
-      ? listsCopy.adList.info(adInfo.domains.toLocaleString(), relativeTime(adInfo.updatedAt))
-      : adInfo.source === 'downloaded'
-        ? adListTimeCopy.unknown(adInfo.domains.toLocaleString())
-        : listsCopy.adList.builtIn(adInfo.domains.toLocaleString())
-    : null;
+  // The filter lists' "Updated" line: the newest list in use, from native's status (it moves only when one goes live).
+  const newestFilters = newestUpdate(filterStatus);
+  const adLine = newestFilters != null ? listsCopy.adList.updated(relativeTime(newestFilters)) : null;
   const sourcesStamp = listPrefs.sourcesFile ? Date.parse(listPrefs.sourcesFile.generatedAt) || listPrefs.lastListCheckAt : null;
   const sourcesLine =
     listPrefs.appliedSerial > 0 && sourcesStamp ? listsCopy.sources.updated(relativeTime(sourcesStamp)) : listsCopy.sources.builtIn;

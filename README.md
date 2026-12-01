@@ -281,7 +281,9 @@ Maglev does not host, store, or distribute any content. Search queries third-par
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) for video site extraction
 - [Bazarr+](https://github.com/LavX/bazarr-provider-catalog) (MIT) for subtitle provider ports
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
-- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) for the built-in block list (`node scripts/build-blocklist.js`)
+- [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
+- [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
+- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list
 
 ## License
 
