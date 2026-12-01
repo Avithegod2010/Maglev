@@ -129,6 +129,7 @@ interface RawFormat {
   tbr?: number | null;
   abr?: number | null;
   audio_channels?: number | null;
+  language_preference?: number | null;
   protocol?: string;
   http_headers?: Record<string, string>;
 }
@@ -235,8 +236,15 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const audioCands = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
   // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
   // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
-  const stereoAudio = audioCands.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
-  const audioPool = stereoAudio.length > 0 ? stereoAudio : audioCands;
+  // A video with dubbed tracks lists every language at every bitrate, and the best bitrate can be a dub. yt-dlp ranks
+  // the tracks in language_preference (YouTube: original 10, default 5, other dubs -1, audio description -10), so
+  // only the top-ranked language is kept. Sites that don't rank their tracks leave every candidate in.
+  const rankOf = (c: Cand): number | null => (typeof c.fmt.language_preference === 'number' && Number.isFinite(c.fmt.language_preference) ? c.fmt.language_preference : null);
+  const ranks = audioCands.map(rankOf).filter((n): n is number => n !== null);
+  const topRank = ranks.length > 0 ? Math.max(...ranks) : null;
+  const ownLanguage = topRank === null ? audioCands : audioCands.filter((c) => (rankOf(c) ?? topRank) === topRank);
+  const stereoAudio = ownLanguage.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  const audioPool = stereoAudio.length > 0 ? stereoAudio : ownLanguage;
   const audio = best(audioPool);
   // People pick 144p or 240p to save data, and there the sound is most of the file: YouTube's 128 kbps track is
   // about twice the size of a 144p picture. Those qualities get the smallest track when it is clearly smaller
