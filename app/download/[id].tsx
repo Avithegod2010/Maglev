@@ -102,6 +102,13 @@ export default function DownloadScreen() {
   const [resumeAfter, setResumeAfter] = useState(false);
   // The engine refused the link as another file: Keep the old link or Start over with this one.
   const [choice, setChoice] = useState<{ message: string; url: string } | null>(null);
+  // Refs for the cleanup below, which runs after the render that changed these.
+  const resumeAfterRef = useRef(false);
+  resumeAfterRef.current = resumeAfter;
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
+  const busyRef = useRef(false);
+  busyRef.current = busy;
 
   // An id that is not in the list (removed, or a stale link) shows the missing state below.
   const d = useMemo(() => downloads.find((x) => x.id === id) ?? null, [downloads, id]);
@@ -130,6 +137,26 @@ export default function DownloadScreen() {
     }
   }, [state]);
 
+  // Pausing a download that already finished or failed does nothing, so Update link must not stay open on one.
+  useEffect(() => {
+    if (state === undefined || state === 'paused' || state === 'downloading' || state === 'queued' || state === 'resolving') return;
+    setLinkOpen(false);
+    setResumeAfter(false);
+    setChoice(null);
+  }, [state]);
+
+  // Leaving the page (or opening another download) while Update link's pause is still in force runs the download again.
+  // A pause you chose yourself is left alone: only a download still paused by 'user' is resumed.
+  useEffect(() => {
+    return () => {
+      if (!resumeAfterRef.current) return;
+      const cur = downloadsRef.current.find((x) => x.id === id);
+      if (cur && cur.state === 'paused' && cur.pausedBy === 'user') void resumeDownload(id);
+    };
+    // resumeDownload is stable enough: only the id change or unmount should run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   // Opening the page of a finished download is a check point: Maglev looks at its file, so a file deleted outside
   // Maglev shows as such here rather than offering Open. The answer arrives with the next telemetry.
   const isFinished = d?.state === 'finished';
@@ -144,7 +171,7 @@ export default function DownloadScreen() {
 
   const applyLink = useCallback(
     async (raw: string) => {
-      if (!d) return;
+      if (!d || busyRef.current) return;
       const text = normalizeIncoming(raw);
       if (!isDownloadLink(text)) {
         setLinkError("That isn't a link.");
@@ -236,6 +263,8 @@ export default function DownloadScreen() {
       setLinkError('Your clipboard is empty.');
       return;
     }
+    // A new link closes an open choice, which belonged to the old one.
+    setChoice(null);
     setLink(clip);
     void applyLink(clip);
   }, [applyLink]);
@@ -408,11 +437,14 @@ export default function DownloadScreen() {
               onChangeText={(t) => {
                 setLink(t);
                 setLinkError(null);
+                setChoice(null);
               }}
               placeholder="https://…"
               mono
               returnKeyType="go"
-              onSubmitEditing={() => void applyLink(link)}
+              onSubmitEditing={() => {
+                if (!choice && !busy) void applyLink(link);
+              }}
               error={linkError ?? undefined}
               accessibilityLabel="New link"
             />
