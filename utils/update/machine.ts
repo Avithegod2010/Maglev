@@ -10,6 +10,7 @@
  *   Ready -> (auto, safe) Installing | (else) ReadyAsk -> Installing (tap)
  *   Installing -> NeedsPermission -> Installing (returned, or a tap) | NeedsUser | Done | InstallFailed
  *   DownloadFailed | InstallFailed -> Checking (the next check fetches a fresh file)
+ *   Available | Waiting | WaitingForWifi | ReadyAsk -> Checking (stale: the daily check no longer picks that find)
  *   Available | Ready | InstallFailed | NeedsUser | NeedsPermission -> Skipped(version)
  *   Any -> Managed
  *   Any but Managed -> ForeignBuild (signed with another key: it never downloads)
@@ -50,6 +51,8 @@ export type UpdateEvent =
   | { type: 'restore'; info: UpdateInfo; path: string }
   | { type: 'checked'; info: UpdateInfo | null; skippedVersion: string | null; manual: boolean }
   | { type: 'checkFailed' }
+  /** A check while a find waited on the card says it is no longer the pick (pulled, or something else is). */
+  | { type: 'stale' }
   /** After an automatic check found a version: route it by mode and network. */
   | { type: 'route'; mode: UpdateMode; unmetered: boolean }
   /** The user tapped Download (or Retry). */
@@ -100,6 +103,8 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
       return { kind: 'available', info: e.info };
     case 'checkFailed':
       return s.kind === 'checking' ? { kind: 'checkFailed' } : s;
+    case 'stale':
+      return s.kind === 'available' || s.kind === 'waiting' || s.kind === 'waitingForWifi' || s.kind === 'readyAsk' ? { kind: 'checking' } : s;
     case 'route':
       if (s.kind !== 'available') return s;
       if (e.mode === 'ask') return { kind: 'waiting', info: s.info };

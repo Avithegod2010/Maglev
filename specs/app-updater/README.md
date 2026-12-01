@@ -20,7 +20,7 @@ Check them all:
 node scripts/check-models.js specs/app-updater
 ```
 
-38 of 38 give their expected result, in about 35 seconds. The full table is under [All results](#all-results).
+39 of 39 give their expected result, in about 35 seconds. The full table is under [All results](#all-results).
 
 Liveness rules are written as "if the network keeps coming back, then ...", and only the daily check is assumed fair (strongly: WorkManager runs it again when the network returns). TLC's liveness counterexamples are not always the shortest, so liveness rows give no step count. Rules that hold by construction are left out and said so: Android's own refusal of a foreign signer or a lower versionCode (every design), and `NeverInstallUnverified` in `UpdateLifecycle.tla` (every install path runs `verify()` there; `AppUpdater.tla` and `UpdateTrust.tla` check it where it can fail).
 
@@ -53,6 +53,9 @@ stateDiagram-v2
   [*] --> Settled: Maglev opens
   Settled --> Checking: daily check, or you tap Check
   Checking --> Available: a newer version
+  Available --> Checking: daily recheck, or you tap Check again
+  Waiting --> Checking: daily recheck, or you tap Check again
+  Wifi --> Checking: daily recheck, or you tap Check again
   Available --> Waiting: mode Tell me
   Available --> Downloading: Wi-Fi, or you tap Download
   Available --> Wifi: mobile data
@@ -61,6 +64,7 @@ stateDiagram-v2
   Downloading --> DlFailed: network, or the checks failed
   DlFailed --> Checking: next daily check
   Ready --> Installing: you tap Install, or auto when nothing transfers
+  Ready --> Checking: waiting for your tap, daily recheck, or you tap Check again
   Installing --> Asks: Android needs you
   Asks --> Installing: you tap Install
   Installing --> InFailed: checks or Android refuse
@@ -88,7 +92,7 @@ The background job has no screen. It saves what it found, posts "available" (Tel
 
 | Design | What it did | Result |
 |---|---|---|
-| `AppUpdater.cfg` | Check the installed signer against the release key before anything else, and route the background job's download through the same native call as the app's, which lets one thread write and makes a second caller for the same release join it. | All rules hold in all 9,477 reachable states. |
+| `AppUpdater.cfg` | Check the installed signer against the release key before anything else, and route the background job's download through the same native call as the app's, which lets one thread write and makes a second caller for the same release join it. A find waiting on the card can be checked again. | All rules hold in all 9,531 reachable states. |
 | `Today.cfg` | Maglev 1.1.1: no signer check before the download, no background job. | `ForeignNeverDownloads` breaks in 4 steps: a release is out, Maglev opens, it checks and finds it, and you tap Download. The checks refuse the file only after the whole download, and the next day's check offers it again. (In "Download on Wi-Fi" mode it starts without the tap.) |
 | `NaiveWorker.cfg` | As shipped, but the background job downloads on its own instead of through the app's lock. | `OneDownloadAtATime` breaks in 3 steps: the job starts downloading while Maglev is closed, you open Maglev and it shows the version the job found, and you tap Download: a second download writes the same file. |
 | `TrustRestore.cfg` | As shipped, but a file checked before Maglev closed is installed without checking it again. | `RestoreNeverSkipsVerify` breaks in 4 steps: the job downloads the file while Maglev is closed and it passes, you open Maglev and it restores the file as Ready, and you tap Install: it goes to Android without the checks. Had the file changed on disk, or had you installed a newer version by hand in between, nothing would catch it. |
@@ -100,7 +104,7 @@ An earlier version of the shipped design also failed `EveryStateHasAnExit`: afte
 | Action | Code |
 |---|---|
 | `YouOpenMaglev` | `utils/update/index.ts` `startUpdates`: `loadSource` (`getInstallSource`, whose `signer` comes from `ReleaseSigner.check`) dispatches `managed` or `foreign`; then `adoptBackgroundUpdate` (`takeBackgroundUpdate`), the `restore` of `pending`, `cleanupUpdates` and `restoreAvailable`. A foreign copy clears `pending` and `available` and deletes the folder. |
-| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`); `runCheck` asks the native picker (`checkUpdate`, `UpdatePicker.check`). Only without a native module (dev, web) does it read the list itself with `pickRelease` in `check.ts`. |
+| `YouOrMaglevCheck`, `CheckReturns` | `checkNow` and `onActive` (the 24 h gate, now also from `downloadFailed` and `installFailed`; a find waiting on the card, in Available, Waiting, Waiting for Wi-Fi or Ready, goes through `recheckFind`, which keeps it while it is still the pick and otherwise drops it with the machine's `stale` event; "Check again" on the update card is `recheckNow`, the same path without the 24 h gate and the network rules, shown only in those states and disabled while it runs); `runCheck` asks the native picker (`checkUpdate`, `UpdatePicker.check`). Only without a native module (dev, web) does it read the list itself with `pickRelease` in `check.ts`. |
 | `AppRoutes` | `routeFound`: `route` with `autoDownloadAllowed` from `rules.ts`. |
 | `WifiReturns` | `startWifiWatch` listens to `onNetworkChanged` and calls `pollWifi`; `syncUpdateSchedule` also asks the job for one run on the next unmetered network (`UpdateSchedule.apply`, `UNIQUE_WIFI`). |
 | `YouTapDownload` | `downloadNow` (network rules, then `runDownload`). |
@@ -326,7 +330,7 @@ Up to 3 releases (2 for most rejected designs), pulls, one lost key, and an atta
 | `ReleasePublished`, `ReleasePulled` | `release-apk.yml`, "pull a release", `scripts/update-manifest.js`. The signing key: the keys come only from `UpdateKeys.kt` in the tagged tree (no variable); `keys --require` refuses a tree with the new updater that pins fewer than two keys; `sign` refuses a key this tree doesn't pin or any earlier tag with the new updater doesn't pin (`tagsNotPinning` in `scripts/lib/releases.js`). |
 | `KeyLost` | No code: the backup key's public half is already pinned; the workflow switches to it. |
 | `AttackStarts`, `DeleteManifest`, `ClearFlag`, `AttackEndsAndRepaired` | No Maglev code: whoever can change what GitHub serves, and the maintainer putting things back. |
-| `MaglevChecks` | `UpdatePicker.check`. It reads tags and GitHub's digests (`checkUnsigned`, 1.1.2's list reader in `ReleasePicker`) only when `checkSigned` throws, never when it finds nothing; a build with no update key in `UpdateKeys` finds nothing and says so. The manual "Check GitHub without the update signature" (`checkUpdateUnsigned`) is not modelled as a check, since it is something you choose; neither unsigned path writes the pulled list or "can't install here", and neither installs without a tap. |
+| `MaglevChecks` | `UpdatePicker.check`. GitHub's prerelease flag on a newer release only takes things away (the offer, its file, a waiting confirm screen) and is never written to the pulled list. It reads tags and GitHub's digests (`checkUnsigned`, 1.1.2's list reader in `ReleasePicker`) only when `checkSigned` throws, never when it finds nothing; a build with no update key in `UpdateKeys` finds nothing and says so. The manual "Check GitHub without the update signature" (`checkUpdateUnsigned`) is not modelled as a check, since it is something you choose; neither unsigned path writes the pulled list or "can't install here", and neither installs without a tap. |
 | `Download`, `YouInstall` | `AppUpdater.download` (stops at the signed size), `AppUpdater.verify` (SHA-256 and size from the offer the picker remembered for that hash, `UpdateStore.offerFor`), `AppUpdater.install` (the recheck first). |
 
 ### What the model leaves out
@@ -361,7 +365,7 @@ stateDiagram-v2
   state "Can't install here" as Avoid
   [*] --> Idle
   Idle --> Found: the job's daily check, or the app's
-  Found --> Idle: a check sees it pulled (file deleted, waiting session abandoned)
+  Found --> Idle: a check sees it pulled, by the prerelease flag or a signed list (file deleted, waiting session abandoned)
   Found --> Downloading: Wi-Fi and room, or you tap Download
   Downloading --> Part: connection drops, Android closes Maglev, storage runs short
   Part --> Downloading: resumed with Range
@@ -381,7 +385,7 @@ stateDiagram-v2
 
 | Rule | In plain words |
 |---|---|
-| `NeverInstallYanked` | A release never installs once Maglev has seen it pulled: not from a saved find, a downloaded file, or a confirm screen left open. |
+| `NeverInstallYanked` | A release never installs once Maglev has seen it pulled: not from a saved find, a downloaded file, or a confirm screen left open. GitHub's prerelease flag counts as seeing it: until the next release's signed list names the pull, the flag is all a phone has. |
 | `OneDownloadAtATime` | The app and the background job never write the file at the same time. |
 | `NoMeteredAutoDownload` | Maglev never starts a download on its own on mobile data or with no network. |
 | `NoDailyLoop` | After Android refused the release for good on this phone, it is never downloaded again. |
@@ -400,6 +404,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | `LifecycleOffered.cfg` | Proposed, with only the job's check fair. | `EventuallyOffered` holds. |
 | `LifecycleDownloaded.cfg` | Proposed, with the job's start and a running transfer fair. | `EventuallyDownloaded` holds. |
 | `LifeTrustSaved.cfg` | A file downloaded before the release was pulled installs without a recheck. | `NeverInstallYanked` breaks in 8 steps: the job finds and downloads the release, it is pulled, the job's next check sees it, and you tap Install on the file still on disk. |
+| `LifeFlagOnlySkips.cfg` | A check that sees the pull only through GitHub's prerelease flag skips the release, but acts on nothing else until a signed list names it (the first version of the stone's code). | `NeverInstallYanked` breaks in 9 steps: the job finds and downloads the release, you tap Install on its notice and Android's confirm screen opens, the release is pulled, the job's next check skips it but leaves the screen, and you tap Install there. |
 | `LifeTwoWriters.cfg` | The job downloads without the shared lock. | `OneDownloadAtATime` breaks in 5 steps. |
 | `LifeNoMemory.cfg` | A release Android refused here is found and downloaded again. | `NoDailyLoop` breaks in 8 steps. |
 | `LifeRetryForever.cfg` | Automatic installs keep retrying after `FAILURE_BLOCKED`. | `BoundedRetry` breaks in 9 steps: the release downloads, two taps get `FAILURE_BLOCKED`, you open Maglev, and auto install tries a third time. |
@@ -412,7 +417,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 
 | Action | Code |
 |---|---|
-| `AppChecks`, `JobChecks` | `UpdatePicker.check`, from `runCheck` in `utils/update/index.ts` and from `UpdateSchedule.runOnce`. A pull seen: `UpdatePicker.dropPulled` abandons a session waiting on the confirm screen (`PackageInstaller.abandonSession`, the id saved by `UpdateStore.setSession`), deletes that release's files unless they are downloading (`AppUpdater.deleteRelease`) and drops the job's find; `dropPulled` in `index.ts` drops the app's saved `pending` and `available`. |
+| `AppChecks`, `JobChecks` | `UpdatePicker.check`, from `runCheck` in `utils/update/index.ts` (`checkNow`, or `recheckFind` while a find waits on the card, daily or from "Check again"; never during the app's own download or Android's confirm screen) and from `UpdateSchedule.runOnce`. A pull seen, by a signed list or by GitHub's prerelease flag on a newer release (`UpdatePicker.flagged`, never saved to `UpdateStore`): `UpdatePicker.dropPulled` abandons a session waiting on the confirm screen (`PackageInstaller.abandonSession`, the id saved by `UpdateStore.setSession`), deletes that release's files unless they are downloading (`AppUpdater.deleteRelease`) and drops the job's find; `dropPulled` in `index.ts` drops the app's saved `pending` and `available`. |
 | `YouTapDownload`, `AppAutoDownloads`, `JobDownloads` | `AppUpdater.download`: 2.5 times the signed size free (`freeBytes`, `StorageManager.getAllocatableBytes` on API 26+), the shared `FutureTask` lock. Automatic only on an unmetered network (`autoDownloadAllowed`); the card's Download button shows the size. |
 | `Progress`, `DownloadStops` | `AppUpdater.fetch`: `Range` from the `.part` file, `If-Range` on the ETag saved next to it (`.part.etag`; a weak or missing ETag starts over), stopping at the signed size. |
 | `YouInstall`, `MaglevAutoInstalls` | `installNow` and `routeReady` in `utils/update/index.ts`, `UpdateInstallReceiver`; all reach `AppUpdater.install`: `UpdatePicker.recheck`, `verify`, `createSession`, `commit`. `UpdateInstallReceiver` counts `FAILURE_BLOCKED` per release (`UpdateStore.addBlocked`); `install` with `silent` refuses once it reaches `UpdateStore.RETRY_LIMIT` (2), and a tap still installs. Only a signed find installs without a tap. |
@@ -424,15 +429,16 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 - The screens: `AppUpdater.tla` has them for 1.1.2.
 - Tampered bytes: `UpdateTrust.tla`.
 - The seconds between the recheck and the session commit, and a pull while the confirm screen is open but before any check.
+- Which of the two signals a check sees: `rel = "pulled"` gives it only what the prerelease flag gives, which arrives first. The flag is never saved; `UpdateTrust.tla` covers clearing it.
 - Several releases: `ReleasePicking.tla`.
 
 ## All results
 
-`node scripts/check-models.js specs/app-updater`, 38 of 38 as expected:
+`node scripts/check-models.js specs/app-updater`, 39 of 39 as expected:
 
 | Model | .cfg | Expected | Result |
 |---|---|---|---|
-| AppUpdater | `AppUpdater.cfg` | pass | 9,477 states |
+| AppUpdater | `AppUpdater.cfg` | pass | 9,531 states |
 | AppUpdater | `Today.cfg` | fail | `ForeignNeverDownloads`, 4 steps |
 | AppUpdater | `NaiveWorker.cfg` | fail | `OneDownloadAtATime`, 3 steps |
 | AppUpdater | `TrustRestore.cfg` | fail | `RestoreNeverSkipsVerify`, 4 steps |
@@ -463,6 +469,7 @@ One release, in 2 pieces, which may be refused on this phone; "ask", "download" 
 | UpdateLifecycle | `LifecycleOffered.cfg` | pass (liveness) | 7,992 states |
 | UpdateLifecycle | `LifecycleDownloaded.cfg` | pass (liveness) | 7,992 states |
 | UpdateLifecycle | `LifeTrustSaved.cfg` | fail | `NeverInstallYanked`, 8 steps |
+| UpdateLifecycle | `LifeFlagOnlySkips.cfg` | fail | `NeverInstallYanked`, 9 steps |
 | UpdateLifecycle | `LifeTwoWriters.cfg` | fail | `OneDownloadAtATime`, 5 steps |
 | UpdateLifecycle | `LifeNoMemory.cfg` | fail | `NoDailyLoop`, 8 steps |
 | UpdateLifecycle | `LifeRetryForever.cfg` | fail | `BoundedRetry`, 9 steps |
@@ -485,7 +492,7 @@ When the new updater is built, on an Android 16 phone with a release build insta
 1. Publish a release whose signed manifest says `minSdk` 37. The check offers the previous release, or says up to date with "the last version for Android 16"; it never downloads the new one.
 2. Delete the newest release's `maglev-update.json`. The check offers the release before it.
 3. Let the check find a release and download it; pull it; open Maglev with "Install automatically" on. It doesn't install; the card goes back to up to date and the file is gone.
-4. Start an install, leave Android's confirm screen open, pull the release, tap Check. The confirm screen's session is abandoned.
+4. Start an install, leave Android's confirm screen open, pull the release (only the prerelease flag; no newer release yet), and let the next daily background check run. The confirm screen's session is abandoned and the "ready" notice goes.
 5. Clear the prerelease flag of a pulled release that a later manifest lists. It is still never offered.
 6. Replace a release's APK with another release's APK. The install is refused and not remembered: the next check offers the release again.
 7. Delete every manifest. The check offers nothing and says it couldn't verify the update information; nothing downloads until you use "Check GitHub without the update signature".

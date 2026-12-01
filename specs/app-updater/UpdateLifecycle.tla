@@ -26,7 +26,17 @@
      "noResume"           a dropped download starts again from zero.
      "blockedForGood"     FAILURE_BLOCKED is treated as a refusal for good.
      "retryForever"       automatic installs keep retrying after
-                          FAILURE_BLOCKED, with no limit.                   *)
+                          FAILURE_BLOCKED, with no limit.
+     "flagOnlySkips"      a check that sees the pull only through GitHub's
+                          prerelease flag (no signed list names it yet)
+                          skips the release but leaves the file and the
+                          open confirm screen alone. The recheck before an
+                          install still refuses it.
+
+   rel = "pulled" stands for both ways a check learns of a pull: GitHub's
+   prerelease flag, set at once, and the signed pulled list of a later
+   release. The flag comes first and may be all a phone sees for a while,
+   so the model gives the check nothing more than the flag.               *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -91,11 +101,12 @@ FileDone == got = Chunks /\ dl = {}
 
 \* What a check does, from the app or the job. It finds the release when it
 \* is out, not installed and not marked "can't install here". When it sees the
-\* release pulled, the proposed design forgets the find, deletes the file and
-\* abandons a session waiting on the confirm screen.
+\* release pulled, even by the unsigned flag alone, the proposed design forgets
+\* the find, deletes the file and abandons a session waiting on the confirm
+\* screen. The flag is never saved: it only takes things away.
 CheckSees ==
   /\ found' = (rel = "live" /\ ~installed /\ (Remembers => ~avoid))
-  /\ IF rel = "pulled" /\ DESIGN # "trustSaved"
+  /\ IF rel = "pulled" /\ DESIGN \notin {"trustSaved", "flagOnlySkips"}
        THEN /\ pullSeen' = TRUE
             /\ got' = IF dl = {} THEN 0 ELSE got
             /\ bad' = IF dl = {} THEN FALSE ELSE bad
@@ -103,8 +114,11 @@ CheckSees ==
        ELSE /\ pullSeen' = (pullSeen \/ rel = "pulled")
             /\ UNCHANGED <<got, bad, asking>>
 
+\* The app checks while it is open and its own download and Android's
+\* confirm screen are not running (the job checks at any time).
 AppChecks ==
   /\ app = "open" /\ net # "offline"
+  /\ "app" \notin dl /\ ~asking
   /\ CheckSees
   /\ UNCHANGED <<rel, Rigid, net, space, app, avoid, dl, tapped, installed, History>>
 
