@@ -177,7 +177,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     if t.is_empty() || t == "null" {
         return Ok(DownloadOptions::default());
     }
-    let o: DownloadOptions = serde_json::from_str(t)
+    let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
         if !(1..=8).contains(&s) {
