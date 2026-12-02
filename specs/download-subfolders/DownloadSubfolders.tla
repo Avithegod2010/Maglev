@@ -27,7 +27,7 @@ Names == {"Videos", "Documents", "Films"}
 Folders == {"root", "explicit"} \cup Names   \* folders you can see in a file manager
 
 VARIABLES
-  sortOn,     \* the Sort by type switch; on disk, and in Rust's saved config (the settings model checks that)
+  sortOn,     \* the Sort by type switch; on disk, and in Rust's saved config
   names,      \* each type's folder name; on disk
   health,     \* per folder name: "ok", "missing" (Maglev makes it again) or "unwritable" (a file took its name,
               \* or write access is gone)
@@ -103,7 +103,7 @@ YouTurnSortingOnOrOff ==
   /\ oldAt' = IF DESIGN = "movesExisting" /\ ~sortOn THEN names["video"] ELSE oldAt
   /\ UNCHANGED <<names, health, treeOk, download>>
 
-\* The rename sheet refuses a name another type uses (the settings model checks the sheet).
+\* The rename sheet refuses a name another type uses.
 \* A rejected design also renames the folder of a download that is fixed but has written nothing yet.
 YouRename(t, n) ==
   /\ n # names[t]
@@ -114,7 +114,7 @@ YouRename(t, n) ==
                  fileAt, sub, oldAt>>
 
 \* You or a file manager delete a type folder, put a file with its name in its place, take away write access, or
-\* fix it again. Files already inside it are the download-files model's business.
+\* fix it again. Files already inside it are the business of specs/download-files.
 FolderChangesOutsideMaglev(n) ==
   /\ \E s \in {"ok", "missing", "unwritable"} \ {health[n]} : health' = [health EXCEPT ![n] = s]
   /\ UNCHANGED <<sortOn, names, treeOk, download, oldAt>>
@@ -169,7 +169,7 @@ YouStart(picked, known, ty) ==
   /\ UNCHANGED <<sortOn, names, health, treeOk, fellBack, rowNote, bytesIn, fileAt, sub, oldAt>>
 
 \* Rust learns the type before writing a byte: a link's first answer from the server, or a magnet's file list
-\* (the torrent model checks which file decides). It fixes the folder from the record's flag. In the rejected
+\* (for a torrent, the largest chosen file decides). It fixes the folder from the record's flag. In the rejected
 \* "rustReclassifies" design it may read the server's answer differently from what the screen showed.
 TypeBecomesKnown ==
   /\ phase = "pending"
@@ -219,7 +219,7 @@ DownloadFinishes ==
 
 \* Picker folder only: copy into the record's folder inside the picked folder; when that type folder can't be
 \* made, into the picked folder itself, with the note. Without access the copy waits and the staged file stays.
-\* The staged-copy model checks the copy's own steps (a restart mid-copy, the copied marker, freeing staging).
+\* The copy's own steps (a restart mid-copy, the copied marker, freeing staging) are not modelled here.
 CopyToFolder ==
   /\ phase = "copying"
   /\ treeOk
