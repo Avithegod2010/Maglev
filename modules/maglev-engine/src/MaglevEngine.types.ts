@@ -183,7 +183,27 @@ export interface SubtitleZipEntry {
   base64: string;
 }
 
+/**
+ * What a debrid service said no to, as Rust names it (`debrid/errors.rs`). A code this app does not know is read as
+ * `DEBRID_UNKNOWN`. `DEBRID_UNAVAILABLE` is retried by itself.
+ */
+export type DebridCode =
+  | 'DEBRID_SIGN_IN'
+  | 'DEBRID_CONFIRM'
+  | 'DEBRID_ACCOUNT_CLOSED'
+  | 'DEBRID_PLAN'
+  | 'DEBRID_LIMIT'
+  | 'DEBRID_QUOTA'
+  | 'DEBRID_UNAVAILABLE'
+  | 'DEBRID_FAILED'
+  | 'DEBRID_REFUSED'
+  | 'DEBRID_NETWORK_REFUSED'
+  | 'DEBRID_GONE'
+  | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_UNKNOWN';
+
 export type EngineErrorCode =
+  | DebridCode
   | 'INVALID_SOURCE'
   | 'DUPLICATE'
   | 'METADATA_TIMEOUT'
@@ -289,6 +309,10 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  /** What to do with a torrent the debrid service doesn't have yet. Live, no restart. */
+  debrid_not_cached: 'ask' | 'fetch' | 'maglev';
+  /** Remove a finished torrent from the service. Live, no restart. */
+  debrid_remove_done: boolean;
 }
 
 /** `unreadable`: the setting is on but the file is missing, empty or has no rule we can read. */
@@ -515,6 +539,10 @@ export interface TelemetryEvent {
   torrents: Snapshot[];
   /** Downloads from http(s) links. Missing from an older engine. */
   downloads?: DownloadSnapshot[];
+  /** Torrents sent to a debrid service. Missing from an older engine, empty with no account. */
+  debridJobs?: DebridJob[];
+  /** Services Rust holds a key for, and whether it was refused. */
+  debridAccounts?: DebridAccountState[];
 }
 
 // ---------------------------------------------------------------------------
@@ -591,6 +619,121 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** The debrid job this file belongs to. Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". */
+  debridJobId?: string | null;
+  /** The file's key inside that job (its path in the torrent). */
+  fileKey?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Debrid services (TorBox, AllDebrid). Contract: handbook/engine-boundary.md "Debrid services".
+// ---------------------------------------------------------------------------
+
+export type DebridService = 'torbox' | 'alldebrid';
+
+/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
+export type DebridAccountStatus = 'ok' | 'sign_in';
+
+/** One entry of `debridAccounts()`. Never holds a key. */
+export interface DebridAccount {
+  service: DebridService;
+  connected: boolean;
+  state: DebridAccountStatus;
+  /** The account's user name, or null when not connected or the service did not say. */
+  name: string | null;
+  plan: 'free' | 'paid' | 'unknown';
+  /** Unix seconds when premium ends, or null when unknown or not applicable. */
+  premiumUntil: number | null;
+  isTrial: boolean;
+}
+
+/** The snapshot's `debridAccounts`: what Rust knows, which is how Kotlin learns a key was refused. */
+export interface DebridAccountState {
+  service: DebridService;
+  state: DebridAccountStatus;
+}
+
+/** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
+export interface DebridConnectStart {
+  userCode: string;
+  verifyUrl: string;
+  expiresInSec: number;
+  intervalSec: number;
+}
+
+export type DebridConnectState = 'waiting' | 'connected' | 'expired' | 'denied';
+
+export type DebridCached = 'yes' | 'no' | 'unknown';
+
+export interface DebridCheck {
+  cached: DebridCached;
+  /** The files the service lists for a cached torrent, or null when it did not say. */
+  files: { path: string; size: number | null }[] | null;
+}
+
+export type DebridPhase =
+  | 'checking'
+  | 'adding'
+  | 'ask'
+  | 'limit'
+  | 'cloud'
+  | 'choose'
+  | 'ready'
+  | 'downloading'
+  | 'sign_in'
+  | 'failed'
+  | 'removing'
+  | 'done'
+  /** A job that was removed or disconnected. */
+  | 'cancelled';
+
+export interface DebridJobFile {
+  /** The file's path in the torrent; the key `debridChooseFiles` takes. */
+  key: string;
+  path: string;
+  size: number | null;
+  chosen: boolean;
+  /** The link download for this file, once one started. */
+  downloadId: string | null;
+}
+
+export interface DebridJobError {
+  /** A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`. */
+  code: string;
+  message: string;
+}
+
+/** One torrent sent to a service. */
+export interface DebridJob {
+  id: string;
+  service: DebridService;
+  name: string;
+  phase: DebridPhase;
+  /** 0..1 while the service fetches the torrent; null when unknown. */
+  cloudProgress: number | null;
+  /** The service reports that nobody shares it. */
+  noPeers: boolean;
+  files: DebridJobFile[];
+  totalSize: number | null;
+  error: DebridJobError | null;
+  /** Epoch ms of the next automatic try, or null. */
+  retryAtMs: number | null;
+  /** A copy Maglev could not remove from the service. */
+  stillOnService: boolean;
+  /** Unix seconds. */
+  addedAt: number;
+}
+
+/** `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone. */
+export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend';
+
+export interface AddDebridOptions {
+  service: DebridService;
+  /** Keys of the files to take; omitted means all of them (or a choice later when there are several). */
+  onlyFiles?: string[];
+  folder?: string;
+  /** The user already agreed to have the service fetch an uncached torrent. */
+  approved?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -799,7 +942,9 @@ export interface MaglevEngineApi {
   /** The pending `resolveMetadata` then returns CANCELLED. */
   cancelResolve(infoHash: string): Promise<EngineResult>;
   addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string }>>;
-  listTorrents(): Promise<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>;
+  listTorrents(): Promise<
+    EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+  >;
   getDetail(id: string): Promise<EngineResult<Detail>>;
   pause(id: string): Promise<EngineResult>;
   resume(id: string): Promise<EngineResult>;
@@ -1009,6 +1154,31 @@ export interface MaglevEngineApi {
   /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
+  // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
+  /** Both services, connected or not. */
+  debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
+  /** Sign-in by device code (TorBox) or PIN (AllDebrid). Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  /** Kotlin saves the key when the user approved; the answer never holds it. */
+  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
+  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  /** Forgets the key and stops that service's jobs. */
+  debridDisconnect(service: DebridService): Promise<EngineResult>;
+  /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
+  debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>>;
+  /** Does the service have it? AllDebrid always answers `unknown` without a call. DEBRID_SIGN_IN with no key. */
+  debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
+  /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
+  addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;
+  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult>;
+  /** `'all'` or the keys of the files to take. */
+  debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult>;
+  /** Gives up on the service for this job and starts the torrent engine on the same source. */
+  debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>>;
+  /** For a download that waits for a link: get one now. INVALID_STATE when the job is not at that point. */
+  debridRefreshLink(jobId: string): Promise<EngineResult>;
   // Events
   onTelemetry(listener: (event: TelemetryEvent) => void): Unsubscribe;
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;

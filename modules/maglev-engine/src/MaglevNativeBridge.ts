@@ -1,7 +1,16 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
 import type {
   ActiveBlock,
+  AddDebridOptions,
   AddTorrentOptions,
+  DebridAccount,
+  DebridAccountState,
+  DebridCheck,
+  DebridConnectStart,
+  DebridConnectState,
+  DebridJob,
+  DebridJobAction,
+  DebridService,
   Detail,
   DownloadOptions,
   StreamProbe,
@@ -155,6 +164,9 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Link downloads
   'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
+  // Debrid: sign-in, lookups and everything that changes a job
+  'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
+  'debridChooseFiles', 'debridToTorrent', 'debridRefreshLink',
   // Feeds: "Check now" adds torrents
   'runFeedCheckNow',
 ];
@@ -164,6 +176,8 @@ export const READ_METHODS: readonly string[] = [
   'version', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
+  // Debrid: account reads, and the calls that only forget or cancel
+  'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
@@ -368,7 +382,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       sub('onTelemetry', (p) => {
         const torrents: Snapshot[] = Array.isArray(p) ? p : (p?.torrents ?? []);
         const downloads: DownloadSnapshot[] = Array.isArray(p?.downloads) ? p.downloads : [];
-        this.telemetryListeners.forEach((l) => l({ torrents, downloads }));
+        const debridJobs: DebridJob[] = Array.isArray(p?.debridJobs) ? p.debridJobs : [];
+        const debridAccounts: DebridAccountState[] = Array.isArray(p?.debridAccounts) ? p.debridAccounts : [];
+        this.telemetryListeners.forEach((l) => l({ torrents, downloads, debridJobs, debridAccounts }));
       }, false);
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
@@ -493,7 +509,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route<EngineResult<{ id: string; infoHash: string }>>('addTorrent', source, wire);
   }
   public listTorrents() {
-    return this.route<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>('listTorrents');
+    return this.route<
+      EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+    >('listTorrents');
   }
   public getDetail(id: string): Promise<EngineResult<Detail>> {
     return this.route('getDetail', id);
@@ -747,6 +765,49 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.route('refreshDownloadUrl', id, url, options);
+  }
+  // Debrid services. Keys stay in Kotlin: the only one that passes here is a pasted one, on its way in.
+  public debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>> {
+    return this.route('debridAccounts');
+  }
+  public debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>> {
+    return this.route('debridConnectStart', service);
+  }
+  public debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>> {
+    return this.route('debridConnectPoll', service);
+  }
+  public debridConnectCancel(service: DebridService): Promise<EngineResult> {
+    return this.route('debridConnectCancel', service);
+  }
+  public debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>> {
+    return this.route('debridSaveKey', service, key);
+  }
+  public debridDisconnect(service: DebridService): Promise<EngineResult> {
+    return this.route('debridDisconnect', service);
+  }
+  public debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>> {
+    return this.route('debridRefreshAccount', service);
+  }
+  public debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>> {
+    return this.route('debridCheck', service, source);
+  }
+  public addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>> {
+    // The module forwards options to Rust as JSON, so they keep their snake_case keys.
+    const wire = this.usingNative ? snakeizeKeys(options) : options;
+    return this.route('addDebridTorrent', source, wire);
+  }
+  public debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult> {
+    return this.route('debridJobAction', jobId, action);
+  }
+  public debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult> {
+    // One JSON string, so the module takes the same argument for "all" and for a list.
+    return this.route('debridChooseFiles', jobId, this.usingNative ? JSON.stringify(files) : files);
+  }
+  public debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>> {
+    return this.route('debridToTorrent', jobId);
+  }
+  public debridRefreshLink(jobId: string): Promise<EngineResult> {
+    return this.route('debridRefreshLink', jobId);
   }
   public setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult> {
     return this.route('setDownloadLimits', id, limits);
