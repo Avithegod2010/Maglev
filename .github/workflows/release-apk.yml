@@ -14,6 +14,10 @@ name: Build and Release Android APK
 # changed, so a release they can see keeps minSdk 24 and every APK within 150 MB, the latest mark stays on the newest
 # v<major>.<minor> they can install, and 1.1.2's window (20 releases, one of them the rolling beta prerelease) keeps
 # the newest release they can install.
+#
+# A release ships four APKs, maglev-update.json, its .sig and SHA256SUMS. The Accrescent APK set is off (Accrescent
+# isn't accepting new developers, and its rules forbid an app that updates itself): only a run started by hand with
+# `accrescent: true` builds it, in the fallback build below, with the release key, and attaches Maglev-<tag>.apks.
 
 on:
   push:
@@ -23,6 +27,10 @@ on:
     inputs:
       allow_unreachable:
         description: "Release even if apps on the previous version won't see this one in their updater"
+        type: boolean
+        default: false
+      accrescent:
+        description: "Also build and attach the Accrescent APK set (builds the APKs here instead of reusing main's)"
         type: boolean
         default: false
 
@@ -120,28 +128,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: node scripts/release-notes.js build "${{ github.ref_name }}" > /dev/null
 
-      - name: Setup Java
-        # TLC, the TLA+ model checker, runs on Java 11 or newer.
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache the model checker
-        # Same key as ci.yml; change both with TLA_VERSION in scripts/check-models.js.
-        uses: actions/cache@v6
-        with:
-          path: .cache/tla
-          key: tla-1.7.4
-
-      - name: Every state-machine model passes
-        # Same check as the Models job in ci.yml. Every later job needs this one, so a failing model builds and
-        # publishes no release. It also runs on a manual run, which can publish too.
-        run: npm run models
-
       - name: Find and download the CI APKs for this commit
         id: find
-        # Never fail the release because reuse was not possible; the build job is the fallback.
+        # Never fail the release because reuse was not possible; the build job is the fallback. A run asking for the
+        # Accrescent APK set builds everything itself: main's CI doesn't build the app bundle.
+        if: ${{ !inputs.accrescent }}
         continue-on-error: true
         timeout-minutes: 50
         shell: bash
@@ -196,23 +187,6 @@ jobs:
             fi
           done
           echo "ready=true" >> "$GITHUB_OUTPUT"
-          # Optional: the Accrescent APK set exists only when CI had the signing secrets.
-          mkdir -p reuse-apkset
-          if gh run download "$RUN" --name accrescent-apks --dir reuse-apkset 2>/dev/null && [ -f reuse-apkset/maglev.apks ]; then
-            BAD=0
-            mkdir -p "$RUNNER_TEMP/set" && unzip -q -o reuse-apkset/maglev.apks -d "$RUNNER_TEMP/set"
-            while IFS= read -r apk; do
-              CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
-              echo "$RELEASE_CERTS" | grep -qx "$CERT" || BAD=1
-            done < <(find "$RUNNER_TEMP/set" -name '*.apk')
-            if [ "$BAD" = 0 ]; then
-              echo "apkset=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::The APK set from run $RUN is not signed with the release key; releasing APKs only"
-            fi
-          else
-            echo "No accrescent-apks artifact on run $RUN; releasing APKs only"
-          fi
 
       - name: Upload reused APKs
         if: steps.find.outputs.ready == 'true'
@@ -220,15 +194,6 @@ jobs:
         with:
           name: release-apks
           path: reuse-apks/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload reused APK set
-        if: steps.find.outputs.apkset == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-apkset
-          path: reuse-apkset/maglev.apks
           if-no-files-found: error
           retention-days: 7
 
@@ -243,6 +208,43 @@ jobs:
             echo "Building APKs from scratch"
           fi
 
+  # Reused APKs come from main's CI run for this commit, which only counts when it succeeded: its Models job passed,
+  # or was skipped because the pull request's run had checked every model on the same tree. So the models run here
+  # only for the fallback build, before anything is built from a tree no run has checked.
+  models:
+    name: Models (fallback build)
+    needs: reuse
+    if: needs.reuse.outputs.found != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Setup Java
+        # TLC, the TLA+ model checker, runs on Java 11 or newer.
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache the model checker
+        # Same key as ci.yml; change both with TLA_VERSION in scripts/check-models.js.
+        uses: actions/cache@v6
+        with:
+          path: .cache/tla
+          key: tla-1.7.4
+
+      - name: Every state-machine model passes
+        # Every model, as on a pull request into main. build-apk needs this job, so a failing model builds and
+        # publishes no release.
+        run: npm run models
+
   rust-android:
     name: Rust Android
     needs: reuse
@@ -253,7 +255,7 @@ jobs:
 
   build-apk:
     name: Build Android APK
-    needs: [reuse, rust-android]
+    needs: [reuse, models, rust-android]
     if: needs.reuse.outputs.found != 'true'
     runs-on: ubuntu-latest
     # The release key lives only in this environment. A run started by hand on any other branch is refused here.
@@ -278,7 +280,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: 'npm'
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Setup Gradle (dependency and build cache)
         # Tags are not the default branch, so the cache is read-only here: it restores what main CI wrote.
@@ -339,7 +348,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
+          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace
 
       - name: Verify APK signing (the pinned release certificate)
         run: |
@@ -352,8 +361,8 @@ jobs:
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$(basename "$apk") is not signed with the pinned release certificate"; exit 1; }
           done
 
-      - name: Build signed APK set for Accrescent
-        if: env.MAGLEV_KEYSTORE_PATH != ''
+      - name: Build signed APK set for Accrescent (only when asked for)
+        if: inputs.accrescent
         env:
           MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
           MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
@@ -362,7 +371,7 @@ jobs:
           BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
         run: |
           set -euo pipefail
-          (cd android && ./gradlew bundleRelease --stacktrace)
+          (cd android && bash ../scripts/ci/gradle-retry.sh bundleRelease --stacktrace)
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
           JAR="$RUNNER_TEMP/bundletool.jar"
@@ -405,7 +414,7 @@ jobs:
           retention-days: 7
 
       - name: Upload APK set
-        if: env.MAGLEV_KEYSTORE_PATH != ''
+        if: inputs.accrescent
         uses: actions/upload-artifact@v7
         with:
           name: release-apkset
@@ -572,8 +581,8 @@ jobs:
       - name: The signed pulled list holds every release pulled so far, checked under the releases lock
         run: node scripts/update-manifest.js pulled --matches build-artifacts/maglev-update.json
 
-      - name: Download APK set (optional)
-        continue-on-error: true
+      - name: Download APK set (only when asked for)
+        if: inputs.accrescent
         uses: actions/download-artifact@v8
         with:
           name: release-apkset
