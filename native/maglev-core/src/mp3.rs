@@ -5,22 +5,25 @@
 //! small chunks; each chunk is encoded and written at once, so memory stays the size of one chunk however long the
 //! track is. There is no engine state and no JSON here: an encoder is a handle (see `jni.rs`).
 //!
-//! The file layout is the usual one: an ID3v2 tag (title, artist, cover) first, then the MP3 frames. LAME leaves an
-//! empty first frame for its Xing/Info header (frame count and seek table, which players need to show the right length
-//! of a variable-bit-rate file); `finish` writes the real header over it.
+//! The file layout is the usual one: an ID3v2.3 tag (title, artist, cover) first, then the MP3 frames. The tag is
+//! written here by hand, not by LAME: LAME writes version 2.4 but gives its frames plain instead of synchsafe sizes, so
+//! a strict reader cannot find the cover. Version 2.3 has plain sizes, and every player reads it. LAME leaves an empty
+//! first frame for its Xing/Info header (frame count and seek table, which players need to show the right length of a
+//! variable-bit-rate file); `finish` writes the real header over it, right after the tag.
 //!
-//! LAME API: <https://github.com/DoumanAsh/mp3lame-sys> (bindings), `lame.h` and `id3tag.c` in its `lame-4.0` folder.
+//! LAME API: <https://github.com/DoumanAsh/mp3lame-sys> (bindings), `lame.h` in its `lame-4.0` folder. Tag layout:
+//! <https://id3.org/id3v2.3.0>.
 
-use std::ffi::CString;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::os::raw::{c_int, c_uchar};
 use std::path::Path;
 
 use mp3lame_sys as lame;
+use parking_lot::Mutex;
 
-/// The longest cover LAME takes (`LAME_MAXALBUMART` in `lame.h`). Kotlin shrinks a bigger picture first; a picture over
-/// this is dropped here so the tag never fails the whole conversion.
+/// The longest cover put into the tag. Kotlin shrinks a bigger picture first; a picture over this is dropped here so
+/// the tag never fails the whole conversion.
 pub const MAX_COVER_BYTES: usize = 128 * 1024;
 
 /// Frames (samples per channel) handed to LAME in one call. Bounds the scratch buffer.
@@ -51,6 +54,8 @@ pub enum Mp3Error {
     Config,
     /// The file could not be written.
     Io,
+    /// The file could not be written because the storage is full.
+    NoSpace,
     /// LAME reported an error while encoding.
     Encode,
 }
@@ -108,10 +113,80 @@ impl Drop for Mp3Encoder {
     }
 }
 
-fn cstring(s: &str) -> Option<CString> {
-    // A title can't hold a NUL byte; cut at the first one rather than drop the whole tag.
-    let cut = s.split('\0').next().unwrap_or("");
-    CString::new(cut).ok()
+/// LAME fills process-wide tables (`pow43`, `adj43`) every time `lame_init_params` runs, and another handle may be
+/// reading them. The values are the same each time, but it is still a data race, so setting up is done one at a time.
+static LAME_SETUP: Mutex<()> = Mutex::new(());
+
+/// Splits a write error into "the storage is full" and everything else. Kotlin shows a different message for each.
+fn io_error(e: &std::io::Error) -> Mp3Error {
+    let full = e.kind() == std::io::ErrorKind::StorageFull
+        || matches!(e.raw_os_error(), Some(code) if code == libc::ENOSPC || code == libc::EDQUOT);
+    if full {
+        Mp3Error::NoSpace
+    } else {
+        Mp3Error::Io
+    }
+}
+
+/// A frame size or the tag size as four bytes of seven bits each (the ID3v2 tag header's size field).
+fn synchsafe(n: u32) -> [u8; 4] {
+    [(n >> 21) as u8 & 0x7f, (n >> 14) as u8 & 0x7f, (n >> 7) as u8 & 0x7f, n as u8 & 0x7f]
+}
+
+fn push_frame(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(id);
+    // ID3v2.3 frame sizes are plain big-endian (only the tag header's size is synchsafe).
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out.extend_from_slice(body);
+}
+
+/// Encoding 1 (UTF-16 with a byte order mark) is the one every ID3v2.3 reader takes for non-Latin text.
+fn push_text_frame(out: &mut Vec<u8>, id: &[u8; 4], text: &str) {
+    let mut body = vec![1u8, 0xFF, 0xFE];
+    for unit in text.chars().filter(|c| *c != '\0').collect::<String>().encode_utf16() {
+        body.extend_from_slice(&unit.to_le_bytes());
+    }
+    body.extend_from_slice(&[0, 0]);
+    push_frame(out, id, &body);
+}
+
+/// The picture's MIME type from its first bytes, or `None` for a format a tag reader would not show.
+fn cover_mime(cover: &[u8]) -> Option<&'static str> {
+    if cover.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if cover.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else {
+        None
+    }
+}
+
+/// The whole ID3v2.3 tag, or nothing when there is nothing to say.
+fn id3v23(title: &str, artist: &str, cover: &[u8]) -> Vec<u8> {
+    let mut frames = Vec::new();
+    if !title.is_empty() {
+        push_text_frame(&mut frames, b"TIT2", title);
+    }
+    if !artist.is_empty() {
+        push_text_frame(&mut frames, b"TPE1", artist);
+    }
+    if let Some(mime) = cover_mime(cover).filter(|_| cover.len() <= MAX_COVER_BYTES) {
+        // Text encoding 0 (Latin-1; the MIME type and the empty description are plain ASCII), picture type 3 (front cover).
+        let mut body = vec![0u8];
+        body.extend_from_slice(mime.as_bytes());
+        body.extend_from_slice(&[0, 3, 0]);
+        body.extend_from_slice(cover);
+        push_frame(&mut frames, b"APIC", &body);
+    }
+    if frames.is_empty() {
+        return Vec::new();
+    }
+    let mut tag = Vec::with_capacity(10 + frames.len());
+    tag.extend_from_slice(b"ID3\x03\x00\x00");
+    tag.extend_from_slice(&synchsafe(frames.len() as u32));
+    tag.extend_from_slice(&frames);
+    tag
 }
 
 impl Mp3Encoder {
@@ -119,28 +194,31 @@ impl Mp3Encoder {
     /// and gets LAME ready.
     pub fn create(path: &Path, spec: &Mp3Spec) -> Result<Self, Mp3Error> {
         spec.validate()?;
-        // SAFETY: every call below is on the handle just returned by `lame_init`, which is closed in `Drop` (also on
-        // the early returns, because `enc` owns it from the moment it exists).
+        // The file comes first so no early return can leave a LAME handle behind; the handle is made last and owned by
+        // `enc` from the moment it exists.
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| io_error(&e))?;
+        let mut out = BufWriter::with_capacity(64 * 1024, file);
+        let tag = id3v23(&spec.title, &spec.artist, &spec.cover);
+        out.write_all(&tag).map_err(|e| io_error(&e))?;
+        // SAFETY: `lame_init` takes no input. The handle is closed exactly once, in `Drop`.
         let gfp = unsafe { lame::lame_init() };
         if gfp.is_null() {
             return Err(Mp3Error::Config);
         }
-        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|_| Mp3Error::Io)?;
         let mut enc = Mp3Encoder {
             gfp,
-            out: BufWriter::with_capacity(64 * 1024, file),
+            out,
             channels: spec.channels as usize,
-            audio_start: 0,
+            audio_start: tag.len() as u64,
             scratch: vec![0; out_buffer_len(CHUNK_FRAMES).max(FLUSH_BYTES)],
         };
         enc.configure(spec)?;
-        enc.write_id3v2()?;
         Ok(enc)
     }
 
     fn configure(&mut self, spec: &Mp3Spec) -> Result<(), Mp3Error> {
         let g = self.gfp;
-        // SAFETY: `g` is a live handle; the setters only store numbers, and the tag setters copy the text and the picture.
+        // SAFETY: `g` is a live handle; the setters only store numbers.
         unsafe {
             lame::lame_set_in_samplerate(g, spec.sample_rate as c_int);
             lame::lame_set_num_channels(g, spec.channels as c_int);
@@ -155,48 +233,14 @@ impl Mp3Encoder {
             }
             // The Xing/Info header carries the length, so a player shows the right time without scanning the file.
             lame::lame_set_bWriteVbrTag(g, 1);
-            // The tag is written by hand, first in the file, so LAME must not put it into the encoder's output.
+            // The tag is written by hand, first in the file, so LAME must not put one into the encoder's output.
             lame::lame_set_write_id3tag_automatic(g, 0);
-            if !spec.title.is_empty() || !spec.artist.is_empty() || !spec.cover.is_empty() {
-                // Only when there is something to say: an ID3 tag with no fields would be a few useless bytes.
-                lame::id3tag_init(g);
-                lame::id3tag_v2_only(g);
-            }
-            if let (Some(id), Some(text)) = (cstring("TIT2"), cstring(&spec.title)) {
-                if !spec.title.is_empty() {
-                    lame::id3tag_set_textinfo_utf8(g, id.as_ptr(), text.as_ptr());
-                }
-            }
-            if let (Some(id), Some(text)) = (cstring("TPE1"), cstring(&spec.artist)) {
-                if !spec.artist.is_empty() {
-                    lame::id3tag_set_textinfo_utf8(g, id.as_ptr(), text.as_ptr());
-                }
-            }
-            if !spec.cover.is_empty() && spec.cover.len() <= MAX_COVER_BYTES {
-                // Returns -1 for a picture that is not JPEG, PNG or GIF: the file just has no cover.
-                lame::id3tag_set_albumart(g, spec.cover.as_ptr().cast(), spec.cover.len());
-            }
-            if lame::lame_init_params(g) < 0 {
-                return Err(Mp3Error::Config);
-            }
         }
-        Ok(())
-    }
-
-    fn write_id3v2(&mut self) -> Result<(), Mp3Error> {
-        // SAFETY: with a null buffer and size 0, `lame_get_id3v2_tag` only reports the size it needs.
-        let need = unsafe { lame::lame_get_id3v2_tag(self.gfp, std::ptr::null_mut(), 0) };
-        if need == 0 {
-            return Ok(());
+        let _one_at_a_time = LAME_SETUP.lock();
+        // SAFETY: as above; the lock keeps another handle from filling LAME's shared tables at the same time.
+        if unsafe { lame::lame_init_params(g) } < 0 {
+            return Err(Mp3Error::Config);
         }
-        let mut tag = vec![0 as c_uchar; need];
-        // SAFETY: `tag` holds `need` bytes.
-        let got = unsafe { lame::lame_get_id3v2_tag(self.gfp, tag.as_mut_ptr(), tag.len()) };
-        if got == 0 || got > tag.len() {
-            return Err(Mp3Error::Encode);
-        }
-        self.out.write_all(&tag[..got]).map_err(|_| Mp3Error::Io)?;
-        self.audio_start = got as u64;
         Ok(())
     }
 
@@ -219,7 +263,7 @@ impl Mp3Encoder {
             if n < 0 {
                 return Err(Mp3Error::Encode);
             }
-            self.out.write_all(&self.scratch[..n as usize]).map_err(|_| Mp3Error::Io)?;
+            self.out.write_all(&self.scratch[..n as usize]).map_err(|e| io_error(&e))?;
         }
         Ok(())
     }
@@ -233,8 +277,8 @@ impl Mp3Encoder {
         if n < 0 {
             return Err(Mp3Error::Encode);
         }
-        self.out.write_all(&self.scratch[..n as usize]).map_err(|_| Mp3Error::Io)?;
-        self.out.flush().map_err(|_| Mp3Error::Io)?;
+        self.out.write_all(&self.scratch[..n as usize]).map_err(|e| io_error(&e))?;
+        self.out.flush().map_err(|e| io_error(&e))?;
         // SAFETY: as above; the function returns the frame's size, or 0 when LAME wrote no header.
         let tag_len = unsafe { lame::lame_get_lametag_frame(self.gfp, self.scratch.as_mut_ptr(), self.scratch.len()) };
         if tag_len > self.scratch.len() {
@@ -242,10 +286,216 @@ impl Mp3Encoder {
         }
         if tag_len > 0 {
             let file = self.out.get_mut();
-            file.seek(SeekFrom::Start(self.audio_start)).map_err(|_| Mp3Error::Io)?;
-            file.write_all(&self.scratch[..tag_len]).map_err(|_| Mp3Error::Io)?;
-            file.flush().map_err(|_| Mp3Error::Io)?;
+            file.seek(SeekFrom::Start(self.audio_start)).map_err(|e| io_error(&e))?;
+            file.write_all(&self.scratch[..tag_len]).map_err(|e| io_error(&e))?;
+            file.flush().map_err(|e| io_error(&e))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    /// A path in the temp folder that does not exist yet, removed when dropped.
+    struct TmpFile(std::path::PathBuf);
+    impl TmpFile {
+        fn new() -> Self {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("maglev-mp3-test-{}-{n}.mp3", std::process::id()));
+            let _ = std::fs::remove_file(&p);
+            TmpFile(p)
+        }
+    }
+    impl Drop for TmpFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// `seconds` of a 440 Hz tone, interleaved when `channels` is 2.
+    fn tone(rate: u32, channels: u32, seconds: u32) -> Vec<i16> {
+        let mut v = Vec::new();
+        for i in 0..rate * seconds {
+            let s = ((i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 12_000.0) as i16;
+            for _ in 0..channels {
+                v.push(s);
+            }
+        }
+        v
+    }
+
+    fn make(spec: &Mp3Spec, seconds: u32) -> Vec<u8> {
+        let tmp = TmpFile::new();
+        let mut enc = Mp3Encoder::create(&tmp.0, spec).expect("create");
+        let mut pcm = tone(spec.sample_rate, spec.channels, seconds);
+        // Two calls, the first not a whole number of chunks, like the decoder hands sound over.
+        let cut = (pcm.len() / 3) & !1;
+        let (a, b) = pcm.split_at_mut(cut);
+        enc.encode(a).expect("encode");
+        enc.encode(b).expect("encode");
+        enc.finish().expect("finish");
+        std::fs::read(&tmp.0).unwrap()
+    }
+
+    fn spec(rate: u32, channels: u32, kbps: u32) -> Mp3Spec {
+        Mp3Spec { sample_rate: rate, channels, kbps, ..Default::default() }
+    }
+
+    fn jpeg(len: usize) -> Vec<u8> {
+        let mut v = vec![0xFF, 0xD8, 0xFF, 0xE0];
+        v.resize(len, 0xAB);
+        v
+    }
+
+    fn unsynchsafe(b: &[u8]) -> usize {
+        b.iter().fold(0usize, |acc, x| {
+            assert!(*x < 0x80, "size byte {x:#x} is not synchsafe");
+            (acc << 7) | *x as usize
+        })
+    }
+
+    /// Reads the tag at the start of `file`: its frames (id, body) and its total length.
+    fn read_tag(file: &[u8]) -> (Vec<(String, Vec<u8>)>, usize) {
+        assert_eq!(&file[..5], b"ID3\x03\x00", "ID3v2.3");
+        assert_eq!(file[5], 0, "no flags");
+        let size = unsynchsafe(&file[6..10]);
+        let mut frames = Vec::new();
+        let mut at = 10;
+        while at < 10 + size {
+            let id = String::from_utf8(file[at..at + 4].to_vec()).unwrap();
+            let len = u32::from_be_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
+            assert_eq!(&file[at + 8..at + 10], &[0, 0], "no frame flags");
+            frames.push((id, file[at + 10..at + 10 + len].to_vec()));
+            at += 10 + len;
+        }
+        assert_eq!(at, 10 + size, "frames fill the tag exactly");
+        (frames, 10 + size)
+    }
+
+    fn utf16(body: &[u8]) -> String {
+        assert_eq!(&body[..3], &[1, 0xFF, 0xFE], "UTF-16 with a byte order mark");
+        assert_eq!(&body[body.len() - 2..], &[0, 0], "terminated");
+        let units: Vec<u16> = body[3..body.len() - 2].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16(&units).unwrap()
+    }
+
+    /// The Xing/Info header must sit in the first frame, where its fixed position after the side info is: returns
+    /// (tag name, frames, bytes).
+    fn read_xing(file: &[u8], audio_start: usize) -> (String, u32, u32) {
+        let f = &file[audio_start..];
+        assert_eq!(f[0], 0xFF, "frame sync");
+        assert_eq!(f[1] & 0xE0, 0xE0, "frame sync");
+        let mpeg1 = (f[1] >> 3) & 3 == 3;
+        let mono = (f[3] >> 6) & 3 == 3;
+        let side = match (mpeg1, mono) {
+            (true, false) => 32,
+            (true, true) | (false, false) => 17,
+            (false, true) => 9,
+        };
+        let crc = if f[1] & 1 == 0 { 2 } else { 0 };
+        let at = 4 + crc + side;
+        let name = String::from_utf8(f[at..at + 4].to_vec()).unwrap();
+        let flags = u32::from_be_bytes(f[at + 4..at + 8].try_into().unwrap());
+        assert_eq!(flags & 3, 3, "frame count and byte count are present");
+        let frames = u32::from_be_bytes(f[at + 8..at + 12].try_into().unwrap());
+        let bytes = u32::from_be_bytes(f[at + 12..at + 16].try_into().unwrap());
+        (name, frames, bytes)
+    }
+
+    #[test]
+    fn tag_has_synchsafe_header_and_plain_frame_sizes_for_cover_and_long_title() {
+        let title: String = "音楽".repeat(100); // 200 characters, 600 bytes in UTF-8
+        let cover = jpeg(100_000);
+        let sp = Mp3Spec { title: title.clone(), artist: "Ünï Artist".into(), cover: cover.clone(), ..spec(44_100, 2, 0) };
+        let file = make(&sp, 2);
+        let (frames, tag_len) = read_tag(&file);
+        let ids: Vec<&str> = frames.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!(ids, ["TIT2", "TPE1", "APIC"]);
+        assert_eq!(utf16(&frames[0].1), title);
+        assert_eq!(utf16(&frames[1].1), "Ünï Artist");
+        let apic = &frames[2].1;
+        assert_eq!(apic[0], 0, "Latin-1 for the MIME type");
+        let mime_end = 1 + "image/jpeg".len();
+        assert_eq!(&apic[1..mime_end], b"image/jpeg");
+        assert_eq!(&apic[mime_end..mime_end + 3], &[0, 3, 0], "end of MIME, front cover, empty description");
+        assert_eq!(&apic[mime_end + 3..], &cover[..]);
+        // A 100000-byte picture is 0x0186A0 as a plain size: the byte 0xA0 would not be allowed in a synchsafe one.
+        let apic_at = 10 + (10 + frames[0].1.len()) + (10 + frames[1].1.len());
+        assert_eq!(&file[apic_at + 4..apic_at + 8], &(apic.len() as u32).to_be_bytes());
+        assert_eq!(file[tag_len], 0xFF, "the first MP3 frame follows the tag at once");
+    }
+
+    #[test]
+    fn xing_header_sits_in_the_first_frame_after_the_tag_vbr_stereo() {
+        let sp = Mp3Spec { title: "T".into(), cover: jpeg(5000), ..spec(44_100, 2, 0) };
+        let file = make(&sp, 3);
+        let (_, tag_len) = read_tag(&file);
+        let (name, frames, bytes) = read_xing(&file, tag_len);
+        assert_eq!(name, "Xing", "variable bit rate");
+        // 3 s at 44.1 kHz is about 115 frames of 1152 samples, plus the encoder delay.
+        assert!((110..=125).contains(&frames), "frames {frames}");
+        assert_eq!(bytes as usize, file.len() - tag_len, "the byte count covers the audio, not the tag");
+    }
+
+    #[test]
+    fn constant_128_kbps_has_an_info_header_and_no_tag_when_there_is_nothing_to_say() {
+        let file = make(&spec(44_100, 2, 128), 3);
+        assert_eq!(file[0], 0xFF, "no tag, so the audio starts at byte 0");
+        let (name, frames, bytes) = read_xing(&file, 0);
+        assert_eq!(name, "Info", "constant bit rate");
+        assert!((110..=125).contains(&frames), "frames {frames}");
+        assert_eq!(bytes as usize, file.len());
+        // 128 kbps is 16000 bytes a second.
+        assert!((45_000..=52_000).contains(&file.len()), "size {}", file.len());
+    }
+
+    #[test]
+    fn mono_48_khz_is_mpeg1_mono_with_the_header_in_place() {
+        let sp = Mp3Spec { artist: "A".into(), ..spec(48_000, 1, 0) };
+        let file = make(&sp, 2);
+        let (_, tag_len) = read_tag(&file);
+        let f = &file[tag_len..];
+        assert_eq!((f[1] >> 3) & 3, 3, "MPEG-1");
+        assert_eq!((f[2] >> 2) & 3, 1, "48 kHz");
+        assert_eq!((f[3] >> 6) & 3, 3, "mono");
+        let (_, frames, bytes) = read_xing(&file, tag_len);
+        assert!((80..=90).contains(&frames), "frames {frames}"); // 2 s * 48000 / 1152 = 83
+        assert_eq!(bytes as usize, file.len() - tag_len);
+    }
+
+    #[test]
+    fn a_picture_that_is_not_jpeg_or_png_or_is_too_big_is_left_out() {
+        let tag = id3v23("t", "", &[1, 2, 3]);
+        assert_eq!(read_tag(&tag).0.len(), 1);
+        let tag = id3v23("t", "", &jpeg(MAX_COVER_BYTES + 1));
+        assert_eq!(read_tag(&tag).0.len(), 1);
+        assert!(id3v23("", "", &[]).is_empty());
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.resize(64, 0);
+        let tag = id3v23("", "", &png);
+        let (frames, _) = read_tag(&tag);
+        assert!(frames[0].1.starts_with(b"\0image/png\0"));
+    }
+
+    #[test]
+    fn an_existing_file_is_refused_and_a_bad_setting_is_a_config_error() {
+        let tmp = TmpFile::new();
+        std::fs::write(&tmp.0, b"keep me").unwrap();
+        assert_eq!(Mp3Encoder::create(&tmp.0, &spec(44_100, 2, 0)).err(), Some(Mp3Error::Io));
+        assert_eq!(std::fs::read(&tmp.0).unwrap(), b"keep me");
+        let other = TmpFile::new();
+        assert_eq!(Mp3Encoder::create(&other.0, &spec(44_100, 6, 0)).err(), Some(Mp3Error::Config));
+        assert_eq!(Mp3Encoder::create(&other.0, &spec(44_100, 2, 100)).err(), Some(Mp3Error::Config));
+    }
+
+    #[test]
+    fn a_full_disk_is_told_apart_from_other_write_errors() {
+        assert_eq!(io_error(&std::io::Error::from_raw_os_error(libc::ENOSPC)), Mp3Error::NoSpace);
+        assert_eq!(io_error(&std::io::Error::from_raw_os_error(libc::EACCES)), Mp3Error::Io);
     }
 }
