@@ -145,6 +145,12 @@ pub struct DownloadOptions {
     pub parts: Option<PartsSpec>,
     /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
     pub extract_audio: bool,
+    /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
+    /// and path, never the query, and after a restart the download waits for a fresh link.
+    pub secret_link: bool,
+    /// The debrid job that started this download, and the file it is for.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -231,6 +237,11 @@ pub struct DlRecord {
     pub allowed_anyway: bool,
     /// Active time, finish time, bytes by network. Records from before 0.26 load with zeros.
     pub timing: Timing,
+    /// The link came from a debrid service and is a secret: saved without its query, never logged.
+    pub secret_link: bool,
+    /// The debrid job that owns this download, and the file of the torrent it holds.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
 }
 
 impl Default for DlRecord {
@@ -268,6 +279,9 @@ impl Default for DlRecord {
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
+            secret_link: false,
+            debrid_job_id: None,
+            file_key: None,
         }
     }
 }
@@ -583,12 +597,33 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
     r.final_url = r.final_url.as_deref().map(safe_url);
-    if has_secret_query(&r.url) {
+    if r.secret_link {
+        // A debrid link can carry its secret in the path (AllDebrid), so only the host stays.
+        r.url = origin_only(&r.url);
+        r.final_url = r.final_url.as_deref().map(origin_only);
+        r.needs_login = true;
+    } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
+}
+
+/// `scheme://host[:port]/` of a link, for a link whose whole path is a secret.
+fn origin_only(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => {
+            let mut o = u.clone();
+            o.set_path("/");
+            o.set_query(None);
+            o.set_fragment(None);
+            let _ = o.set_username("");
+            let _ = o.set_password(None);
+            o.to_string()
+        }
+        Err(_) => String::new(),
+    }
 }
 
 /// The page URL a download is added with: http(s) only, no blanks. `None` when there is nothing usable.
@@ -1350,6 +1385,11 @@ impl Downloads {
     }
 
     /// Is this download waiting for a new link? The engine uses it to turn a pasted duplicate into a refresh.
+    /// What a debrid job needs to know about the download it started: `None` when the user removed it.
+    pub fn child_state(&self, id: &str) -> Option<State> {
+        self.state_of(id)
+    }
+
     pub fn is_needs_link(&self, id: &str) -> bool {
         self.state_of(id) == Some(State::NeedsLink)
     }
@@ -1424,7 +1464,7 @@ impl Downloads {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }
 
-    fn network_blocked(&self) -> bool {
+    pub fn network_blocked(&self) -> bool {
         blocks_network(&self.blocked.lock())
     }
 
@@ -1659,6 +1699,9 @@ impl Downloads {
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 extract_audio: opts.extract_audio,
+                secret_link: opts.secret_link,
+                debrid_job_id: opts.debrid_job_id.clone(),
+                file_key: opts.file_key.clone(),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {
                     kind: s.kind,
@@ -1673,7 +1716,11 @@ impl Downloads {
             let mut rec = rec;
             let host_cookies = h.host_cookies();
             // Sign-in details stay in memory. Only the fact that they are needed is saved.
-            rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+            rec.needs_login = auth.is_some()
+                || h.cookie.is_some()
+                || !host_cookies.is_empty()
+                || has_secret_query(&rec.url)
+                || rec.secret_link;
             rec.link_login = auth.is_some();
             inner.live.insert(
                 id.clone(),
@@ -1892,7 +1939,11 @@ impl Downloads {
                 rec.url = clean.to_string();
                 rec.final_url = Some(reply.final_url.clone());
                 rec.status = None;
-                rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+                rec.needs_login = auth.is_some()
+                    || h.cookie.is_some()
+                    || !host_cookies.is_empty()
+                    || has_secret_query(&rec.url)
+                    || rec.secret_link;
                 rec.link_login = auth.is_some();
                 rec.allow_lan = opts.allow_lan;
                 rec.lan_pinned = pinned;
@@ -2020,6 +2071,8 @@ impl Downloads {
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
                     "extract_audio": r.extract_audio,
                     "folder": r.folder,
+                    "debrid_job_id": r.debrid_job_id,
+                    "file_key": r.file_key,
                     "added_at": r.added_at,
                     "error": r.error,
                     "notice": r.notice,
@@ -3494,6 +3547,25 @@ mod tests {
         assert!(!text.contains("abc") && !text.contains("zzz"));
         // The copy in memory keeps what it needs to go on.
         assert!(rec.url.contains("X-Amz-Signature"));
+    }
+
+    // A debrid link is a secret even when its query looks harmless: the saved copy keeps only host and path.
+    #[test]
+    fn a_secret_link_is_saved_without_its_query_and_waits_for_a_fresh_one() {
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: "https://cdn.test/dl/abc123?id=1".into(),
+            secret_link: true,
+            debrid_job_id: Some("dj_1".into()),
+            file_key: Some("a.mkv".into()),
+            ..DlRecord::default()
+        };
+        let p = persisted(&rec);
+        assert_eq!(p.url, "https://cdn.test/");
+        assert!(p.needs_login && p.secret_link);
+        assert_eq!(p.debrid_job_id.as_deref(), Some("dj_1"));
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("id=1") && !text.contains("abc123"));
     }
 
     #[test]
