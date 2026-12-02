@@ -274,7 +274,6 @@ struct MoveEntry {
 struct MoveJob {
     id: String,
     hash: Id20,
-    handle: Handle20,
     torrent_bytes: Bytes,
     only_files: Option<Vec<usize>>,
     old_folder: PathBuf,
@@ -1805,6 +1804,9 @@ impl MaglevEngine {
             }
             _ => None,
         };
+        if restart_lock.is_some() {
+            self.reject_if_moving(&id)?;
+        }
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: the user freed space, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
@@ -1931,6 +1933,11 @@ impl MaglevEngine {
     }
 
     /// User actions are refused while a torrent's files are moving.
+    ///
+    /// A move holds the tick lock only to pause the torrent and to swap it to the new folder; the copy in
+    /// between runs without it. So a caller that takes the tick lock and then touches a torrent's handle must
+    /// call this again after the lock is taken: a check made before the wait can be stale by then, and an
+    /// unpause or re-add during the copy would start the torrent writing to files that are being moved.
     fn reject_if_moving(&self, id: &str) -> Result<(), EngineError> {
         if self.moves.lock().contains_key(id) {
             return Err(EngineError::new(
@@ -1941,13 +1948,9 @@ impl MaglevEngine {
         Ok(())
     }
 
-    /// A governance pass for callers that just changed something. Skipped while a move holds the
-    /// tick lock, so the caller is not blocked for the whole move; the loop's next pass catches up.
+    /// A governance pass for callers that just changed something.
     async fn tick_soon(&self) {
-        let idle = self.moves.lock().is_empty();
-        if idle {
-            self.tick().await;
-        }
+        self.tick().await;
     }
 
     pub fn recheck(&self, id: &str) -> Result<(), EngineError> {
@@ -1979,6 +1982,7 @@ impl MaglevEngine {
             // Holding the tick lock keeps the governance pass (and its stale-entry sweep) away from
             // this torrent between the delete and the re-add, so its Maglev metadata survives.
             let _tick = self.tick_lock.lock().await;
+            self.reject_if_moving(id)?;
             self.session
                 .delete(TorrentIdOrHash::Hash(hash), false)
                 .await
@@ -2232,6 +2236,7 @@ impl MaglevEngine {
         let freed = self.run(DELETE_TIMEOUT, async {
             let _tick = self.tick_lock.lock().await;
             // The state may have changed while this call waited for the lock.
+            self.reject_if_moving(&id)?;
             let was_live = match h.stats().state {
                 TorrentStatsState::Live => true,
                 TorrentStatsState::Paused => false,
@@ -2335,6 +2340,7 @@ impl MaglevEngine {
         };
         let _tick = self.tick_lock.lock().await;
         // The state may have changed while this call waited for the lock.
+        self.reject_if_moving(id)?;
         if !self.is_active_transfer(id, h) {
             return Err(not_running());
         }
@@ -2771,7 +2777,6 @@ impl MaglevEngine {
             id: id.clone(),
             hash,
             only_files: h.only_files(),
-            handle: h,
             torrent_bytes,
             old_folder,
             new_folder,
@@ -2830,13 +2835,22 @@ impl MaglevEngine {
     }
 
     /// Moves the torrent's files and re-adds it at the new folder: pause, rename each file (copy and remove across
-    /// volumes), forget and re-add, then check. A failure moves the files back. Holds the tick lock for the whole move.
+    /// volumes), forget and re-add, then check. A failure moves the files back. `tick_lock` is held only around
+    /// the initial pause and the session delete/re-add swap — never across the blocking copy or rollback — so
+    /// rule changes keep reaching other torrents right away.
     async fn do_move(&self, job: &MoveJob) -> Result<(), EngineError> {
-        let _tick = self.tick_lock.lock().await;
         let old = job.old_folder.to_string_lossy().into_owned();
         let new = job.new_folder.to_string_lossy().into_owned();
-        // The user-visible state (paused_by, queued) stays in the metadata; only the handle is stopped.
-        self.ensure_paused(&job.handle).await;
+        {
+            let _tick = self.tick_lock.lock().await;
+            // The user-visible state (paused_by, queued) stays in the metadata; only the handle is stopped.
+            // A Recheck between the start of the move and this lock replaces the handle, so pause the one
+            // the session holds now, not the one saved when the move started.
+            match self.find(job.hash) {
+                Some(h) => self.ensure_paused(&h).await,
+                None => return Err(EngineError::not_found()),
+            }
+        }
         let only_files = job.only_files.clone();
 
         let done = match execute_moves(&job.moves, &job.progress) {
@@ -2851,31 +2865,39 @@ impl MaglevEngine {
         };
 
         // Same path as Recheck: forget the torrent, then add it back at the new folder.
-        let forgotten = self
-            .session
-            .delete(TorrentIdOrHash::Hash(job.hash), false)
-            .await;
-        if let Err(e) = forgotten {
-            rollback(&done);
-            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-            let (code, message) = classify_runtime_error(&format!("{e:#}"));
-            return Err(EngineError::new(code, message));
-        }
-        if let Err(e) = self
-            .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new)
-            .await
-        {
-            // Put the files and the torrent back where they were.
-            rollback(&done);
-            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-            if let Err(back) = self
-                .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old)
-                .await
-            {
-                warn!("could not add the torrent back after a failed move: {back}");
+        let swap_err = {
+            let _tick = self.tick_lock.lock().await;
+            match self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
+                Err(e) => {
+                    let (code, message) = classify_runtime_error(&format!("{e:#}"));
+                    Some((true, EngineError::new(code, message)))
+                }
+                Ok(()) => match self
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new)
+                    .await
+                {
+                    Ok(()) => None,
+                    Err(e) => Some((false, e)),
+                },
             }
-            let (code, message) = match e.code {
-                ErrorCode::DiskFull | ErrorCode::Permission => (e.code, e.message),
+        };
+        if let Some((delete_failed, err)) = swap_err {
+            rollback(&done);
+            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
+            if delete_failed {
+                return Err(err);
+            }
+            {
+                let _tick = self.tick_lock.lock().await;
+                if let Err(back) = self
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old)
+                    .await
+                {
+                    warn!("could not add the torrent back after a failed move: {back}");
+                }
+            }
+            let (code, message) = match err.code {
+                ErrorCode::DiskFull | ErrorCode::Permission => (err.code, err.message),
                 _ => (
                     ErrorCode::Internal,
                     "Couldn't move the files. Try again.".to_string(),
@@ -3705,6 +3727,9 @@ impl MaglevEngine {
     /// `nativeSetHealth`: `tag` is a health tag, or `""` to clear it.
     pub fn set_health(self: &Arc<Self>, id: &str, tag: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        // A moving torrent is paused by the move and its files are being copied. Clearing a full disk
+        // here would restart it in the middle of the copy (the copy frees space on the source).
+        self.reject_if_moving(&id)?;
         let tag = tag.trim();
         if !tag.is_empty() && !is_health_tag(tag) {
             return Err(EngineError::new(
@@ -3731,6 +3756,9 @@ impl MaglevEngine {
             }
             _ => None,
         };
+        if restart_lock.is_some() {
+            self.reject_if_moving(&id)?;
+        }
         let previous: Option<String> = self
             .meta
             .lock()
@@ -3836,7 +3864,9 @@ impl MaglevEngine {
             .get(id)
             .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
             .unwrap_or(false);
-        if rq_state(&h.stats()) != RqState::Error || user_paused {
+        // A move owns the torrent until it ends; the move's re-add starts it again.
+        let moving = self.moves.lock().contains_key(id);
+        if rq_state(&h.stats()) != RqState::Error || user_paused || moving {
             return Ok(());
         }
         let restarted = self.run(OP_TIMEOUT, async {
@@ -3870,6 +3900,7 @@ impl MaglevEngine {
         op: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, EngineError> {
         let _tick = self.tick_lock.lock().await;
+        self.reject_if_moving(id)?;
         let was_live = match h.stats().state {
             TorrentStatsState::Live => true,
             TorrentStatsState::Paused => false,
@@ -4265,6 +4296,116 @@ mod tests {
         ));
         assert_eq!(m.paused_by.as_deref(), Some("wifi_only"));
         assert!(!m.queued);
+    }
+
+    #[test]
+    fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
+        let base = std::env::temp_dir().join(format!("maglev-move-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+
+        // Single-file local torrents with no trackers, so no network traffic runs.
+        let add = |file: &str, bencoded: &[u8], queued: bool| -> String {
+            let tpath = base.join(file);
+            std::fs::write(&tpath, bencoded).unwrap();
+            let resolved = engine
+                .run(
+                    Duration::from_secs(10),
+                    engine.resolve_source(&Source::File(tpath.to_string_lossy().into_owned()), "", None),
+                )
+                .unwrap()
+                .unwrap();
+            let id = resolved.info_hash.clone();
+            engine.meta.lock().insert(&id, TorrentMeta { timing: Timing::new(), queued, ..Default::default() });
+            engine
+                .run(Duration::from_secs(10), engine.add_resolved(&resolved, &AddOptions::default()))
+                .unwrap()
+                .unwrap();
+            id
+        };
+        let tid = add(
+            "a.torrent",
+            b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+            true,
+        );
+        let mid = add(
+            "b.torrent",
+            b"d4:infod6:lengthi16384e4:name5:b.bin12:piece lengthi16384e6:pieces20:abcdefghijabcdefghijee",
+            false,
+        );
+        assert_ne!(tid, mid);
+        assert_eq!(engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()), None);
+
+        // The state a real move holds while it copies: the torrent is marked MOVING, its handle was paused
+        // under the tick lock, and the tick lock has been let go (do_move's first locked step, then the copy).
+        let (_, mhash) = MaglevEngine::parse_id(&mid).unwrap();
+        let mh = engine.find(mhash).unwrap();
+        engine.moves.lock().insert(
+            mid.clone(),
+            Arc::new(MoveEntry {
+                progress: Arc::new(MoveProgress::new(16384)),
+                name: "b.bin".to_string(),
+                total_bytes: 16384,
+                progress_bytes: 0,
+                finished: false,
+                folder: dl.to_string_lossy().into_owned(),
+            }),
+        );
+        engine
+            .run(OP_TIMEOUT, async {
+                let _tick = engine.tick_lock.lock().await;
+                engine.ensure_paused(&mh).await;
+            })
+            .unwrap();
+        engine.meta.lock().update(&mid, |m| m.health = Some(HEALTH_STORAGE_FULL.to_string()));
+
+        // Rules reach the other torrent at once, not after the copy (OP_TIMEOUT is 20 s).
+        let quick = Duration::from_secs(5);
+        let started = Instant::now();
+        engine.set_transfers_allowed(false, "vpn_required").unwrap();
+        assert!(started.elapsed() < quick, "a rule waited {:?}", started.elapsed());
+        assert_eq!(
+            engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()),
+            Some("vpn_required"),
+        );
+
+        let started = Instant::now();
+        engine.set_transfers_allowed(true, "vpn_required").unwrap();
+        assert!(started.elapsed() < quick, "a rule waited {:?}", started.elapsed());
+        assert_eq!(
+            engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()),
+            None,
+        );
+
+        // The copy frees space on the old folder, so the free-space poll may try to clear storage_full.
+        // That must not restart the torrent mid-copy: it is refused and the tag stays.
+        let busy = |r: Result<(), EngineError>| matches!(r, Err(e) if e.code == ErrorCode::Unsupported);
+        assert!(busy(engine.set_health(&mid, "")));
+        assert_eq!(
+            engine.meta.lock().get(&mid).and_then(|m| m.health.clone()).as_deref(),
+            Some(HEALTH_STORAGE_FULL),
+        );
+        // Every path that takes the tick lock and then touches the handle checks for the move after the lock.
+        // The file scan's recheck (files came back) is one of them.
+        assert!(busy(engine.run(OP_TIMEOUT, engine.recheck_async(&mid, mhash, &mh, None)).unwrap()));
+        assert!(busy(engine.run(OP_TIMEOUT, engine.restart_peer_sources(&mid, &mh)).unwrap()));
+        assert!(busy(
+            engine
+                .run(OP_TIMEOUT, engine.with_paused(&mid, &mh, || Ok::<(), String>(())))
+                .unwrap()
+        ));
+        assert!(engine.find(mhash).is_some(), "the moving torrent was forgotten");
+
+        engine.moves.lock().clear();
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
