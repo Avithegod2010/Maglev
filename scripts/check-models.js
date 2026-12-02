@@ -5,6 +5,15 @@
 //   node scripts/check-models.js                       every .cfg under specs/
 //   node scripts/check-models.js specs/share-handoff   one folder (or one .cfg file)
 //   node scripts/check-models.js --jobs 2              use 2 cores (default: every core)
+//   node scripts/check-models.js --skip-unchanged      skip a folder whose files haven't changed since all its models
+//                                                      last passed, except the must-pass models (CI on most runs)
+//   node scripts/check-models.js --must-pass           only the must-pass models
+//
+// The must-pass models are the shipped designs (expected to pass) of the features listed in MUST_PASS_FOLDERS. They
+// run on every --skip-unchanged run. The rejected designs (expected to fail) and the other folders run only when
+// something in their folder changed. "Unchanged" means the sha256 of every file in the folder, the TLC version and
+// this script are all the same as on a run where every model in the folder passed: that run leaves a marker in
+// .cache/models/passed/. A model only reads files in its own folder, so the same folder gives the same results.
 //
 // Models run side by side, one TLC (one Java process) each, sharing the cores: a heavy model gets half of them as TLC
 // workers, every other model one. The heaviest start first, by the times of the last run on this machine
@@ -38,6 +47,12 @@ const JAR = path.join(CACHE, 'tla2tools.jar');
 // What this script remembers between runs: how long each model took (timings.json).
 const STATE = path.join(ROOT, '.cache', 'models');
 const TIMINGS = path.join(STATE, 'timings.json');
+const PASSED = path.join(STATE, 'passed');
+// Features whose shipped design is checked on every run, changed or not: the updater, the transfer rules, link
+// downloads, the service restart, torrents, file downloads and the beta channel. A folder not there yet is ignored.
+const MUST_PASS_FOLDERS = new Set([
+  'app-updater', 'transfer-rules', 'link-downloads', 'service-restart', 'torrents', 'download-files', 'beta-channel',
+]);
 // CI caches .cache/tla under a key with this version in it, so change both together.
 const TLA_VERSION = '1.7.4';
 const JAR_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
@@ -282,17 +297,21 @@ function writeTimings(timings) {
   }
 }
 
-/** The options after the script name: { target, jobs }. Stops with a message on anything else. */
+/** The options after the script name. Stops with a message on anything else. */
 function parseArgs(argv) {
-  const opts = { target: null, jobs: null };
+  const opts = { target: null, jobs: null, skipUnchanged: false, mustPass: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--jobs') {
+    if (a === '--skip-unchanged') {
+      opts.skipUnchanged = true;
+    } else if (a === '--must-pass') {
+      opts.mustPass = true;
+    } else if (a === '--jobs') {
       const n = Number(argv[++i]);
       if (!Number.isInteger(n) || n < 1) stop('--jobs needs a whole number of 1 or more.');
       opts.jobs = n;
     } else if (a.startsWith('-')) {
-      stop(`Unknown option ${a}. Pass a folder or a .cfg file under specs/, or nothing for all of them, and optionally --jobs <n>.`);
+      stop(`Unknown option ${a}. Pass a folder or a .cfg file under specs/, or nothing for all of them, and optionally --jobs <n>, --skip-unchanged or --must-pass.`);
     } else if (opts.target === null) {
       opts.target = a;
     } else {
@@ -300,6 +319,40 @@ function parseArgs(argv) {
     }
   }
   return opts;
+}
+
+/** The folder right under specs/ that holds this file (the feature), or the file's own folder outside specs/. */
+function featureDir(file) {
+  const rel = path.relative(SPECS, file);
+  return rel.startsWith('..') ? path.dirname(file) : path.join(SPECS, rel.split(path.sep)[0]);
+}
+
+/** Every file under dir, sorted, as paths relative to dir. */
+function listFiles(dir, prefix = '') {
+  const out = [];
+  for (const entry of fs.readdirSync(path.join(dir, prefix), { withFileTypes: true })) {
+    const rel = path.join(prefix, entry.name);
+    if (entry.isDirectory()) out.push(...listFiles(dir, rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out.sort();
+}
+
+/** The marker name for a feature folder as it is now: its name and a hash of its files, TLC and this script. */
+function markerFor(dir) {
+  const h = crypto.createHash('sha256');
+  h.update(`tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\n`);
+  for (const rel of listFiles(dir)) {
+    h.update(`${rel.split(path.sep).join('/')}\0`);
+    h.update(fs.readFileSync(path.join(dir, rel)));
+    h.update('\0');
+  }
+  return `${path.basename(dir)}-${h.digest('hex').slice(0, 32)}`;
+}
+
+/** A must-pass model: a shipped design (expected to pass) of a feature in MUST_PASS_FOLDERS. */
+function isMustPass(m) {
+  return MUST_PASS_FOLDERS.has(path.basename(featureDir(m.cfg))) && m.expect?.kind === 'pass';
 }
 
 /** A model to run: its file, its name as printed, and what it should do; or the reason it can't run. */
@@ -412,19 +465,63 @@ async function main() {
   }
   await ensureJar();
 
-  const models = cfgs.map(planModel);
+  const planned = cfgs.map(planModel);
+  const dirs = [...new Set(planned.map((m) => featureDir(m.cfg)))].sort();
+  const markers = new Map(dirs.map((d) => [d, markerFor(d)]));
+  const unchanged = new Set(dirs.filter((d) => fs.existsSync(path.join(PASSED, markers.get(d)))));
+  let models = planned;
+  if (opts.mustPass) models = models.filter(isMustPass);
+  if (opts.skipUnchanged) {
+    models = models.filter((m) => isMustPass(m) || !unchanged.has(featureDir(m.cfg)));
+    for (const d of dirs) {
+      const skipped = planned.filter((m) => featureDir(m.cfg) === d && !models.includes(m)).length;
+      if (skipped && unchanged.has(d)) {
+        console.log(`SKIP ${path.basename(d)}: ${skipped} model${skipped === 1 ? '' : 's'} unchanged since they last all passed`);
+      }
+    }
+  }
+
   const cores = opts.jobs ?? os.availableParallelism();
   const timings = readTimings();
   const t0 = Date.now();
-  const results = await runAll(models, cores, timings);
+  const results = models.length ? await runAll(models, cores, timings) : [];
   for (let i = 0; i < models.length; i++) {
     if (results[i].elapsed !== undefined) timings[models[i].name] = Math.round(results[i].elapsed * 10) / 10;
   }
   writeTimings(timings);
+  rememberPassed(dirs, markers, unchanged, models, results);
   const failed = results.filter((r) => !r.ok).length;
+  const skipped = planned.length - models.length;
   console.log(`\n${models.length - failed} of ${models.length} models gave the expected result.`);
-  console.log(`(${((Date.now() - t0) / 1000).toFixed(0)}s on ${cores} cores)`);
+  console.log(`(${((Date.now() - t0) / 1000).toFixed(0)}s on ${cores} cores${skipped ? `; ${skipped} not run` : ''})`);
   process.exit(failed ? 1 : 0);
+}
+
+/**
+ * Leaves a marker for each feature folder whose models all passed: each one ran and passed in this run, or the folder
+ * was unchanged since a run where they all did, and none failed now. Removes the folder's older markers and the marker
+ * of any folder with a failure. Never fails the run.
+ */
+function rememberPassed(dirs, markers, unchanged, models, results) {
+  try {
+    fs.mkdirSync(PASSED, { recursive: true });
+    const existing = fs.readdirSync(PASSED);
+    for (const d of dirs) {
+      const here = models.map((m, i) => [m, results[i]]).filter(([m]) => featureDir(m.cfg) === d);
+      const ranOk = new Set(here.filter(([, r]) => r.ok).map(([m]) => m.cfg));
+      const anyFailed = here.some(([, r]) => !r.ok);
+      const allPassed = !anyFailed && (unchanged.has(d) || findCfgs(d).every((cfg) => ranOk.has(cfg)));
+      const name = path.basename(d);
+      for (const f of existing) {
+        if (f.startsWith(`${name}-`) && /^[0-9a-f]{32}$/.test(f.slice(name.length + 1)) && (f !== markers.get(d) || !allPassed)) {
+          fs.rmSync(path.join(PASSED, f), { force: true });
+        }
+      }
+      if (allPassed) fs.writeFileSync(path.join(PASSED, markers.get(d)), '');
+    }
+  } catch {
+    // Only lets a later run skip work; a run never fails over it.
+  }
 }
 
 function indent(text) {
