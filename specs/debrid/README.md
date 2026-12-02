@@ -1,12 +1,15 @@
 # Debrid: download a torrent through your own account
 
-A debrid service (TorBox, Real-Debrid, AllDebrid) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one.
+A debrid service (TorBox, AllDebrid, Real-Debrid) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one. The full design is [handbook/designs/debrid.md](../../handbook/designs/debrid.md).
 
-Five things can go wrong, and the model checks each:
+Eight things can go wrong, and the model checks each:
 
 - The service doesn't have the torrent yet. Fetching it takes one of your account's active slots (TorBox free has one).
+- The service can't say whether it has a torrent without adding it (AllDebrid, Real-Debrid). Maglev adds it to look, and must take that copy off again before it asks you anything.
+- An add times out, or Android closes Maglev just after sending it, and the next try adds the same torrent twice.
 - The account stops working: you revoked it on the website, the service rotated the key, or the token can't be refreshed.
-- The direct link expires halfway through the file, or stops working when your phone changes network (Real-Debrid allows one IP at a time).
+- The direct link expires halfway through the file, or stops working when your phone changes network.
+- Maglev removes the torrent from the service while the file still needs a fresh link from it.
 - You disconnect the account while a download is running.
 - The torrent engine and the service download the same torrent.
 
@@ -18,43 +21,57 @@ node scripts/check-models.js specs/debrid
 
 ## States
 
-One torrent sent to a debrid service. The chart shows the design to build (`Debrid.cfg`). `<service>` is the connected service's name, for example TorBox.
+One torrent sent to a debrid service. The chart shows the design to build (`Debrid.cfg`). `<service>` is the connected service's name, for example TorBox. Android closing Maglev can happen in any state; the job record is on disk, so the job comes back where it was, except that a running file waits for a fresh link.
 
 ```mermaid
 stateDiagram-v2
-  state "Checking <service>…" as Checking
-  state "<service> doesn't have this yet (Wait for it / Download with Maglev)" as Ask
-  state "Your <service> account is busy (Try again)" as Limit
-  state "Waiting for <service> · 42%" as Cloud
-  state "<service> couldn't fetch this torrent" as Failed
-  state "Getting a link…" as Ready
+  state "Checking <service>" as Checking
+  state "Sending to <service>" as Adding
+  state "<service> doesn't have this yet (Fetch it on <service> / Download with Maglev)" as Ask
+  state "Your <service> account is full (Try again)" as Limit
+  state "<service> is fetching it · 42%" as Cloud
+  state "<service> couldn't fetch this" as Failed
+  state "Getting a link from <service>" as Ready
   state "Downloading via <service>" as Downloading
   state "Sign in to <service> again" as SignIn
+  state "Removing from <service>" as Removing
   state "Downloaded" as Done
-  state "Removed, or handed to Maglev's downloader" as Cancelled
+  state "Removed, or handed to Maglev" as Cancelled
 
-  [*] --> Checking: you pick "Download via <service>" on Add torrent
-  Checking --> Ready: the service already has it
-  Checking --> Ask: it doesn't (setting "Ask")
-  Checking --> Cloud: it doesn't (setting "Always wait there")
-  Checking --> Limit: every slot or today's adds are used
-  Ask --> Checking: you tap Wait for it on <service>
-  Limit --> Checking: you tap Try again
+  [*] --> Checking: you pick TorBox on Add torrent
+  [*] --> Adding: you pick AllDebrid (or Real-Debrid) on Add torrent
+  Checking --> Adding: it has it, or you already agreed to wait
+  Checking --> Ask: it doesn't
+  Adding --> Ready: added, and it has the files
+  Adding --> Cloud: added, it doesn't have them, you agreed to wait
+  Adding --> Removing: added only to look, it doesn't have them
+  Removing --> Ask: the look-only copy is gone
+  Adding --> Limit: every slot or today's adds are used
+  Adding --> Adding: answer lost, so look the copy up by hash first
+  Ask --> Adding: you tap Fetch it on <service>
+  Limit --> Checking: you tap Try again (AllDebrid goes to Sending)
   Cloud --> Ready: the service finishes
   Cloud --> Failed: dead torrent, too big, refused
   Ready --> Downloading: Maglev gets a direct link
   Downloading --> Ready: link expired, network changed, or Maglev restarted
-  Downloading --> Done: all bytes arrive
+  Downloading --> Removing: all bytes arrive (Remove after download on)
+  Downloading --> Done: all bytes arrive (Remove after download off)
+  Removing --> Done: removed after download
   Checking --> SignIn: "bad token"
+  Adding --> SignIn: "bad token"
   Cloud --> SignIn: "bad token"
   Ready --> SignIn: "bad token"
-  SignIn --> Checking: you sign in again
-  Ask --> Cancelled: Download with Maglev, or Cancel
-  Limit --> Cancelled: Download with Maglev, or Cancel
-  Failed --> Cancelled: Download with Maglev, or Remove
-  SignIn --> Cancelled: Download with Maglev, or Cancel
-  Cloud --> Cancelled: Download with Maglev, Remove, or Disconnect
+  SignIn --> Adding: you sign in again
+  Ask --> Removing: Download with Maglev, or Cancel
+  Limit --> Removing: Download with Maglev, or Cancel
+  Failed --> Removing: Download with Maglev, or Remove
+  SignIn --> Removing: Download with Maglev, or Cancel
+  Cloud --> Removing: Download with Maglev, or Remove
+  Removing --> Cancelled: removed after a cancel
+  Cloud --> Cancelled: Disconnect
 ```
+
+`Removing` is three states in the model (`dropping`, `cancelling`, `cleaning`), one per place it goes next. The Transfers row shows `dropping` as "Checking `<service>`", since you haven't been asked anything yet.
 
 The direct link needs no token, so a revoked account does not stop a file that is already downloading. It only stops at the next call to the service, for example the next fresh link.
 
@@ -65,63 +82,79 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 | Rule | In plain words |
 |---|---|
 | `OnlyConnectedService` | Nothing reaches a debrid service unless you connected an account with it: no magnet, no token, no call. |
-| `NoSlotWithoutTap` | The service fetches a torrent it didn't have only after you tap "Wait for it on `<service>`", or chose "Always wait there" in Settings. |
-| `RevokedNeverLoops` | A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again". Maglev doesn't keep calling. |
+| `NoSlotWithoutTap` | The service fetches a torrent it didn't have only after you tap "Fetch it on <service>", or chose "Fetch it there" under "If the service doesn't have it" in Settings. |
+| `AskLeavesNothing` | When Maglev asks whether to fetch it there, nothing it added only to look is still on your account. |
+| `OneCopy` | One add per torrent. A lost answer or a restart never puts a second copy on your account. |
+| `RevokedNeverLoops` | A revoked or expired token gets one "bad token" answer, then the job waits for "Sign in again". Maglev doesn't keep calling, even after a restart. |
 | `ResumeNotRestart` | A fresh link continues the file when the server supports Range. It never starts the file over. |
+| `KeepUntilDone` | Maglev never removes the torrent from the service while the file may still need a fresh link from it. |
 | `DisconnectForgets` | After Disconnect, no copy of the token is left, in storage or in memory, and no job runs on the account. |
-| `NoDoubleDownload` | The torrent engine and the service never both download the same torrent. "Download with Maglev instead" cancels the debrid job first. |
+| `NoDoubleDownload` | The torrent engine and the service never both download the same torrent. "Download with Maglev" stops the debrid job first. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
 
 | Design | What it did | Result |
 |---|---|---|
-| `Debrid.cfg` | Ask before using a slot, stop on a bad token, refresh links in place, forget the token on Disconnect. | All rules hold in all 356 reachable states. |
-| `AutoSlot.cfg` | A torrent the service doesn't have starts downloading there without asking. | `NoSlotWithoutTap` breaks in 3 steps: you connect, add a torrent the service doesn't have, and it takes your only free slot without a tap. |
-| `RetriesBadToken.cfg` | A "bad token" answer is treated like a network error and tried again later. | `RevokedNeverLoops` breaks in 5 steps: you connect, revoke the app on the website, add a torrent, and Maglev asks with the dead token twice. That is how a client gets an IP blocked. |
+| `Debrid.cfg` | Look before adding where the service can, ask before using a slot, save "add sent" before sending, stop on a bad token, refresh links in place, remove from the service only after the file is done, forget the token on Disconnect. | All rules hold in all 6,952 reachable states. |
+| `AutoSlot.cfg` | A torrent the service doesn't have starts downloading there without asking. | `NoSlotWithoutTap` breaks in 3 steps: you connect, add a torrent the service doesn't have, and it takes your only free slot. |
+| `AsksWithCopy.cfg` | AllDebrid adds the torrent to look, then asks whether to fetch it there, with the copy still on the account. | `AskLeavesNothing` breaks in 3 steps. Tap "Download with Maglev" and AllDebrid keeps fetching a torrent you said no to. |
+| `AddsAgain.cfg` | An add whose answer was lost is simply sent again. | `OneCopy` breaks in 4 steps: connect, add, the answer times out, add again. This is the bug that filled rdt-client users' accounts with copies ([rdt-client #905](https://github.com/rogerfar/rdt-client/issues/905)). |
+| `RetriesBadToken.cfg` | A "bad token" answer is treated like a network error and tried again later. | `RevokedNeverLoops` breaks in 5 steps. That is how a client gets its IP blocked. |
 | `StartsOver.cfg` | An expired link removes the download and adds it again with the new link. | `ResumeNotRestart` breaks in 7 steps: half a 20 GB file is thrown away because a link expired. |
-| `KeepsJobs.cfg` | Disconnect deletes the stored token, but running jobs keep going on the copy in memory. | `DisconnectForgets` breaks in 2 steps: you connect and disconnect, and the engine still holds the token. |
-| `FallsBack.cfg` | While the service is slow, Maglev's torrent engine starts on the same torrent to help. | `NoDoubleDownload` breaks in 4 steps: the same torrent downloads twice, and the second copy lands beside the first. |
+| `CleansEarly.cfg` | The torrent is removed from the service as soon as the first link arrives. | `KeepUntilDone` breaks in 4 steps. TorBox links expire within hours, and a paused file then has nothing to get a fresh link from. |
+| `KeepsJobs.cfg` | Disconnect deletes the stored token, but running jobs keep going on the copy in memory. | `DisconnectForgets` breaks in 2 steps. |
+| `FallsBack.cfg` | While the service is slow, Maglev's torrent engine starts on the same torrent to help. | `NoDoubleDownload` breaks in 4 steps: the same torrent downloads twice. |
 
 ## Actions and the code they stand for
 
-None of this code exists yet. The table is the plan; the PR that builds it fills in function names.
+None of this code exists yet. The table is the plan; the PR that builds it fills in exact function names and keeps them in step. Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debrid/jobs.rs`) that takes the store's one mutex, applies `machine::step(job, event)` (a pure function like `http_dl/machine.rs`) and saves `maglev-debrid.json` before it returns. Network calls happen outside the lock; their answers come back as events.
 
 | Action | Planned code |
 |---|---|
-| `YouConnect` | `app/settings/debrid.tsx` → `maglevEngine.debridConnectStart(service)` and `debridConnectPoll`, or `debridSaveKey` for a pasted key. Kotlin `debrid/DebridAccounts.kt` runs the device-code or PIN flow, stores the token (Keystore-backed), and calls `NativeCore.nativeSetDebridToken`. JS never receives the token. Sign in again after a revoke takes the same path. |
-| `YouDisconnect` | `DebridAccounts.disconnect`: deletes the stored token, calls `nativeSetDebridToken(service, "")`, and Rust cancels that service's jobs in the same call. |
+| `YouConnect` | `app/settings/debrid.tsx` → `debridConnectStart` / `debridConnectPoll` or `debridSaveKey` → Kotlin `debrid/DebridAccounts.kt` → `NativeCore.nativeDebridSignIn*` (Rust makes the calls) → Kotlin saves the token in `DebridTokenStore.kt` and calls `nativeSetDebridToken`. Rust's `DebridJobs::set_token` moves a `signIn` job back to `checking` or `adding`. JS never receives the token. |
+| `YouDisconnect` | `DebridAccounts.disconnect`: deletes the stored token, then `nativeSetDebridToken(service, "")`; `DebridJobs::set_token` with an empty token cancels that service's jobs in the same locked call. |
 | `ServiceRevokes` | The service does this. No Maglev code runs. |
-| `YouAddViaDebrid`, `YouAddWithMaglev` | `app/add-torrent.tsx`: a "Download with" choice (Maglev, or the connected service). Debrid calls `maglevEngine.addDebridTorrent(source, {service, onlyFiles, folder})` → `nativeAddDebridTorrent`. |
-| `CheckAnswers`, `AccountFull` | Rust `debrid/machine.rs` (a pure `step(state, event)` like `http_dl/machine.rs`) with `debrid/service/{torbox,realdebrid,alldebrid}.rs` behind one trait. TorBox: `checkcached`, then `createtorrent`. Real-Debrid and AllDebrid have no cache check: `addMagnet` or `magnet/upload`, select files, read the first status. |
-| `YouApprove`, `YouTryAgain` | `approveDebridWait(jobId)`, `retryDebridJob(jobId)` from the card or the detail screen. |
-| `CloudFinishes`, `CloudFails` | The Rust poll of the service status (`torrents/info`, `mylist`, AllDebrid `magnet/status` with its live counter). It runs while the engine runs, and `DebridWaitWorker.kt` (WorkManager, every 15 minutes with a network, like `ResolveRetryWorker`) wakes the engine while a job waits and Maglev is closed. |
+| `AndroidKillsMaglev` | Android does this. No Maglev code runs. |
+| `MaglevStarts` | `EngineHost.headlessStart` or the app start → `nativeInit` → `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`) → Kotlin `DebridAccounts.handTokensToEngine()` calls `nativeSetDebridToken` for each saved token. A token marked bad stays marked. |
+| `YouAddViaDebrid` | `app/add-torrent.tsx` → `maglevEngine.addDebridTorrent(source, {service, onlyFiles, folder})` → `nativeAddDebridTorrent` → `DebridJobs::add`. |
+| `YouAddWithMaglev` | `maglevEngine.addTorrent`, as today. |
+| `LookupAnswers` | `DebridJobs::on_lookup` with TorBox `checkcached` (`debrid/torbox.rs`). |
+| `Add` | `DebridJobs::begin_add` saves `sent` and returns the request to send; `DebridJobs::on_added` saves the service's id. In the model they are one action: the request goes out between them, outside the lock. |
+| `AddRefused` | `DebridJobs::on_add_refused` (`ACTIVE_LIMIT`, `COOLDOWN_LIMIT`, `MONTHLY_LIMIT`, `MAGNET_TOO_MANY_ACTIVE`). |
+| `LookUpCopy` | `DebridJobs::on_found` after `ServiceClient::find_by_hash` (TorBox `mylist`, AllDebrid `magnet/status`). |
+| `YouApprove`, `YouTryAgain` | `maglevEngine.debridJobAction(jobId, "fetch" or "retry")` → `DebridJobs::approve`, `DebridJobs::retry`. |
+| `CloudFinishes`, `CloudFails` | `DebridJobs::on_status` from the poller (`debrid/poll.rs`). |
 | `TimePasses` | Only in the rejected design. |
-| `GetLink` | Rust asks for the direct link (`unrestrict/link`, `requestdl` without `redirect`, `link/unlock`) and starts a link download marked secret, or calls `refreshDownloadUrl` on the one it already started. The link is never saved, so a restart goes to `needs_link` (`SecretsLost`) and the job fetches a fresh one without a "Paste new link" button. |
-| `BytesArrive`, `Finishes` | The existing link downloader, `http_dl/driver.rs`. |
-| `LinkStops` | `http_dl` reports `needs_link` with `LINK_EXPIRED` or `LINK_REFUSED` (a 403 or 404 from the file server). The debrid job sees its download there and goes back to `ready`. |
-| `YouUseMaglevInstead` | `debridToTorrent(jobId)`: in one Rust call, cancel the job, delete it from the service, then `addTorrent` with the same source and file choice. |
-| `YouCancel` | `cancelDebridJob(jobId)`, also removing the torrent from the service so it frees the slot. |
+| `GetLink` | `DebridJobs::on_link`: starts a child link download marked secret (`DownloadManager::add`), or calls `DownloadManager::refresh_url` on the one it has. |
+| `BytesArrive`, `Finishes` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::on_child_finished` moves the job on when every chosen file is finished. |
+| `LinkStops` | `http_dl` reports `needs_link` (`LINK_EXPIRED`, `LINK_REFUSED`, `AUTH_REQUIRED`). `DebridJobs::on_child_needs_link` moves the job to `ready`. |
+| `RemoveCopy` | `DebridJobs::on_removed` after `ServiceClient::delete` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), finding the id by hash first when only `sent` is saved. |
+| `YouUseMaglevInstead` | `maglevEngine.debridToTorrent(jobId)` → `DebridJobs::hand_to_torrent`: in one locked call, the job goes to `cancelling` and `Engine::add_torrent` starts with the same source and file choice. |
+| `YouCancel` | `maglevEngine.debridJobAction(jobId, "cancel")` → `DebridJobs::cancel`. |
 | `Over` | No code. |
 
 ## What the model leaves out
 
-- **Several torrents and files.** Jobs share only the account, and the account's states are all modelled. A job with several files starts one link download per file, and every rule above applies to each one.
+- **Several torrents and files.** Jobs share only the account, whose states are all modelled. A job with several files starts one link download per file, and every rule applies to each one.
+- **Choosing files.** When the add screen didn't have the file list, a ready job with more than one file waits for "Choose files" before `GetLink`. The choice is saved with the job. It is a guard on `GetLink` and changes no rule.
 - **A service that doesn't answer, or answers 429.** For the rules, a slow service and no answer are the same thing: the job stays where it is, which TLC already tries. The code backs off, honouring `Retry-After`.
-- **Real-Debrid's token refresh.** Its access token expires, but its refresh token lasts until you revoke the app. Kotlin refreshes once when Rust reports "bad token". Only a refused refresh counts as revoked, so one refresh comes before the single "bad token" answer in `RevokedNeverLoops`.
-- **Refusals that aren't the account's fault.** Real-Debrid refuses some torrents by name (error 35, HTTP 451, since May 2026), some networks (error 22, and VPN ranges), and AllDebrid blocks VPNs and servers. Each one ends as `failed` with its own message, which the model covers.
-- **Rules for Wi-Fi, VPN, battery and schedule.** The file arrives as an ordinary link download, so the existing rules hold it. Service calls follow "Wi-Fi only" and "VPN only" too.
+- **Real-Debrid's token refresh.** Its access token expires, but its refresh token lasts until you revoke the app. Rust refreshes once when a call answers "bad token". Only a refused refresh counts as revoked, so one refresh comes before the single "bad token" answer in `RevokedNeverLoops`.
+- **The torrent removed on the service's website.** A fresh link then answers "not found", and the job ends as `failed` with "This torrent is no longer on `<service>`". For the rules that is `CloudFails`.
+- **Refusals that aren't the account's fault.** Real-Debrid refuses some torrents by name (error 35), AllDebrid blocks VPN and server addresses (`NO_SERVER`), and TorBox refuses files over the plan's size. Each ends as `failed` or `limit` with its own message.
+- **Rules for Wi-Fi, VPN, battery and schedule.** The file arrives as an ordinary link download, so the existing rules hold it.
 - **Seeding.** A file from a debrid service has no peers to seed to. The row never offers seeding.
-- **What the service charges.** Maglev never buys or upgrades anything. A plan limit ends as `limit` or `failed` with the service's own words.
+- **What the service charges.** Maglev never buys or upgrades anything. A plan limit ends as `limit` or `failed` with plain words.
 
 ## On a phone
 
-These need a real account. A TorBox free account covers steps 1 to 6.
+The design's [phone test plan](../../handbook/designs/debrid.md#phone-test-plan) runs each counterexample against the shipped design on real TorBox and AllDebrid accounts:
 
-1. Settings → Debrid accounts → TorBox → Sign in. Open the page, enter the code, approve. The row says "Connected as `<name>`".
-2. Add a popular magnet (for example a Linux ISO) and pick "Download via TorBox". The card goes from "Checking TorBox…" to "Downloading via TorBox" at full speed.
-3. Add a rare magnet. The card asks "TorBox doesn't have this yet". Tap Download with Maglev: the torrent engine starts and TorBox's list stays empty.
-4. Start a large file via TorBox, then turn on airplane mode for 2 minutes and turn it off. The file continues from where it was, with no new row.
-5. While a file downloads, revoke the key on torbox.app. The file finishes. Add another torrent: the card says "Sign in to TorBox again", once, and the debug log shows one "bad token" answer.
-6. Settings → Debrid accounts → TorBox → Disconnect while a torrent waits on TorBox. The card says "Removed" and nothing more reaches TorBox.
-7. With Real-Debrid, switch from Wi-Fi to mobile data during a download. The file continues after "Getting a link…".
+1. **AddsAgain.** Send a magnet to AllDebrid and switch on airplane mode the moment you tap; switch it off. One copy appears on alldebrid.com, never two.
+2. **AsksWithCopy.** Send a rare magnet to AllDebrid with "Ask" on. When the card asks, AllDebrid's magnet list is already empty.
+3. **AutoSlot.** On TorBox free, send a rare magnet with "Ask" on. TorBox's list stays empty until you tap Fetch it on TorBox.
+4. **CleansEarly.** Start a large file via TorBox with "Remove after download" on, pause it for 3 hours, resume. It continues; the torrent stays on TorBox until the file is done.
+5. **RetriesBadToken.** Reset the TorBox key on torbox.app, add a torrent, restart Maglev twice. The debug log shows one "bad token" answer.
+6. **StartsOver.** Pause a half-done file for 3 hours, resume. The bytes stay.
+7. **KeepsJobs.** Disconnect while a torrent waits on TorBox. The row says "Removed" and nothing more reaches TorBox.
+8. **FallsBack.** Wait an hour on a slow torrent on TorBox. Maglev's torrent engine never starts on its own.
