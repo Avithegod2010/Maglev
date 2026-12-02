@@ -142,31 +142,23 @@ Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev
 
 <div align="center">
 
-<p>
-  <a href="https://github.com/sponsors/Kaos599"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-Kaos599-CCFF00?style=for-the-badge&logo=githubsponsors&logoColor=CCFF00&labelColor=0D1117" alt="Sponsor Kaos599 on GitHub"></a>
-</p>
-<p>Monthly or one-time sponsorship</p>
-
 <table>
   <tr>
-    <td width="50%" align="center" valign="top">
-      <p>
-        <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-kofi.svg" alt="Support Maglev on Ko-fi: scan the QR or open ko-fi.com/kaos599" width="230"></a>
-      </p>
-      <p>
-        <a href="https://ko-fi.com/kaos599"><img src="https://img.shields.io/badge/Support_me_on-Ko--fi-CCFF00?style=for-the-badge&logo=kofi&logoColor=CCFF00&labelColor=0D1117" alt="Support me on Ko-fi"></a>
-      </p>
-      <p>One-time tips, no account needed</p>
+    <td align="center" valign="top">
+      <a href="https://github.com/sponsors/Kaos599"><img src="assets/readme/support-btn-github.svg" alt="Sponsor on GitHub Sponsors" width="360"></a>
+      <p>Monthly or one-time sponsorship</p>
     </td>
-    <td width="50%" align="center" valign="top">
-      <p>
-        <img src="assets/readme/support-upi.svg" alt="Support Maglev with UPI: scan QR or pay dayal.28@superyes" width="230">
-      </p>
-      <p><strong>UPI ID:</strong> <code>dayal.28@superyes</code></p>
-      <p>Scan with any UPI app</p>
+    <td align="center" valign="top">
+      <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-btn-kofi.svg" alt="Support me on Ko-fi" width="360"></a>
+      <p>One-time tips, no account needed</p>
     </td>
   </tr>
 </table>
+
+<p>
+  <img src="assets/readme/support-upi.svg" alt="Pay with any UPI app: scan the QR or use dayal.28@superyes" width="300">
+</p>
+<p><strong>UPI ID:</strong> <code>dayal.28@superyes</code></p>
 
 </div>
 
