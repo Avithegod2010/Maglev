@@ -329,7 +329,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     let out2 = dir.join("engine2.bin");
     compile_to_file(8, &specs, &out2.to_string_lossy()).expect("compiles");
     drop_pending(8);
-    assert!(PENDING.lock().is_none());
+    assert!(PENDING.lock().is_empty());
     assert_eq!(
         check(
             "https://swap.example/a.js",
@@ -356,7 +356,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     fs::write(&list, "||unrelated.example^\n").unwrap();
     let err = compile_to_file(9, &specs, &dir.join("engine3.bin").to_string_lossy()).unwrap_err();
     assert_eq!(err.code, "FILTERS_CANARY");
-    assert!(PENDING.lock().is_none());
+    assert!(PENDING.lock().is_empty());
     assert_eq!(
         check(
             "https://pagead2.googlesyndication.com/a.js",

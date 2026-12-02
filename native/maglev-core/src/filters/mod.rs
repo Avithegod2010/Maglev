@@ -180,9 +180,10 @@ pub struct Compiled {
 /// The engine pages read. `None` until the first engine goes live.
 static ACTIVE: LazyLock<ArcSwapOption<Engine>> = LazyLock::new(ArcSwapOption::empty);
 
-/// The last engine a compile built and verified, with the epoch of its job. It waits here until Kotlin
-/// swaps it in (`load` with the same epoch) or drops it because the job was given up.
-static PENDING: Mutex<Option<(i64, Arc<Engine>)>> = Mutex::new(None);
+/// The engines compiles built and verified, one per epoch of their job. Each waits here until Kotlin swaps it in
+/// (`load` with the same epoch) or drops it because the job was given up. A given-up compile that ends late can't
+/// replace the engine of the job that is live now: they have different epochs.
+static PENDING: Mutex<Vec<(i64, Arc<Engine>)>> = Mutex::new(Vec::new());
 
 /// Compiles the lists into `out_path`, then proves the file: read back, deserialized, canaries run on the
 /// engine that came from the file. Only then is it kept for `load`. Nothing here touches the engine in use.
@@ -216,7 +217,11 @@ pub fn compile_to_file(
     let engine = decode(&written)?;
     let ids: Vec<&str> = specs.iter().map(|s| s.id.as_str()).collect();
     canary::run(&engine, &ids).map_err(|m| FilterError::new("FILTERS_CANARY", m))?;
-    *PENDING.lock() = Some((epoch, Arc::new(engine)));
+    {
+        let mut p = PENDING.lock();
+        p.retain(|(e, _)| *e != epoch);
+        p.push((epoch, Arc::new(engine)));
+    }
     Ok(Compiled {
         epoch,
         bytes: written.len(),
@@ -228,9 +233,9 @@ pub fn compile_to_file(
 pub fn load(path: &str, epoch: i64) -> Result<usize, FilterError> {
     let kept = {
         let mut p = PENDING.lock();
-        match p.as_ref() {
-            Some((e, _)) if *e == epoch && epoch >= 0 => p.take().map(|(_, eng)| eng),
-            _ => None,
+        match p.iter().position(|(e, _)| *e == epoch && epoch >= 0) {
+            Some(i) => Some(p.remove(i).1),
+            None => None,
         }
     };
     let size = fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
@@ -249,10 +254,7 @@ pub fn load(path: &str, epoch: i64) -> Result<usize, FilterError> {
 
 /// Frees the engine a given-up job kept, if it is still waiting.
 pub fn drop_pending(epoch: i64) {
-    let mut p = PENDING.lock();
-    if matches!(p.as_ref(), Some((e, _)) if *e == epoch) {
-        *p = None;
-    }
+    PENDING.lock().retain(|(e, _)| *e != epoch);
 }
 
 /// `nativeFiltersCheck`'s answers.
