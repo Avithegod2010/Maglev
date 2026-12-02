@@ -756,6 +756,7 @@ object EngineHost {
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
+        placeVideoSubtitles(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -2262,6 +2263,8 @@ object EngineHost {
             copyFailedAt.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
+            // Its site subtitles, fetched or still being fetched, go with it.
+            ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
         }
         pollNow()
         return res
@@ -2323,6 +2326,26 @@ object EngineHost {
         }
 
     /** Notification and media scan on the edge to `finished`. The first poll after a restart never notifies. */
+    /** The "Open" action of a finished download's notice: its staged path, else the copy Maglev made in the user's folder. */
+    private fun openActionFor(c: Context, id: String, name: String, folder: String?) = try {
+        val uri = (if (folder != null) viewUri(c, folder, name) else null)
+            ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
+        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
+    } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
+
+    /**
+     * Writes the site subtitles of finished video downloads next to the video. When they could not be fetched or
+     * written, the finished notice is posted again saying so: the video itself is fine.
+     */
+    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d ->
+            val id = d["id"] as? String ?: return@place
+            val name = d["name"] as? String ?: id
+            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, d["folder"] as? String), com.maglev.engine.videosites.SubtitleStaging.TROUBLE_NOTE)
+        }
+    }
+
     private fun detectDownloadCompletions(downloads: List<Map<String, Any?>>) {
         val c = ctx
         val done = ArrayList<Map<String, Any?>>()
@@ -2343,13 +2366,7 @@ object EngineHost {
             missingDownloads.remove(id)
             val name = d["name"] as? String ?: id
             val folder = d["folder"] as? String
-            // Open for the finished file: its staged path, else the copy Maglev made in the user's folder.
-            val open = try {
-                val uri = (if (folder != null) viewUri(c, folder, name) else null)
-                    ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
-                if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
-            } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
-            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), open)
+            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, folder))
             if (folder != null) ioScope.launch { try { scanPaths(c, folder, listOf(name)) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) } }
         }
     }

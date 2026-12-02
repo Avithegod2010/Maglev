@@ -669,6 +669,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
     return sim.videoSitesResolve(url, readId, fresh);
   }
+  public videoSitesOptions(url: string, readId: string, takeOver?: string | null, fresh?: boolean): Promise<EngineResult<{ json: string; readAt: number }>> {
+    if (NativeModule) return this.callNative('videoSitesOptions', url, readId, takeOver ?? null, fresh ?? null);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string; readAt: number }>);
+    return sim.videoSitesOptions(url, readId, takeOver, fresh);
+  }
+  public videoSitesSubtitles(url: string, languages: string[], downloadId: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoSitesSubtitles', url, languages, downloadId);
+    return Promise.resolve({ ok: true });
+  }
   public videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>> {
     if (NativeModule) return this.callNative('videoSitesCancel', readId);
     return Promise.resolve({ ok: true, killed: false });

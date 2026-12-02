@@ -869,6 +869,12 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoSitesResolve(_url: string, _readId?: string, _fresh?: boolean): Promise<EngineResult<{ json: string }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
   }
+  public videoSitesOptions(_url: string, _readId: string, _takeOver?: string | null, _fresh?: boolean): Promise<EngineResult<{ json: string; readAt: number }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
+  }
+  public videoSitesSubtitles(_url: string, _languages: string[], _downloadId: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
   public videoSitesCancel(_readId: string): Promise<EngineResult<{ killed: boolean }>> {
     return Promise.resolve({ ok: true, killed: false });
   }

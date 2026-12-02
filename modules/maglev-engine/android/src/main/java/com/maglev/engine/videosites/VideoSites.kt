@@ -534,6 +534,14 @@ object VideoSites {
         null
     }
 
+    /** When the cached read of [url] was made (epoch ms), however old, or null when there is none. Download options shows the age it checks. */
+    fun readAt(context: Context, url: String): Long? = try {
+        val f = cacheFile(context, url)
+        if (!f.isFile) null else JSONObject(f.readText()).takeIf { it.optString("url") == url }?.optLong("readAt")?.takeIf { it > 0L }
+    } catch (t: Throwable) {
+        null
+    }
+
     /**
      * Forgets every cached read. Called after a new yt-dlp is installed: answers from the old one may hold links it
      * read wrongly, and the new one should get its chance.

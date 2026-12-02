@@ -148,7 +148,7 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    private fun videoSitesLookup(promise: Promise, lookup: (android.content.Context) -> String) {
+    private fun videoSitesLookup(promise: Promise, readAtOf: String? = null, lookup: (android.content.Context) -> String) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -156,7 +156,10 @@ class MaglevEngineModule : Module() {
         }
         EngineHost.ioScope.launch {
             val result: Map<String, Any?> = try {
-                linkedMapOf("ok" to true, "json" to lookup(c))
+                val json = lookup(c)
+                val body = linkedMapOf<String, Any?>("ok" to true, "json" to json)
+                if (readAtOf != null) body["readAt"] = VideoSites.readAt(c, readAtOf.trim()) ?: System.currentTimeMillis()
+                body
             } catch (e: VideoSites.VideoSitesException) {
                 Json.failure(e.code, e.message ?: e.code)
             } catch (t: Throwable) {
@@ -797,6 +800,23 @@ class MaglevEngineModule : Module() {
             val holder = readId ?: VideoSites.newHolder()
             VideoSites.reserve(holder)
             videoSitesLookup(promise) { VideoSites.resolve(it, url, holder, fresh == true) }
+        }
+
+        // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the
+        // Quick card handed its running read to: the hold moves to [readId] in one step, so the read never has no holder.
+        // The answer carries [readAt], when it was read, so the screen knows when it goes stale (10 minutes).
+        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, promise: Promise ->
+            VideoSites.reserve(readId)
+            if (takeOver != null) VideoSites.handOver(takeOver, readId)
+            videoSitesLookup(promise, readAtOf = url) { VideoSites.resolve(it, url, readId, fresh == true) }
+        }
+
+        // The site's subtitles for a download just added, saved next to the video when it finishes. Returns at once;
+        // a failure shows on the finished notice and never touches the video.
+        AsyncFunction("videoSitesSubtitles") { url: String, languages: List<String>, downloadId: String ->
+            val c = context
+            if (c != null) com.maglev.engine.videosites.SubtitleStaging.start(c, url, languages, downloadId)
+            mapOf("ok" to true)
         }
 
         AsyncFunction("videoSitesCancel") { readId: String ->

@@ -1000,6 +1000,17 @@ export interface MaglevEngineApi {
    * skips the cache (a refresh of expired links, or Try again).
    */
   videoSitesResolve(url: string, readId?: string, fresh?: boolean): Promise<EngineResult<{ json: string }>>;
+  /**
+   * Download options' read. Like `videoSitesResolve`, plus `takeOver`: the holder the Quick card handed its running read
+   * to, moved to `readId` in one step. `readAt` is when the answer was read (epoch ms), so the screen can tell when it is
+   * 10 minutes old and read again.
+   */
+  videoSitesOptions(url: string, readId: string, takeOver?: string | null, fresh?: boolean): Promise<EngineResult<{ json: string; readAt: number }>>;
+  /**
+   * Fetches the site's subtitles for a download just added and saves them next to the video when it finishes. Returns at
+   * once; a failure shows on the finished notice and never touches the video. `languages` are the site's own codes.
+   */
+  videoSitesSubtitles(url: string, languages: string[], downloadId: string): Promise<EngineResult<{}>>;
   /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
   videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
   /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
