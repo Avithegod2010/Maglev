@@ -16,6 +16,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
+import { preferredFoundFileName } from './defaultName';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 
@@ -26,6 +27,10 @@ export interface DownloadTarget {
   size: number | null;
   /** The page it came from. */
   pageUrl: string;
+  /** The title of the page, set only when the file is that page's own resource. Names the file when its own name is a placeholder. */
+  pageTitle?: string;
+  /** The type the page reported for the file, used to give a title an extension. */
+  mime?: string | null;
   /** Referer header from the intercepted request (e.g. an iframe player), when different from pageUrl. */
   referer?: string | null;
   /** The user agent the page used. Sent as the User-Agent. */
@@ -118,15 +123,17 @@ export function FoundDownloadSheet({
   const [choice, setChoice] = useState<string | null>(null);
   const [relinking, setRelinking] = useState(false);
   const token = useRef(0);
+  const editedRef = useRef(false);
 
   const url = target?.url ?? null;
   useEffect(() => {
     if (!url || !target) return;
     const mine = ++token.current;
+    editedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
-    setName(target.name);
+    setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl, mime: target.mime }));
     setSub(null);
     setChoice(null);
     void (async () => {
@@ -135,7 +142,16 @@ export function FoundDownloadSheet({
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
-        setName((n) => (n === target.name || !n ? res.name || target.name : n));
+        if (!editedRef.current) {
+          const nextName = preferredFoundFileName({
+            pageTitle: target.pageTitle,
+            probeName: res.name,
+            itemName: target.name,
+            pageUrl: target.pageUrl,
+            mime: target.mime,
+          });
+          if (nextName) setName(nextName);
+        }
         setPhase('ready');
         return;
       }
@@ -244,7 +260,10 @@ export function FoundDownloadSheet({
           onSurface
           label="Name"
           value={name}
-          onChangeText={setName}
+          onChangeText={(text) => {
+            editedRef.current = true;
+            setName(text);
+          }}
           mono
           multiline
           minLines={1}
