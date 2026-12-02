@@ -36,7 +36,10 @@ import java.util.concurrent.TimeoutException
  * live under [lock] while its epoch is still the current one, so a stale job deletes its files and ends.
  */
 object FilterStore {
-    /** The longest a page waits for an engine, and the longest a compile may take before it counts as failed. */
+    /**
+     * The longest a page waits for an engine, and the longest a compile may take before it counts as failed. The APK's
+     * texts are the exception: they compile with no limit.
+     */
     const val BUDGET_MS = 10_000L
     private const val DEBOUNCE_MS = 500L
     /** Starts whose compile never finished before the APK's texts are used instead. */
@@ -215,8 +218,9 @@ object FilterStore {
     /**
      * Called for every main-frame request before anything else. Waits for an engine built from the lists switched on
      * now, at most one budget. Then, with an engine in use, the change being applied is given up (the switches go
-     * back) and the page opens on it; with none, Maglev drops to the APK's texts and waits one more budget. Returns
-     * false only when even those didn't come: the page shows "Blocking couldn't start", never an unblocked page.
+     * back) and the page opens on it; with none, Maglev drops to the APK's texts and keeps waiting for them as long as
+     * they compile. Returns false only when they failed (a broken build): the page shows "Blocking couldn't start",
+     * never an unblocked page.
      */
     fun awaitPage(context: Context): Boolean {
         if (!NativeCore.loaded) return true
@@ -256,9 +260,13 @@ object FilterStore {
                     gaveUp = true
                     break
                 }
-                if (floorFailed || (jobFloor && (job == "compile" || job == "test"))) {
-                    Log.w(TAG, "the APK's lists didn't compile within two budgets")
-                    return false
+                if (floorFailed) return false
+                if (jobFloor && (job == "compile" || job == "test")) {
+                    // The APK's texts are compiling and that never gives up (it is the only thing below them), so the
+                    // page keeps waiting. Another page that woke at the same moment lands here too, right after the
+                    // first one started that compile.
+                    deadline = System.currentTimeMillis() + BUDGET_MS
+                    continue
                 }
                 // PageTimeOut at start: the APK's texts, and one more budget.
                 giveUpLocked()
@@ -429,7 +437,8 @@ object FilterStore {
         val out = File(staging, "engine.bin")
         val future = pool.submit<String> { NativeCore.nativeFiltersCompile(e, specs.toString(), out.path) }
         val answer = try {
-            future.get(BUDGET_MS, TimeUnit.MILLISECONDS)
+            // The APK's texts are the floor: nothing sits below them, so a slow phone gets as long as it needs.
+            if (floor && staged.isEmpty()) future.get() else future.get(BUDGET_MS, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             Log.w(TAG, "the $kind compile ran over its budget")
             // The compile keeps going in Rust; once it ends, whatever it kept is freed and its files deleted.
