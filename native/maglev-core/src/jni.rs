@@ -944,7 +944,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSortPreview(
     request_json: JString,
 ) -> jstring {
     let out = match read_str(&mut env, &request_json) {
-        Some(json) => guarded(|| crate::sort::sort_preview_json(&json)),
+        Some(json) => guarded(|| {
+            let folders = ENGINE.lock().clone().map(|e| e.sort_folders()).unwrap_or_default();
+            crate::sort::sort_preview_json_with_folders(&json, &folders)
+        }),
         None => r#"{"folder":null,"known":false}"#.to_string(),
     };
     reply(&mut env, &out)

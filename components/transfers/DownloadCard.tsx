@@ -18,6 +18,8 @@ import { swipePlan } from './swipe';
 import { SubtitleCardIcon } from '../subtitles/SubtitleCardIcon';
 import { sameCardIcon, type CardIconModel } from '../subtitles/flow';
 import { downloadCardGlyph } from '../../utils/cardIcon';
+import { useSettings } from '../../context/SettingsContext';
+import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 
 export interface DownloadCardProps {
   download: DownloadSnapshot;
@@ -59,6 +61,8 @@ function toneFor(d: DownloadSnapshot): ProgressTone {
 /** Same card as a torrent: name, one bar, one status line, one button. The sheet behind a tap has the rest. */
 function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, selectionMode = false, selected = false, onLongPress, onRemove, swipeEnabled = false, subtitle = null, onSubtitles, showFileIcon = true, nameLines = DEFAULT_NAME_LINES }: DownloadCardProps) {
   const { colors } = useTheme();
+  const { settings } = useSettings();
+  const rootName = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
   const router = useRouter();
   // Settings actions go to their screen and Remove opens the sheet (which has the keep/delete choice) here,
   // so the card works without the list screen knowing about them. The rest go to the list screen.
@@ -76,7 +80,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const blockCtx = useBlockContext();
   const action = downloadAction(d, blockCtx);
   const statusOpts = useStatusOpts(d.id, d.state === 'downloading' ? d.downBps : 0, { hasRail: selectionMode || showFileIcon, hasPlay: false, hasAction: !!action && !selectionMode }, d.state === 'downloading');
-  const status = downloadStatus(d, etaLabel, blockCtx, statusOpts);
+  const status = downloadStatus(d, etaLabel, blockCtx, { ...statusOpts, rootName });
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
 

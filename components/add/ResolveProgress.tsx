@@ -17,6 +17,8 @@ interface Props {
   starting: boolean;
   onStartNow: () => void;
   onCancel: () => void;
+  /** Shown while sort-by-type waits for file metadata ("Folder: picked when it starts"). */
+  sortNote?: string | null;
 }
 
 function clock(ms: number): string {
@@ -25,7 +27,7 @@ function clock(ms: number): string {
 }
 
 /** Resolving block of the Add screen. Polls what the engine can see, never guesses. */
-export function ResolveProgress({ infoHash, starting, onStartNow, onCancel }: Props) {
+export function ResolveProgress({ infoHash, starting, onStartNow, onCancel, sortNote }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [activity, setActivity] = useState<ResolveActivity | null | undefined>(undefined);
@@ -78,6 +80,7 @@ export function ResolveProgress({ infoHash, starting, onStartNow, onCancel }: Pr
         <Text style={styles.timer} accessibilityLabel={`${Math.floor(elapsed / 1000)} seconds`}>{clock(elapsed)}</Text>
       </View>
       <Text style={styles.body}>This can take up to a minute for magnet links.</Text>
+      {sortNote ? <Text style={styles.body}>{sortNote}</Text> : null}
       {showStartNow ? (
         <Button label="Start now, choose files later" variant="secondary" loading={starting} onPress={onStartNow} />
       ) : null}

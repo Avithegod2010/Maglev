@@ -1,3 +1,21 @@
+import {
+  DEFAULT_SORT_BY_TYPE,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
+  type SortByTypeFolders,
+  type SortByTypeSettings,
+  type SortCategoryId,
+} from './sortFolders.ts';
+
+export {
+  DEFAULT_SORT_BY_TYPE,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
+  type SortByTypeFolders,
+  type SortByTypeSettings,
+  type SortCategoryId,
+};
+
 export type ThemeMode = 'TACTICAL_DARK' | 'PURE_OLED';
 export type TelemetryDensity = 'COMPACT' | 'VERBOSE';
 /** UI font style. Never sent to the engine. */
@@ -98,6 +116,8 @@ export interface StorageSettings {
   addWithoutAsking: boolean;
   /** Write a `.nomedia` in the download folder and skip the media scan, so Photos and video apps do not list Maglev's files. Read in Kotlin. */
   hideFromGallery: boolean;
+  /** Sort new downloads into subfolders by file type, with customizable per-type folder names. Read in Rust & Kotlin. */
+  sortByType: SortByTypeSettings;
 }
 
 export interface AppearanceSettings {
@@ -187,6 +207,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     preAllocateDisk: true,
     addWithoutAsking: false,
     hideFromGallery: false,
+    sortByType: { enabled: DEFAULT_SORT_BY_TYPE.enabled, folders: { ...DEFAULT_SORT_FOLDERS } },
   },
   bandwidth: {
     downloadLimitBytesPerSec: 0,

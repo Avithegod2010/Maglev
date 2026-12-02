@@ -9,7 +9,7 @@ export type TorrentState =
   | 'COMPLETED'
   | 'MOVING';
 
-import type { DownloadFolder } from './MaglevSettings.types.ts';
+import type { DownloadFolder, SortByTypeFolders, SortCategoryId } from './MaglevSettings.types.ts';
 
 export * from './MaglevSettings.types.ts';
 
@@ -99,6 +99,10 @@ export interface TorrentTelemetry {
   bytesMobile?: number;
   /** Seconds a torrent with metadata has waited with no peer and no byte, null otherwise. */
   stalledSecs?: number | null;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export interface AggregatedTelemetry {
@@ -275,6 +279,11 @@ export type EngineResult<T = object> =
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
 
+export interface NativeSortByType {
+  enabled: boolean;
+  folders: SortByTypeFolders;
+}
+
 export interface NativeConfig {
   listen_port: number;
   enable_upnp: boolean;
@@ -293,6 +302,7 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  sort_by_type: NativeSortByType;
 }
 
 /** `unreadable`: the setting is on but the file is missing, empty or has no rule we can read. */
@@ -386,6 +396,10 @@ export interface Snapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -488,6 +502,10 @@ export interface AddTorrentOptions {
   /** 0 or absent = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** Override sort-by-type for this add. Absent follows settings unless outputFolder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface FreeSpace {
@@ -615,6 +633,10 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this download, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -717,6 +739,10 @@ export interface DownloadOptions {
   audioArtist?: string;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface UrlProbe {
@@ -732,10 +758,17 @@ export interface TorrentCompletedEvent {
 export interface NotificationActionEvent {
   action: NotificationActionName;
 }
+export interface TypeFolderHealth {
+  id: SortCategoryId;
+  name: string;
+  usable: boolean;
+}
+
 export interface StorageStatus {
   path: string;
   fallback: boolean;
   safLost: boolean;
+  typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */

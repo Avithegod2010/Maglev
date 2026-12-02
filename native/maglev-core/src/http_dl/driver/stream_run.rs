@@ -170,6 +170,7 @@ impl Downloads {
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, resolved.extension()));
         let total_items = resolved.total_items();
         let est = resolved.est_bytes;
+        self.finalize_pending_sort(id, &wanted, None)?;
 
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -412,6 +413,10 @@ impl Downloads {
                         self.dispatch(&id, Event::LanAddress);
                         return;
                     }
+                    Err(ProbeFail::Enospc) => {
+                        self.dispatch(&id, Event::Enospc);
+                        return;
+                    }
                     Err(ProbeFail::Stream(e)) => {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
@@ -467,6 +472,10 @@ impl Downloads {
                     }
                     ProbeFail::LanAddress => {
                         self.dispatch(&id, Event::LanAddress);
+                        return;
+                    }
+                    ProbeFail::Enospc => {
+                        self.dispatch(&id, Event::Enospc);
                         return;
                     }
                     ProbeFail::Stream(e) => {

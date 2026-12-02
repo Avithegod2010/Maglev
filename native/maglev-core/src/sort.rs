@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::SortByTypeFolders;
+
 /// The seven fixed type categories. Users can rename the folders later, but the set of
 /// categories and their default folder names are fixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,6 +31,19 @@ impl Category {
             Category::Apps => "apps",
             Category::Images => "images",
             Category::Other => "other",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Category> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "videos" => Some(Category::Videos),
+            "music" => Some(Category::Music),
+            "documents" => Some(Category::Documents),
+            "archives" => Some(Category::Archives),
+            "apps" => Some(Category::Apps),
+            "images" => Some(Category::Images),
+            "other" => Some(Category::Other),
+            _ => None,
         }
     }
 
@@ -187,11 +202,12 @@ pub fn torrent_category(files: &[PreviewFile]) -> Option<Category> {
     Some(category(&best.name, None))
 }
 
-/// Computes the Add-screen folder preview from a partial name, content type, or torrent file list.
-pub fn sort_preview(req: &SortPreviewRequest) -> SortPreviewResult {
+/// Computes the Add-screen folder preview from a partial name, content type, or torrent file list,
+/// resolving category names through the provided folder map.
+pub fn sort_preview_with_folders(req: &SortPreviewRequest, folders: &SortByTypeFolders) -> SortPreviewResult {
     let unknown = || SortPreviewResult { folder: None, known: false };
     let known = |cat: Category| SortPreviewResult {
-        folder: Some(cat.default_folder().to_string()),
+        folder: Some(folders.folder_for(cat).to_string()),
         known: true,
     };
 
@@ -216,14 +232,24 @@ pub fn sort_preview(req: &SortPreviewRequest) -> SortPreviewResult {
     unknown()
 }
 
-/// JSON entry point behind `nativeSortPreview`. Never returns an error envelope: unparseable
-/// input is treated as unknown (`{"folder":null,"known":false}`).
-pub fn sort_preview_json(request_json: &str) -> String {
+/// Computes the Add-screen folder preview using the default category folder names.
+pub fn sort_preview(req: &SortPreviewRequest) -> SortPreviewResult {
+    sort_preview_with_folders(req, &SortByTypeFolders::default())
+}
+
+/// JSON entry point behind `nativeSortPreview` with configured folder names. Never returns an error
+/// envelope: unparseable input is treated as unknown (`{"folder":null,"known":false}`).
+pub fn sort_preview_json_with_folders(request_json: &str, folders: &SortByTypeFolders) -> String {
     let res = match serde_json::from_str::<SortPreviewRequest>(request_json) {
-        Ok(req) => sort_preview(&req),
+        Ok(req) => sort_preview_with_folders(&req, folders),
         Err(_) => SortPreviewResult { folder: None, known: false },
     };
     serde_json::to_string(&res).unwrap_or_else(|_| r#"{"folder":null,"known":false}"#.to_string())
+}
+
+/// JSON entry point using the default category folder names.
+pub fn sort_preview_json(request_json: &str) -> String {
+    sort_preview_json_with_folders(request_json, &SortByTypeFolders::default())
 }
 
 #[cfg(test)]
@@ -441,5 +467,19 @@ mod tests {
         );
         assert_eq!(sort_preview_json("{}"), r#"{"folder":null,"known":false}"#);
         assert_eq!(sort_preview_json("not json"), r#"{"folder":null,"known":false}"#);
+    }
+
+    #[test]
+    fn sort_preview_uses_custom_folder_names() {
+        let mut folders = SortByTypeFolders::default();
+        folders.videos = "Films".into();
+        assert_eq!(
+            sort_preview_json_with_folders(r#"{"name":"movie.mkv"}"#, &folders),
+            r#"{"folder":"Films","known":true}"#
+        );
+        assert_eq!(
+            sort_preview_json_with_folders(r#"{"name":"song.mp3"}"#, &folders),
+            r#"{"folder":"Music","known":true}"#
+        );
     }
 }

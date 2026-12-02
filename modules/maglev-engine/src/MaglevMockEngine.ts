@@ -61,8 +61,12 @@ import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
   DEFAULT_SETTINGS,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
   type KotlinOnlySettings,
   type MaglevSettings,
+  type SortByTypeFolders,
+  type SortCategoryId,
   SPEED_PRESET_MAP,
 } from './MaglevSettings.types.ts';
 import { ipFilter } from './MaglevIpFilter.ts';
@@ -221,21 +225,29 @@ function mockFolderFromContentType(contentType: string): string | null {
   return null;
 }
 
-function mockClassifyFile(name: string, contentType?: string | null): string {
+function resolveMockFolder(category: string, folders: SortByTypeFolders): string {
+  const key = category.toLowerCase() as SortCategoryId;
+  return folders[key] ?? category;
+}
+
+function mockClassifyFile(name: string, contentType: string | null | undefined, folders: SortByTypeFolders): string {
   const base = (name.split(/[\\/]/).pop() ?? name).trim();
   const dot = base.lastIndexOf('.');
   if (dot > 0 && dot + 1 < base.length) {
     const extFolder = MOCK_EXT_FOLDER[base.slice(dot + 1).toLowerCase()];
-    if (extFolder) return extFolder;
+    if (extFolder) return resolveMockFolder(extFolder, folders);
   }
   if (contentType) {
     const ctFolder = mockFolderFromContentType(contentType);
-    if (ctFolder) return ctFolder;
+    if (ctFolder) return resolveMockFolder(ctFolder, folders);
   }
-  return 'Other';
+  return resolveMockFolder('Other', folders);
 }
 
-function mockSortPreview(request: SortPreviewRequest): SortPreviewResult {
+function mockSortPreview(
+  request: SortPreviewRequest,
+  folders: SortByTypeFolders = DEFAULT_SORT_FOLDERS,
+): SortPreviewResult {
   if (Array.isArray(request.files)) {
     if (request.files.length === 0) return { folder: null, known: false };
     let best: SortPreviewFile = request.files[0];
@@ -249,14 +261,14 @@ function mockSortPreview(request: SortPreviewRequest): SortPreviewResult {
       }
     }
     const bestName = 'name' in best ? best.name : best.path;
-    return { folder: mockClassifyFile(bestName, null), known: true };
+    return { folder: mockClassifyFile(bestName, null, folders), known: true };
   }
   const name = request.name?.trim() || '';
   const contentType = request.contentType?.trim() || '';
-  if (name) return { folder: mockClassifyFile(name, contentType || null), known: true };
+  if (name) return { folder: mockClassifyFile(name, contentType || null, folders), known: true };
   if (contentType) {
     const folder = mockFolderFromContentType(contentType);
-    if (folder) return { folder, known: true };
+    if (folder) return { folder: resolveMockFolder(folder, folders), known: true };
   }
   return { folder: null, known: false };
 }
@@ -1530,7 +1542,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult> {
-    return mockSortPreview(request);
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return mockSortPreview(request, folders);
   }
 
   public async pickDownloadFolder(): Promise<PickFolderResult> {
@@ -1550,7 +1563,13 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async getStorageStatus(): Promise<StorageStatus> {
-    return { path: this.getDefaultStoragePath(), fallback: false, safLost: false };
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return {
+      path: this.getDefaultStoragePath(),
+      fallback: false,
+      safLost: false,
+      typeFolders: SORT_CATEGORY_IDS.map((id) => ({ id, name: folders[id], usable: true })),
+    };
   }
 
   public async openFile(id: string, _fileIndex: number): Promise<EngineResult> {

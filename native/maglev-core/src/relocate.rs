@@ -158,6 +158,25 @@ pub fn probe_writable(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_file(&probe)
 }
 
+/// Resolves `<base>/<type_folder>`, checking that a file can be created there.
+/// Non-ENOSPC errors (e.g. permission denied or a regular file in the way) fall back cleanly
+/// to `<base>` with `sort_fallback = true`. ENOSPC propagates so storage-full isn't masked.
+pub fn resolve_type_subfolder(
+    base: &Path,
+    type_folder: &str,
+) -> std::io::Result<(PathBuf, Option<String>, bool)> {
+    let clean = crate::config::clean_folder_name(type_folder);
+    if clean.is_empty() {
+        return Ok((base.to_path_buf(), None, false));
+    }
+    let candidate = base.join(&clean);
+    match probe_writable(&candidate) {
+        Ok(()) => Ok((candidate, Some(clean), false)),
+        Err(e) if matches!(e.raw_os_error(), Some(28) | Some(122)) => Err(e),
+        Err(_) => Ok((base.to_path_buf(), Some(clean), true)),
+    }
+}
+
 /// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
 pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
     let result = (|| {
@@ -522,6 +541,15 @@ mod tests {
         // a path under a regular file cannot be created
         write(&dir.join("file"), b"x");
         assert!(probe_writable(&dir.join("file/sub")).is_err());
+        let (fallback_dir, into, fallback) = resolve_type_subfolder(&dir, "file").unwrap();
+        assert_eq!(fallback_dir, dir);
+        assert_eq!(into.as_deref(), Some("file"));
+        assert!(fallback);
+        let (ok_dir, ok_into, ok_fb) = resolve_type_subfolder(&dir, "Videos").unwrap();
+        assert_eq!(ok_dir, dir.join("Videos"));
+        assert_eq!(ok_into.as_deref(), Some("Videos"));
+        assert!(!ok_fb);
+        assert!(ok_dir.is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

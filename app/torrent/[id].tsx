@@ -61,7 +61,8 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { banners, empty, notices, playCopy } from '../../constants/copy';
+import { banners, empty, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
 
@@ -109,8 +110,9 @@ interface Notice {
 
 export default function TorrentDetailScreen() {
   const { colors } = useTheme();
+  const { settings } = useSettings();
   // Compact or Detailed, from Settings > Appearance > Download page.
-  const compact = useSettings().settings.appearance.telemetryDensity === 'COMPACT';
+  const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -832,6 +834,15 @@ export default function TorrentDetailScreen() {
       <View style={styles.nameRow}>
         <LongName name={snap.name || 'Torrent'} heading testID="detail-name" />
       </View>
+      {snap.sortFallback && snap.sortedInto ? (
+        <View style={styles.block}>
+          <Banner
+            tone="info"
+            title={sortByTypeCopy.detailBanner.title(rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(snap.outputFolder)))}
+            body={sortByTypeCopy.detailBanner.body(snap.sortedInto)}
+          />
+        </View>
+      ) : null}
       {notice ? (
         <View style={styles.block}>
           <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />

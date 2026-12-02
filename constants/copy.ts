@@ -624,6 +624,69 @@ export const storageCopy = {
   selectAll: 'Select all',
 } as const;
 
+export const sortByTypeCopy = {
+  toggle: {
+    title: 'Sort by type',
+    subtitle: 'New downloads go into a folder for their type, like Videos or Music.',
+  },
+  section: {
+    title: 'Type folders',
+    caption: 'Only new downloads are sorted. Files you already have stay where they are. A folder you pick under Save to is used as it is.',
+  },
+  subtitles: {
+    videos: 'Films, episodes, clips and subtitles',
+    music: 'Songs, albums, audio-only downloads',
+    documents: 'PDFs, books, text and office files',
+    archives: 'Zip, RAR, 7z and disc images',
+    apps: 'APK files',
+    images: 'Photos and pictures',
+    other: 'Anything else',
+  },
+  examples: {
+    videos: 'Goes here: mp4, mkv, avi, mov and more.',
+    music: 'Goes here: mp3, flac, m4a, opus and more.',
+    documents: 'Goes here: pdf, epub, docx, txt and more.',
+    archives: 'Goes here: zip, rar, 7z, iso and more.',
+    apps: 'Goes here: apk, xapk, apks, aab and more.',
+    images: 'Goes here: jpg, png, webp, heic and more.',
+    other: 'Goes here: bin, cue and anything else.',
+  },
+  unwritableBanner: {
+    title: (folderName: string) => `${folderName} folder can't be used`,
+    body: (typeLower: string, rootName: string) =>
+      `New ${typeLower} go straight into ${rootName} instead. Rename the folder or check it in Files.`,
+    action: 'Rename',
+  },
+  renameSheet: {
+    title: (folderName: string) => `Rename the ${folderName} folder`,
+    label: 'Folder name',
+    help: 'Files already in the old folder stay there.',
+    rename: 'Rename',
+    useDefault: (def: string) => `Use "${def}"`,
+    cancel: 'Cancel',
+    emptyError: 'Enter a folder name.',
+    takenError: (otherName: string) => `${otherName} already uses this name.`,
+  },
+  preview: {
+    sortedByType: 'Sorted by type',
+    pickedAsIs: 'A folder you pick is used as it is.',
+    sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
+    torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
+    pickedWhenItStarts: 'Folder: picked when it starts',
+    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
+    oneDownloadCustom: 'Only for this download. Your default folder stays as it is.',
+    unwritableFallback: (folderName: string, rootName: string) =>
+      `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
+  },
+  transferRow: {
+    savedToRoot: (rootName: string) => `Done · Saved to the ${rootName} folder`,
+  },
+  detailBanner: {
+    title: (rootName: string) => `Saved to the ${rootName} folder`,
+    body: (folderName: string) => `Maglev couldn't write to ${folderName}, so it saved here.`,
+  },
+} as const;
+
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
@@ -661,6 +724,10 @@ export const backupCopy = {
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
+  sortFoldersReset: (defaults: string[]) =>
+    defaults.length === 1
+      ? `Restored. One folder name wasn't valid, so ${defaults[0]} went back to its default.`
+      : `Restored. Some folder names weren't valid, so ${defaults.join(', ')} went back to their defaults.`,
   restartNote: 'Some changes show after you restart Maglev.',
   startAll: 'Start all',
   started: (n: number) => `Started ${n}`,
