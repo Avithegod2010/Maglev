@@ -1,4 +1,4 @@
-import { formatBytes } from '../constants/format';
+import { sizeLabel } from '../constants/format';
 import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites';
 
 /** What one download is: the picture and sound, or the sound alone. */
@@ -59,12 +59,12 @@ export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: bo
 
 /**
  * The "You'll get" line under the choices, from what is picked and nothing else: "1080p video, English sound, 2
- * subtitles · about 252 MB", "M4A audio, Small quality · about 4 MB". The sound language shows only when the video
- * has more than one; the sound quality only when there is a choice. The size is "size unknown" when the site gave none.
+ * subtitles · 252 MB", "M4A audio, Small quality · ~4 MB". The sound language shows only when the video
+ * has more than one; the sound quality only when there is a choice. The size is plain when the site gave the real length, "~" when it is an estimate, and "size unknown" when there is none.
  */
 export function youllGet(p: {
   mode: DownloadMode;
-  picked: Pick<VideoSiteOption, 'height' | 'estBytes'>;
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact'>;
   soundLanguage: string | null;
   soundQuality: 'small' | 'normal' | null;
   subtitleCount: number;
@@ -82,7 +82,7 @@ export function youllGet(p: {
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
   }
-  const size = p.picked.estBytes ? `about ${formatBytes(p.picked.estBytes)}` : 'size unknown';
+  const size = p.picked.estBytes ? sizeLabel(p.picked.estBytes, p.picked.sizeExact) : 'size unknown';
   return `${parts.join(', ')} · ${size}`;
 }
 

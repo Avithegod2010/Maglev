@@ -423,7 +423,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
   const summary = youllGet({
     mode: activeMode,
-    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec) } : picked,
+    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec), sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
     mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,

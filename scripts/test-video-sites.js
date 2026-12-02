@@ -45,12 +45,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('youtube: both parts are plain https files', top.video.url.startsWith('https://') && top.audio.url.startsWith('https://') && top.video.url !== top.audio.url);
   check('youtube: exact sizes are kept for the engine', top.video.size === 257619653 && top.audio.size === 10271496, [top.video.size, top.audio.size]);
   check('youtube: estimate is video + audio', top.estBytes === 257619653 + 10271496);
-  check('youtube: label has the height and an approximate size', top.label === '1080p · about 255 MB', top.label);
+  check('youtube: an exact size reads plainly, with no "~"', top.label === '1080p · 255 MB' && top.sizeExact === true, top.label);
   check('youtube: video-only formats come with an mp4 name', top.ext === 'mp4');
   check('youtube: never picks the dynamic-range-compressed audio', !yt.options.some((o) => (o.audio?.url ?? '').includes('140-drc')));
   const aud = yt.options[yt.options.length - 1];
   check('youtube: last option is Audio only (m4a)', aud.id === 'audio-140' && aud.ext === 'm4a' && aud.audio === null && aud.height === null);
-  check('youtube: Audio only label', aud.label === 'Audio only · about 9.8 MB', aud.label);
+  check('youtube: Audio only label', aud.label === 'Audio only · 9.8 MB', aud.label);
   check('youtube: playlists and storyboards are never offered', yt.options.every((o) => /^https:\/\//.test(o.video.url) && !/sb\d|233|234|m3u8/.test(o.id)));
   check('youtube: at most eight qualities plus audio', yt.options.length === 9);
 
@@ -77,8 +77,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
   check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
   const xAud = x.options[x.options.length - 1];
-  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · downloads about '));
-  check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
+  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · ~'));
+  check('x: label', x.options[0].label === '360p · ~4.6 MB' && x.options[0].sizeExact === false, x.options[0].label);
 
   // ---- WebM / non-M4A single sources are never picked for .m4a extraction
   const webmMix = V.buildVideoSiteInfo({
