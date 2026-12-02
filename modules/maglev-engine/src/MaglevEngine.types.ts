@@ -207,6 +207,8 @@ export type EngineErrorCode =
   | 'LINK_REFUSED'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
+  /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
+  | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
@@ -534,7 +536,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -674,6 +676,11 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
   /**
    * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
    * when all bytes arrive. Not with `stream` or `parts`.
@@ -1023,7 +1030,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Events
