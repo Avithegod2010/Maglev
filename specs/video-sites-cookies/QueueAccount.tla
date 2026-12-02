@@ -10,9 +10,18 @@
 
    Each entry checks the list and the grant when its read needs your account,
    and SignInFiles.write checks them again, under SignInFiles.lock, before it
-   writes the cookies file. "Stop using my account" on the site removes the
-   site from the list and every grant for it in one step under the same lock.
-   So once the stop returns, no new cookies file is written for the queue.
+   writes the cookies file. "Stop using my account" on a listed site removes
+   the site from the list and every grant for it in one step under the same
+   lock; "Stop using my account" on a running queue's card removes that
+   queue's grant only. So once either stop returns, no new cookies file is
+   written for the queue. A queue that ends, is stopped or is dismissed loses
+   its grant (SignInGrants.revokeQueue).
+
+   One queue is enough. Each grant names its queue, and the only steps that
+   drop grants are revokeQueue (this queue's), revoke (every grant for a site:
+   the stop you asked for) and SignInGrants.sweep, which runs only at
+   EngineHost's start, before Maglev takes any bridge call or resumes a queue.
+   So no step for one queue can drop another queue's grant.
 
    Android can close Maglev between any two steps. Every entry here needs
    your account; the read without it is left out.
@@ -36,7 +45,7 @@ VARIABLES
   st,      \* each entry: "waiting", "reading", "checked" (will use your account), "running" (its cookies file
            \* is written and yt-dlp reads), "done", "needs" (ended on SITE_NEEDS_LOGIN)
   cur,     \* the entry the runner works on, or "none"; in memory
-  pend,    \* the second half of a start or a retry is still owed; in memory
+  pend,    \* the second half of a start, a retry or a queue's end (the revoke) is still owed; in memory
   alive,
   kills,
   ok,      \* ghost: what you allow right now (yes, Try these, Add a site set it; Stop using clears it)
@@ -49,7 +58,7 @@ TypeOK ==
   /\ queue \in {"none", "half", "running", "ended"}
   /\ st \in [Entries -> {"waiting", "reading", "checked", "running", "done", "needs"}]
   /\ cur \in Entries \cup {"none"}
-  /\ pend \in {"none", "queue", "grant", "retry"}
+  /\ pend \in {"none", "queue", "grant", "retry", "revoke"}
   /\ alive \in BOOLEAN /\ kills \in 0..MaxKills
   /\ ok \in BOOLEAN /\ bad \in BOOLEAN
 
@@ -121,13 +130,22 @@ YouAddSite ==
   /\ listed' = TRUE /\ ok' = TRUE
   /\ UNCHANGED <<grant, flag, queue, st, cur, pend, alive, kills, bad>>
 
-\* Stop using my account (signInRemoveSite): the site leaves the list and every
-\* grant for it goes, in one SignInFiles.lock section. savedOn's flag lives in
-\* the queue file, which the stop doesn't reach.
+\* Stop using my account on a listed site's sheet (signInRemoveSite): the site
+\* leaves the list and every grant for it goes, in one SignInFiles.lock
+\* section. Only a listed site has a row to tap. savedOn's flag lives in the
+\* queue file, which the stop doesn't reach.
 YouStop ==
-  /\ alive /\ (listed \/ grant \/ ok)
+  /\ alive /\ listed
   /\ listed' = FALSE /\ grant' = FALSE /\ ok' = FALSE
   /\ UNCHANGED <<flag, queue, st, cur, pend, alive, kills, bad>>
+
+\* Stop using my account on a running queue's card on Transfers
+\* (videoQueueStopAccount → SignInGrants.revokeQueue): this queue's grant goes;
+\* the list is untouched, so a listed site still uses your account.
+YouStopQueue ==
+  /\ alive /\ queue = "running" /\ grant
+  /\ grant' = FALSE /\ ok' = listed
+  /\ UNCHANGED <<listed, flag, queue, st, cur, pend, alive, kills, bad>>
 
 \* ---- The queue ------------------------------------------------------------
 
@@ -137,9 +155,10 @@ NextEntry(e) ==
   /\ cur' = e /\ st' = [st EXCEPT ![e] = "reading"]
   /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
 
-\* The site asked for your account: SignInSources.pick and SignInGrants.allows
-\* read the list and the grants (SignInFiles.lock). No: the entry ends on
-\* SITE_NEEDS_LOGIN.
+\* The site asked for your account: SignInGrants.allows reads the list and the
+\* grants (SignInFiles.lock). No: the entry ends on SITE_NEEDS_LOGIN. Picking
+\* the source (SignInSources.pick) runs after it with no lock: it reads the
+\* jar and the file, never the list or the grants, so it needs no step here.
 Check ==
   /\ alive /\ cur # "none" /\ st[cur] = "reading"
   /\ IF Allowed
@@ -147,8 +166,9 @@ Check ==
        ELSE st' = [st EXCEPT ![cur] = "needs"] /\ cur' = "none"
   /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
 
-\* SignInFiles.write (SignInFiles.lock): checks the list and the grants again,
-\* then writes the cookies file. The rejected checkOnce design trusts Check.
+\* SignInFiles.write(…, need = grant(queueId)) (SignInFiles.lock): checks the
+\* list and the grants again, then writes the cookies file. The rejected
+\* checkOnce design trusts Check.
 Write ==
   /\ alive /\ cur # "none" /\ st[cur] = "checked"
   /\ IF DESIGN = "checkOnce" \/ Allowed
@@ -165,13 +185,22 @@ ReadEnds ==
   /\ st' = [st EXCEPT ![cur] = "done"] /\ cur' = "none"
   /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
 
-\* Every entry has a result. The grant stays until the queue is dismissed (it
-\* can't be used: nothing runs), so a retry never races a drop.
+\* Every entry has a result: PlaylistQueue marks the queue done (VideoWork.lock).
+\* Stop adding and dismiss end it the same way for this model: nothing more
+\* runs, and the same revoke follows.
 QueueEnds ==
   /\ alive /\ queue = "running" /\ cur = "none" /\ pend = "none"
   /\ \A e \in Entries : st[e] \in {"done", "needs"}
-  /\ queue' = "ended"
-  /\ UNCHANGED <<listed, grant, flag, st, cur, pend, alive, kills, ok, bad>>
+  /\ queue' = "ended" /\ pend' = "revoke"
+  /\ UNCHANGED <<listed, grant, flag, st, cur, alive, kills, ok, bad>>
+
+\* The second half of an end: SignInGrants.revokeQueue(id) drops this queue's
+\* grant (SignInFiles.lock). A kill before it leaves a grant for a queue that
+\* doesn't run; the sweep at the next start drops it.
+RevokeQueue ==
+  /\ alive /\ pend = "revoke"
+  /\ grant' = FALSE /\ ok' = listed /\ pend' = "none"
+  /\ UNCHANGED <<listed, flag, queue, st, cur, alive, kills, bad>>
 
 \* ---- Android ----------------------------------------------------------------
 
@@ -184,13 +213,17 @@ AndroidKills ==
   /\ st' = [e \in Entries |-> IF st[e] \in {"reading", "checked", "running"} THEN "waiting" ELSE st[e]]
   /\ UNCHANGED <<listed, grant, flag, queue, ok, bad>>
 
-\* The restart: SignInGrants.sweep drops a grant whose queue was never written;
-\* the runner picks the queue up from disk.
+\* The restart: EngineHost's start runs SignInGrants.sweep before anything
+\* else, which drops every grant whose queue isn't running: never written (a
+\* start killed half way), done (a retry killed half way, or a revoke owed). The
+\* runner then picks the queue up from disk.
 Restart ==
   /\ ~alive
   /\ alive' = TRUE
   /\ IF queue = "half"
        THEN queue' = "none" /\ grant' = FALSE /\ ok' = listed   \* the start never answered: no yes was kept
+       ELSE IF queue = "ended"
+       THEN grant' = FALSE /\ ok' = listed /\ UNCHANGED queue   \* the retry never answered, or the end did
        ELSE UNCHANGED <<queue, grant, ok>>
   /\ UNCHANGED <<listed, flag, st, cur, pend, kills, bad>>
 
@@ -200,17 +233,17 @@ Done ==
 
 Next ==
   \/ \E yes \in BOOLEAN : YouStart(yes)
-  \/ StartSecondHalf \/ YouRetry \/ RetrySecondHalf \/ YouAddSite \/ YouStop
+  \/ StartSecondHalf \/ YouRetry \/ RetrySecondHalf \/ YouAddSite \/ YouStop \/ YouStopQueue
   \/ \E e \in Entries : NextEntry(e)
-  \/ Check \/ Write \/ ReadEnds \/ QueueEnds
+  \/ Check \/ Write \/ ReadEnds \/ QueueEnds \/ RevokeQueue
   \/ AndroidKills \/ Restart \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 \* ---- Rules ------------------------------------------------------------------
 
-\* Once Stop using my account returns, no cookies file is written for the queue
-\* (a read already running finishes with the file it has).
+\* Once either Stop using my account returns, no cookies file is written for the
+\* queue (a read already running finishes with the file it has).
 NoAccountAfterStop == ~bad
 
 \* A running queue you said yes to (and didn't stop) has that yes on disk, so a
