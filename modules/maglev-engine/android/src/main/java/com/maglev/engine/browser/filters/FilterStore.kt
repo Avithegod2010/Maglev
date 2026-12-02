@@ -996,7 +996,8 @@ object FilterStore {
             a == null -> "starting"
             job == "idle" -> "ready"
             jobKind == "update" -> "updating"
-            jobKind == "download" && job == "fetch" -> "ready"
+            // A first download keeps the engine in use: a page opens on it and doesn't wait for the download or its compile.
+            jobKind == "download" -> "ready"
             else -> "applying"
         }
         val ids = FilterCatalog.builtIn.map { it.id } + custom.keys

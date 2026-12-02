@@ -247,7 +247,7 @@ Every compile can fail: a text the parser rejects, a set of lists too big for th
 
 | When | What happens | What you see |
 |---|---|---|
-| An update's compile fails or a canary fails | The staged texts and new engine are deleted. The engine and texts in use stay. | Nothing changes. After Update now: "Update refused, kept the copy on your phone." |
+| An update's compile fails or a canary fails | The staged texts and new engine are deleted. The engine and texts in use stay. | Nothing changes. After Update now: "Didn't use the new version of EasyList, kept the copy on your phone." |
 | A rebuild after a switch fails | The switches go back to the lists the engine in use was built from. That engine stays. | "Couldn't apply that change" with the list named, and the switch moves back. |
 | A page has waited one compile budget (about 10 s, set from the phase 1 phone measurement) with an engine in use | The change being applied is given up (epoch +1, switches back) and the page opens on the engine in use. | The same "Couldn't apply that change". |
 | The compile at start fails (stored texts don't build on this app version, or are too big) | Maglev goes back to the texts in the APK and compiles those. The daily job fetches newer ones. | Nothing; first launch and start wait silently. |
@@ -299,7 +299,7 @@ There is no `engine.prev.bin`. The texts are the backup: when `engine.bin` is mi
 | Every list answered 304 | "Up to date" |
 | At least one list went live | the new "Updated" times are the answer; no extra line |
 | A host didn't answer | "Couldn't update 2 lists" banner with the host and "Blocking still uses the copies on your phone", and Try again (as mocked) |
-| A list was refused (checks, change cap, canaries) | "Update refused for EasyList. Blocking still uses the copy on your phone." |
+| A list was refused (checks, change cap, canaries) | "Didn't use the new version of EasyList. Blocking still uses the copy on your phone." |
 
 ## Settings and screens
 
@@ -497,7 +497,7 @@ Phase 1 is done when each of these passes on a real phone (Android 16, plus one 
 2. **First launch offline** (`Today`, `DownloadFirst`). Fresh install, airplane mode, open a saved page with ads. Ads are blocked from the first page, and the wait shows nothing.
 3. **Type guessing.** A test page served with `adb reverse` loads an image, a script with and without `.js`, a stylesheet, a font, an XHR, a `fetch()` asking for HTML, and an iframe. A debug log of each `filtersCheck` input is compared with the expected table.
 4. **Breakage corpus.** 30 common sites, before and after, with first-party matching on: the main content loads on each, and the count of blocked first-party requests is recorded per site.
-5. **A bad list** (`SaveThenCheck`, `NoCanary`). A debug build points one list at a local server: a list cut in half, a list with the ad rules removed, and a list with 10% of its rules changed. None goes live, the old "Updated" stays, Update now shows "Update refused", and pages still block.
+5. **A bad list** (`SaveThenCheck`, `NoCanary`). A debug build points one list at a local server: a list cut in half, a list with the ad rules removed, and a list with 10% of its rules changed. None goes live, the old "Updated" stays, Update now shows "Didn't use the new version", and pages still block.
 6. **Killed and broken at start** (`NoTries`, `TextsFirst`). `am kill` during Update now; during the compile at start (a debug build with a 5 s artificial compile); and with a corrupt `engine.bin`. Each time pages open within the budget with blocking, and after two killed starts the APK's texts are used.
 7. **A switch that can't build** (`NoTimeOut`). A debug build with a tiny compile budget: switch a list on. The switch goes back with "Couldn't apply that change", and a page opened meanwhile opens within the budget, blocked.
 8. **Switch during an update** (`NoEpoch`). A debug build with a 5 s artificial compile: tap Update now, then switch EasyList off while it compiles. After both end, a page EasyList blocks shows its ad, and the generation on disk has EasyList off.

@@ -44,7 +44,7 @@ export const filterListsCopy = {
   updating: 'Updating',
   /** Update now's result line. Not stored; the "Updated" times are the answer when a list went live. */
   upToDate: 'Up to date',
-  refused: (name: string) => `Update refused for ${name}. Blocking still uses the copy on your phone.`,
+  refused: (names: string) => `Didn't use the new version of ${names}. Blocking still uses the copy on your phone.`,
   failedTitle: (n: number) => `Couldn't update ${n} ${n === 1 ? 'list' : 'lists'}`,
   failedBody: (hosts: string) => `${hosts} didn't answer. Blocking still uses the copies on your phone.`,
   failedBodyNoHost: 'A list host didn\'t answer. Blocking still uses the copies on your phone.',

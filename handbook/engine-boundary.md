@@ -429,7 +429,7 @@ No filter error is ever a dead end: blocking always keeps the engine and texts i
 | What failed | What the screen says | Action |
 |---|---|---|
 | A host didn't answer (`NETWORK`, `HTTP_STATUS`) | "Couldn't update 2 lists" with the host, and "Blocking still uses the copies on your phone." | Try again |
-| A list was refused (`LIST_*`, `FILTERS_CANARY`) | "Update refused for EasyList. Blocking still uses the copy on your phone." | Update now |
+| A list was refused (`LIST_*`, `FILTERS_CANARY`) | "Didn't use the new version of EasyList. Blocking still uses the copy on your phone." | Update now |
 | Wi-Fi only or VPN only (`BLOCKED`) | The rule's own message. | Open settings |
 | A rebuild after a switch failed or ran out of time | "Couldn't apply that change" with the list named; the switch moves back. | The switch |
 | A first download is held by Wi-Fi only, VPN only or "Update lists automatically" off | On its row: "Not on your phone yet. It comes with the next update." The switch stays on. | Update now |

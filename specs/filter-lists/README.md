@@ -189,7 +189,7 @@ There is no code yet. `KT/` is `modules/maglev-engine/android/src/main/java/com/
 - **Time.** The daily schedule, the page time-out and the compile's budget are not clocks in the model. A compile may fail or a page may time out at any moment, and fairness says each eventually ends.
 - **Several zombies.** The model keeps one job that was given up at a time. Each one is refused the same way, so more add nothing.
 - **Quick taps.** The screen coalesces taps over 500 ms into one rebuild; the model lets every tap through, which is harder.
-- **What the user is told.** "Couldn't apply that change", "Update refused" and "Up to date" are copy on the design page, not states.
+- **What the user is told.** "Couldn't apply that change", "Didn't use the new version" and "Up to date" are copy on the design page, not states.
 - **Generic hiding and procedural filters.** They run after the page loads, through a `MutationObserver`. Late is fine for them, so they are not in the page model.
 - **Old WebView without `DOCUMENT_START_SCRIPT`.** It falls back to `evaluateJavascript`, and scriptlets come late. That is a known limit, not a design choice.
 - **Requests from service workers and WebSockets.** Phase 1 doesn't check service-worker requests: the worker client gets no page, so the per-site switch could not be exact. The design page states the limit.

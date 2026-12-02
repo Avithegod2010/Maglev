@@ -81,8 +81,10 @@ async function updateFilterLists(): Promise<AdUpdateOutcome> {
   if (!res.ok) return { ok: false, code: res.code };
   switch (res.result.kind) {
     case 'upToDate':
-    case 'stopped':
       return { ok: true, changed: false };
+    case 'stopped':
+      // A switch gave the run up before it ended: nothing was checked, so the check isn't done and tries again.
+      return { ok: false, code: 'INVALID_STATE' };
     case 'updated':
       return { ok: true, changed: true, domains: 0 };
     case 'refused':
