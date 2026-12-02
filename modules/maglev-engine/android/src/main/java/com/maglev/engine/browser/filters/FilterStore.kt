@@ -961,6 +961,9 @@ object FilterStore {
             names.add(h)
             h = h.substringAfter('.')
         }
+        // The strings a rule for one of these names starts or ends with, made once, not for every line of 7 MB of lists.
+        val starts = names.flatMap { listOf("||$it^", "||$it\$") }
+        val ends = names.map { " $it" }
         val order = FilterCatalog.reasonOrder + (a.engine - FilterCatalog.reasonOrder.toSet())
         for (id in order) {
             if (id !in a.engine) continue
@@ -969,10 +972,9 @@ object FilterStore {
             try {
                 val found = f.useLines { lines ->
                     lines.any { line ->
-                        names.any { n ->
-                            line.startsWith("||$n^") || line.startsWith("||$n\$") ||
-                                line.endsWith(" $n") || line == n
-                        }
+                        // Most lines are not a page rule at all; "||" and a hosts line's address are cheap to test first.
+                        (line.startsWith("||") && starts.any { line.startsWith(it) }) ||
+                            ends.any { line.endsWith(it) } || names.any { line == it }
                     }
                 }
                 if (found) return id
