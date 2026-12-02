@@ -149,7 +149,7 @@ pub struct DownloadOptions {
     /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
     pub audio_format: Option<String>,
     /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
-    pub mp3_kbps: Option<u32>,
+    pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
     pub audio_title: Option<String>,
     pub audio_artist: Option<String>,
@@ -208,7 +208,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     match o.audio_format.as_deref() {
         None | Some("m4a") => {}
         Some("mp3") => {
-            if !crate::mp3::kbps_allowed(o.mp3_kbps.unwrap_or(0)) {
+            if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
             }
             // The conversion reads the one downloaded file, exactly like extracting audio does.
@@ -1723,7 +1723,7 @@ impl Downloads {
                 extract_audio: opts.extract_audio,
                 audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
                     format: "mp3".to_string(),
-                    kbps: opts.mp3_kbps.unwrap_or(0),
+                    kbps: opts.mp3_bitrate.unwrap_or(0),
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
