@@ -111,8 +111,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
-          # Same rule as the Gradle cache: only dev and main pushes write it.
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+          # Same rule as the Gradle cache: only dev and main pushes and the nightly run write it.
+          save-if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) || github.event_name == 'schedule' }}
 
       - name: Run tests
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
@@ -280,10 +280,14 @@ jobs:
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Only pushes to dev and main write it. A pull request or feature branch saves 1 to 2.5 GB that nothing
-          # else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap and got
-          # the useful entries evicted within hours.
-          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
+          # Only pushes to dev and main and the nightly run write it. A pull request or feature branch saves 1 to 2.5 GB
+          # that nothing else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap
+          # and got the useful entries evicted within hours. A pull request reads its base branch's entries and main's
+          # (the default branch). main rarely builds (it reuses the pull request's APKs), so the nightly run, which
+          # runs on main, is what keeps main's entries there: a pull request into main never starts from nothing.
+          # When no entry matches this job and commit, setup-gradle falls back to this job's newest entry, then to
+          # any job's on this OS (https://github.com/gradle/actions/blob/main/docs/setup-gradle.md#caching).
+          cache-read-only: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) || github.event_name == 'schedule') }}
 
       - name: Accept Android SDK licenses
         run: |
@@ -339,7 +343,8 @@ jobs:
           # --profile writes per-task timings to android/build/reports/profile (uploaded below).
           # bundleRelease stays a separate run: plugins/withAbiSplits.js turns ABI splits off whenever a
           # bundle task is in the same invocation (AGP refuses splits with a bundle), which would leave one APK.
-          ./gradlew assembleRelease --stacktrace --profile
+          # gradle-retry.sh runs Gradle again when a dependency download failed, not when the build did.
+          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace --profile
           ccache --show-stats || true
 
       - name: Upload Gradle profile (per-task build times)
@@ -431,7 +436,7 @@ jobs:
       - name: Kotlin unit tests (schedule, feed rules, restart policy)
         run: |
           cd android
-          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
+          bash ../scripts/ci/gradle-retry.sh :maglev-engine:testDebugUnitTest --stacktrace
 
   # The app bundle for the Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK
   # build instead of following it. It must stay a separate Gradle run: bundleRelease in the same invocation as
@@ -526,7 +531,7 @@ jobs:
       - name: Build the app bundle and try the APK set with the test key
         run: |
           set -euo pipefail
-          (cd android && ./gradlew bundleRelease --stacktrace)
+          (cd android && bash ../scripts/ci/gradle-retry.sh bundleRelease --stacktrace)
           ccache --show-stats || true
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
