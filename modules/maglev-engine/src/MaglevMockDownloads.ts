@@ -150,7 +150,7 @@ export class MockDownloads {
         sessionBytes: i.sessionBytes ?? 0,
         bytesWifi: i.bytesWifi ?? 0,
         bytesMobile: i.bytesMobile ?? 0,
-        ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null } : {}),
+        ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null, secretLink: true } : {}),
       }));
   }
 

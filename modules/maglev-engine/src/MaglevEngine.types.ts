@@ -623,9 +623,7 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
-  /** The debrid job this file belongs to. Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". */
-  debridJobId?: string | null;
-  /** The file's key inside that job (its path in the torrent). */
+  /** The file's key inside its debrid job (`debridJobId`). Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". It is the file path in the torrent. */
   fileKey?: string | null;
 }
 
