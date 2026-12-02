@@ -133,6 +133,7 @@ export default function StorageSettings() {
       </Card>
       {sortByType.enabled ? (
         <Section title="Type folders" caption={sortByTypeCopy.section.caption}>
+          {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
           <Card>
             {SORT_CATEGORY_IDS.map((id) => (
               <ListRow
