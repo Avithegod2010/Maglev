@@ -1077,6 +1077,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       )}
       <View style={styles.progress}>{loading ? <ProgressBar progress={(page?.progress ?? 0) / 100} indeterminate={!page || page.progress <= 0} /> : null}</View>
 
+      {/* "Get a new link from the page": says what to tap, and Cancel puts the download back as it was. It sits above the
+          page in the column, not over it: a page's own heading would draw on top of an overlay. */}
+      {relink.target ? (
+        <View style={styles.relinkBanner}>
+          <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
+        </View>
+      ) : null}
       <View style={styles.body} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
         {tabsState && isOwner
           ? liveTabs(tabsState)
@@ -1190,12 +1197,6 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                 setTrayOpen(true);
               }}
             />
-          </View>
-        ) : null}
-        {/* "Get a new link from the page": says what to tap, and Cancel puts the download back as it was. */}
-        {relink.target ? (
-          <View style={styles.relinkBanner}>
-            <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
           </View>
         ) : null}
         {hintShown ? (
@@ -1501,6 +1502,6 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
       backgroundColor: c.surface,
     },
-    relinkBanner: { position: 'absolute', top: spacing.sm, left: spacing.md, right: spacing.md },
+    relinkBanner: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
     hintText: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });
