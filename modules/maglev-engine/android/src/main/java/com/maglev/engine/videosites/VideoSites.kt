@@ -691,7 +691,7 @@ object VideoSites {
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",
-        "has_drm",
+        "has_drm", "dynamic_range",
     )
 
     /**

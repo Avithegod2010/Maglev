@@ -38,9 +38,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const yt = V.buildVideoSiteInfo(fixture('youtube'));
   check('youtube: title and duration', yt.title.startsWith('Big Buck Bunny') && yt.durationSec === 635 && yt.site === 'Youtube');
   const ytVideo = yt.options.filter((o) => o.audio);
-  check('youtube: six heights, tallest first', ytVideo.map((o) => o.height).join() === '1080,720,480,360,240,144', ytVideo.map((o) => o.height));
-  check('youtube: avc1 only (no 1440p or 2160p, which have no avc1)', !yt.options.some((o) => (o.height ?? 0) > 1080));
-  const top = ytVideo[0];
+  check('youtube: eight heights, tallest first, with 1440p and 2160p', ytVideo.map((o) => o.height).join() === '2160,1440,1080,720,480,360,240,144', ytVideo.map((o) => o.height));
+  check('youtube: 1440p and 2160p are VP9 (webm 308, 315): no H.264 reaches them', yt.options[0].id === '315+140' && yt.options[1].id === '308+140', yt.options.slice(0, 2).map((o) => o.id));
+  const top = ytVideo.find((o) => o.height === 1080);
   check('youtube: 1080p is the avc1 file 299 with audio 140', top.id === '299+140', top.id);
   check('youtube: both parts are plain https files', top.video.url.startsWith('https://') && top.audio.url.startsWith('https://') && top.video.url !== top.audio.url);
   check('youtube: exact sizes are kept for the engine', top.video.size === 257619653 && top.audio.size === 10271496, [top.video.size, top.audio.size]);
@@ -52,7 +52,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('youtube: last option is Audio only (m4a)', aud.id === 'audio-140' && aud.ext === 'm4a' && aud.audio === null && aud.height === null);
   check('youtube: Audio only label', aud.label === 'Audio only · about 9.8 MB', aud.label);
   check('youtube: playlists and storyboards are never offered', yt.options.every((o) => /^https:\/\//.test(o.video.url) && !/sb\d|233|234|m3u8/.test(o.id)));
-  check('youtube: at most six qualities plus audio', yt.options.length === 7);
+  check('youtube: at most eight qualities plus audio', yt.options.length === 9);
 
   // ---- YouTube with 5.1 surround audio (258) + muxed 360p (18): prefers stereo (140) so sizes stay monotonic (#217)
   const ytSurround = V.buildVideoSiteInfo({
@@ -174,6 +174,30 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const tall = (h) => V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: h, protocol: 'https' }] }).options.map((o) => o.height).filter((x) => x !== null);
   check('a plain file is offered up to 2160p and never above', tall(1440).join() === '1440' && tall(2160).join() === '2160' && tall(4320).length === 0, [tall(1440), tall(2160), tall(4320)]);
   check('the default quality stays 1080p: a taller row is only taken when picked', defaultVideoOption(V.buildVideoSiteInfo({ formats: [{ format_id: 'a', url: 'https://a.test/a.mp4', ext: 'mp4', height: 2160, protocol: 'https' }, { format_id: 'b', url: 'https://a.test/b.mp4', ext: 'mp4', height: 1080, protocol: 'https' }] }).options, '1080').height === 1080);
+  // ---- the joiner's codec rule: one table in TS (canJoinCodecs) and Kotlin (StreamMuxer.canJoinCodecs)
+  const join = [
+    ['avc1.640028', 'mp4a.40.2', true], ['hvc1.1.6.L93', 'mp4a.40.2', true], ['vp09.00.40.08', 'mp4a.40.2', true], ['vp9', 'mp4a.40.2', true],
+    ['av01.0.08M.08', 'mp4a.40.5', true], ['vp09.01.40.08', 'mp4a.40.2', false], ['vp09.02.40.10', 'mp4a.40.2', false], ['vp09.03.40.08', 'mp4a.40.2', false],
+    ['vp9.2', 'mp4a.40.2', false], ['vp8', 'mp4a.40.2', false], ['dvh1.05.06', 'mp4a.40.2', false], ['avc1.640028', 'opus', false],
+    ['avc1.640028', 'vorbis', false], ['avc1.640028', 'ac-3', false], ['avc1.640028', 'none', false], ['none', 'mp4a.40.2', false], [null, 'mp4a.40.2', false],
+    ['mp4a.40.2', 'mp4a.40.2', false],
+  ];
+  for (const [v, a, want] of join) check(`join rule: ${v} + ${a} is ${want ? 'joined' : 'refused'}`, V.canJoinCodecs(v, a) === want);
+  const kJoin = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StreamMuxer.kt');
+  check('join rule: Kotlin has the same four pictures, AAC only, and the VP9 profile 0 rule', /JOINABLE_VIDEO = setOf\(MIME_H264, MIME_H265, MIME_VP9, MIME_AV1\)/.test(kJoin) && /OPUS_IN_MP4 = false/.test(kJoin) && /return profile == 0/.test(kJoin));
+  const kInfo = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt');
+  check('join rule: the Kotlin list uses StreamMuxer.canJoinCodecs and the same HDR guard', /StreamMuxer\.canJoinCodecs\(vcodec, JOIN_SOUND\)/.test(kInfo) && /parts\[3\] == "08"/.test(kInfo) && /dynamic_range/.test(kInfo));
+  const ytf = (id, v, h, tbr, extra) => ({ format_id: id, url: `https://a.test/${id}`, ext: 'mp4', vcodec: v, acodec: 'none', height: h, width: Math.round(h * 16 / 9), tbr, filesize: tbr * 1000, protocol: 'https', ...extra });
+  const m4a = { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, tbr: 129, filesize: 129000, protocol: 'https' };
+  const opusOnly = { format_id: '251', url: 'https://a.test/251.webm', ext: 'webm', vcodec: 'none', acodec: 'opus', abr: 130, tbr: 130, filesize: 130000, protocol: 'https' };
+  const both = V.buildVideoSiteInfo({ formats: [m4a, opusOnly, ytf('a', 'avc1.640028', 1080, 3000), ytf('v', 'vp09.00.41.08', 1080, 2000), ytf('c', 'av01.0.09M.08', 1080, 1500)] });
+  check('H.264 wins a height that also has VP9 and AV1, even at a lower bitrate', both.options[0].id === 'a+140', both.options[0].id);
+  const onlyVp9 = V.buildVideoSiteInfo({ formats: [m4a, ytf('a', 'avc1.640028', 1080, 3000), ytf('v', 'vp09.00.50.08', 1440, 6000), ytf('c', 'av01.0.12M.08', 1440, 4000)] });
+  check('a height only VP9 or AV1 reach takes the best of them', onlyVp9.options[0].id === 'v+140' && onlyVp9.options[0].height === 1440, onlyVp9.options.map((o) => o.id));
+  const hdrInfo = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500)] });
+  check('HDR: 10-bit and HDR pictures are never offered, so only SDR-compatible heights show', hdrInfo.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,p+140', hdrInfo.options.map((o) => o.id));
+  check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
+  check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
   check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
   check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);
@@ -267,7 +291,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('quality: a 4-digit height in the title is not taken from the middle', R.qualityOfName('Top 720p Moments 480p.mp4').height === 480);
   check('pick: same height from a fresh page', R.pickSameOption(yt, `${yt.title} 720p.mp4`)?.height === 720);
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
-  check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 2160p.mp4') === null);
+  check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 4320p.mp4') === null);
   check('pick: no height (Instagram) takes the only plain video', R.pickSameOption(ig, 'Reel.mp4')?.id === '2');
   check('pick: .m4a on combined site picks its audio extraction option', R.pickSameOption(x, 'Post.m4a')?.extractAudio === true && R.pickSameOption(ig, 'Reel.m4a')?.extractAudio === true);
   check('pick: no height on a page of many qualities gives null', R.pickSameOption(yt, 'Clip.mp4') === null);

@@ -1,5 +1,6 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.storage.StreamMuxer
 import org.json.JSONObject
 import kotlin.math.ln
 import kotlin.math.pow
@@ -123,11 +124,23 @@ object VideoSiteInfo {
     }
 
     /**
-     * The one place that says which picture streams the joiner can put in an mp4: H.264 in mp4 today. VP9 and AV1
-     * (every 1440p and 2160p stream on YouTube) join this rule when the Media3 joiner's `canJoin` accepts them, and
-     * then 1440p and 2160p show up in the list with no other change. Mirrors `joinerAccepts` in utils/videoSites.ts.
+     * Whether a picture-only stream is one the list offers: the Media3 joiner takes it with AAC
+     * ([StreamMuxer.canJoinCodecs]; the same rule as `canJoinCodecs` in utils/videoSites.ts), and it is not HDR.
+     * HDR is checked here on top, because the joiner's rule only looks at VP9's profile: a 10-bit AV1 or HEVC
+     * picture, or any stream the site calls HDR, would be saved as plain 8-bit. Mirrors `pictureJoins` there.
      */
-    internal fun joinerAccepts(ext: String?, vcodec: String?): Boolean = ext == "mp4" && Regex("^avc[13]").containsMatchIn(vcodec ?: "")
+    internal fun pictureJoins(vcodec: String?, dynamicRange: String?): Boolean {
+        if (!StreamMuxer.canJoinCodecs(vcodec, JOIN_SOUND)) return false
+        val range = dynamicRange?.trim()?.uppercase() ?: ""
+        if (range.isNotEmpty() && range != "SDR") return false
+        val parts = (vcodec ?: "").trim().lowercase().split('.')
+        if (parts[0] == "av01") return parts.size < 4 || parts[3] == "08"
+        if (parts[0] == "hvc1" || parts[0] == "hev1") return parts.size < 2 || parts[1] == "1"
+        return true
+    }
+
+    /** The sound a picture is offered with: only AAC tracks are listed (`savableAudio`). */
+    private const val JOIN_SOUND = "mp4a.40.2"
 
     /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
@@ -177,7 +190,7 @@ object VideoSiteInfo {
         val lowest = smallest(audioPool)
         val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
         val videos = all.filter {
-            kindOf(it.f) == Kind.VIDEO && joinerAccepts(str(it.f, "ext"), str(it.f, "vcodec")) && shortEdge(it.f) != null
+            kindOf(it.f) == Kind.VIDEO && pictureJoins(str(it.f, "vcodec"), str(it.f, "dynamic_range")) && shortEdge(it.f) != null
         }
         val singles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") && (if (phoneLead != null) (str(it.f, "language") ?: "").lowercase() == phoneLangFull else isTop(it, topRank)) }
 
@@ -191,7 +204,10 @@ object VideoSiteInfo {
         val extractable = ArrayList<Option>()
         for (h in ordered) {
             val single = best(singles.filter { shortEdge(it.f) == h })
-            val video = if (single != null) null else best(videos.filter { shortEdge(it.f) == h })
+            // H.264 plays everywhere and joins fastest; VP9 and AV1 only win at a height H.264 doesn't reach.
+            val here = videos.filter { shortEdge(it.f) == h }
+            val plain = here.filter { StreamMuxer.mimeForCodec(str(it.f, "vcodec")) == "video/avc" }
+            val video = if (single != null) null else best(plain.ifEmpty { here })
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
                 val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)

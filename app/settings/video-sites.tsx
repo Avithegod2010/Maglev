@@ -47,7 +47,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Video quality"
-          caption="Maglev takes this height, or the closest one below it. YouTube's 1440p and 4K can't be saved yet, so those give 1080p there."
+          caption="Maglev takes this height, or the closest one below it. Heights that only come as HDR are skipped."
           options={QUALITIES}
           value={prefs.streamQuality}
           onChange={(streamQuality) => setPrefs({ streamQuality })}

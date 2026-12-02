@@ -259,6 +259,7 @@ interface RawFormat {
   format_note?: string | null;
   protocol?: string;
   http_headers?: Record<string, string>;
+  dynamic_range?: string | null;
 }
 
 interface Cand {
@@ -321,13 +322,51 @@ export const MAX_VIDEO_HEIGHT = 2160;
 /** What "best" has always meant (the playlist chip, jobs saved by an older build): up to 1080p, never 4K unasked. */
 export const BEST_HEIGHT = 1080;
 
+/** The sound the joiner is offered with: the picker only pairs a picture with AAC (`savableAudio` below). */
+const JOIN_SOUND = 'mp4a.40.2';
+
+/** Kotlin `StreamMuxer.mimeForCodec`, narrowed to the four pictures and two sounds Maglev can name. */
+function mimeForCodec(codec: string | null | undefined): string | null {
+  const c = (codec ?? '').trim().toLowerCase();
+  if (c.startsWith('avc1') || c.startsWith('avc3') || c === 'h264') return 'video/avc';
+  if (c.startsWith('hvc1') || c.startsWith('hev1') || c === 'h265' || c === 'hevc') return 'video/hevc';
+  if (c.startsWith('vp09') || c === 'vp9') return 'video/x-vnd.on2.vp9';
+  if (c.startsWith('av01') || c === 'av1') return 'video/av01';
+  if (c.startsWith('mp4a.40.') || c === 'mp4a' || c === 'aac') return 'audio/mp4a-latm';
+  if (c === 'opus') return 'audio/opus';
+  return null;
+}
+
 /**
- * The one place that says which picture-only streams the joiner can put in an mp4: H.264 in mp4 today. VP9 and AV1
- * (every 1440p and 2160p stream on YouTube) join this rule when the Media3 joiner's `canJoin` accepts them, and then
- * those heights show up in the list with no other change. Kotlin keeps the same rule (`VideoSiteInfo.joinerAccepts`).
+ * Whether a picture and a sound, named as yt-dlp names codecs, can go into one mp4. The same rule as Kotlin's
+ * `StreamMuxer.canJoinCodecs` (storage/StreamMuxer.kt; table in handbook/engine-boundary.md "Joining video and
+ * audio"): H.264, H.265, VP9 (profile 0 only; `vp09.01` to `.03` and yt-dlp's `vp9.2` HDR name are refused) and AV1
+ * with AAC; Opus is off while `StreamMuxer.OPUS_IN_MP4` is false. Change one, change the other, and the checks in
+ * scripts/test-video-sites.js that name both.
  */
-export function joinerAccepts(f: { ext?: string | null; vcodec?: string | null }): boolean {
-  return f.ext === 'mp4' && /^avc[13]/.test(f.vcodec ?? '');
+export function canJoinCodecs(vcodec: string | null | undefined, acodec: string | null | undefined): boolean {
+  const v = mimeForCodec(vcodec);
+  const a = mimeForCodec(acodec);
+  if (v === null || a !== 'audio/mp4a-latm' || !v.startsWith('video/')) return false;
+  const c = (vcodec ?? '').trim().toLowerCase();
+  if (!c.startsWith('vp09.')) return true;
+  return Number(c.slice(5).split('.')[0]) === 0 && /^\d+$/.test(c.slice(5).split('.')[0]);
+}
+
+/**
+ * Whether a picture-only stream is one the list offers: the joiner takes it with AAC, and it is not HDR. HDR is
+ * checked here, on top of `canJoinCodecs`, because that rule only looks at VP9's profile: a 10-bit AV1 or HEVC
+ * picture, or any stream the site calls HDR, would be saved as plain 8-bit and look washed out, so those heights
+ * are left out and an HDR video lists only the SDR streams it also has.
+ */
+export function pictureJoins(f: { vcodec?: string | null; dynamic_range?: string | null }): boolean {
+  if (!canJoinCodecs(f.vcodec, JOIN_SOUND)) return false;
+  const range = (f.dynamic_range ?? '').trim().toUpperCase();
+  if (range && range !== 'SDR') return false;
+  const parts = (f.vcodec ?? '').trim().toLowerCase().split('.');
+  if (parts[0] === 'av01') return parts.length < 4 || parts[3] === '08';
+  if (parts[0] === 'hvc1' || parts[0] === 'hev1') return parts.length < 2 || parts[1] === '1';
+  return true;
 }
 
 function part(f: RawFormat): VideoSitePart {
@@ -524,7 +563,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     if (pick.quality === 'normal') return audio;
     return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
   };
-  const videos = all.filter((c) => kindOf(c.fmt) === 'video' && joinerAccepts(c.fmt) && shortEdge(c.fmt));
+  const videos = all.filter((c) => kindOf(c.fmt) === 'video' && pictureJoins(c.fmt) && shortEdge(c.fmt));
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
@@ -547,7 +586,10 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
   const options: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
-    const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
+    const here = videos.filter((c) => shortEdge(c.fmt) === h);
+    // H.264 plays everywhere and joins fastest; VP9 and AV1 only win at a height H.264 doesn't reach.
+    const plain = here.filter((c) => mimeForCodec(c.fmt.vcodec) === 'video/avc');
+    const video = single ? null : best(plain.length ? plain : here);
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
       const est = singleEstimate(single.fmt);
