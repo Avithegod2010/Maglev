@@ -118,13 +118,14 @@ check('the join waits in verifying, once per wait, on an IO thread, then tells R
 });
 
 check('the muxer remuxes without re-encoding and writes through a temp file', () => {
-  assert(/MediaExtractor/.test(muxer) && /MediaMuxer/.test(muxer), 'MediaExtractor and MediaMuxer');
+  assert(/MediaExtractorCompat/.test(muxer) && /Mp4Muxer/.test(muxer), 'Media3 extractor and Mp4Muxer');
+  assert(!/android\.media\.MediaMuxer/.test(muxer), 'the platform MediaMuxer is not used');
   assert(!/MediaCodec\.(createEncoderByType|createDecoderByType|createByCodecName)/.test(muxer), 'no encoder or decoder');
   assert(/\.mux\.tmp/.test(muxer) && /renameTo\(output\)/.test(muxer), 'temp file then rename');
   assert(/tmp\.delete\(\)/.test(muxer), 'temp file removed on failure');
-  const hint = muxer.indexOf('setOrientationHint');
-  assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation hint only when the format has one');
-  assert(hint < muxer.indexOf('m.start()'), 'orientation hint must come before start()');
+  const hint = muxer.indexOf('Mp4OrientationData(rotation)');
+  assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation only when the format has one');
+  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be added before the first track');
 });
 
 check('the part and temp names agree between Rust and Kotlin', () => {
