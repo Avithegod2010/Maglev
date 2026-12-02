@@ -108,6 +108,7 @@ Queue (`PlaylistQueue.tla`):
 | `StorageFullStopsQueue` | A full disk costs at most the one entry already past its checks (it waits in Transfers as "Storage full"). Then the queue stops, adds nothing more, and says "not added: storage full" for the rest. |
 | `ProcessDeathMidAdd` | Android closing Maglev between "adding" and the engine's answer never adds an entry twice. |
 | `AllPickedAccountedFor` | When the queue ends, every picked entry has a result. |
+| `ListStoppedNeverAdded` | An entry the list stopped itself before was never added. |
 | `QueueFinishes` (liveness) | A running queue always ends: done, stopped or full. Each entry's read has a 90 s limit, so one stuck site can't hold it. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -137,8 +138,8 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `JobResumeBlind.cfg` | After a restart, a job left at "adding" adds again (the first draft had no step for this). | `JobAddedOnce` breaks in 7 steps: the add reached the engine just before Android closed Maglev. |
 | `StreamToPageRead.cfg` | Today's `pickFile`: a found stream on a video-site page goes back to a read of the page. | `NoBrowserLoop` breaks in 7 steps: stream-only error, browser, play, tap the stream, the same error. |
 | `UnknownCloses.cfg` | An unknown error code closes the card. | `ErrorMapping` breaks in 3 steps. |
-| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 3,976 states (three entries, one unavailable). |
-| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 3,976 states. |
+| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 4,318 states (three entries, one unavailable). |
+| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 4,318 states. |
 | `MemoryQueue.cfg` | #367's loop inside a screen. | `AllPickedAccountedFor` breaks in 3 steps: you start the queue and Android closes Maglev. |
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 9 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 15 steps: two entries are added onto a full disk. |
@@ -155,13 +156,14 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 |---|---|
 | `YouOpenPicker`, `YouToggle` | Choose videos (Select all, Clear and Pick a range are several toggles). |
 | `YouTapDownload` | `PlaylistQueue.start`: the queue saved under the lock. |
-| `YouRetryWithAccount` | `PlaylistQueue.retryWithAccount` (bridge `videoQueueRetryWithAccount`): under the lock, on a done queue, the entries that ended on `SITE_NEEDS_LOGIN` go back to waiting and the queue runs again. The account's grant is modelled in [`specs/video-sites-cookies/QueueAccount.tla`](../video-sites-cookies/QueueAccount.tla). |
+| `YouRetryWithAccount` | `PlaylistQueue.retryWithAccount` (bridge `videoQueueRetryWithAccount`): under the lock, on a done queue, the queue's `signIn` becomes `auto`, the entries that ended on `SITE_NEEDS_LOGIN` or `SIGN_IN_MISSING` and the ones the list stopped go back to waiting, and the queue runs again. Not offered when the list stopped itself for another reason (a rate limit, private browsing, the cookies file, a browser that can't share its sign-in). The account's grant is modelled in [`specs/video-sites-cookies/QueueAccount.tla`](../video-sites-cookies/QueueAccount.tla). |
 | `YouStop` | `PlaylistQueue.stop`: under the lock, every entry left `stopped`; then `VideoSites.cancel` on the read. |
 | `KillLands` | The read throws CANCELLED; `runEntry` returns. |
 | `QueueChecksPause` | `loop`: `diskFull()` (a download paused with `storage_full`), then `storageFull` under the lock. |
 | `NextEntry` | `runEntry`: `update(reading)` under the lock. |
 | `ResumeAdding` | `runEntry`: an entry at `adding` is looked up in `nativeListTorrents` by its page link (compared as the engine saves it), then `update(added)` or `update(reading)`. Only this runner adds that entry, so nothing changes between the look and the write. |
 | `EntryReadAnswers`, `EntryTimeLimit` | `VideoSites.resolve` returning or throwing (the 90 s timer cancels it), then `update(failed / timeout)` under the lock. |
+| `ListStopsItself(why)` | `VideoSites.resolve` throwing a code every later entry would get too (`SITE_RATE_LIMITED`, `SIGN_IN_PRIVATE`, `SIGN_IN_MISSING`, `SIGN_IN_FILE_UNREADABLE`, `SIGN_IN_BROWSER_UNSUPPORTED`), then `PlaylistQueue.stopItself` under the lock while the queue runs: the entry's failure, `listStopped` for every entry left, the reason saved, `state = done`. `why` is `account` for `SIGN_IN_MISSING`, else `other`. |
 | `SpaceCheck` | `QuickShareAdd.lowSpace(estBytes)` when the size is known, then `storageFull` under the lock. |
 | `MarkAdding` | `update(adding)` under the lock. |
 | `EngineAdds` | Under the lock: the queue still runs, `EngineHost.addDownload`, the result saved. |
