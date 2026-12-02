@@ -16,13 +16,13 @@ export function defaultVariant(variants: readonly StreamVariant[]): StreamVarian
 }
 
 /**
- * The variant the stream sheet preselects for the "Video quality" setting. 'best' is defaultVariant.
- * '1080' and '720' take the tallest variant at or below that height; when every variant is taller, the shortest one.
+ * The variant the stream sheet preselects for the "Video quality" setting. A height ('2160' to '360') takes the
+ * tallest variant at or below it; when every variant is taller, the shortest one.
  * Without any heights, the lowest bandwidth picture. 'ask' preselects nothing (null), so the user picks.
  */
 export function pickStreamVariant(variants: readonly StreamVariant[], quality: StreamQuality): StreamVariant | null {
   if (quality === 'ask') return null;
-  if (quality === 'best' || variants.length === 0) return defaultVariant(variants);
+  if (variants.length === 0) return defaultVariant(variants);
   const cap = Number(quality);
   const sized = variants.filter((v) => v.height != null);
   if (sized.length === 0) {

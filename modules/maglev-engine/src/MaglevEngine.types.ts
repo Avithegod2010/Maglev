@@ -519,7 +519,11 @@ export interface GovernanceConfig {
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
   /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
-  videoQuality?: 'best' | '1080p' | '720p' | 'ask';
+  videoQuality?: '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'ask';
+  /** What the Quick card for a video link starts on. Saved for Kotlin. */
+  videoType?: 'video' | 'audio';
+  /** Sound language for video links: the original, or the phone's language when the video has it. Saved for Kotlin. */
+  soundLanguage?: 'original' | 'phone';
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';

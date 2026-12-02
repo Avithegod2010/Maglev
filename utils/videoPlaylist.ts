@@ -6,10 +6,14 @@ export type PlaylistQuality = 'best' | '720p' | '480p' | 'audio';
 
 export const PLAYLIST_QUALITIES: readonly PlaylistQuality[] = ['best', '720p', '480p', 'audio'];
 
-/** The Video quality setting (`best`, `1080`, `720` or `ask`) as the picker's starting chip. */
-export function defaultPlaylistQuality(setting: string | undefined): PlaylistQuality {
-  if (setting === '720') return '720p';
-  if (setting === 'ask') return '720p';
+/**
+ * The Video quality setting (2160 down to 360, or `ask`) and the default type as the picker's starting chip. "Best" is
+ * up to 1080p, so a higher setting starts there too; Audio as the default type starts on Audio.
+ */
+export function defaultPlaylistQuality(setting: string | undefined, type?: string): PlaylistQuality {
+  if (type === 'audio') return 'audio';
+  if (setting === 'ask' || setting === '720') return '720p';
+  if (setting === '480' || setting === '360') return '480p';
   return 'best';
 }
 

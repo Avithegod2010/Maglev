@@ -49,9 +49,12 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => {
-    // Video quality lives with the browser's prefs but also sets the default for shared video links, which Kotlin
-    // reads with no JS running: send it now and on every change.
-    const push = () => void maglevEngine.setVideoQuality(getBrowserPrefs().streamQuality);
+    // The Video sites defaults live with the browser's prefs (the stream sheet reads the quality too) and set what
+    // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them now and on every change.
+    const push = () => {
+      const p = getBrowserPrefs();
+      void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage);
+    };
     push();
     return subscribeBrowserPrefs(push);
   }, []);

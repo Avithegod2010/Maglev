@@ -170,6 +170,8 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage'>>;
+
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
   private usingNative = false;
@@ -184,8 +186,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private restartNeeded = false;
   private warning: string | null = null;
   private lastSettings: MaglevSettings | null = null;
-  /** The Video quality setting (kept with the browser's prefs), sent with every governance push. */
-  private videoQuality: 'best' | '1080p' | '720p' | 'ask' | null = null;
+  /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
+  private videoPrefs: VideoSitePrefs | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -976,17 +978,19 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return res && res.ok === false ? res : { ok: true };
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
-    return this.videoQuality ? { ...g, videoQuality: this.videoQuality } : g;
+    return this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
   }
 
   /**
-   * The Video quality setting changed (or the app started): Kotlin keeps it for the Quick card, which runs with no JS.
-   * Values are the setting's own ('best', '1080', '720', 'ask').
+   * A Video sites setting changed (or the app started): Kotlin keeps them for the Quick card, which runs with no JS.
+   * [q] is the quality setting's own value ('2160' to '360', or 'ask').
    */
-  public async setVideoQuality(q: 'best' | '1080' | '720' | 'ask'): Promise<void> {
-    const next = q === '1080' ? '1080p' : q === '720' ? '720p' : q;
-    if (next === this.videoQuality) return;
-    this.videoQuality = next;
+  public async setVideoSitePrefs(q: string, type: 'video' | 'audio', soundLanguage: 'original' | 'phone'): Promise<void> {
+    const quality = q === 'ask' ? 'ask' : `${q}p`;
+    const next = { videoQuality: quality, videoType: type, soundLanguage } as VideoSitePrefs;
+    const prev = this.videoPrefs;
+    if (prev && prev.videoQuality === next.videoQuality && prev.videoType === next.videoType && prev.soundLanguage === next.soundLanguage) return;
+    this.videoPrefs = next;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }
 

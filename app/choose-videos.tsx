@@ -65,7 +65,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const token = useRef(0);
   const startingRef = useRef(false);
 
-  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality);
+  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
 
   const read = useCallback(async () => {
     if (!url) {
@@ -359,7 +359,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     const res = await maglevEngine.videoQueueStart({
       title: queue.title,
       pageUrl: queue.pageUrl,
-      quality: defaultPlaylistQuality(prefs.streamQuality),
+      quality: defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
       entries: again,
     });
     if (!res.ok) {
