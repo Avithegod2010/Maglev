@@ -227,7 +227,7 @@ object VideoJobs {
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
             return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
         }
-        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) } catch (t: Throwable) { null }
+        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
         if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
         option.estBytes?.let { need ->

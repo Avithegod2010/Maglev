@@ -1,5 +1,5 @@
-import { formatBytes } from '../constants/format';
-import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites';
+import { sizeLabel } from '../constants/format.ts';
+import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
 /** What one download is: the picture and sound, or the sound alone. */
 export type DownloadMode = 'video' | 'audio';
@@ -7,10 +7,10 @@ export type DownloadMode = 'video' | 'audio';
 /** The file an Audio download makes: the site's own sound as M4A, or an MP3 made from it. */
 export type AudioFormat = 'm4a' | 'mp3';
 
-/** MP3 quality. Normal is variable bit rate at about 190 kbps (`mp3Bitrate` 0); Small is a steady 128 kbps. */
+/** MP3 quality. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
 export type Mp3Quality = 'normal' | 'small';
 
-/** The `mp3Bitrate` the engine takes for a quality: 0 is variable bit rate, 128 is Small. */
+/** The `mp3Bitrate` the engine takes for a quality: 0 is Normal (variable, V2), 128 is Small (variable, V5; a tier name, not a constant rate). */
 export function mp3Bitrate(q: Mp3Quality): number {
   return q === 'small' ? 128 : 0;
 }
@@ -18,7 +18,7 @@ export function mp3Bitrate(q: Mp3Quality): number {
 /** About how big the MP3 comes out, from the length of the video. Null when the length is unknown. */
 export function mp3EstBytes(q: Mp3Quality, durationSec: number | null): number | null {
   if (!durationSec || durationSec <= 0) return null;
-  const kbps = q === 'small' ? 128 : 190;
+  const kbps = q === 'small' ? 130 : 190;
   return Math.round((kbps * 1000 / 8) * durationSec);
 }
 
@@ -59,12 +59,12 @@ export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: bo
 
 /**
  * The "You'll get" line under the choices, from what is picked and nothing else: "1080p video, English sound, 2
- * subtitles · about 252 MB", "M4A audio, Small quality · about 4 MB". The sound language shows only when the video
- * has more than one; the sound quality only when there is a choice. The size is "size unknown" when the site gave none.
+ * subtitles · 252 MB", "M4A audio, Small quality · ~4 MB". The sound language shows only when the video
+ * has more than one; the sound quality only when there is a choice. The size is plain when the site gave the real length, "~" when it is an estimate, and "size unknown" when there is none.
  */
 export function youllGet(p: {
   mode: DownloadMode;
-  picked: Pick<VideoSiteOption, 'height' | 'estBytes'>;
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact'> & { extractAudio?: boolean };
   soundLanguage: string | null;
   soundQuality: 'small' | 'normal' | null;
   subtitleCount: number;
@@ -82,8 +82,16 @@ export function youllGet(p: {
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
   }
-  const size = p.picked.estBytes ? `about ${formatBytes(p.picked.estBytes)}` : 'size unknown';
+  const est = p.picked.estBytes;
+  // M4A taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
+  const takenOut = p.mode === 'audio' && !p.mp3 && p.picked.extractAudio === true;
+  const size = !est ? 'size unknown' : takenOut ? `downloads ${sizeLabel(est, false)}` : sizeLabel(est, p.picked.sizeExact);
   return `${parts.join(', ')} · ${size}`;
+}
+
+/** The Audio card's title when the sound is saved as MP3: the MP3's estimate with "~", or "—" when the length is unknown. */
+export function mp3RowLabel(estBytes: number | null): string {
+  return estBytes ? `Audio only · ${sizeLabel(estBytes, false)}` : 'Audio only · —';
 }
 
 /** The Languages row's value: the picked names, or "None". */
@@ -124,7 +132,7 @@ export const OPTIONS_COPY = {
   audioFormat: 'Format',
   audioFormatBody: 'MP3 plays everywhere. It takes a little longer and loses a little quality.',
   mp3Quality: 'MP3 quality',
-  mp3QualityBody: 'Normal is about 190 kbps, variable. Small is 128 kbps.',
+  mp3QualityBody: 'Normal adapts to the sound, up to about 190 kbps. Small adapts too, at about 130 kbps, so it\'s always the smaller file.',
   mp3Normal: 'Normal',
   mp3Small: 'Small',
   subtitles: 'Subtitles',

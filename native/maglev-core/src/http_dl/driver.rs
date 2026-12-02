@@ -148,8 +148,8 @@ pub struct DownloadOptions {
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
     pub audio_format: Option<String>,
-    /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
-    pub mp3_kbps: Option<u32>,
+    /// For MP3: the quality tier. 0 / none is Normal (variable, about 190 kbps); 128 is Small (variable, about 130 kbps).
+    pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
     pub audio_title: Option<String>,
     pub audio_artist: Option<String>,
@@ -161,7 +161,7 @@ pub struct DownloadOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConvert {
     pub format: String,
-    /// Constant bitrate in kbps; 0 is variable bit rate (about 190 kbps).
+    /// Quality tier: 0 is Normal (variable, about 190 kbps), 128 is Small (variable, about 130 kbps).
     pub kbps: u32,
     pub title: String,
     pub artist: String,
@@ -208,7 +208,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     match o.audio_format.as_deref() {
         None | Some("m4a") => {}
         Some("mp3") => {
-            if !crate::mp3::kbps_allowed(o.mp3_kbps.unwrap_or(0)) {
+            if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
             }
             // The conversion reads the one downloaded file, exactly like extracting audio does.
@@ -1517,6 +1517,7 @@ impl Downloads {
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
+            rec.mux_progress = None;
         }
         let live = inner.live.entry(id.to_string()).or_default();
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
@@ -1723,7 +1724,7 @@ impl Downloads {
                 extract_audio: opts.extract_audio,
                 audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
                     format: "mp3".to_string(),
-                    kbps: opts.mp3_kbps.unwrap_or(0),
+                    kbps: opts.mp3_bitrate.unwrap_or(0),
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
@@ -1876,6 +1877,7 @@ impl Downloads {
             rec.resumable = false;
             rec.split_off = false;
             rec.mux_needed = false;
+            rec.mux_progress = None;
             rec.notice = None;
             rec.status = None;
             if let Some(s) = rec.stream.as_mut() {
@@ -3169,6 +3171,7 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
+        rec.mux_progress = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());

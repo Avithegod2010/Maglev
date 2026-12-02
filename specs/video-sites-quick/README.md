@@ -33,7 +33,8 @@ stateDiagram-v2
   Reading --> Video: the read finds a video
   Reading --> Playlist: the read finds a playlist
   Reading --> Error: the read fails
-  Reading --> Slow: 60 s pass
+  Reading --> Slow: 60 s pass (a known site)
+  Reading --> Error: 20 s pass on a page the server check called a page or 403 (the read is killed)
   Slow --> Video: the late answer lands
   Slow --> Error: 3 minutes pass (the read is killed)
   Slow --> Reading: you tap Try again (the old read is killed)
@@ -93,6 +94,7 @@ Card (`QuickCard.tla`):
 | `NoBrowserLoop` | The stream-only error's way out (Maglev's browser, then the found stream) never leads back to the same error. |
 | `ErrorMapping` | Every answer maps to one card, an unknown code to "Couldn't read this video", and a read never closes the card by itself. |
 | `ErrorHasWayOut` | Every error card offers something besides Close. |
+| `PageReadEnds` (liveness) | A guess on a page that isn't a known video site never reads for ever: it answers, fails, or gives up at about 20 s. |
 | `SlowSiteStillShown` (liveness) | A slow site's answer reaches the card after 60 s, unless you leave. |
 | `DownloadTapEnds` (liveness) | A Download tap ends: added, or a notification says why not, even after Android closed Maglev. |
 | `OptionsReadEnds` (liveness) | Download options never waits for ever: its read answers, or the 3-minute limit ends it. |
@@ -180,6 +182,7 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `YouClose`, `YouTryAgain` | `QuickShareActivity.onDestroy` calls `QuickVideoFlow.kill`; `QuickVideoFlow.tryAgain` kills the old read and starts a fresh one. |
 | `ProcessStarts`, `KillerTries` | `KT/videosites/VideoSites.resolve`: `YoutubeDL.execute(request, processId, null)`; the kill calls `YoutubeDL.destroyProcessById(processId)` and repeats every 200 ms until `execute` returns. |
 | `ReadAnswers` | `execute` returning, or throwing `YoutubeDL.CanceledException` after a kill (no card for that). The built info comes from `KT/videosites/VideoSiteInfo.kt`. |
+| `PageGiveUp` | `QuickVideoFlow.pageGiveUp`, the timer a read of an unlisted page (`via` "page") gets in place of the 60 s and 3-minute ones. The card's wait ends at the deadline even when another caller shares the read (the card drops only its own hold, and a late answer is ignored because `readId` is 0); the Add a link screen races its wait against the same deadline. The error also names the site: a listed one by its own name, any other from the page address the read settled on (`VideoHosts.displayName`). |
 | `SixtySecondsPass`, `HardLimit`, `OptionsHardLimit` | `QuickVideoFlow.sixtySeconds` and `hardLimit`, timers started after `VideoSites.prepare` (yt-dlp's init) returns; Download options' timer comes with that screen. |
 | `ServerAnswers` | `QuickShareAdd.askServer` (`EngineHost.probeUrl`). A page or a 403 comes back as an error with no final URL, so the quiet read reads the shared link; busy shows the busy card. |
 | `YouPickQuality`, `YouTapDownload` | `QuickVideoFlow.pickQuality` and `download`. Download calls `VideoJobs.create` (fsync, then `VideoSites.handOver` of a running read) before the card closes; a card answer 10 minutes old is written as a job with no answer (`waiting`), so the job reads again. |
@@ -193,7 +196,7 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 
 ## What the model leaves out
 
-- **Seconds.** 8 s, 60 s, 3 minutes, 90 s and 10 minutes are events, not clocks: "Still reading" at 8 s, "This site is taking too long" at 60 s, the hard limit at 3 minutes, 90 s per queue entry, and a read result goes stale after 10 minutes.
+- **Seconds.** 8 s, 20 s (an unlisted page), 60 s, 3 minutes, 90 s and 10 minutes are events, not clocks: "Still reading" at 8 s, "This site is taking too long" at 60 s, the hard limit at 3 minutes, 90 s per queue entry, and a read result goes stale after 10 minutes.
 - **The format pick.** Which quality, sound language and sound tier a video gets is a pure function (`VideoSiteInfo`), checked against format lists, not here.
 - **yt-dlp's own redirects and embeds.** The host is checked against private addresses before a read. `probe_url` gives no final URL for a page or a 403, so the quiet read reads the shared link, and redirects yt-dlp follows aren't guarded. A known gap.
 - **What the engine does, as `dev` has it.** `addDownload` on a full disk answers Ok and the download waits paused with `storage_full` (so the queue and the job check before they add). A page link with a secret-looking query is saved without that query, so a lookup by page link compares the link the same way. No engine change is assumed.

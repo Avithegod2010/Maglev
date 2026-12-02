@@ -9,7 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -20,14 +20,14 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
+  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
   subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
 } from '../utils/downloadOptions';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, videoSiteName, type SoundQuality, type VideoSiteOption,
+  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteOption,
 } from '../utils/videoSites';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
@@ -83,6 +83,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   // Audio only: keep the site's M4A sound, or make an MP3. For this download only, like every choice here.
   const [audioFormat, setAudioFormat] = useState<AudioFormat>('m4a');
   const [mp3Quality, setMp3Quality] = useState<Mp3Quality>('normal');
+  // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [baseName, setBaseName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [subsOn, setSubsOn] = useState(false);
@@ -384,6 +386,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={close} />
         </View>
       </Screen>
@@ -420,23 +425,28 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
-  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+  const mp3Mode = audioMode && audioFormat === 'mp3';
+  const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
+  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
     mode: activeMode,
-    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec) } : picked,
+    picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
     mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
-  const siteName = videoSiteName(url) ?? info.site;
+  const siteName = siteDisplayName(url, info);
+  const thumbUri = info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
-          {info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? <Image source={{ uri: info.thumbnail }} style={styles.thumb} accessibilityIgnoresInvertColors /> : <View style={styles.thumb} />}
+          {thumbUri && failedThumb !== thumbUri ? (
+            <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
+          ) : null}
           <View style={styles.headText}>
             <Text style={styles.title} numberOfLines={3}>{info.title || picked.label}</Text>
             {meta ? <Text style={styles.meta}>{meta}</Text> : null}
@@ -460,7 +470,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           {(audioMode ? [picked] : videoRows).map((o) => (
             <RadioCard
               key={optionKey(o)}
-              title={o.label}
+              title={mp3Mode ? mp3RowLabel(mp3Est) : o.label}
               description=""
               icon={o.audioOnly ? 'file-audio' : 'file-video'}
               selected={optionKey(o) === optionKey(picked)}
@@ -503,7 +513,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         {showSoundQuality ? (
           <ChipGroup
             label={C.soundQuality}
-            options={info.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
+            options={info.audioOptions.map((a) => ({ value: a.tier, label: mp3Mode ? (a.tier === 'small' ? 'Small' : 'Normal') : a.label }))}
             value={activeTier}
             onChange={(next) => {
               haptic('select');
@@ -625,6 +635,7 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     headText: { flex: 1, gap: 2 },

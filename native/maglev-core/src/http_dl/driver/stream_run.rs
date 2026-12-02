@@ -594,6 +594,7 @@ impl Downloads {
             r.held = held;
             r.size = Some(held);
             r.mux_needed = mux;
+            r.mux_progress = None;
             if let Some(s) = r.stream.as_mut() {
                 s.segments_done = s.segments_total;
             }
