@@ -23,6 +23,7 @@ const MAP = {
   'tab-settings': 'settings-cog',
   // support and about
   heart: 'heart',
+  coffee: 'coffee',
   upi: 'qr-code',
   code: 'code',
   // actions

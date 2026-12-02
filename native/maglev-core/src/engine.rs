@@ -4111,6 +4111,11 @@ impl MaglevEngine {
         self.downloads.finish_mux(id, ok, if message.is_empty() { None } else { Some(message) })
     }
 
+    /// Kotlin's progress of a sound conversion, in thousandths (negative = unknown).
+    pub fn set_mux_progress(&self, id: &str, permille: i32) -> Result<(), EngineError> {
+        self.downloads.set_mux_progress(id, permille)
+    }
+
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         match self.downloads.add(url, options_json) {
             // The same link pasted again while that download waits for a new link (after a restart the saved link

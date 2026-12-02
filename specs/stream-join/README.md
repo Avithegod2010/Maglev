@@ -1,6 +1,6 @@
 # Joining video and audio
 
-Most video-site downloads come as two files, one with the video and one with the sound. When both are in, the card says "Finishing" while Maglev joins them into one mp4 (no re-encoding). Then the download is done and the two parts are deleted.
+Most video-site downloads come as two files, one with the video and one with the sound. On combined-file sites when saving **Audio only**, Maglev downloads the single MP4 file and copies its sound track out into `.m4a` (no re-encoding). When the input(s) are in, the card says "Finishing" while Maglev writes the output into one file (no re-encoding). Then the download is done and the input part(s) are deleted.
 
 Writing the join straight into a shared folder such as `Download/Maglev` is slow: a 35 MB join took about 80 seconds. So Maglev now joins in its own storage and copies the finished file over. That adds a file and two steps, and Android can close Maglev between any two of them. The model checks that no order of events leaves a half-written file under the real name, deletes the parts too early, or calls a download done without its file.
 
@@ -27,9 +27,10 @@ stateDiagram-v2
   state "Renamed to its real name" as Placed
   state "Done, parts deleted" as Done
   state "Couldn't join (Retry)" as Failed
-  [*] --> Waiting: both parts are in
-  Waiting --> JoinWork: Maglev claims it [room for a copy]
-  Waiting --> JoinDirect: Maglev claims it [no room]
+  [*] --> Waiting: parts or extract source in
+  Waiting --> JoinWork: Maglev claims it [room for a copy, has sound]
+  Waiting --> JoinDirect: Maglev claims it [no room, has sound]
+  Waiting --> Failed: no sound track (keeps part)
   Waiting --> Placed: Maglev claims it [the file is already there]
   JoinWork --> Copying: the muxer stops cleanly
   Copying --> Placed: copy synced, rename
@@ -52,6 +53,8 @@ stateDiagram-v2
 | `NoLostOutput` | The parts are deleted only once the joined file is in place under its real name. |
 | `DoneMeansFile` | The engine never calls the download done without its file. |
 | `NoLeftoverWhenDone` | A finished download leaves no temporary file behind, in app storage or in the save folder. |
+| `NoSoundNeverDone` | An audio extraction from a video without a sound track never finishes as done. |
+| `NoSoundKeepsPart` | An audio extraction failure for a missing sound track keeps `<name>.part` on disk so Retry stays safe. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -75,6 +78,10 @@ stateDiagram-v2
 | `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports `MUX_FAILED`. |
 | `YouRetry` | Retry on the card: `retryDownload`, which puts the download back into `verifying`. |
 | `AndroidKillsMaglev`, `MaglevStarts` | Android does these. No Maglev code runs; they are what the code has to survive. |
+
+## Saving sound as MP3
+
+An MP3 conversion is the "extract audio" wait with a different writer: the downloaded file waits in Finishing, `Mp3Route.convert` writes the MP3 into app storage or into `<name>.mux.tmp` (decoding with `MediaCodec`, encoding in the Rust core), then the same copy, sync and rename puts it in place. No state or step is added, so the rules above cover it: a half-made MP3 never sits under its real name, the source stays until the engine is told, and closing Maglev mid-conversion converts again. The one new thing is cancelling: a download that is removed stops listing in the poll, and the conversion sees that between chunks and deletes its temp file.
 
 ## What the model leaves out
 

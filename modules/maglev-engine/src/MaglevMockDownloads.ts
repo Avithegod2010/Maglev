@@ -88,7 +88,7 @@ function errorFor(code: DownloadError['code'], httpStatus?: number): DownloadErr
     case 'HTTP_STATUS':
       return { code, httpStatus: httpStatus ?? null, message: `The server returned an error (${httpStatus ?? '?'}).` };
     case 'FILE_CHANGED':
-      return { code, message: 'The file changed on the server.' };
+      return { code, message: 'That link points to a different file' };
     case 'NOT_A_FILE':
       return { code, message: 'This link opens a web page, not a file.' };
     case 'CHECKSUM_MISMATCH':
@@ -133,6 +133,7 @@ export class MockDownloads {
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
+        ...(i.extractAudio ? { extractAudio: true } : {}),
         size: i.size,
         downloaded: i.downloaded,
         downBps: i.state === 'downloading' ? i.downBps : 0,
@@ -159,6 +160,7 @@ export class MockDownloads {
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");
+    if (o.extractAudio && o.parts) return fail('INVALID_ARGUMENT', "Those download options aren't valid");
     return null;
   }
 
@@ -185,7 +187,12 @@ export class MockDownloads {
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const folder = options?.folder || this.hooks.folder();
     for (const i of this.items.values()) {
-      if (i.url === check.url && i.folder === folder && i.state !== 'finished') {
+      if (
+        i.url === check.url
+        && i.folder === folder
+        && i.state !== 'finished'
+        && (i.extractAudio === true) === (options?.extractAudio === true)
+      ) {
         return fail('DUPLICATE', 'This link is already in your downloads', { id: i.id });
       }
     }
@@ -209,6 +216,7 @@ export class MockDownloads {
       notice: null,
       limit: options?.downLimitBps ?? 0,
       pageUrl: cleanPageUrl(options?.pageUrl),
+      ...(options?.extractAudio ? { extractAudio: true } : {}),
       resolveTicks: 1,
       probeFail: probeFailure(check.url),
       sawExpire: false,
@@ -297,9 +305,31 @@ export class MockDownloads {
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
-    if (i.state !== 'needs_link') return fail('INVALID_STATE', "This download doesn't need a new link");
+    // Same rules as Rust's refresh_url: needs_link as before; a paused plain file keeps its bytes on the same file,
+    // is left alone on another file, and starts over from 0 with `restart`.
+    const paused = i.state === 'paused';
+    if (i.state !== 'needs_link' && !paused) {
+      const working = i.state === 'downloading' || i.state === 'queued' || i.state === 'resolving';
+      return fail('INVALID_STATE', working ? 'Pause the download first, then give it a new link' : "This download doesn't need a new link");
+    }
+    if (options?.restart && !paused) return fail('INVALID_STATE', 'Only a paused download can start over with a new link');
+    if (paused && i.stream) return fail('INVALID_STATE', 'A video stream takes a new link only when it needs one');
     const f = probeFailure(check.url);
     if (f) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
+    if (paused) {
+      if (!options?.restart && i.size != null && mockSizeFor(check.url) !== i.size) return fail('FILE_CHANGED', 'That link points to a different file');
+      i.url = check.url;
+      i.urlDisplay = displayUrl(check.url);
+      if (options?.pageUrl !== undefined) i.pageUrl = cleanPageUrl(options.pageUrl);
+      if (options?.restart) {
+        i.downloaded = 0;
+        i.size = null;
+        i.state = 'queued';
+        i.pausedBy = null;
+      }
+      this.hooks.changed();
+      return { ok: true };
+    }
     if (i.size != null && mockSizeFor(check.url) !== i.size) {
       i.state = 'error';
       i.error = errorFor('FILE_CHANGED');

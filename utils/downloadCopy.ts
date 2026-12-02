@@ -84,6 +84,7 @@ export function isGovernancePause(pausedBy: string | null | undefined): boolean 
 
 type ErrorKind =
   | 'fileChanged'
+  | 'changedWhileDownloading'
   | 'notAFile'
   | 'checksum'
   | 'permission'
@@ -108,6 +109,7 @@ function isFinal4xx(status: number | null | undefined): boolean {
 /** Sorts an engine error code into what the card does about it. Unknown codes land in `other`. */
 function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined, httpStatus?: number | null): ErrorKind {
   if (c === 'FILE_CHANGED') return 'fileChanged';
+  if (c === 'CHANGED_WHILE_DOWNLOADING') return 'changedWhileDownloading';
   if (c === 'NOT_A_FILE') return 'notAFile';
   if (c === 'CHECKSUM_MISMATCH') return 'checksum';
   if (c === 'PERMISSION') return 'permission';
@@ -317,7 +319,9 @@ export function smoothDownloadsSpeed(
 function errorLine(d: DownloadSnapshot): string {
   switch (errorKind(d.error?.code, d.error?.httpStatus)) {
     case 'fileChanged':
-      return 'The file changed on the server · Restart';
+      return 'That link points to a different file · Start over';
+    case 'changedWhileDownloading':
+      return 'The file changed on the server while downloading · Download again';
     case 'notAFile':
       return 'This link opens a web page, not a file';
     case 'checksum':
@@ -371,7 +375,7 @@ const A = {
   resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: 'Resume anyway' },
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
-  restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
   downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
@@ -413,6 +417,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
           return [A.restart];
+        // The finished file is kept but can't be trusted, so it is never offered to open.
+        case 'changedWhileDownloading':
+          return [A.downloadAgain];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':
