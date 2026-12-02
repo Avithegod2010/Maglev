@@ -9,7 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -384,6 +384,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={close} />
         </View>
       </Screen>
@@ -625,6 +628,7 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     headText: { flex: 1, gap: 2 },
