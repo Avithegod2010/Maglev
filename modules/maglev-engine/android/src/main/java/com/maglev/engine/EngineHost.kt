@@ -2105,7 +2105,8 @@ object EngineHost {
         if (c != null && !joinWorkSwept) {
             joinWorkSwept = true
             try {
-                val n = StreamMuxer.sweepWork(c)
+                val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }
+                val n = StreamMuxer.sweepWork(c) + StreamMuxer.sweepTemp(folders)
                 if (n > 0) Log.i(TAG, "join: removed $n leftover file(s) from an earlier run")
             } catch (t: Throwable) {
                 Log.w(TAG, "join: couldn't clear leftovers (${t.javaClass.simpleName})")
