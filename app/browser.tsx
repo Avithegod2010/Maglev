@@ -21,7 +21,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
-import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, siteSheetCopy } from '../constants/copy';
+import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundTray } from '../components/browser/FoundTray';
@@ -44,6 +44,7 @@ import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { isSameUrl } from '../components/browser/defaultName';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
+import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
@@ -99,8 +100,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string }>();
-  const { showNotice, downloads, probeUrl, startDownload } = useMaglevEngine();
+  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; relink?: string; relinkResume?: string }>();
+  const { showNotice, downloads, probeUrl, startDownload, resumeDownload } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
   const tabsState = tabs.state;
@@ -392,6 +393,17 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
   }, [ready, params.url, params.open, params.source, params.newTab, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref]);
+
+  // "Get a new link from the page": the download waiting for a link from this page, in memory only.
+  const relink = useRelinkHandOff({
+    open: params.open,
+    relinkId: params.relink,
+    relinkResume: params.relinkResume,
+    downloads,
+    tabIds: tabsState ? tabsState.tabs.map((t) => t.id) : [],
+    focused,
+    resumeDownload,
+  });
 
   // ---- tabs ----
   const closeWithUndo = useCallback(
@@ -1071,6 +1083,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       )}
       <View style={styles.progress}>{loading ? <ProgressBar progress={(page?.progress ?? 0) / 100} indeterminate={!page || page.progress <= 0} /> : null}</View>
 
+      {/* "Get a new link from the page": says what to tap, and Cancel puts the download back as it was. It sits above the
+          page in the column, not over it: a page's own heading would draw on top of an overlay. */}
+      {relink.target ? (
+        <View style={styles.relinkBanner}>
+          <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
+        </View>
+      ) : null}
       <View style={styles.body} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
         {tabsState && isOwner
           ? liveTabs(tabsState)
@@ -1214,7 +1233,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} transfers={transfers} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items) => void runBatchFor(items)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onView={openTransfer} />
+      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         item={streamItem}
@@ -1489,5 +1508,6 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
       backgroundColor: c.surface,
     },
+    relinkBanner: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
     hintText: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });

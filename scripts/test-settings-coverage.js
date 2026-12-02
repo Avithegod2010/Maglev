@@ -26,6 +26,7 @@ const ALLOW = {
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",
   "about: l.title": "list of project links",
   "about: copy.sponsors.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
+  "about: copy.kofi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
   "about: upi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
   "licenses: l.name": "one row per open-source licence",
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
