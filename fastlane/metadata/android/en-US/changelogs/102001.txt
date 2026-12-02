@@ -1,0 +1,5 @@
+- Safer updates: signed update information, a github.com fallback when the API is rate limited, and broken releases are refused even after download.
+- Says when your Android is too old and offers the newest version that runs; checks free space; a stopped update download continues.
+- Subtitles: a simpler sheet with an edit mode, one row per release, "Probably fits" tags.
+- About: one "Support Maglev" row.
+- YouTube keeps the original audio track when a video has dubs.

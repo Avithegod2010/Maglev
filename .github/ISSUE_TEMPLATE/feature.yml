@@ -4,7 +4,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: Check the "What's next" list in the README first. It may already be planned.
+      value: Check [existing issues](https://github.com/Kaos599/Maglev/issues) first. It may already be planned.
   - type: textarea
     id: problem
     attributes:

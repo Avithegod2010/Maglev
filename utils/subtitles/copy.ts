@@ -21,21 +21,45 @@ export const FIND_SUBTITLES = 'Find subtitles…';
 // Shown while a video has no bytes on disk yet. Find subtitles turns on once any of the file is saved.
 export const FILE_NOT_STARTED = 'When this file starts';
 export const SHEET_TITLE = 'Subtitles';
-export const DOWNLOAD_BUTTON = 'Download subtitle';
-// The "Searching for" row: the name the search uses, which the user can edit.
+// The Download bar. It names the language of the tab once a row is chosen.
+export const downloadButton = (language: string): string => `Download ${language} subtitle`;
+/** The Download bar's label while sources are still being asked and nothing is chosen. */
+export const DOWNLOAD_WAIT = 'Download';
+/** The Download bar's label once every source has answered and nothing is chosen. */
+export const DOWNLOAD_PICK = 'Pick a subtitle';
+// The "Searching for" row: the name the search uses. The pencil turns on the edit mode.
 export const SEARCHING_FOR_LABEL = 'Searching for';
 export const CHANGE_NAME_LABEL = 'Change the name to search for';
-export const USE_FILE_NAME = 'Use file name';
+// The edit mode.
+export const SEARCH_FOR_LABEL = 'Search for';
+export const USE_FILE_NAME = 'Use the file name instead';
 export const TYPE_A_TITLE = 'Type a title';
 export const SEARCH_BUTTON = 'Search';
+export const CANCEL_EDIT_BUTTON = 'Cancel';
+export const CLEAR_NAME_LABEL = 'Clear the name';
+/** The one status line under the chips while sources are still being asked. */
+export const searchingSources = (asked: number, total: number): string => `Searching\u2026 ${asked} of ${total} ${total === 1 ? 'source' : 'sources'}`;
+const sourcesWord = (n: number): string => `${n} ${n === 1 ? 'source' : 'sources'}`;
+const noAnswerTail = (n: number): string => (n > 0 ? ` \u00B7 ${n} didn't answer` : '');
+/** The one line under the rows once every source has answered. The last part is left out when every source answered. */
+export const searchEndLine = (total: number, found: number, noAnswer: number): string => `${sourcesWord(total)} \u00B7 ${found} found${noAnswerTail(noAnswer)}`;
 // Notes under the results. An unfinished file has no fingerprint, so it is matched by name only.
 export const NOTE_MATCHED_BY_NAME = 'Matched by name. Exact matching works once the file finishes.';
 export const NOTE_MATCHED_BY_TYPED = 'Matched by the name you typed.';
+/** Row tags: a fingerprint match, and a release-name match without one (shown quieter, in the normal row colour). */
+export const FITS_THIS_FILE = 'Fits this file';
+export const PROBABLY_FITS = 'Probably fits';
+/** The line above the rows when none of them is for this exact release. The second sentence is the warning. */
+export const NOT_THIS_RELEASE = 'None of these are for this exact release.';
+export const TIMING_MAY_BE_OFF = 'Timing may be off.';
+/** The heading when a tab has nothing. */
+export const noSubtitlesFound = (language: string): string => `No ${languageName(language)} subtitles found`;
+/** The detail line under it: what was searched and how many sources were asked. */
+export const noResultsDetail = (name: string, total: number, noAnswer: number): string => `for "${name}" \u00B7 ${sourcesWord(total)}${noAnswerTail(noAnswer)}`;
+/** The action that opens the sources screen, when some sources are off. */
+export const turnOnMoreSources = (k: number): string => `Turn on ${k} more ${k === 1 ? 'source' : 'sources'}`;
 export const OTHER_LANGUAGE_TAB = 'Other…';
 export const HEARING_IMPAIRED_TAG = 'Hearing impaired';
-
-export const NOTHING_FITS_TITLE = 'Nothing fits this file';
-export const NOTHING_FITS_BODY = 'These are for other releases. Speech may be early or late; most players can shift subtitle timing.';
 
 export const NAME_TAKEN_TITLE = 'A subtitle with this name already exists.';
 export const NAME_TAKEN_ACTIONS = { replace: 'Replace', keepBoth: 'Keep both', cancel: 'Cancel' } as const;
@@ -206,6 +230,8 @@ export const ROW_BUTTONS = {
   cancel: 'Cancel',
   change: 'Change',
   pick: 'Pick one',
+  // While the automatic search is still going: open the sheet and choose from what has come in.
+  pickNow: 'Pick now',
   editName: 'Edit name',
   findMore: 'Find more',
   seeAll: 'See all',

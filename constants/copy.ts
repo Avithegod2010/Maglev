@@ -48,7 +48,7 @@ export const glossary = {
 export const ACRONYMS = ['VPN', 'URL', 'RSS', 'SD', 'DHT', 'IP', 'ID', 'USB', 'UI', 'OK', 'API', 'VLC', 'HTTP', 'HTTPS', 'UPnP'] as const;
 
 /** Capitalised words that may appear mid-sentence. */
-export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry'] as const;
+export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install'] as const;
 
 const toName = (s: string | number) => String(s);
 
@@ -736,6 +736,11 @@ export const watchCopy = {
   noneNew: 'Nothing new yet',
   every: 'Check every',
   backgroundNote: 'Android decides the exact time, so a check can come later than you chose. It does not run after you force-stop Maglev, until you open it again.',
+  riskyRow: 'Download from risky sources',
+  riskyHint: 'Off: a new copy only on a source known for fakes or malware opens Search, where you see the warning.',
+  riskyHintNoWarnings: 'Turn on "Warn about risky sources" in Settings, Search sources first.',
+  /** The Add screen banner for a copy a watch found only on risky sources. Same words as the Search row. */
+  riskyBanner: (names: string) => `Risky source: ${names}`,
 } as const;
 // endregion watch
 
@@ -743,7 +748,29 @@ export const watchCopy = {
 /** In-app updates and Report a bug. Screens: Settings > About. */
 export const updateCopy = {
   versionBadge: 'Update available',
-  check: { title: 'Check for updates', checking: 'Checking…', upToDate: "You're up to date", failed: "Couldn't check. Try again." },
+  check: {
+    title: 'Check for updates',
+    checking: 'Checking…',
+    upToDate: "You're up to date",
+    failed: "Couldn't check. Try again.",
+    /** GitHub's rate limit, and github.com's own address couldn't answer either. `time` is local, like 14:20. */
+    busy: (time: string | null) => (time ? `GitHub is busy right now. Try again after ${time}.` : 'GitHub is busy right now. Try again later.'),
+    unverified: "Couldn't verify the update information",
+    noKey: "This build can't check for updates",
+  },
+  /** The newest release needs a newer Android than this phone has. */
+  newerAndroid: (version: string, needs: string, stays: string, here: string) =>
+    `Maglev ${version} needs Android ${needs}. This phone stays on ${stays}, the last version for Android ${here}.`,
+  /** Settings > Updates: the manual check that reads GitHub's tags and digests, not the signed update information. */
+  unsigned: {
+    title: 'Check GitHub without the update signature',
+    subtitle: 'Only when Maglev says it couldn\'t verify the update information.',
+    dialogTitle: 'Check without the signature?',
+    dialogBody:
+      "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
+    confirm: 'Check GitHub',
+    cancel: 'Cancel',
+  },
   available: (version: string) => `Maglev ${version} is available`,
   managedBy: (by: 'fdroid' | 'obtainium' | 'play' | 'accrescent' | 'store') =>
     by === 'accrescent'
@@ -762,32 +789,58 @@ export const updateCopy = {
     whatsNew: "What's new",
     noNotes: 'No release notes.',
     download: 'Download',
+    downloadSize: (size: string) => `Download · ${size}`,
+    unsigned: "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
     later: 'Later',
+    openNetwork: 'Open network settings',
     skip: 'Skip this version',
+    checkAgain: 'Check again',
+    stillNewest: 'This is still the newest version.',
+    checkAgainFailed: "Couldn't check. Try again later.",
     install: 'Install',
     retry: 'Try again',
     allowInstalls: 'Allow installs',
     downloading: 'Downloading',
     waitingForWifi: 'Waiting for Wi-Fi',
+    /** A tapped Download while Wi-Fi only is on and the phone is on mobile data. */
+    waitingForWifiRule: 'Waiting for Wi-Fi. Wi-Fi only is on in Settings → Network.',
     installing: 'Installing',
     confirm: 'Confirm on the screen Android shows.',
     ready: (version: string) => `Maglev ${version} is ready`,
+  },
+  /** Two-sentence status lines on the card; they name the setting and the way out, so they run past the notice length. */
+  blockedBy: {
+    wifi: 'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
+    vpn: 'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
   },
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
     restartWarning: 'Maglev restarts to finish. Downloads pick up where they left off.',
     downloadFailed: "Couldn't download the update. Try again.",
-    blocked: 'Your network settings block this download right now.',
+    blocked: "Can't download right now. Check your connection, then try again.",
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",
+    cantInstallHere: "This update can't install on this phone.",
+    notOffered: 'This update is no longer offered. Checking again.',
+    androidBlocked: 'Android blocked the update. Tap to try again.',
+    checkFirst: "Couldn't check the update again. Try again later.",
+    checkFirstAt: (time: string) => `Couldn't check the update again. Try again after ${time}.`,
+    /** The install never reported back, so the file is still here and Install tries again. */
+    installDidntFinish: "The install didn't finish. Tap Install to try again.",
   },
   hints: {
     firstUpdate: 'Android asks you to confirm the first update. After that, updates can install on their own.',
   },
+  /** A copy signed with another key than the releases: Android refuses every update over it. */
+  foreign: {
+    body: "This copy of Maglev was built by someone else, so it can't update itself. Install the version from GitHub once, and updates work from then on.",
+    button: 'Open GitHub',
+    devBuild: "This is a debug build, so it doesn't update itself.",
+  },
   report: {
     title: 'Report a bug',
-    subtitle: 'Opens GitHub with your version and phone filled in.',
+    subtitle: 'Opens GitHub',
   },
 } as const;
 // endregion updates
@@ -978,4 +1031,28 @@ export const siteSheetCopy = {
 export const timeRowsCopy = {
   started: 'Started',
   finished: 'Finished',
+} as const;
+
+/** Search: the Custom size sheet under the size slider. */
+export const customSizeCopy = {
+  button: 'Custom size',
+  title: 'Custom size',
+  subtitle: 'Files of unknown size always show.',
+  smallest: 'Smallest',
+  largest: 'Largest',
+  noMinimum: 'No minimum',
+  noMaximum: 'No maximum',
+  clearSmallest: 'Clear smallest',
+  clearLargest: 'Clear largest',
+  smallestUnit: 'Smallest unit',
+  largestUnit: 'Largest unit',
+  apply: 'Apply',
+  cancel: 'Cancel',
+  removeChip: 'Remove size filter',
+  errors: {
+    bad: 'Enter a number, like 1.5',
+    over: "That's more than 1024 TB",
+    zero: 'Largest must be more than 0',
+    order: 'Smallest must be less than largest',
+  },
 } as const;

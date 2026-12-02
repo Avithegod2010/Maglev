@@ -11,9 +11,16 @@ export interface UpdatePrefs {
   updateMode: UpdateMode;
   /** "Check automatically", on by default. */
   updateAutoCheck: boolean;
-  /** Epoch ms of the last automatic or manual check, or null. */
+  /** Epoch ms of the last automatic or manual check that succeeded, or null. */
   lastCheckAt: number | null;
-  /** A version the automatic check ignores. The manual check still shows it. */
+  /** Epoch ms of the last check that failed, or null. An automatic check may try again an hour after it. */
+  lastCheckFailedAt: number | null;
+  /** Files that failed Maglev's checks, by SHA-256 and time: the automatic path skips them for a day. */
+  refused: { sha256: string; at: number }[];
+  /**
+   * The release the automatic check ignores, as `skipKey` gives it (the base versionCode, or a version name for an
+   * older find). The manual check still shows it.
+   */
   skippedVersion: string | null;
   pending: { info: UpdateInfo; path: string } | null;
   /** The release the last check found, kept so a restart re-routes it instead of waiting 24 h. */
@@ -32,7 +39,7 @@ const UPDATE_MODES: readonly UpdateMode[] = ['ask', 'download', 'auto'];
 const KEY = 'maglev.update.prefs.v1';
 
 export function defaultUpdatePrefs(): UpdatePrefs {
-  return { updateMode: 'download', updateAutoCheck: true, lastCheckAt: null, skippedVersion: null, pending: null, available: null, notifiedVersion: null, showHighlights: true, videoSitesAuto: true, videoSitesMobile: false };
+  return { updateMode: 'download', updateAutoCheck: true, lastCheckAt: null, lastCheckFailedAt: null, refused: [], skippedVersion: null, pending: null, available: null, notifiedVersion: null, showHighlights: true, videoSitesAuto: true, videoSitesMobile: false };
 }
 
 function normalizeInfo(raw: unknown): UpdateInfo | null {
@@ -45,7 +52,7 @@ function normalizeInfo(raw: unknown): UpdateInfo | null {
   const pageUrl = str(o.pageUrl);
   const sha256 = typeof o.sha256 === 'string' && /^[0-9a-f]{64}$/.test(o.sha256) ? o.sha256 : null;
   if (!version || !tag || !apkUrl || !pageUrl || !sha256) return null;
-  return {
+  const info: UpdateInfo = {
     version,
     tag,
     notes: typeof o.notes === 'string' ? o.notes : '',
@@ -54,6 +61,10 @@ function normalizeInfo(raw: unknown): UpdateInfo | null {
     sha256,
     size: typeof o.size === 'number' && o.size > 0 ? o.size : 0,
   };
+  if (typeof o.versionCode === 'number' && Number.isInteger(o.versionCode) && o.versionCode > 0) info.versionCode = o.versionCode;
+  if (typeof o.minSdk === 'number' && Number.isInteger(o.minSdk) && o.minSdk > 0) info.minSdk = o.minSdk;
+  if (o.mode === 'signed' || o.mode === 'backup' || o.mode === 'manual') info.mode = o.mode;
+  return info;
 }
 
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
@@ -66,6 +77,12 @@ export function normalizeUpdatePrefs(raw: unknown): UpdatePrefs {
     updateMode: UPDATE_MODES.includes(o.updateMode as UpdateMode) ? (o.updateMode as UpdateMode) : d.updateMode,
     updateAutoCheck: o.updateAutoCheck !== false,
     lastCheckAt: typeof o.lastCheckAt === 'number' && Number.isFinite(o.lastCheckAt) ? o.lastCheckAt : null,
+    lastCheckFailedAt: typeof o.lastCheckFailedAt === 'number' && Number.isFinite(o.lastCheckFailedAt) ? o.lastCheckFailedAt : null,
+    refused: Array.isArray(o.refused)
+      ? (o.refused as unknown[])
+          .filter((r): r is { sha256: string; at: number } => !!r && typeof (r as { sha256?: unknown }).sha256 === 'string' && /^[0-9a-f]{64}$/.test((r as { sha256: string }).sha256) && Number.isFinite((r as { at?: unknown }).at))
+          .slice(-8)
+      : [],
     skippedVersion: typeof o.skippedVersion === 'string' && o.skippedVersion !== '' ? o.skippedVersion : null,
     pending: info && p && typeof p.path === 'string' && p.path !== '' ? { info, path: p.path } : null,
     available: normalizeInfo(o.available),

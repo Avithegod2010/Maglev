@@ -77,6 +77,13 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ],
   ),
   e(
+    "about-support-maglev",
+    "Support Maglev",
+    "about",
+    "About",
+    ["donate", "sponsor", "sponsors", "support", "tip", "upi", "pay", "money", "github", "free", "ad-free"],
+  ),
+  e(
     "about-crash-log",
     "Clear crash log",
     "about",
@@ -119,6 +126,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "ask",
       "automatic",
     ],
+    "App",
+  ),
+  e(
+    "updates-unsigned",
+    "Check GitHub without the update signature",
+    "updates",
+    "Updates",
+    ["unsigned", "signature", "verify", "couldn't verify", "github", "manual", "update", "check", "tags"],
     "App",
   ),
   e(
@@ -1733,6 +1748,22 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
 
   // Watches
+  e(
+    "watch-risky-sources",
+    "Download from risky sources",
+    "watch",
+    "Watches",
+    [
+    "risky",
+    "unsafe",
+    "malware",
+    "fake",
+    "pirate bay",
+    "notification",
+    "download button",
+    "watch",
+  ],
+  ),
   e(
     "watch-mobile-data",
     "Use mobile data",

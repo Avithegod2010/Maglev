@@ -49,6 +49,8 @@ import type {
   Unsubscribe,
   InstallSource,
   UpdateNetwork,
+  UpdateCheck,
+  UpdateResultEvent,
   UrlProbe,
 } from './MaglevEngine.types.ts';
 import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
@@ -853,6 +855,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public probeStream(_url: string, _options: DownloadOptions = {}, _timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
     return Promise.resolve({ ok: false, code: 'STREAM_UNSUPPORTED', message: "Maglev can't save this kind of stream yet." });
   }
+  /** Dev and web only. The simulator has no browser page to read. */
+  public resolveFreshStreamLink(_frameUrl: string, _foundUrl: string, _userAgent: string, _options: { cookie?: string | null; referer?: string | null } = {}, _timeoutMs = 12_000): Promise<EngineResult<{ url: string; userAgent: string }>> {
+    return Promise.resolve({ ok: false, code: 'NOT_FOUND', message: "Maglev can't read that page here." });
+  }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.downloads.add(url, options);
   }
@@ -1534,6 +1540,33 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async clearUpdateNotice(): Promise<EngineResult> {
     return ok();
+  }
+  /** Dev and web: there is no background check to schedule. */
+  public async configureUpdates(): Promise<EngineResult> {
+    return ok();
+  }
+  /** Dev and web: the app falls back to its own fetch. */
+  public async fetchReleases(): Promise<EngineResult<{ body: string }>> {
+    return this.updateUnavailable();
+  }
+  public async takeBackgroundUpdate(): Promise<EngineResult<{ info: null; path: null }>> {
+    return { ok: true, info: null, path: null } as EngineResult<{ info: null; path: null }>;
+  }
+  /** Dev and web: no signed check; the app falls back to its own list reader. */
+  public async checkUpdate(): Promise<EngineResult<UpdateCheck>> {
+    return this.updateUnavailable();
+  }
+  public async installStatus(_consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+    return { ok: true, live: false, result: null } as EngineResult<{ live: boolean; result: UpdateResultEvent | null }>;
+  }
+  public async recordUpdateEvent(): Promise<EngineResult> {
+    return ok();
+  }
+  public async checkUpdateUnsigned(): Promise<EngineResult<UpdateCheck>> {
+    return this.updateUnavailable();
+  }
+  public async updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>> {
+    return { ok: true, pulled: [], cantInstall: [] } as EngineResult<{ pulled: number[]; cantInstall: number[] }>;
   }
   public onUpdateProgress(): Unsubscribe {
     return () => {};

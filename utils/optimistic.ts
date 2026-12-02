@@ -3,7 +3,8 @@
  *
  * A tap records a pending entry. Rows are shown with the entry applied on top of the engine's
  * latest telemetry until one of these happens:
- * - telemetry agrees (paused row is PAUSED, resumed row left PAUSED, removed row is gone),
+ * - telemetry agrees (paused row is PAUSED, resumed row left PAUSED, removed row is gone) and, for a
+ *   pause or resume, the engine call returned,
  * - the engine call fails (the caller drops the group: the row is the engine row again),
  * - the entry is older than the timeout (telemetry is trusted again).
  * Telemetry that arrives in between cannot flip the row back.
@@ -91,7 +92,11 @@ export function settlePending(map: PendingMap, rows: readonly Pick<OptimisticRow
   let next: Record<string, PendingEntry> | null = null;
   for (const id of ids) {
     const e = map[id];
-    if (now - e.since < timeoutMs && !isSettled(byId.get(id), e)) continue;
+    // A pause or resume holds until its call returned: telemetry sampled before that call can agree
+    // by chance (Resume, then Pause while the resume runs: a paused sample from before the resume).
+    const row = byId.get(id);
+    const agreed = isSettled(row, e) && (e.confirmed || e.kind === 'remove' || row === undefined);
+    if (now - e.since < timeoutMs && !agreed) continue;
     next ??= { ...map };
     delete next[id];
   }

@@ -1,32 +1,48 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { Button, ExperimentalTag, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, Dialog, ExperimentalTag, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
 import { updateInfoOf, useHasUpdate } from '../../components/settings/updates/useHasUpdate';
-import { plainNotes } from '../../utils/update/check';
+import { androidName, isSigned, plainNotes } from '../../utils/update/check';
+import { clockTime, dropsFind } from '../../utils/update/rules';
+import { formatBytes } from '../../constants/format';
 import type { UpdateState } from '../../utils/update/machine';
 import {
   checkNow,
-  dismissDownloadFailure,
+  checkUnsignedNow,
+  dismissFailure,
   downloadNow,
   firstUpdateAsks,
+  getBlockedBy,
+  getFailure,
+  getInstallStalled,
   getManagedBy,
   getManagedCheck,
   getUpdateState,
   installNow,
+  isForeignBuild,
   openInstallPermission,
+  recheckNow,
+  RELEASES_PAGE_URL,
   skipThisVersion,
+  syncUpdateSchedule,
+  useCheckNote,
+  recheckWifiWait,
+  useRechecking,
+  wifiOnlyIsOn,
 } from '../../utils/update';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
-import { checkListsNow, useListsState } from '../../utils/lists';
+import { checkListsNow, setListsAutoCheck, useListsState } from '../../utils/lists';
+import { getVideoSitesReport, type VideoSitesReport } from '../../utils/videoSitesStatus';
+import { adListTimeCopy, videoSitesCopy } from '../../constants/selfUpdateCopy';
 import { adBusy, sourcesBusy, type AdState, type SourcesState } from '../../utils/lists/machine';
 import { relativeTime } from '../../utils/feeds';
 import type { PixelIconName } from '../../components/PixelIcon';
@@ -71,24 +87,62 @@ function adResult(st: AdState): string | null {
   }
 }
 
+/** The Check row after a failed check: when GitHub said to wait, the time to try again; else the plain failure. */
+function checkFailedText(): string {
+  const f = getFailure();
+  return f && f.code === 'RATE_LIMITED' ? updateCopy.check.busy(f.retryAt ? clockTime(f.retryAt) : null) : updateCopy.check.failed;
+}
+
 /** What went wrong, in plain English, from the engine code. */
 function failureText(code: string): string {
   const n = updateCopy.notices;
+  // Name the setting that holds the download, so people know what to change.
+  if (code === 'BLOCKED') {
+    const by = getBlockedBy();
+    return by === 'wifiOnly' ? updateCopy.blockedBy.wifi : by === 'vpnOnly' ? updateCopy.blockedBy.vpn : n.blocked;
+  }
   if (code === 'UPDATE_INVALID') return n.invalid;
   if (code === 'STORAGE_FULL') return n.storageFull;
-  if (code === 'BLOCKED') return n.blocked;
+  if (code === 'CANT_INSTALL_HERE') return n.cantInstallHere;
+  if (code === 'UPDATE_PULLED' || code === 'UPDATE_SUPERSEDED') return n.notOffered;
+  if (code === 'INSTALL_BLOCKED') return n.androidBlocked;
+  if (code === 'CHECK_FIRST') {
+    const at = getFailure()?.retryAt;
+    return at ? n.checkFirstAt(clockTime(at)) : n.checkFirst;
+  }
   return code === 'INSTALL_FAILED' || code === 'INSTALL_CANCELLED' ? n.installFailed : n.downloadFailed;
 }
 
 /** The library's version name already reads "yt-dlp 2026.11.23"; keep only the number so the copy says yt-dlp once. */
 const bareVersion = (v: string | null | undefined): string | null => (v ? v.replace(/^yt-dlp\s+/i, '') : null);
 
-/** Notice text for the video site reader's Check now button. */
-function readerNotice(status: string, rawVersion: string | null): string {
+/** Notice text for the video site reader's Check now button. A failure says which kind, from the updater's record. */
+function readerNotice(status: string, rawVersion: string | null, report: VideoSitesReport | null): string {
   const version = bareVersion(rawVersion);
-  if (status === 'updated') return `Updated yt-dlp to ${version ?? 'the newest version'}`;
-  if (status === 'current') return `yt-dlp is up to date${version ? ` (${version})` : ''}`;
-  return "Couldn't update yt-dlp. Check your connection.";
+  const n = videoSitesCopy.notices;
+  if (status === 'updated') return n.updated(version);
+  if (status === 'current') return n.current(version);
+  if (report?.result === 'rolledBack') return n.rolledBack;
+  if (report?.result === 'blocked') return n.blocked;
+  return n.failed;
+}
+
+/** The line under the reader row: why the last check didn't update, or that the built-in copy still runs. */
+function readerResult(report: VideoSitesReport | null): string | null {
+  if (!report) return null;
+  const r = videoSitesCopy.results;
+  if (report.result === 'rolledBack') return r.rolledBack;
+  if (report.result === 'blocked') return r.blocked;
+  if (report.result === 'failed') return r.failed(report.error);
+  return report.builtIn ? videoSitesCopy.builtIn : null;
+}
+
+/** The updater's own report; where it isn't there (an older native build), the version and check time alone. */
+async function readReport(): Promise<VideoSitesReport> {
+  const full = await getVideoSitesReport();
+  if (full) return full;
+  const r = await maglevEngine.videoSitesStatus();
+  return { version: r.version, lastCheckAt: r.lastCheckAt, result: null, error: null, builtIn: false };
 }
 
 const VIDEO_SITES_CAPTION = "The part that reads video links from YouTube, X, Instagram and more. Experimental: some sites may fail. It downloads yt-dlp's newest release from GitHub in the background.";
@@ -97,11 +151,11 @@ const VIDEO_SITES_CAPTION = "The part that reads video links from YouTube, X, In
 function VideoSitesSection() {
   const { showNotice } = useMaglevEngine();
   const [prefs, setPrefs] = useUpdatePrefs();
-  const [status, setStatus] = useState<{ version: string | null; lastCheckAt: number | null } | null>(null);
+  const [status, setStatus] = useState<VideoSitesReport | null>(null);
   const [checking, setChecking] = useState(false);
   useEffect(() => {
     let alive = true;
-    void maglevEngine.videoSitesStatus().then((r) => {
+    void readReport().then((r) => {
       if (alive) setStatus(r);
     });
     return () => {
@@ -111,13 +165,15 @@ function VideoSitesSection() {
   const check = useCallback(async () => {
     setChecking(true);
     const res = await maglevEngine.videoSitesUpdate();
-    const next = await maglevEngine.videoSitesStatus();
+    const next = await readReport();
     setChecking(false);
     setStatus(next);
-    showNotice({ message: readerNotice(res.ok ? res.status : 'failed', res.ok ? res.version : null) }, 3000);
+    showNotice({ message: readerNotice(res.ok ? res.status : 'failed', res.ok ? res.version : null, next) }, 3000);
   }, [showNotice]);
   const subtitle = status
-    ? `yt-dlp ${bareVersion(status.version) ?? 'built in'} · ${status.lastCheckAt ? `checked ${relativeTime(status.lastCheckAt)}` : 'not checked yet'}`
+    ? [videoSitesCopy.readerLine(bareVersion(status.version), status.lastCheckAt ? relativeTime(status.lastCheckAt) : null), readerResult(status)]
+        .filter(Boolean)
+        .join('\n')
     : ' ';
   return (
     <>
@@ -168,12 +224,22 @@ export default function UpdatesSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [cardOpen, setCardOpen] = useState(false);
+  // Back from Settings > Network with Wi-Fi only turned off: a download that waited on it starts.
+  useFocusEffect(
+    useCallback(() => {
+      void recheckWifiWait();
+    }, []),
+  );
+  const [unsignedAsk, setUnsignedAsk] = useState(false);
+  const note = useCheckNote();
   const appVersion = Constants.expoConfig?.version ?? '—';
   const { update, managedCheck, info, newerManaged, hasUpdate } = useHasUpdate();
   const [prefs, setPrefs] = useUpdatePrefs();
   const managedBy = getManagedBy();
+  // Signed with another key: no check, no modes, only the way to the release build. A debug build just says so.
+  const foreign = !managedBy && (update.kind === 'foreignBuild' || isForeignBuild());
   const lists = useListsState();
-  const [listPrefs, setListPrefs] = useListPrefs();
+  const [listPrefs] = useListPrefs();
   const [adInfo, setAdInfo] = useState<BlocklistInfo | null>(null);
   const listsChecking = sourcesBusy(lists) || adBusy(lists);
 
@@ -191,7 +257,9 @@ export default function UpdatesSettings() {
   const adLine = adInfo
     ? adInfo.updatedAt != null
       ? listsCopy.adList.info(adInfo.domains.toLocaleString(), relativeTime(adInfo.updatedAt))
-      : listsCopy.adList.builtIn(adInfo.domains.toLocaleString())
+      : adInfo.source === 'downloaded'
+        ? adListTimeCopy.unknown(adInfo.domains.toLocaleString())
+        : listsCopy.adList.builtIn(adInfo.domains.toLocaleString())
     : null;
   const sourcesStamp = listPrefs.sourcesFile ? Date.parse(listPrefs.sourcesFile.generatedAt) || listPrefs.lastListCheckAt : null;
   const sourcesLine =
@@ -202,11 +270,30 @@ export default function UpdatesSettings() {
 
   const checkValue = checking
     ? updateCopy.check.checking
-    : update.kind === 'upToDate' || managedCheck.status === 'upToDate'
-      ? updateCopy.check.upToDate
-      : update.kind === 'checkFailed' || managedCheck.status === 'failed'
-        ? updateCopy.check.failed
-        : undefined;
+    : update.kind === 'upToDate' && note.reason === 'unverified'
+      ? updateCopy.check.unverified
+      : update.kind === 'upToDate' && note.reason === 'noKey'
+        ? updateCopy.check.noKey
+        : update.kind === 'upToDate' || managedCheck.status === 'upToDate'
+          ? updateCopy.check.upToDate
+          : update.kind === 'checkFailed' || managedCheck.status === 'failed'
+            ? checkFailedText()
+            : undefined;
+  // The newest release needs a newer Android: say which version this phone stays on.
+  const phoneApi = Platform.OS === 'android' && typeof Platform.Version === 'number' ? Platform.Version : null;
+  const androidLine =
+    note.newerAndroid && phoneApi !== null
+      ? updateCopy.newerAndroid(note.newerAndroid.version, androidName(note.newerAndroid.minSdk), info?.version ?? appVersion, androidName(phoneApi))
+      : undefined;
+
+  const runUnsignedCheck = () => {
+    setUnsignedAsk(false);
+    void checkUnsignedNow().then((started) => {
+      if (!started) return;
+      const st = getUpdateState();
+      if (updateInfoOf(st) && st.kind !== 'done') setCardOpen(true);
+    });
+  };
 
   // Only a check this tap started opens the card (a check that was already running, or an automatic one, doesn't).
   const runCheck = () => {
@@ -236,7 +323,7 @@ export default function UpdatesSettings() {
             ) : undefined
           }
         />
-        {hasUpdate ? (
+        {foreign ? null : hasUpdate ? (
           <ListRow
             title={updateCopy.available((info?.version ?? newerManaged?.version) as string)}
             subtitle={managedBy ? updateCopy.managedBy(managedBy) : undefined}
@@ -246,14 +333,32 @@ export default function UpdatesSettings() {
         ) : (
           <ListRow
             title={updateCopy.check.title}
+            subtitle={androidLine}
             icon="retry"
             value={checkValue}
             disabled={checking}
             onPress={runCheck}
           />
         )}
+        {foreign || managedBy || hasUpdate ? null : (
+          <ListRow
+            title={updateCopy.unsigned.title}
+            subtitle={updateCopy.unsigned.subtitle}
+            disabled={checking}
+            onPress={() => setUnsignedAsk(true)}
+          />
+        )}
         {managedBy ? (
           <ListRow title={updateCopy.updatesRow.title} subtitle={updateCopy.managedBy(managedBy)} />
+        ) : foreign ? (
+          <>
+            <ListRow title={updateCopy.updatesRow.title} subtitle={__DEV__ ? updateCopy.foreign.devBuild : updateCopy.foreign.body} />
+            {__DEV__ ? null : (
+              <View style={s.block}>
+                <Button label={updateCopy.foreign.button} variant="secondary" onPress={() => void Linking.openURL(RELEASES_PAGE_URL)} />
+              </View>
+            )}
+          </>
         ) : (
           <>
             <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
@@ -265,7 +370,11 @@ export default function UpdatesSettings() {
                   icon={MODE_ICONS[m.value]}
                   description={m.description}
                   selected={prefs.updateMode === m.value}
-                  onPress={() => prefs.updateMode !== m.value && setPrefs({ updateMode: m.value })}
+                  onPress={() => {
+                    if (prefs.updateMode === m.value) return;
+                    setPrefs({ updateMode: m.value });
+                    void syncUpdateSchedule();
+                  }}
                   accessibilityLabel={`${m.title}. ${m.description}`}
                 />
               ))}
@@ -276,7 +385,10 @@ export default function UpdatesSettings() {
               accessory={
                 <Toggle
                   value={prefs.updateAutoCheck}
-                  onValueChange={(updateAutoCheck) => setPrefs({ updateAutoCheck })}
+                  onValueChange={(updateAutoCheck) => {
+                    setPrefs({ updateAutoCheck });
+                    void syncUpdateSchedule();
+                  }}
                   accessibilityLabel={updateCopy.updatesRow.autoCheck}
                 />
               }
@@ -304,7 +416,7 @@ export default function UpdatesSettings() {
           accessory={
             <Toggle
               value={listPrefs.listsAutoCheck}
-              onValueChange={(listsAutoCheck) => setListPrefs({ listsAutoCheck })}
+              onValueChange={setListsAutoCheck}
               accessibilityLabel={listsCopy.autoUpdate}
             />
           }
@@ -344,6 +456,19 @@ export default function UpdatesSettings() {
       >
         {info ? <UpdateCard state={update} notes={info.notes} onClose={() => setCardOpen(false)} /> : null}
       </Sheet>
+      <Dialog
+        visible={unsignedAsk}
+        onClose={() => setUnsignedAsk(false)}
+        title={updateCopy.unsigned.dialogTitle}
+        actions={
+          <>
+            <Button label={updateCopy.unsigned.confirm} fullWidth onPress={runUnsignedCheck} />
+            <Button label={updateCopy.unsigned.cancel} variant="secondary" fullWidth onPress={() => setUnsignedAsk(false)} />
+          </>
+        }
+      >
+        <Text style={s.dialogBody}>{updateCopy.unsigned.dialogBody}</Text>
+      </Dialog>
     </SettingsPage>
   );
 }
@@ -353,6 +478,22 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const s = useMemo(() => makeStyles(colors), [colors]);
   const text = plainNotes(notes);
   const c = updateCopy.card;
+  const rechecking = useRechecking();
+  const [recheckNote, setRecheckNote] = useState<string | null>(null);
+  const router = useRouter();
+  // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
+  const blockedBy =
+    (state.kind === 'downloadFailed' && state.code === 'BLOCKED') || state.kind === 'waitingForWifi' ? getBlockedBy() : null;
+  // From the setting as it is now: turned off, the wait is no longer about the rule.
+  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly' && wifiOnlyIsOn();
+  // Reuses the settings-search focus param so the row that holds the download is scrolled to and highlighted.
+  const openNetwork = () => {
+    onClose();
+    router.push({
+      pathname: '/settings/network' as never,
+      params: { focus: blockedBy === 'vpnOnly' ? 'network-vpn-only' : 'network-wifi-only' },
+    });
+  };
 
   const status = (() => {
     switch (state.kind) {
@@ -361,7 +502,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         return pct === null ? c.downloading : `${c.downloading} ${pct}%`;
       }
       case 'waitingForWifi':
-        return c.waitingForWifi;
+        return waitingOnRule ? c.waitingForWifiRule : c.waitingForWifi;
       case 'installing':
         return c.installing;
       case 'needsUser':
@@ -371,14 +512,32 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         return failureText(state.code);
       case 'needsPermission':
         return updateCopy.notices.needsPermission;
+      case 'readyAsk':
+        return getInstallStalled() ? updateCopy.notices.installDidntFinish : null;
       default:
         return null;
     }
   })();
   const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
-  const canInstall = state.kind === 'ready' || state.kind === 'readyAsk' || state.kind === 'installFailed' || state.kind === 'needsUser';
-  const canDownload = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi';
-  const canSkip = canDownload || canInstall;
+  const canInstall =
+    state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
+  // While Wi-Fi only holds the wait, Download would only wait again: the way out is the setting.
+  const canDownload = (state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi') && !waitingOnRule;
+  const info = 'info' in state ? state.info : null;
+  const signed = info ? isSigned(info) : false;
+  // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
+  const canSkip = (canDownload || canInstall) && signed;
+  // A find nothing is happening to yet can be checked again: the same check the app runs once a day while it waits.
+  const canRecheck = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi' || state.kind === 'readyAsk';
+  const recheck = () => {
+    setRecheckNote(null);
+    void recheckNow().then((r) => {
+      if (r === 'same') setRecheckNote(c.stillNewest);
+      else if (r === 'failed') setRecheckNote(c.checkAgainFailed);
+    });
+  };
+  // The size is on the button, so a download on mobile data starts only after a tap that showed it.
+  const downloadLabel = info && info.size > 0 ? c.downloadSize(formatBytes(info.size)) : c.download;
 
   return (
     <View style={s.cardBody}>
@@ -389,13 +548,16 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
       {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
+      {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
+      {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}
       <View style={s.actions}>
         {state.kind === 'needsPermission' ? (
           <Button label={c.allowInstalls} onPress={() => void openInstallPermission()} />
         ) : null}
         {canInstall ? <Button label={state.kind === 'installFailed' ? c.retry : c.install} onPress={() => void installNow()} /> : null}
-        {canDownload ? <Button label={c.download} onPress={() => void downloadNow()} /> : null}
-        {state.kind === 'downloadFailed' ? (
+        {canDownload ? <Button label={downloadLabel} onPress={() => void downloadNow()} /> : null}
+        {blockedBy ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
+        {state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
           <Button
             label={c.retry}
             onPress={() => {
@@ -407,10 +569,24 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
           label={c.later}
           variant="ghost"
           onPress={() => {
-            if (state.kind === 'downloadFailed') dismissDownloadFailure();
+            if (failed) dismissFailure();
             onClose();
           }}
         />
+        {failed && dropsFind(state.code) ? (
+          <Button
+            label={c.checkAgain}
+            variant="ghost"
+            onPress={() => {
+              dismissFailure();
+              onClose();
+              void checkNow({ manual: true });
+            }}
+          />
+        ) : null}
+        {canRecheck ? (
+          <Button label={c.checkAgain} variant="ghost" loading={rechecking} disabled={rechecking} onPress={recheck} />
+        ) : null}
         {canSkip ? (
           <Button
             label={c.skip}
@@ -439,4 +615,5 @@ const makeStyles = (c: ThemeColors) =>
     notesText: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     status: { ...type.body, fontSize: type.size.base, color: c.text },
     actions: { gap: spacing.sm },
+    dialogBody: { ...type.body, color: c.textMuted },
   });

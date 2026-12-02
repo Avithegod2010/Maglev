@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Environment
 import android.os.StatFs
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -24,12 +25,16 @@ object StorageHealthDriver {
     @Volatile private var receiver: BroadcastReceiver? = null
     private val lock = Any()
     private var lastFreePollAt = 0L
+    private var lastMountCheckAt = 0L
+    private const val MOUNT_CHECK_MS = 10_000L
     private var shownFull = -1
     private var shownGone = -1
     private val seenState = HashMap<String, String?>()
 
     /** Registers the volume receiver. ACTION_MEDIA_* are broadcast with a `file:` data URI, so the filter needs scheme "file". */
     fun start(context: Context) {
+        // A card that came back while no receiver was registered is caught by the next poll's mount check.
+        synchronized(lock) { lastMountCheckAt = 0L }
         if (receiver != null) return
         val c = context.applicationContext
         val rcv = object : BroadcastReceiver() {
@@ -79,6 +84,7 @@ object StorageHealthDriver {
         notifyErrors(c, torrents)
         syncNotifications(c, torrents)
         pollFreeSpace(torrents)
+        recheckMounts(torrents)
         guardReserve()
     }
 
@@ -155,6 +161,41 @@ object StorageHealthDriver {
             val ids = StorageHealth.recoveryTargets(torrents, ::freeBytes)
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
+    }
+
+    /** At most every 10 s while any torrent is storage_unavailable: clear the tag where the card is back. */
+    private fun recheckMounts(torrents: List<HealthTorrent>) {
+        if (torrents.none { it.health == StorageHealth.UNAVAILABLE }) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            if (lastMountCheckAt != 0L && now - lastMountCheckAt < MOUNT_CHECK_MS) return
+            lastMountCheckAt = now
+        }
+        EngineHost.ioScope.launch {
+            val ids = StorageHealth.remountTargets(torrents, ::folderMounted)
+            if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
+        }
+    }
+
+    /**
+     * True when the volume that holds [folder] is mounted and the folder is there. A removed card's path belongs
+     * to no volume, so Android reports it as unknown; an unknown volume counts only when the folder exists.
+     */
+    fun folderMounted(folder: String): Boolean = try {
+        val f = File(folder)
+        when (Environment.getExternalStorageState(f)) {
+            Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY -> f.isDirectory
+            Environment.MEDIA_UNKNOWN -> f.isDirectory
+            else -> false
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /** True when [folder] has room for what is left of the torrent plus the margin. False when unknown. */
+    fun hasRoomFor(folder: String?, includedBytes: Long, progressBytes: Long): Boolean {
+        val free = folder?.let(::freeBytes) ?: return false
+        return StorageHealth.hasRoom(free, includedBytes, progressBytes)
     }
 
     /** Free bytes of the nearest existing parent of [folder], or null when it cannot be read. */

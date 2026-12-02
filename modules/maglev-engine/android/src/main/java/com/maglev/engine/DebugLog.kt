@@ -91,6 +91,8 @@ object DebugLog {
         val head = StringBuilder()
         head.append(header(c)).append("\n\n== Settings (secrets removed) ==\n")
         head.append(configText(effectiveConfigJson))
+        // The updater's last events (utils/update/audit.ts, update/UpdateAudit.kt): why an update did or didn't arrive.
+        head.append("\n\n== Updates ==\n").append(updatesText(c))
         head.append("\n\n== Log (last ").append(MAX_LOGCAT_LINES).append(" lines) ==\n")
         val headText = DebugLogRedactor.redact(head.toString())
         // Only the logcat part is trimmed, so the version, device and settings always stay at the top.
@@ -118,6 +120,12 @@ object DebugLog {
             append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
             append("Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")")
         }
+    }
+
+    private fun updatesText(c: Context): String = try {
+        com.maglev.engine.update.UpdateAudit.dump(c)
+    } catch (e: Exception) {
+        "(update events unavailable)"
     }
 
     private fun configText(json: String): String = try {

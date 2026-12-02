@@ -148,7 +148,7 @@ jobs:
                 if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2>/dev/null; then
                   continue
                 fi
-                if ! git diff --quiet "$sha" "$GITHUB_SHA" -- . ':(exclude)**/*.md' ':(exclude)docs/**' ':(exclude)screens/**' ':(exclude)LICENSE' 2>/dev/null; then  # private-ref-ok: this pathspec skips docs-only changes and reads nothing from docs/
+                if ! git diff --quiet "$sha" "$GITHUB_SHA" -- . ':(exclude)**/*.md' ':(exclude)docs/**' ':(exclude)screens/**' ':(exclude)LICENSE' 2>/dev/null; then  # this pathspec skips docs-only changes
                   echo "skipping ancestor run $r ($sha): non-docs files changed since $sha" >> "$ERR_LOG"
                   continue
                 fi

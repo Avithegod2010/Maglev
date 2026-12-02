@@ -806,7 +806,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
       const result = await runBatch(items, (item) =>
-        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent }),
+        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer }),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       showNotice(
@@ -834,7 +834,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       name: item.name,
       size: item.size,
       pageUrl: item.pageUrl || page?.url || '',
-      userAgent: page?.userAgent ?? '',
+      referer: item.referer,
+      userAgent: item.userAgent || page?.userAgent || '',
       installer: isInstaller(item),
     });
   };

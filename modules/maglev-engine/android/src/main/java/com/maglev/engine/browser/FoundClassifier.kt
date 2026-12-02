@@ -17,13 +17,23 @@ data class FoundItem(
     val stream: String?,
     val pageUrl: String,
     val pageTitle: String,
+    /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
+    val referer: String? = null,
+    /** User-Agent header of the intercepted network request (or the active WebView UA), when captured. */
+    val userAgent: String? = null,
+    /**
+     * Every User-Agent worth trying for this item, best first, at most [FoundClassifier.MAX_USER_AGENTS]. The first is
+     * [userAgent]. Some hosts bind a playlist token to the exact UA that loaded the player, and the UA on the playlist
+     * request is not always that one, so the app tries them in turn.
+     */
+    val userAgents: List<String> = emptyList(),
     /** Installer types get a warning in the UI. Not part of the JS shape: the UI derives it from [ext]. */
     val installer: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
-        "pageUrl" to pageUrl, "pageTitle" to pageTitle,
+        "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent, "userAgents" to userAgents,
     )
 }
 
@@ -177,6 +187,15 @@ object FoundClassifier {
         return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
     }
 
+    private fun httpHeaderUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            trimmed
+        } else {
+            null
+        }
+    }
+
     /** Builds an item, or null when the URL is not http(s) or not classifiable for [source]. */
     fun item(
         url: String,
@@ -188,14 +207,30 @@ object FoundClassifier {
         size: Long? = null,
         width: Int? = null,
         height: Int? = null,
+        referer: String? = null,
+        userAgent: String? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
             id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
-            pageUrl = pageUrl, pageTitle = pageTitle, installer = c.installer,
+            pageUrl = pageUrl, pageTitle = pageTitle,
+            referer = httpHeaderUrl(referer),
+            userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            userAgents = listOfNotNull(userAgent?.trim()?.takeIf { it.isNotEmpty() }),
+            installer = c.installer,
         )
     }
+
+    const val MAX_USER_AGENTS = 3
+
+    /**
+     * Orders the candidates: the frame's own `navigator.userAgent` first (the UA the page was served to), then the
+     * UAs seen on the item's requests in the order they arrived, then the WebView setting. Deduped, capped.
+     */
+    fun orderUserAgents(requestUas: List<String>, frameUa: String?, settingsUa: String?): List<String> =
+        (listOfNotNull(frameUa) + requestUas + listOfNotNull(settingsUa))
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_USER_AGENTS)
 }
 
 /**
@@ -205,16 +240,63 @@ object FoundClassifier {
 class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
+    // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
+    private val requestUas = HashMap<String, List<String>>()
+    private var frameUa: String? = null
+    private var settingsUa: String? = null
 
-    /** Adds [item] unless its id is already known. Returns true when it was new. */
+    private fun candidates(id: String) = FoundClassifier.orderUserAgents(requestUas[id].orEmpty(), frameUa, settingsUa)
+
+    /** Records the page's own UA and the WebView setting UA. Items already held pick them up and are queued again. */
+    @Synchronized
+    fun setPageUserAgents(frame: String?, settings: String?): Boolean {
+        val f = frame?.trim()?.takeIf { it.isNotEmpty() } ?: frameUa
+        val s = settings?.trim()?.takeIf { it.isNotEmpty() } ?: settingsUa
+        if (f == frameUa && s == settingsUa) return false
+        frameUa = f
+        settingsUa = s
+        var changed = false
+        for ((id, prev) in items.entries.toList()) {
+            val list = candidates(id)
+            if (list == prev.userAgents) continue
+            val merged = prev.copy(userAgent = list.firstOrNull() ?: prev.userAgent, userAgents = list)
+            items[id] = merged
+            pending.removeAll { it.id == id }
+            pending.add(merged)
+            changed = true
+        }
+        return changed
+    }
+
+    /**
+     * Adds [item] unless its id is already known. When a known item lacks `referer` or `userAgent` (for example from
+     * an earlier page scan) and the new hit brings them, merges them into the stored entry and queues it for flush.
+     */
     @Synchronized
     fun add(item: FoundItem): Boolean {
-        if (items.containsKey(item.id)) return false
-        items[item.id] = item
-        pending.add(item)
+        val prev = items[item.id]
+        if (prev != null) {
+            val nextReferer = prev.referer ?: item.referer
+            val seen = requestUas[item.id].orEmpty()
+            requestUas[item.id] = (seen + item.userAgents).distinct().take(FoundClassifier.MAX_USER_AGENTS)
+            val list = candidates(item.id)
+            val nextUserAgent = list.firstOrNull() ?: prev.userAgent ?: item.userAgent
+            if (nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+            val merged = prev.copy(referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
+            items[item.id] = merged
+            pending.removeAll { it.id == item.id }
+            pending.add(merged)
+            return true
+        }
+        requestUas[item.id] = item.userAgents
+        val list = candidates(item.id)
+        val stored = if (list.isEmpty()) item else item.copy(userAgent = list.first(), userAgents = list)
+        items[item.id] = stored
+        pending.add(stored)
         while (items.size > cap) {
             val oldest = items.keys.iterator().next()
             items.remove(oldest)
+            requestUas.remove(oldest)
             pending.removeAll { it.id == oldest }
         }
         return true
@@ -236,5 +318,6 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     fun clear() {
         items.clear()
         pending.clear()
+        requestUas.clear()
     }
 }

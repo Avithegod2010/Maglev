@@ -2,7 +2,8 @@
 # On-device fault test for Maglev's link-download engine (multi-part HTTP downloads).
 #
 # Usage:
-#   scripts/device/test-link-faults.sh [--timeout 120] [--port 8766]
+#   scripts/device/test-link-faults.sh [--timeout 120] [--port 8766] [--package com.maglev]
+#   (--package com.maglev.pr tests a pull request build, which installs next to the real app)
 #   MAGLEV_HOST_IP=192.168.1.20 ANDROID_SERIAL=XXXX scripts/device/test-link-faults.sh
 #
 # Needs: one phone on adb (or ANDROID_SERIAL set), screen on and unlocked, Maglev installed, and the Mac and phone on
@@ -28,7 +29,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --package) PKG="$2"; shift 2 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -144,7 +146,7 @@ run_scenario() {
 
   "${ADB[@]}" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
   "${ADB[@]}" shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$url" \
-    -n "$PKG/.MainActivity" >/dev/null 2>&1
+    -n "$PKG/com.maglev.MainActivity" >/dev/null 2>&1
   xml=""
   for i in $(seq 1 20); do
     xml=$(dump_ui)
