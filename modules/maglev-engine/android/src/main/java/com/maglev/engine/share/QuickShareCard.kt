@@ -431,9 +431,9 @@ class QuickShareCard(
      * person who turned off only one still means it.
      */
     private fun reduceMotion(): Boolean {
-        val g = android.provider.Settings.Global
-        fun scale(name: String) = g.getFloat(context.contentResolver, name, 1f)
-        return scale(g.TRANSITION_ANIMATION_SCALE) == 0f || scale(g.ANIMATOR_DURATION_SCALE) == 0f
+        fun scale(name: String) = android.provider.Settings.Global.getFloat(context.contentResolver, name, 1f)
+        return scale(android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE) == 0f ||
+            scale(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE) == 0f
     }
 
     /** One segment's position at clock [t]: it eases from [from] to [to] between [t0] and [t1], and waits off the track either side. */
