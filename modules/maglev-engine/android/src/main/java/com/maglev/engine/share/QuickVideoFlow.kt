@@ -501,7 +501,7 @@ class QuickVideoFlow(
                 VideoCardState(
                     site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: VideoSiteInfo.fileName(info, info.options[0]).substringBeforeLast('.'),
                     null, false, null,
-                    if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else it.height?.let { h -> "${h}p video" } ?: "video", it.estBytes?.let { b -> VideoSiteInfo.bytes(b) }) }, lines,
+                    if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else it.height?.let { h -> "${h}p video" } ?: "video", it.estBytes?.let { b -> VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) info.options.mapIndexed { i, o -> VChip(chipLabel(o), picked == i) } else emptyList(),
                     warning, folder, row,
                     if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
@@ -534,7 +534,7 @@ class QuickVideoFlow(
 
     private fun chipLabel(o: VideoSiteInfo.Option): String {
         val prefix = if (o.audioOnly) "Audio only" else o.height?.let { "${it}p" } ?: "Video"
-        return if (o.estBytes != null) "$prefix · ${VideoSiteInfo.bytes(o.estBytes)}" else prefix
+        return if (o.estBytes != null) "$prefix · ${VideoSiteInfo.sizeLabel(o.estBytes, o.sizeExact)}" else prefix
     }
 
     // endregion

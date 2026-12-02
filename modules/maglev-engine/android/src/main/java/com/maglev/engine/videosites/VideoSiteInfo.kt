@@ -23,6 +23,8 @@ object VideoSiteInfo {
         val estBytes: Long?,
         val video: Part,
         val audio: Part?,
+        /** True only when every part's size is the file's real length; false for an estimate or an unknown size. */
+        val sizeExact: Boolean = false,
     )
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
@@ -92,6 +94,9 @@ object VideoSiteInfo {
     }
 
     private fun sizeOf(f: JSONObject): Long? = (num(f, "filesize") ?: num(f, "filesize_approx"))?.toLong()
+
+    /** True when the size is the file's real length (`filesize`), not yt-dlp's rough `filesize_approx` or a bitrate guess. */
+    private fun isExactSize(f: JSONObject): Boolean = num(f, "filesize") != null
 
     private fun sizeOrRate(f: JSONObject, duration: Double?): Long? {
         sizeOf(f)?.let { return it }
@@ -210,7 +215,7 @@ object VideoSiteInfo {
             val video = if (single != null) null else best(plain.ifEmpty { here })
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
-                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)
+                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null, est != null && isExactSize(single.f))
                 options += o
                 if (canExtractM4a(single.f)) extractable += o
             } else if (video != null && audio != null) {
@@ -220,11 +225,12 @@ object VideoSiteInfo {
                 options += Option(
                     "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
                     if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
+                    v != null && a != null && isExactSize(video.f) && isExactSize(sound.f),
                 )
             }
         }
         if (audio != null) {
-            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null)
+            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null, sizeOf(audio.f) != null && isExactSize(audio.f))
         } else if (extractable.isNotEmpty()) {
             var from: Option? = null
             for (o in extractable) {
@@ -233,7 +239,7 @@ object VideoSiteInfo {
                 if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
                 if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
             }
-            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null) }
+            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null, it.sizeExact) }
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
         return Info(
@@ -305,15 +311,18 @@ object VideoSiteInfo {
         return opts
     }
 
-    /** "1080p · about 240 MB", "1080p" when the size is unknown: the Quick card's quality line. */
+    /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p" when the size is unknown: the Quick card's quality line. */
     fun line(o: Option): String {
         val prefix = when {
             o.audioOnly -> "Audio only"
             o.height != null -> "${o.height}p"
             else -> "Video"
         }
-        return if (o.estBytes != null) "$prefix · about ${bytes(o.estBytes)}" else prefix
+        return if (o.estBytes != null) "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}" else prefix
     }
+
+    /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */
+    fun sizeLabel(n: Long, exact: Boolean): String = (if (exact) "" else "~") + bytes(n)
 
     /** As `formatBytes` in constants/format.ts. */
     fun bytes(n: Long): String {
