@@ -88,6 +88,10 @@ export const OPTIONS_COPY = {
   readAgain: 'Checking the video again…',
   readThis: 'Read this video',
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
+  /** The site's address is on the card, so the one tap reads a link you have seen. */
+  readThisFrom: (host: string) => `Read this video from ${host}`,
+  pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',
+  updated: 'Updated. Tap Download again.',
   video: 'Video',
   audio: 'Audio',
   youllGet: "You'll get",

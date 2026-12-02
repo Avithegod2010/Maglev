@@ -1165,3 +1165,38 @@ export const PLAYLIST_COPY = {
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
 } as const;
+
+/**
+ * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
+ * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
+ */
+export function videoReadErrorTitle(code: string | null | undefined): string {
+  switch (code) {
+    case 'READ_TIMEOUT':
+      return 'The site took too long';
+    case 'SITE_UNAVAILABLE':
+      return "This video isn't available";
+    case 'SITE_NEEDS_LOGIN':
+      return 'This video needs a sign-in';
+    case 'SITE_PROTECTED':
+      return "Maglev can't save this video";
+    case 'SITE_UPCOMING':
+    case 'STREAM_LIVE':
+      return "This video isn't ready yet";
+    case 'SITE_NO_VIDEO':
+      return 'No video here';
+    case 'SITE_NO_FORMAT':
+    case 'SITE_STREAM_ONLY':
+    case 'SITE_NOT_SUPPORTED':
+      return "Maglev can't save this one yet";
+    case 'VIDEO_SITES_OUTDATED':
+    case 'OUTDATED':
+      return 'Video support needs an update';
+    case 'VIDEO_SITES_UNAVAILABLE':
+      return "Video sites aren't available";
+    case 'LAN_ADDRESS':
+      return empty.addDownload.badLink.title;
+    default:
+      return "Couldn't read this video";
+  }
+}

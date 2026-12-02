@@ -7,7 +7,8 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { banners, empty, mobileDataLine, notices } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
+import { hostOf } from '../utils/browserUrl';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
@@ -89,12 +90,15 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
+  // A read again behind the open form: `checking` while it runs, `updated` when Download asked for it and it landed.
+  const [refresh, setRefresh] = useState<'checking' | 'updated' | null>(null);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
   const token = useRef(0);
   const readIdRef = useRef<string | null>(null);
   const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addingRef = useRef(false);
+  const refreshingRef = useRef(false);
   // Read when an answer lands: a re-read must not undo what you typed or ignore your subtitle languages, and the
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
@@ -135,16 +139,22 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   /**
    * Starts the read (`YouTapMoreOptions` with a [takeOver] holder, `OptionsReadsAgain` when the answer went stale,
    * `YouRetryOptions` after an error). Only one runs: a newer start kills the older one. A 3-minute timer kills a read
-   * that never answers (`OptionsHardLimit`).
+   * that never answers (`OptionsHardLimit`). A [quiet] read goes on behind the open form (the typing, sheets and
+   * choices stay); it only shows an error when [fromDownload], because the person tapped Download for it.
    */
   const startRead = useCallback(
-    async (fresh: boolean, takeOver: string | null) => {
+    async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false) => {
       cancelRead();
       const mine = ++token.current;
       const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       readIdRef.current = readId;
       let timedOut = false;
-      setPhase('reading');
+      refreshingRef.current = quiet;
+      if (quiet) setRefresh('checking');
+      else {
+        setRefresh(null);
+        setPhase('reading');
+      }
       setAddError(null);
       // A read handed over by the card has used part of its 3 minutes already.
       const limit = takeOver ? msLeftOfReadLimit(since, Date.now()) : msLeftOfReadLimit(null, Date.now());
@@ -159,7 +169,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       if (mine !== token.current) return;
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
+      refreshingRef.current = false;
       const fail = (code: string, message?: string | null) => {
+        if (quiet && !fromDownload) {
+          // The form stays as it is; the next Download tries again.
+          setRefresh(null);
+          return;
+        }
+        setRefresh(null);
         setErrorCode(code);
         setErrorText(videoSiteErrorMessage(code, message));
         setPhase('error');
@@ -197,6 +214,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
       setBaseName((n) => (n && nameTouchedRef.current ? n : suggestedBaseName(built, start)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
+      setRefresh(quiet && fromDownload ? 'updated' : null);
       setPhase('open');
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
@@ -224,11 +242,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   }, [url]);
 
   // An answer 10 minutes old is no longer used for a download: read again before Download is on (`HandoffGoesStale`).
+  // It reads behind the form and waits while a name is being saved or a sheet is open, so nothing you are doing is lost.
   useEffect(() => {
-    if (phase !== 'open' || !readAt) return;
-    const t = setTimeout(() => void startRead(true, null), msUntilStale(readAt, Date.now()));
+    if (phase !== 'open' || !readAt || adding || langOpen || subsOpen) return;
+    const t = setTimeout(() => {
+      if (!refreshingRef.current) void startRead(true, null, true);
+    }, msUntilStale(readAt, Date.now()));
     return () => clearTimeout(t);
-  }, [phase, readAt, startRead]);
+  }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
 
   const close = useCallback(() => {
     cancelRead();
@@ -277,17 +298,21 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   };
 
   const nameProblem = baseNameProblem(baseName);
+  // Save subtitles is on but no language is picked: nothing would be saved, so Download waits and says why.
+  const needsLanguage = activeMode === 'video' && subsOn && (info?.subtitles.length ?? 0) > 0 && subLangs.length === 0;
   const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
 
   /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
   const download = async () => {
-    if (!info || !picked || addingRef.current) return;
+    if (!info || !picked || addingRef.current || refreshingRef.current || needsLanguage) return;
     if (!answerIsFresh(readAt, Date.now())) {
-      void startRead(true, null);
+      // The links may have expired: read again behind the form and say so, then Download is tapped once more.
+      void startRead(true, null, true, true);
       return;
     }
     addingRef.current = true;
     try {
+      setRefresh(null);
       setAdding(true);
       setAddError(null);
       setAddStopped(false);
@@ -325,7 +350,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   if (phase === 'ask') {
     return (
       <Screen title={C.title} onBack={close}>
-        <EmptyBlock icon="file-video" title={C.readThis} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
+        <EmptyBlock icon="file-video" title={C.readThisFrom(hostOf(url) || url)} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
   }
@@ -352,7 +377,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         <EmptyBlock
           icon="warning"
           error
-          title={empty.addDownload.badLink.title}
+          title={url ? videoReadErrorTitle(errorCode) : empty.addDownload.badLink.title}
           body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined)}
           primary={
             canRetry
@@ -382,7 +407,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   });
   const siteName = videoSiteName(url) ?? info.site;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
-  const blocked = adding || doesntFit || nameProblem !== null;
+  const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -445,6 +470,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
               accessory={<Toggle value={subsOn} onValueChange={setSubsOn} accessibilityLabel={C.saveSubtitles} disabled={adding} />}
             />
             {subsOn ? <ListRow title={C.languages} value={subtitleSummary(subLangs)} onPress={() => setSubsOpen(true)} /> : null}
+            {needsLanguage ? <Text style={styles.meta} accessibilityLiveRegion="polite">{C.pickLanguage}</Text> : null}
           </>
         ) : null}
 
@@ -473,6 +499,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
         </View>
 
+        {refresh === 'checking' ? <Banner tone="info" title={C.readAgain} /> : null}
+        {refresh === 'updated' ? <Banner tone="info" title={C.updated} /> : null}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
         {addError ? (
