@@ -33,6 +33,8 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
+    /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
+    @JvmStatic external fun nativeSetDebridToken(service: String, token: String): String
     @JvmStatic external fun nativeResolveMetadata(source: String, timeoutMs: Long): String
     @JvmStatic external fun nativeResolveActivity(infoHash: String): String
     @JvmStatic external fun nativeCancelResolve(infoHash: String): String

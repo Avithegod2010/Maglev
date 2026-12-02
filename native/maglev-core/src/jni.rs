@@ -98,6 +98,31 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShutdown(
     reply(&mut env, &out)
 }
 
+/// Kotlin hands a saved debrid key to Rust at every start (and an empty string to forget it). The registry is
+/// process-wide, so this works before the engine is started and survives an engine restart. The key is read, stored in
+/// memory and never echoed back or logged.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
+    mut env: JNIEnv,
+    _class: JClass,
+    service: JString,
+    token: JString,
+) -> jstring {
+    let out = guarded(|| {
+        let (Some(service), Some(token)) = (read_str(&mut env, &service), read_str(&mut env, &token)) else {
+            return bad_argument();
+        };
+        match crate::debrid::Service::parse(&service) {
+            Some(svc) => {
+                crate::debrid::tokens::TOKENS.set(svc, &token);
+                ok_empty()
+            }
+            None => EngineError::new(crate::error::ErrorCode::InvalidArgument, "Unknown debrid service").to_json(),
+        }
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveMetadata(
     mut env: JNIEnv,
