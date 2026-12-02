@@ -3,12 +3,24 @@
 const URL_SCHEME = /^(?:https?|about|blob|data|file):/i;
 const BARE_URL_WITH_PATH = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*$/i;
 
-const GENERIC_STEMS = new Set([
-  'index', 'master', 'playlist', 'manifest', 'stream', 'video', 'audio', 'media', 'download',
-  'file', 'clip', 'movie', 'preview', 'thumb', 'thumbnail', 'image', 'img', 'photo', 'picture',
-  'wallpaper', 'untitled', 'output', 'play', 'playback', 'source', 'asset', 'content', 'segment',
-  'chunk', 'hls', 'dash', 'mpd', 'm3u8', 'v', 'a',
-]);
+// Names a server or page uses when it has no real name. Anything else is the file's own name and is kept.
+const PLACEHOLDER_STEMS = new Set(['download', 'file', 'untitled', 'index']);
+
+// Titles that describe the page's state or are too generic to name a file. A bot-check page or a tab that has not
+// finished loading reports these instead of its real title.
+const JUNK_TITLE_START = /^(?:just a moment|attention required|checking your browser|one moment|please wait)/i;
+const JUNK_TITLE_WORDS = new Set(['home', 'download', 'downloads', 'untitled', 'loading', 'redirecting']);
+
+// Extensions that name the server script that made the page, not the file's type.
+const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
+
+const MIME_EXTS: Record<string, string> = {
+  'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-7z-compressed': '.7z',
+  'application/vnd.android.package-archive': '.apk', 'application/x-iso9660-image': '.iso',
+  'video/mp4': '.mp4', 'video/webm': '.webm', 'video/x-matroska': '.mkv', 'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a', 'audio/ogg': '.ogg', 'image/jpeg': '.jpg', 'image/png': '.png',
+  'image/webp': '.webp', 'image/gif': '.gif', 'text/plain': '.txt', 'text/csv': '.csv',
+};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -22,6 +34,17 @@ function stripUrlForCompare(url: string): string {
     .toLowerCase();
 }
 
+function hostOf(url?: string | null): string {
+  const m = /^https?:\/\/([^/?#:]+)/i.exec((url ?? '').trim());
+  return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
+}
+
+/** True when both addresses name the same page, ignoring scheme, `www.`, query, fragment and a trailing slash. */
+export function isSameUrl(a?: string | null, b?: string | null): boolean {
+  const x = stripUrlForCompare(a ?? '');
+  return x !== '' && x === stripUrlForCompare(b ?? '');
+}
+
 function splitExtension(name: string): { stem: string; ext: string } {
   const i = name.lastIndexOf('.');
   if (i <= 0 || name.length - i > 9 || /\s/.test(name.slice(i))) return { stem: name, ext: '' };
@@ -30,6 +53,8 @@ function splitExtension(name: string): { stem: string; ext: string } {
 
 function cleanFileSegment(raw: string): string {
   return raw
+    // A site tail such as "Title | Site" reads as "Title - Site", not "Title _ Site".
+    .replace(/\s+\|\s+/g, ' - ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_')
     .replace(/[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, '')
@@ -51,66 +76,69 @@ export function usablePageTitle(raw?: string | null, pageUrl?: string | null): s
     if (cleanRaw && cleanUrl && cleanRaw === cleanUrl) return '';
   }
   if (!/\s/.test(trimmed) && BARE_URL_WITH_PATH.test(trimmed)) return '';
+  if (!/[\p{L}\p{N}]/u.test(trimmed)) return '';
+  if (JUNK_TITLE_START.test(trimmed)) return '';
+  if (JUNK_TITLE_WORDS.has(trimmed.replace(/[\s.\u2026!]+$/, '').toLowerCase())) return '';
+  const host = hostOf(pageUrl);
+  if (host && [host, host.split('.').slice(0, -1).join('.')].includes(trimmed.toLowerCase().replace(/^www\./, ''))) return '';
   return cleanFileSegment(trimmed);
 }
 
 /**
- * True when a filename is generic or opaque (hashes, UUIDs, pure timestamps/numbers) rather than a meaningful
- * human title like `Big_Buck_Bunny_360_10s_1MB.mp4` or `ubuntu-24.04.iso`.
+ * True only when a filename is empty or clearly a placeholder: `download`, `file`, `untitled`, `index`, a UUID, a
+ * long hash (20+ hex characters) or a tracking-pixel style `1x1` name. Dates, numbers and short codes are real names.
  */
-export function isOpaqueFileName(name?: string | null): boolean {
-  const trimmed = (name ?? '').trim();
-  if (!trimmed) return true;
-  const stem = splitExtension(trimmed).stem.trim().toLowerCase();
+export function isPlaceholderFileName(name?: string | null): boolean {
+  const stem = splitExtension((name ?? '').trim()).stem.trim().toLowerCase();
   if (!stem) return true;
-  if (GENERIC_STEMS.has(stem)) return true;
-  if (/^\d+$/.test(stem) || /^\d{3,4}p$/.test(stem) || /^\d+x\d+$/.test(stem) || /^[\d_-]+$/.test(stem)) return true;
-  if (UUID_RE.test(stem)) return true;
-  if (/^[0-9a-f]{12,}$/.test(stem) || /^[0-9a-f_-]{16,}$/.test(stem)) return true;
-  if (stem.length >= 16 && !/[\s._-]/.test(stem)) {
-    const digits = (stem.match(/\d/g) ?? []).length;
-    const letters = (stem.match(/[a-z]/g) ?? []).length;
-    if (digits >= 4 && letters >= 4) return true;
-  }
-  return false;
+  return PLACEHOLDER_STEMS.has(stem) || UUID_RE.test(stem) || /^[0-9a-f]{20,}$/.test(stem) || /^\d+x\d+$/.test(stem);
 }
 
 /**
- * Default display name for an HLS/DASH stream: the item's captured page title first, then the current webpage
- * title, then stream metadata title (`res.title`), and finally the manifest filename stem.
+ * Default display name for an HLS/DASH stream: the page title captured with the stream, then the current tab's
+ * title only while that tab still shows the stream's page, then the stream's own title, then the manifest name.
  */
 export function preferredStreamName(args: {
   pageTitle?: string | null;
+  pageUrl?: string | null;
   itemPageTitle?: string | null;
+  itemPageUrl?: string | null;
   probeTitle?: string | null;
   itemName?: string | null;
-  pageUrl?: string | null;
 }): string {
-  const fromItemPage = usablePageTitle(args.itemPageTitle, args.pageUrl);
+  const fromItemPage = usablePageTitle(args.itemPageTitle, args.itemPageUrl);
   if (fromItemPage) return fromItemPage;
-  const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
-  if (fromPage) return fromPage;
-  const fromProbe = usablePageTitle(args.probeTitle, args.pageUrl);
+  if (isSameUrl(args.pageUrl, args.itemPageUrl)) {
+    const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
+    if (fromPage) return fromPage;
+  }
+  const fromProbe = usablePageTitle(args.probeTitle, args.itemPageUrl);
   if (fromProbe) return fromProbe;
   const rawItem = (args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, '');
   return cleanFileSegment(rawItem);
 }
 
 /**
- * Default filename for a direct browser file download: keeps meaningful names intact, and replaces empty, generic,
- * or opaque names with `${pageTitle}${ext}` when a usable webpage title is available.
+ * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
+ * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
+ * file's extension, or one from `mime` when the name has none. Script extensions (`.php`) and numeric ones (`.5`)
+ * are not carried over.
  */
 export function preferredFoundFileName(args: {
   pageTitle?: string | null;
   probeName?: string | null;
   itemName?: string | null;
   pageUrl?: string | null;
+  mime?: string | null;
 }): string {
   const rawName = (args.probeName || args.itemName || '').trim();
-  const { ext } = splitExtension(rawName);
-  const title = usablePageTitle(args.pageTitle, args.pageUrl);
-  if (title && (!rawName || isOpaqueFileName(rawName))) {
-    return `${title}${ext}`;
-  }
-  return rawName;
+  if (rawName && !isPlaceholderFileName(rawName)) return rawName;
+  let title = usablePageTitle(args.pageTitle, args.pageUrl);
+  if (!title) return rawName;
+  let ext = splitExtension(rawName).ext;
+  if (/^\.\d+$/.test(ext)) ext = '';
+  if (SCRIPT_EXTS.has(ext.slice(1).toLowerCase())) ext = '';
+  if (!ext) ext = MIME_EXTS[(args.mime ?? '').split(';')[0].trim().toLowerCase()] ?? '';
+  if (ext && title.toLowerCase().endsWith(ext.toLowerCase())) title = title.slice(0, -ext.length).trim();
+  return title ? `${title}${ext}` : rawName;
 }

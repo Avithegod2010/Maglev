@@ -25,8 +25,10 @@ export interface DownloadTarget {
   size: number | null;
   /** The page it came from. */
   pageUrl: string;
-  /** The title of the page where the link was found, used when the file's own name is generic or opaque. */
+  /** The title of the page, set only when the file is that page's own resource. Names the file when its own name is a placeholder. */
   pageTitle?: string;
+  /** The type the page reported for the file, used to give a title an extension. */
+  mime?: string | null;
   /** Referer header from the intercepted request (e.g. an iframe player), when different from pageUrl. */
   referer?: string | null;
   /** The user agent the page used. Sent as the User-Agent. */
@@ -103,7 +105,7 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
     setPhase('probing');
     setProbe(null);
     setMessage(null);
-    setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl }));
+    setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl, mime: target.mime }));
     setSub(null);
     void (async () => {
       const headers = await downloadHeaders(target);
@@ -117,6 +119,7 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
+            mime: target.mime,
           });
           if (nextName) setName(nextName);
         }

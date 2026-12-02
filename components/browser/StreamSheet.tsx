@@ -80,7 +80,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       pageTitle,
       itemPageTitle: item.pageTitle,
       itemName: item.name,
-      pageUrl: item.pageUrl || pageUrl,
+      pageUrl,
+      itemPageUrl: item.pageUrl,
     });
     setName(initial ? sanitizeFileName(initial) : '');
     accepted.current = null;
@@ -103,7 +104,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
             itemPageTitle: item.pageTitle,
             probeTitle: res.title,
             itemName: item.name,
-            pageUrl: item.pageUrl || pageUrl,
+            pageUrl,
+            itemPageUrl: item.pageUrl,
           });
           setName(next ? sanitizeFileName(next) : '');
         }
@@ -131,7 +133,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       itemPageTitle: item.pageTitle,
       probeTitle: probe?.title,
       itemName: item.name,
-      pageUrl: item.pageUrl || pageUrl,
+      pageUrl,
+      itemPageUrl: item.pageUrl,
     });
     if (next) setName(sanitizeFileName(next));
   }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
