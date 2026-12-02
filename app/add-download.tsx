@@ -262,8 +262,9 @@ export default function AddDownloadScreen() {
       setProbe(null);
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
+      // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = code === 'NOT_A_FILE' || (code === 'HTTP_STATUS' && res.httpStatus === 403);
+      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
       if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');

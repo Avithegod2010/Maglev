@@ -133,6 +133,8 @@ object QuickShareAdd {
         }
         return when (probe["code"] as? String) {
             "NOT_A_FILE" -> Answer.Page
+            // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
+            "LINK_REFUSED" -> Answer.Forbidden
             "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
                 in BUSY_STATUSES -> Answer.Busy
                 403 -> Answer.Forbidden
