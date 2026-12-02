@@ -571,8 +571,14 @@ export interface DownloadSnapshot {
   stalled?: boolean;
   /** Set for a saved HLS or DASH stream. `size` is an estimate until it finishes. */
   stream?: DownloadStream | null;
-  /** True while the video and audio parts of a stream are being joined (state `verifying`). */
+  /** True while the video and audio parts of a stream are being joined, or audio is being extracted (state `verifying`). */
   muxNeeded?: boolean;
+  /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
+  extractAudio?: boolean;
+  /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
+  audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Finishing" with no number). */
+  muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -668,6 +674,24 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /**
+   * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
+   * when all bytes arrive. Not with `stream` or `parts`.
+   */
+  extractAudio?: boolean;
+  /**
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
+   * encoder, so the core decodes the sound and encodes it with LAME. It implies `extractAudio`, so it is not allowed
+   * with `stream` or `parts`. `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
+   */
+  audioFormat?: 'm4a' | 'mp3';
+  /** For MP3: a constant bitrate in kbps (`128` is "Small"), or `0` / absent for variable bit rate at about 190 kbps ("Normal"). One of 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256. */
+  mp3Bitrate?: number;
+  /** Written into the MP3 as its title and artist (the uploader), when not empty. */
+  audioTitle?: string;
+  audioArtist?: string;
+  /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
+  audioCoverPath?: string;
 }
 
 export interface UrlProbe {

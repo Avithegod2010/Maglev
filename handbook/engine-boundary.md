@@ -90,7 +90,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `probeUrl(url, options, timeoutMs)` | `nativeProbeUrl` | `{name, size, resumable, urlDisplay}`. Size is `null` when the server doesn't say. |
 | `probeStream(url, options, timeoutMs)` | `nativeProbeStream` | HLS or DASH. Adds `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`. |
 | `resolveFreshStreamLink(frameUrl, foundUrl, userAgent, {cookie, referer}, timeoutMs)` | Kotlin (`StreamLinkRefresh`) | Reads the player page once with the one `userAgent` (read timeout at least 10 s, local-network pages refused, redirects checked), then up to 3 of its iframes on the player's site, and returns `{url, userAgent}`: a link whose path equals `foundUrl`'s, from the HTML or from a p.a.c.k.e.r-packed script. When `frameUrl` is only an origin (a cross-site request's Referer under the default referrer policy) and `referer` (the tab's page) is given, it reads the tab's page instead, since the origin's root is the home page. No host is named. `NOT_FOUND` when the page holds none, `NETWORK`, `INVALID_SOURCE`. Skips the engine and its restart rule. The stream sheet calls it once per round, only after every candidate User-Agent was refused. |
-| `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. |
+| `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. `options.extractAudio` (`extract_audio` in Rust, mutually exclusive with `parts` and `stream`) saves a single video file and keeps it in `verifying` (`muxNeeded: true`, `extractAudio: true`) until Kotlin copies its audio track into `<name>` and calls `nativeFinishMux`. |
 | `pauseDownload`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, `removeDownload(id, deleteFiles)` | same names with `native` prefix | `retryDownload` after `FILE_CHANGED` starts over from zero. On a `finished` download it is **Download again** (`specs/download-files`): Kotlin looks at the file first and answers `INVALID_STATE` when it is there and `STORAGE_UNAVAILABLE` when it can't look; otherwise it forgets the copy in the chosen folder and Rust drops every byte the record held and starts from 0 under the same name. Rust also answers `INVALID_STATE` when the file is still at its path. |
 | `refreshDownloadUrl(id, url, options)` | `nativeRefreshDownloadUrl` | Only for `needs_link`. `FILE_CHANGED` when the new link is another file. |
 | `setDownloadLimits(id, {downLimitBps})` | `nativeSetDownloadLimits` | |
@@ -145,6 +145,29 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 | `MaglevQuickShare` | `open` | Quick share card |
 | `MaglevBrowserView` (view inside `MaglevEngine`) | Commands `goBack`, `goForward`, `reload`, `stop`, `loadUrl`, `scan`, `findInPage`, … Events `onPage`, `onFound`, `onDownloadRequest`, `onMagnet`, `onPopupRequest`, `onPopupBlocked`, `onMediaHit`, … | `modules/maglev-engine/src/MaglevBrowser.tsx` |
 
+### Saving sound as MP3 (`Mp3Converter.kt`, `Mp3Route.kt`, `native/maglev-core/src/mp3.rs`)
+
+`addDownload` takes `audioFormat: 'mp3'` (with `mp3Bitrate`, `audioTitle`, `audioArtist`, `audioCoverPath`). Rust treats it as `extractAudio` with a conversion recorded in the download (`audioConvert`, saved), so the one downloaded file waits in `verifying` with `muxNeeded` like any extraction. Kotlin then decodes the sound with `MediaCodec` (AAC, Opus, whatever Android decodes) in chunks and passes each chunk to `nativeMp3Encode`; Rust encodes with LAME (static, LGPL-2.0-or-later, linked through `mp3lame-sys`, LGPL-3.0; both texts are in `assets/licenses`) and writes it at once. Memory is one chunk, not the track; sound with more than two channels is mixed down to stereo in Kotlin, and one conversion runs at a time. The output name always ends in `.mp3` (Rust replaces any other extension). The ID3v2.3 tag (title and artist as UTF-16, cover as APIC) is written by Rust itself, first in the file, because LAME's own writer gives version 2.4 frames plain instead of synchsafe sizes; LAME's length header replaces the first frame after the tag at the end. `nativeMp3Open` returns 0 on failure and -1 when the storage is full; `nativeMp3Encode` and `nativeMp3Finish` return 0 done, 1 storage full (shown as "Not enough space"), 2 anything else. Progress stops at 990 permille until the file is copied and renamed. A decoder that gives nothing for 30 seconds fails the conversion. The cover is copied at add time to a file of the download's own under `noBackupFilesDir/covers` and deleted when the conversion finishes or the download is removed. The file is written to a temp file (`<name>.mux.tmp` in the save folder, or a work file in app storage that is then copied) and renamed, the same route as a join, so a kill mid-conversion leaves no `<name>.mp3`; the next start converts again from the kept source. A removed download cancels the conversion (the poll stops listing it). Failure copy: "Couldn't make the MP3. Try again." Tiers: Normal is `mp3Bitrate: 0` (about 190 kbps variable), Small is `128`.
+
+### Joining video and audio (`StreamMuxer.kt`, behind `nativeFinishMux`)
+
+Kotlin joins a download's video part and audio part into one mp4, or copies a video's sound into an `.m4a`, without re-encoding. It reads the parts with Media3's extractors (`MediaExtractorCompat`, so MPEG-TS, MP4, fragmented MP4 and WebM all open) and writes with Media3's `Mp4Muxer`, pinned at `androidx.media3` 1.11.1. The platform `MediaMuxer` is no longer used. Nothing changes across the boundary: the same `muxNeeded` wait, the same `nativeFinishMux` report, the same temp-file-then-rename rule.
+
+What goes into an mp4 (`StreamMuxer.canJoin`, checked before any writing):
+
+| Video | AAC | Opus |
+|---|---|---|
+| H.264 | yes | not yet |
+| H.265 (HEVC) | yes | not yet |
+| VP9 | yes | not yet |
+| AV1 | yes | not yet |
+
+Opus is off (`StreamMuxer.OPUS_IN_MP4`) because Media3 1.11 writes its `dOps` box with the wrong byte order; turn it on when the dependency moves to a 1.12 release. Everything else (VP8, Dolby Vision, Vorbis, AC-3) is refused: the join fails at once with "This video and sound can't be joined into one file." and Retry cannot help. VP9 from WebM files has no setup data, so Kotlin fills in profile 0, 8 bit, 4:2:0 and a level taken from the picture size.
+
+A format picker should offer a video and audio pair only when `StreamMuxer.canJoinCodecs(vcodec, acodec)` (yt-dlp codec names, such as `avc1.640028`, `vp09.00.40.08`, `av01.0.08M.08`, `mp4a.40.2`, `opus`) is true, and should prefer AAC whenever a site has it: Opus in an mp4 also plays only from Android 10. Pictures other than H.264 add decode cost on phones without hardware support, which is a picker decision, not a join one.
+
+Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video and audio. Try again." and "Couldn't take the sound from this video. Try again.". A platform exception's class name and message stay in the log.
+
 ## Events
 
 | Event | Payload | When |
@@ -194,9 +217,14 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeRemoveDownload` | `id`, `deleteFiles` |
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
-| `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file. |
+| `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
+| `nativeMuxProgress` | `id`, `permille` (0 to 1000, negative = unknown). Kotlin reports how far a sound conversion has come; the snapshot shows it as `muxProgress` while the download waits in `verifying`. Not saved: a restart converts again from the start. |
+| `nativeMp3Open` | `path` (must not exist), `sampleRate`, `channels` (1 or 2), `kbps` (0 = variable), `title`, `artist` (may be empty), `cover` (picture bytes, may be empty, at most 128 KB). Returns a handle, 0 when it failed. Not JSON. |
+| `nativeMp3Encode` | `handle`, `pcm` (16-bit samples, interleaved), `count`. Encodes and writes at once; false on failure. |
+| `nativeMp3Finish` | `handle`. Writes the last frames and the length header, closes the file. False on failure. The handle is gone either way. |
+| `nativeMp3Abort` | `handle`. Drops the encoder; Kotlin deletes the half file. Safe to call twice. |
 
-48 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+53 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
@@ -251,7 +279,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 ### DownloadSnapshot (one link download)
 
-`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `pageUrl`, `allowedAnyway`, `fileMissing`, and the same timing fields as a torrent.
+`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `extractAudio`, `pageUrl`, `allowedAnyway`, `fileMissing`, and the same timing fields as a torrent.
 
 `fileMissing` is `true` on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin adds it (Rust doesn't send it), to `onTelemetry` and `listTorrents` alike. It looks where the finished file lives: the path in `folder` for the default folder and a direct custom folder, else the document Maglev's copy created in the chosen folder. A check that can't look (storage unmounted, SD card out, the folder's permission revoked, the folder itself gone) leaves the field as it was, so "can't check" never reads as missing. Kotlin checks when the app comes to the front and on every `scanFileHealth`, on every 30th poll while the app is on screen, and right before Download again. The field lives in memory only; the first check after a restart sets it again.
 
