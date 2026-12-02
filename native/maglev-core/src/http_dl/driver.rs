@@ -148,7 +148,7 @@ pub struct DownloadOptions {
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
     pub audio_format: Option<String>,
-    /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
+    /// For MP3: the quality tier. 0 / none is Normal (variable, about 190 kbps); 128 is Small (variable, about 130 kbps).
     pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
     pub audio_title: Option<String>,
@@ -161,7 +161,7 @@ pub struct DownloadOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConvert {
     pub format: String,
-    /// Constant bitrate in kbps; 0 is variable bit rate (about 190 kbps).
+    /// Quality tier: 0 is Normal (variable, about 190 kbps), 128 is Small (variable, about 130 kbps).
     pub kbps: u32,
     pub title: String,
     pub artist: String,

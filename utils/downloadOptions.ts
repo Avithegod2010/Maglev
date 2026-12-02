@@ -7,10 +7,10 @@ export type DownloadMode = 'video' | 'audio';
 /** The file an Audio download makes: the site's own sound as M4A, or an MP3 made from it. */
 export type AudioFormat = 'm4a' | 'mp3';
 
-/** MP3 quality. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is a steady 128 kbps. */
+/** MP3 quality. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
 export type Mp3Quality = 'normal' | 'small';
 
-/** The `mp3Bitrate` the engine takes for a quality: 0 is variable bit rate, 128 is Small. */
+/** The `mp3Bitrate` the engine takes for a quality: 0 is Normal (variable, V2), 128 is Small (variable, V5; a tier name, not a constant rate). */
 export function mp3Bitrate(q: Mp3Quality): number {
   return q === 'small' ? 128 : 0;
 }
@@ -18,7 +18,7 @@ export function mp3Bitrate(q: Mp3Quality): number {
 /** About how big the MP3 comes out, from the length of the video. Null when the length is unknown. */
 export function mp3EstBytes(q: Mp3Quality, durationSec: number | null): number | null {
   if (!durationSec || durationSec <= 0) return null;
-  const kbps = q === 'small' ? 128 : 190;
+  const kbps = q === 'small' ? 130 : 190;
   return Math.round((kbps * 1000 / 8) * durationSec);
 }
 
@@ -124,7 +124,7 @@ export const OPTIONS_COPY = {
   audioFormat: 'Format',
   audioFormatBody: 'MP3 plays everywhere. It takes a little longer and loses a little quality.',
   mp3Quality: 'MP3 quality',
-  mp3QualityBody: 'Normal adapts to the sound, up to about 190 kbps. Small is a steady 128 kbps.',
+  mp3QualityBody: 'Normal adapts to the sound, up to about 190 kbps. Small adapts too, at about 130 kbps, so it\'s always the smaller file.',
   mp3Normal: 'Normal',
   mp3Small: 'Small',
   subtitles: 'Subtitles',

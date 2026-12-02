@@ -702,7 +702,7 @@ export interface DownloadOptions {
    * with `stream` or `parts`. `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
    */
   audioFormat?: 'm4a' | 'mp3';
-  /** For MP3: a constant bitrate in kbps (`128` is "Small"), or `0` / absent for variable bit rate at about 190 kbps ("Normal"). One of 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256. */
+  /** For MP3: the quality tier, both variable bit rate. `0` / absent is "Normal" (about 190 kbps); `128` is "Small" (about 130 kbps, always the smaller file). Any other value is refused. */
   mp3Bitrate?: number;
   /** Written into the MP3 as its title and artist (the uploader), when not empty. */
   audioTitle?: string;

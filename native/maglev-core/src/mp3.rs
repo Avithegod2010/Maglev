@@ -33,19 +33,22 @@ const CHUNK_FRAMES: usize = 8192;
 const FLUSH_BYTES: usize = 7200;
 
 /// `-V2`: about 190 kbps, transparent for music. The "Normal" quality.
-const VBR_QUALITY: f32 = 2.0;
+const VBR_QUALITY_NORMAL: f32 = 2.0;
+
+/// `-V5`: about 130 kbps on music. The "Small" quality. Variable like Normal, so quiet sound comes out smaller too
+/// and Small is never bigger than Normal for the same source (a steady 128 kbps was, on quiet clips).
+const VBR_QUALITY_SMALL: f32 = 5.0;
+
+/// The `kbps` value that asks for the Small quality. It is a name for the tier, not a constant bit rate.
+pub const SMALL_KBPS: u32 = 128;
 
 /// LAME's own speed and quality dial: 0 best and slowest, 9 worst. 4 is a notch above its default (5) and still
 /// runs many times faster than real time on a phone.
 const ENCODER_QUALITY: c_int = 4;
 
-/// Bitrates MPEG audio layer III allows (MPEG-1; the lower rates belong to 16 and 24 kHz files, which sound sites
-/// do not serve). `0` means variable bit rate at the "Normal" quality.
-const ALLOWED_KBPS: [u32; 14] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256];
-
-/// True for a bitrate this module can encode: `0` (variable) or one of MPEG-1 layer III's constant rates.
+/// True for a quality this module can encode: `0` (Normal) or `SMALL_KBPS` (Small). Both are variable bit rate.
 pub fn kbps_allowed(kbps: u32) -> bool {
-    ALLOWED_KBPS.contains(&kbps)
+    kbps == 0 || kbps == SMALL_KBPS
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +69,7 @@ pub struct Mp3Spec {
     pub sample_rate: u32,
     /// 1 or 2.
     pub channels: u32,
-    /// Constant bitrate in kbps, or `0` for variable bit rate at about 190 kbps.
+    /// Quality tier: `0` is Normal (variable, about 190 kbps), `128` is Small (variable, about 130 kbps).
     pub kbps: u32,
     pub title: String,
     pub artist: String,
@@ -224,13 +227,8 @@ impl Mp3Encoder {
             lame::lame_set_num_channels(g, spec.channels as c_int);
             lame::lame_set_mode(g, if spec.channels == 1 { lame::MPEG_mode::MONO } else { lame::MPEG_mode::JOINT_STEREO });
             lame::lame_set_quality(g, ENCODER_QUALITY);
-            if spec.kbps == 0 {
-                lame::lame_set_VBR(g, lame::vbr_mode::vbr_mtrh);
-                lame::lame_set_VBR_quality(g, VBR_QUALITY);
-            } else {
-                lame::lame_set_VBR(g, lame::vbr_mode::vbr_off);
-                lame::lame_set_brate(g, spec.kbps as c_int);
-            }
+            lame::lame_set_VBR(g, lame::vbr_mode::vbr_mtrh);
+            lame::lame_set_VBR_quality(g, if spec.kbps == SMALL_KBPS { VBR_QUALITY_SMALL } else { VBR_QUALITY_NORMAL });
             // The Xing/Info header carries the length, so a player shows the right time without scanning the file.
             lame::lame_set_bWriteVbrTag(g, 1);
             // The tag is written by hand, first in the file, so LAME must not put one into the encoder's output.
@@ -443,15 +441,15 @@ mod tests {
     }
 
     #[test]
-    fn constant_128_kbps_has_an_info_header_and_no_tag_when_there_is_nothing_to_say() {
-        let file = make(&spec(44_100, 2, 128), 3);
-        assert_eq!(file[0], 0xFF, "no tag, so the audio starts at byte 0");
-        let (name, frames, bytes) = read_xing(&file, 0);
-        assert_eq!(name, "Info", "constant bit rate");
+    fn small_is_variable_too_and_never_bigger_than_normal() {
+        let small = make(&spec(44_100, 2, 128), 3);
+        let normal = make(&spec(44_100, 2, 0), 3);
+        assert_eq!(small[0], 0xFF, "no tag, so the audio starts at byte 0");
+        let (name, frames, bytes) = read_xing(&small, 0);
+        assert_eq!(name, "Xing", "variable bit rate");
         assert!((110..=125).contains(&frames), "frames {frames}");
-        assert_eq!(bytes as usize, file.len());
-        // 128 kbps is 16000 bytes a second.
-        assert!((45_000..=52_000).contains(&file.len()), "size {}", file.len());
+        assert_eq!(bytes as usize, small.len());
+        assert!(small.len() <= normal.len(), "small {} normal {}", small.len(), normal.len());
     }
 
     #[test]
