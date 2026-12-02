@@ -4,8 +4,9 @@ A link download can take a new link to the same file: one you paste on its page,
 
 Maglev checks the new link against what it saved about the file:
 
-- **The same file**: the saved size and ETag (or date) were both known and the new link answers with the same ones. The download keeps its progress and takes the new link, and the size, ETag and resume support are read again from it. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
-- **Another file, a server that can't continue from where it stopped, or a download that never knew its size or ETag but holds bytes**: nothing changes. You choose **Keep the old link** or **Start over with this link**.
+- **The same file**: the saved size is known and the new link has the same size, the new link can continue (it answers a range request and has an ETag or date of its own), and either the ETag or date agree or the bytes agree. The download keeps its progress and takes the new link, and the size, ETag and resume support are read again from it. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
+- **The overlap check**: an ETag or date belongs to one server, so a mirror on another host rarely repeats it. When the size matches but the ETag or date don't (or the saved record had none), Maglev downloads a few small slices of the new link from the part you already have (up to three of 64 KiB: just before where the download stopped, the start, and the middle; fewer when less is on disk) and compares them byte for byte with the part file. A download split over several connections compares only bytes already written, never the gaps. If they all match it's the same file. If any differ, the server can't give a range or a read comes up short, it is treated as another file. The slices are fetched as part of probing the link, outside the lock, while nothing writes; the decision, the swap and the state change are still one step under one lock, which first checks that the record and the bytes on disk are as they were when the slices were read.
+- **Another file, a server that can't continue from where it stopped, or a download that never knew its size but holds bytes**: nothing changes. You choose **Keep the old link** or **Start over with this link**.
 - A paused download with no bytes yet takes any link.
 
 **Start over with this link** happens in one step under one lock, and only while the download is still paused: the part file goes, and so do the name, size and ETag of the old file (a name you typed yourself stays). Then the link is bound and the download probes it, or stays paused when a rule (Wi-Fi only, battery, schedule) holds it. A transfer that finds no name probes before it writes, so the probe also happens when the rule clears.
@@ -40,7 +41,7 @@ stateDiagram-v2
   Paused --> Checking: you paste a link, or use one found in the browser
   Checking --> Paused: same file, it was paused
   Checking --> Running: same file, Update link paused it
-  Checking --> Ask: another file, can't continue, or size and ETag unknown
+  Checking --> Ask: another file, can't continue, bytes differ, or size unknown
   Ask --> Paused: Keep the old link, or you edit the link
   Ask --> Checking: Start over with this link
   Checking --> Running: start over, probes the new link
@@ -57,7 +58,7 @@ stateDiagram-v2
 |---|---|
 | `OneWriter` | At most one transfer writes the part file. |
 | `WriterOnlyWhenRunning` | Only a running download has a transfer. |
-| `PartMatchesLink` | The bytes on disk belong to the file the download's link points at. One exception is kept on purpose: `needs_link` still uses the old comparison, which trusts a record that never knew its size or ETag (see below). |
+| `PartMatchesLink` | The bytes on disk belong to the file the download's link points at: the size is known and equal on both sides, and the ETag or date agree or the overlap slices equal the bytes on disk. One exception is kept on purpose: `needs_link` still uses the old comparison, which trusts a record that never knew its size or ETag (see below). |
 | `ProgressKeptOnMismatch` | A link to another file never costs progress. Only Start over and Restart drop it. |
 | `ChoiceOnlyForPaused` | The choice is only open on a paused download, never on `needs_link`. |
 | `ChoiceMatchesField` | The choice names the link on screen. Editing the link closes it, so Start over binds the link you see. |
@@ -71,7 +72,7 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `LinkRefresh.cfg` | The design above. | All rules hold in all 84,356 reachable states. |
+| `LinkRefresh.cfg` | The design above. | All rules hold in all 136,516 reachable states. |
 | `NoPauseFirst.cfg` | Update link on a running download without pausing it. | `OneWriter` breaks in 4 steps: you give another file's link, the choice opens, you tap Start over, and a new transfer starts while the old one still writes. |
 | `NoRecheck.cfg` | The engine applies a checked link without looking at the state again. | `OneWriter` breaks in 6 steps: you pause, give another file's link, tap Start over, resume while it is checked, and the restart starts a second transfer. |
 | `WipesOnMismatch.cfg` | Another file drops the bytes before asking, the way `FILE_CHANGED` does. | `ProgressKeptOnMismatch` breaks in 4 steps: some bytes, pause, another file's link, and the progress is gone before you chose. |
@@ -79,7 +80,8 @@ stateDiagram-v2
 | `KeepsName.cfg` | Start over keeps the file name (the first version of this feature). | `WriteNeedsProbe` breaks in 6 steps: a rule holds the download, you give another file's link, tap Start over, it stays paused for the rule, the rule clears, and the transfer writes without a probe (no size, no ETag, no resume). |
 | `TwoLocks.cfg` | Start over wipes under one lock and moves on under another (the first version). | `StartOverTookEffect` breaks in 7 steps: you pause, give another file's link, tap Start over, resume between the two halves, and the move is a no-op that answers OK. |
 | `StaleChoice.cfg` | The choice keeps the link it opened for while you edit the field (the first version). | `ChoiceMatchesField` breaks in 4 steps: you pause, paste link A, the choice opens, you type link B, and Start over would bind A. |
-| `TrustsUnknown.cfg` | A paused record that never knew its size or ETag takes any link and keeps its bytes (`link_matches(None, None, _)` is true; the first version). | `PartMatchesLink` breaks in 4 steps: bytes from a server that sent neither, pause, another file's link, and the old bytes are continued from the new file. |
+| `TrustsUnknown.cfg` | A paused record that never knew its size takes any link and keeps its bytes (`link_matches(None, None, _)` is true; the first version). | `PartMatchesLink` breaks in 4 steps: bytes from a server that sent no size, pause, another file's link, and the old bytes are continued from the new file. |
+| `SizeOnly.cfg` | Keep the bytes for any link of the same size, with no ETag or byte comparison (the quick answer to a mirror on another host). | `PartMatchesLink` breaks in 4 steps: some bytes, pause, another file's link of that size, and the old bytes are continued from the other file. |
 
 ## Actions and the code they stand for
 
@@ -93,7 +95,8 @@ stateDiagram-v2
 | `YouGiveLink`, `YouEditField` | `app/download/[id].tsx` `applyLink`; any change to the field closes the choice |
 | `YouOpenPage`, `YouUseFoundLink` | `[id].tsx` `linkFromPage` opens the browser with `relink=<id>` (`utils/browser/openBrowser.ts`); `components/browser/useRelinkHandOff.ts` keeps it in memory; `components/browser/FoundDownload.tsx` "Use this link for …" sends the page's headers and cookies |
 | `YouLeave` | `[id].tsx` on leaving the page and on Cancel; `useRelinkHandOff` when the browser loses focus, its tab closes, or the offer is cancelled |
-| `CheckEnds` | `driver.rs` `refresh_url`: probes, then compares and binds under the lock with the transition in the same lock (`dispatch_if`), for the same file and for `start_over` |
+| `YouGiveLink`, `YouUseFoundLink` also run the probe (`probe`) | `driver.rs` `refresh_url`: `probe_request`, then `OverlapPlan::take` and `overlap_matches` (ranged GETs of the slices, compared with the part file) before any lock is taken for the swap |
+| `CheckEnds` | `driver.rs` `refresh_url`: compares and binds under the lock with the transition in the same lock (`dispatch_if`), for the same file and for `start_over`; `paused_link_fit` reads what the probe found, and `OverlapPlan::still_holds` refuses the swap when the record or the part file moved |
 | `StartOverMovesOn` | Only the rejected `TwoLocks` design. |
 | `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx`; Start over is `refreshDownloadUrl` with `restart: true` and the link the choice shows |
 | `YouRestart` | `driver.rs` `retry` after `FILE_CHANGED`, unchanged |
@@ -103,5 +106,5 @@ stateDiagram-v2
 
 - Video streams (HLS and DASH). They take a new link only when they need one, as before. Update link is offered on plain files only.
 - `needs_link` with a record that never knew its size or ETag keeps the old comparison, which accepts any link. It was asked to stay as it was; `PartMatchesLink` names it as the one exception, and the stricter comparison is the fix if it should change.
-- The size and ETag comparison itself (`link_matches`, Rust unit tests). The model only needs "same file", "another file" and "unknown".
+- The size and ETag comparison itself (`link_matches`, `paused_link_fit`, Rust unit tests) and how the slices are chosen (`overlap_slices`, `complete_ranges`). The model only needs "the probe vouched for the file" or "it did not".
 - A local-network host the user allowed: the same host, or one of its pinned addresses, keeps the permission across a new link (`driver.rs`, tested in Rust).
