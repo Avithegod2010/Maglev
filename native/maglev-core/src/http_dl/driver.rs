@@ -143,6 +143,8 @@ pub struct DownloadOptions {
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
+    /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
+    pub extract_audio: bool,
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -220,8 +222,10 @@ pub struct DlRecord {
     pub page_url: Option<String>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// All bytes of a stream with separate video and audio parts are in, and the join has not finished yet.
+    /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction) are in.
     pub mux_needed: bool,
+    /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
+    pub extract_audio: bool,
     /// "Resume anyway": the exemptable rule tags do not pause this download.
     /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
     pub allowed_anyway: bool,
@@ -260,6 +264,7 @@ impl Default for DlRecord {
             page_url: None,
             stream: None,
             mux_needed: false,
+            extract_audio: false,
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
@@ -1429,10 +1434,20 @@ impl Downloads {
 
     /// Runs the machine for one download and executes the effects that need the whole list.
     fn dispatch(self: &Arc<Self>, id: &str, ev: Event) -> (State, Vec<Effect>) {
-        self.dispatch_tagged(id, ev, None)
+        self.dispatch_inner(id, ev, None, None)
     }
 
     fn dispatch_tagged(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>) -> (State, Vec<Effect>) {
+        self.dispatch_inner(id, ev, tag, None)
+    }
+
+    fn dispatch_inner(
+        self: &Arc<Self>,
+        id: &str,
+        ev: Event,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+    ) -> (State, Vec<Effect>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let Some(rec) = inner.records.get_mut(id) else {
@@ -1441,6 +1456,10 @@ impl Downloads {
         let before = rec.state;
         let (next, effects) = step(before, ev);
         rec.state = next;
+        // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
+        if rec.extract_audio && next == State::Verifying {
+            rec.mux_needed = true;
+        }
         let live = inner.live.entry(id.to_string()).or_default();
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
@@ -1462,9 +1481,18 @@ impl Downloads {
         }
         match next {
             State::Error(e) => {
+                let message = if e == DlError::MuxFailed && rec.extract_audio {
+                    err_msg
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| "Couldn't take the sound from this video. Try again.".to_string())
+                } else {
+                    error_message(e, rec.status)
+                };
                 rec.error = Some(DlErrInfo {
                     code: e.as_str().to_string(),
-                    message: error_message(e, rec.status),
+                    message,
                     http_status: if e == DlError::HttpStatus { rec.status } else { None },
                 });
             }
@@ -1568,6 +1596,9 @@ impl Downloads {
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
         let two_files = opts.parts.take();
+        if opts.extract_audio && (two_files.is_some() || opts.stream.is_some()) {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+        }
         if let Some(p) = two_files.as_ref() {
             if opts.stream.is_some() {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
@@ -1588,7 +1619,9 @@ impl Downloads {
             let same_stream = |r: &DlRecord| {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
-            if let Some(existing) = inner.records.values().find(|r| same_link(r, &url_str, &folder) && same_stream(r)) {
+            if let Some(existing) = inner.records.values().find(|r| {
+                same_link(r, &url_str, &folder) && same_stream(r) && r.extract_audio == opts.extract_audio
+            }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
                 e.message = "This link is already in your downloads".to_string();
                 return Err(e);
@@ -1625,6 +1658,7 @@ impl Downloads {
                 start_paused: opts.paused && block.is_none(),
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
+                extract_audio: opts.extract_audio,
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {
                     kind: s.kind,
@@ -1984,6 +2018,7 @@ impl Downloads {
                         "segments_total": s.segments_total,
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
+                    "extract_audio": r.extract_audio,
                     "folder": r.folder,
                     "added_at": r.added_at,
                     "error": r.error,
@@ -2889,13 +2924,15 @@ impl Downloads {
     }
 
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
-    /// the machine goes `Verifying` to `Finished`, which renames the part file.
+    /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
+    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
     fn finish(self: &Arc<Self>, id: &str, file: &File) {
         let _ = tokio::task::block_in_place(|| file.sync_all());
         if self.state_of(id) == Some(State::Downloading) {
             self.dispatch(id, Event::AllBytes);
         }
-        if self.state_of(id) == Some(State::Verifying) {
+        let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
+        if !extract && self.state_of(id) == Some(State::Verifying) {
             self.dispatch(id, Event::HashOk);
         }
     }
@@ -3049,9 +3086,10 @@ fn probe_error(f: ProbeFail) -> EngineError {
 fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     let folder = PathBuf::from(&rec.folder);
     if rec.mux_needed {
-        // Kotlin joined the parts into `<name>` already. The parts and the record go; the file stays.
+        // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
         remove_stream_parts(&folder, &rec.name);
+        let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
         rec.size = Some(len);
@@ -4427,6 +4465,74 @@ mod link_refused_tests {
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn extract_audio_rejects_stream_and_parts_and_allows_parallel_video_download() {
+        let dir = tmpdir("extract_opts");
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let bad_parts = r#"{"extract_audio":true,"parts":{"video":{"url":"https://v.test/v"},"audio":{"url":"https://a.test/a"}}}"#;
+        assert_eq!(d.add("https://v.test/v", bad_parts).unwrap_err().code, ErrorCode::InvalidArgument);
+        let bad_stream = r#"{"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
+        assert_eq!(d.add("https://v.test/m.m3u8", bad_stream).unwrap_err().code, ErrorCode::InvalidArgument);
+
+        // Saving the video and extracting audio from the same combined-file URL are distinct downloads.
+        d.add("https://x.test/video.mp4", r#"{"paused":true}"#).unwrap();
+        d.add("https://x.test/video.mp4", r#"{"paused":true,"extract_audio":true}"#).unwrap();
+        assert_eq!(
+            d.add("https://x.test/video.mp4", r#"{"paused":true,"extract_audio":true}"#).unwrap_err().code,
+            ErrorCode::Duplicate
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn extract_audio_waits_in_verifying_survives_retry_and_cleans_part_on_finish() {
+        let dir = tmpdir("extract_flow");
+        let port = serve().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let opts = r#"{"segments":1,"extract_audio":true,"name":"clip.m4a","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap().id;
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["mux_needed"], true);
+        assert_eq!(snap["extract_audio"], true);
+        assert_eq!(snap["name"], "clip.m4a");
+        assert!(dir.join("clip.m4a.part").is_file());
+        assert!(!dir.join("clip.m4a").exists());
+
+        // Failure keeps the downloaded .part, surfaces the extraction reason, and Retry brings it back to verifying.
+        d.finish_mux(&id, false, Some("This video has no sound track")).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Error(DlError::MuxFailed)));
+        let err_snap = d.snapshots();
+        assert_eq!(err_snap[0]["error"]["code"], "MUX_FAILED");
+        assert_eq!(err_snap[0]["error"]["message"], "This video has no sound track");
+        assert!(dir.join("clip.m4a.part").is_file());
+        d.retry(&id).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Verifying));
+        d.finish_mux(&id, false, None).unwrap();
+        assert_eq!(d.snapshots()[0]["error"]["message"], "Couldn't take the sound from this video. Try again.");
+        d.retry(&id).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Verifying));
+        let snap2 = d.snapshots();
+        assert_eq!(snap2[0]["mux_needed"], true);
+        assert_eq!(snap2[0]["extract_audio"], true);
+        d.shutdown();
+
+        // A new process keeps Verifying + mux_needed + extract_audio until Kotlin finishes.
+        let d2 = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        assert_eq!(d2.state_of(&id), Some(State::Verifying));
+        assert_eq!(d2.snapshots()[0]["mux_needed"], true);
+        assert_eq!(d2.snapshots()[0]["extract_audio"], true);
+
+        std::fs::write(dir.join("clip.m4a"), vec![7u8; 123]).unwrap();
+        d2.finish_mux(&id, true, None).unwrap();
+        assert_eq!(d2.state_of(&id), Some(State::Finished));
+        assert!(!dir.join("clip.m4a.part").exists());
+        assert_eq!(std::fs::metadata(dir.join("clip.m4a")).unwrap().len(), 123);
+        let done_snap = d2.snapshots();
+        assert_eq!(done_snap[0]["mux_needed"], false);
+        assert_eq!(done_snap[0]["size"], 123);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

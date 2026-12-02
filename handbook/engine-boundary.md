@@ -90,7 +90,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `probeUrl(url, options, timeoutMs)` | `nativeProbeUrl` | `{name, size, resumable, urlDisplay}`. Size is `null` when the server doesn't say. |
 | `probeStream(url, options, timeoutMs)` | `nativeProbeStream` | HLS or DASH. Adds `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`. |
 | `resolveFreshStreamLink(frameUrl, foundUrl, userAgent, {cookie, referer}, timeoutMs)` | Kotlin (`StreamLinkRefresh`) | Reads the player page once with the one `userAgent` (read timeout at least 10 s, local-network pages refused, redirects checked), then up to 3 of its iframes on the player's site, and returns `{url, userAgent}`: a link whose path equals `foundUrl`'s, from the HTML or from a p.a.c.k.e.r-packed script. When `frameUrl` is only an origin (a cross-site request's Referer under the default referrer policy) and `referer` (the tab's page) is given, it reads the tab's page instead, since the origin's root is the home page. No host is named. `NOT_FOUND` when the page holds none, `NETWORK`, `INVALID_SOURCE`. Skips the engine and its restart rule. The stream sheet calls it once per round, only after every candidate User-Agent was refused. |
-| `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. |
+| `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. `options.extractAudio` (`extract_audio` in Rust, mutually exclusive with `parts` and `stream`) saves a single video file and keeps it in `verifying` (`muxNeeded: true`, `extractAudio: true`) until Kotlin copies its audio track into `<name>` and calls `nativeFinishMux`. |
 | `pauseDownload`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, `removeDownload(id, deleteFiles)` | same names with `native` prefix | `retryDownload` after `FILE_CHANGED` starts over from zero. On a `finished` download it is **Download again** (`specs/download-files`): Kotlin looks at the file first and answers `INVALID_STATE` when it is there and `STORAGE_UNAVAILABLE` when it can't look; otherwise it forgets the copy in the chosen folder and Rust drops every byte the record held and starts from 0 under the same name. Rust also answers `INVALID_STATE` when the file is still at its path. |
 | `refreshDownloadUrl(id, url, options)` | `nativeRefreshDownloadUrl` | Only for `needs_link`. `FILE_CHANGED` when the new link is another file. |
 | `setDownloadLimits(id, {downLimitBps})` | `nativeSetDownloadLimits` | |
@@ -219,7 +219,7 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeRemoveDownload` | `id`, `deleteFiles` |
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
-| `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file. |
+| `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
 | `nativeSetDebridToken` | `service`, `token`. See [Debrid services](#debrid-services). |
 
 50 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
@@ -277,7 +277,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 ### DownloadSnapshot (one link download)
 
-`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `pageUrl`, `allowedAnyway`, `fileMissing`, and the same timing fields as a torrent.
+`id`, `urlDisplay` (scheme, host and path; never a user name, password or query), `name`, `state` (`DownloadState`), `pausedBy`, `size` (`null` until the server says), `downloaded`, `downBps`, `eta` (`-1` unknown), `segmentsActive`, `downLimitBps`, `resumable`, `folder`, `addedAt`, `error` (`{code, message, httpStatus?}` or `null`), `notice`, `stalled`, `stream` (HLS/DASH progress), `muxNeeded`, `extractAudio`, `pageUrl`, `allowedAnyway`, `fileMissing`, and the same timing fields as a torrent.
 
 `fileMissing` is `true` on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin adds it (Rust doesn't send it), to `onTelemetry` and `listTorrents` alike. It looks where the finished file lives: the path in `folder` for the default folder and a direct custom folder, else the document Maglev's copy created in the chosen folder. A check that can't look (storage unmounted, SD card out, the folder's permission revoked, the folder itself gone) leaves the field as it was, so "can't check" never reads as missing. Kotlin checks when the app comes to the front and on every `scanFileHealth`, on every 30th poll while the app is on screen, and right before Download again. The field lives in memory only; the first check after a restart sets it again.
 
