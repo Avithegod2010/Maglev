@@ -201,8 +201,10 @@ object SignInStore {
 
     /** What `cookies.json` says (no values), or null when nothing was imported. */
     fun fileInfo(c: Context): FileInfo? = synchronized(SignInFiles.lock) {
-        val text = SignInFiles.readText(infoFile(c)) ?: return null
-        try {
+        val text = SignInFiles.readText(infoFile(c))
+        if (text == null) {
+            null
+        } else try {
             val j = JSONObject(text)
             FileInfo(j.optLong("importedAt"), strings(j, "sites"), j.optInt("cookies"), j.optBoolean("unreadable", false))
         } catch (_: Throwable) { null }

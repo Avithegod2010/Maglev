@@ -39,10 +39,12 @@ object SignInTickets {
     }
 
     /** The site [ticket] was issued for, once; null for an unknown, used or expired ticket. */
-    fun take(ticket: String?): String? = synchronized(lock) {
+    fun take(ticket: String?): String? {
         if (ticket == null) return null
-        dropExpired(clock())
-        tickets.remove(ticket)?.site
+        return synchronized(lock) {
+            dropExpired(clock())
+            tickets.remove(ticket)?.site
+        }
     }
 
     /**

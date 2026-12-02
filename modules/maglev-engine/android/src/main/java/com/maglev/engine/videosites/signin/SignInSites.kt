@@ -99,8 +99,10 @@ object SignInSites {
     }
 
     /** The site the extractor named in yt-dlp's `[tag]` belongs to, or null (also for `generic`: the link decides). */
-    fun siteForExtractor(tag: String?): String? =
-        EXTRACTORS[tag?.substringBefore(':')?.trim()?.lowercase() ?: return null]
+    fun siteForExtractor(tag: String?): String? {
+        val name = tag?.substringBefore(':')?.trim()?.lowercase() ?: return null
+        return EXTRACTORS[name]
+    }
 
     /** True when [domain] (a cookie's, with or without a leading dot or `#HttpOnly_`) is [site] or one of its subdomains. */
     fun covers(site: String, domain: String): Boolean {
