@@ -68,6 +68,10 @@ impl Host for EngineHost {
         }
     }
 
+    fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
+        self.downloads.children_of_job(job_id)
+    }
+
     fn retry_child(&self, download_id: &str) {
         let _ = self.downloads.retry(download_id);
     }

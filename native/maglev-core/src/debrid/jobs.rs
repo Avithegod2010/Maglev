@@ -53,6 +53,9 @@ pub trait Host: Send + Sync {
     fn child_state(&self, download_id: &str) -> ChildState;
     /// Run a child that stopped on a network or stall error again, on the same link.
     fn retry_child(&self, download_id: &str);
+    /// The downloads that carry this job's id, as `(download id, file key)`. A start that the app's death cut off
+    /// before the job saved it is found this way.
+    fn children_of(&self, job_id: &str) -> Vec<(String, String)>;
     fn remove_child(&self, download_id: &str, delete_files: bool);
     /// Start the torrent engine on the same source. Returns the torrent's id.
     fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError>;
@@ -225,6 +228,16 @@ impl DebridJobs {
         for mut j in loaded {
             // MaglevStarts: a running file lost its link with the process and waits for a fresh one.
             j.apply(Event::Loaded, &pol);
+            // GetLink is two saves (the download, then the job). A download the job never wrote down is adopted, so the
+            // file is not started a second time.
+            if !j.phase.is_over() {
+                for (did, key) in host.children_of(&j.id) {
+                    if !key.is_empty() && !j.children.iter().any(|c| c.download_id == did) {
+                        j.children.retain(|c| c.file_key != key);
+                        j.children.push(Child { file_key: key, download_id: did });
+                    }
+                }
+            }
             // Kotlin handed this service's key before the engine started: a job that waited for sign-in goes on.
             if tokens.has(j.service) {
                 j.apply(Event::Connected, &pol);
@@ -1321,6 +1334,7 @@ mod tests {
         removed: Mutex<Vec<String>>,
         torrents: Mutex<Vec<String>>,
         retried: Mutex<Vec<String>>,
+        orphans: Mutex<Vec<(String, String, String)>>,
         refresh_error: Mutex<Option<ErrorCode>>,
     }
 
@@ -1354,6 +1368,9 @@ mod tests {
         fn add_torrent(&self, source: &str, _folder: &str) -> Result<String, EngineError> {
             self.torrents.lock().push(source.to_string());
             Ok("t1".into())
+        }
+        fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
+            self.orphans.lock().iter().filter(|o| o.0 == job_id).map(|o| (o.1.clone(), o.2.clone())).collect()
         }
         fn retry_child(&self, id: &str) {
             self.children.lock().insert(id.to_string(), ChildState::Running);
@@ -1957,6 +1974,24 @@ mod tests {
         let j = only_job(&r);
         assert_eq!(j.children.len(), 1);
         assert_eq!(j.phase, Phase::Checking);
+    }
+
+    // GetLink after a kill: a download the job never wrote down is adopted at load, not started twice.
+    #[tokio::test]
+    async fn a_download_the_job_never_saved_is_adopted_at_load() {
+        let r = rig("adopt");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        set_downloading(&r, &id, &["a.mkv"], &[]);
+        r.jobs.with(&id, |j, _| j.phase = Phase::Ready);
+        let (net, host) = (Arc::new(Fake::default()), Arc::new(FakeHost::default()));
+        host.orphans.lock().push((id.clone(), "dl_7".into(), "a.mkv".into()));
+        host.children.lock().insert("dl_7".into(), ChildState::NeedsLink);
+        let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
+        let jobs = DebridJobs::load(&r.dir, &r.dir.join("dl"), host.clone(), Arc::new(Client::new(net)), tokens, Settings::default(), 100);
+        let j = jobs.get(&id).unwrap();
+        assert_eq!(j.children, vec![Child { file_key: "a.mkv".into(), download_id: "dl_7".into() }]);
+        assert!(host.started.lock().is_empty());
     }
 
     // L2: a key for another account ends the jobs sent with the first one.
