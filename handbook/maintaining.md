@@ -12,7 +12,7 @@ fix/<area>-<task>
 | Branch | What lands there | Who merges |
 |---|---|---|
 | `feature/…`, `fix/…` | One change. Branch from `dev`. | You open a PR against `dev`. |
-| `dev` | Every accepted change. CI builds one ABI (arm64-v8a) here to keep runs short. | The maintainer, once CI is green. |
+| `dev` | Every accepted change. CI builds the three ABIs and the universal APK here; pull requests into `dev` build arm64-v8a only. | The maintainer, once CI is green. |
 | `main` | Releases only. Reached by a PR from `dev`, never a direct push. | The maintainer, once every CI check on the PR is green. |
 
 On a PR into `main` and on `main` itself, CI builds the three ABIs (arm64-v8a, armeabi-v7a, x86_64) plus the universal APK. A push to `main` re-signs the APKs the PR already built when nothing changed after the merge (jobs `reuse` and `sign` in `.github/workflows/ci.yml`), so the release ships the bytes the PR tested. See [Signing](#signing).
@@ -24,6 +24,8 @@ Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search):
 ## Required checks
 
 Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
+
+Models no longer holds up the other jobs: it runs next to them, so the APK build starts at once. Being required is what keeps a failing model from merging. On a pull request into `dev` it checks the must-pass models and every spec folder that changed; on a pull request into `main` it checks every model (see [testing.md](testing.md#what-ci-runs)). A nightly CI run (02:17 UTC) checks every model and builds every ABI on `dev`'s tree. GitHub runs scheduled workflows only on the default branch, `main`, so the run appears under `main` with the event `schedule`, and its jobs check out `dev`. It also refreshes `main`'s Gradle, Cargo and C++ caches, the only ones a pull request into `main` can read.
 
 ## Versions
 
@@ -67,7 +69,7 @@ What the release workflow does:
 | Check the tag | `node scripts/bump-version.js check <tag>` refuses a tag that doesn't match `app.json`. |
 | Check the notes | `node scripts/release-notes.js build <tag>` fails when `release-notes/<version>.md` is missing or malformed. |
 | Legacy reach | `node scripts/check-updater-reach.js <tag>` loads the updater of every earlier tag from 0.23 on and checks it offers the release to every ABI, or, for a tag none of them reads, that none can see it. |
-| Get the APKs | Reuses the APKs CI built for the same commit on `main`. If that run is missing, failed or expired, it builds them itself. |
+| Get the APKs | Reuses the APKs CI built for the same commit on `main` (that run passed its models, or skipped them because the pull request's run had checked every model on the same tree). If that run is missing, failed or expired, it checks every model (**Models (fallback build)**) and then builds them itself. |
 | Manifest | In the `release-signing` environment: `scripts/update-manifest.js build` reads every release-signed APK with `aapt2` (versionCode, minSdk, ABI) and hashes it, adds every release ever pulled, then the legacy limits run on the real APKs (`check-updater-reach.js <tag> --manifest`: minSdk at most 24, every APK at most 150 MB, versionCode above every earlier release), then 1.1.2's window with this release added (`window --manifest`). Only then is it signed with `MAGLEV_UPDATE_KEY` and checked with the pinned public keys, and with the stepping stone's own parsing rules (`scripts/lib/stone-manifest.js`): a manifest the stone would read differently is refused. |
 | Publish | Names the APKs `Maglev-<tag>-<abi>.apk`, checks them against the signed manifest, writes `SHA256SUMS`, and creates the release **as a draft** with the four APKs, `maglev-update.json`, its `.sig` and the notes (plus `Maglev-<tag>.apks` only on a run started by hand with `accrescent: true`). It refuses a tag that is already published. |
 | Check, then publish | `update-manifest.js check-release` compares GitHub's digest and size of every APK, and the manifest's bytes, with what was built. 1.1.2's window is checked again, now under the `releases` lock that publishing and pulling share. Then the draft is published with `make_latest` passed explicitly (`true` only for `v<major>.<minor>`). GitHub keeps only one run waiting for the lock: a third run cancels the waiting one, which then has to be run again. |
