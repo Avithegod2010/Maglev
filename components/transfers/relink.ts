@@ -56,7 +56,7 @@ export type RelinkOutcome =
 export function relinkOutcome(res: { ok: boolean; code?: string; message?: string }, state: DownloadSnapshot['state']): RelinkOutcome {
   if (res.ok) return { kind: 'updated' };
   if (res.code === 'FILE_CHANGED') {
-    // needs_link keeps its old meaning: the download moved to "The file changed on the server", whose Restart starts over.
+    // needs_link keeps its old meaning: the download moved to "That link points to a different file", whose Start over restarts from 0.
     if (state === 'paused') return { kind: 'choose', message: withStop(res.message || RELINK.differentFile) };
     return { kind: 'error', message: RELINK.differentFile };
   }

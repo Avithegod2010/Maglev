@@ -88,7 +88,7 @@ function errorFor(code: DownloadError['code'], httpStatus?: number): DownloadErr
     case 'HTTP_STATUS':
       return { code, httpStatus: httpStatus ?? null, message: `The server returned an error (${httpStatus ?? '?'}).` };
     case 'FILE_CHANGED':
-      return { code, message: 'The file changed on the server.' };
+      return { code, message: 'That link points to a different file' };
     case 'NOT_A_FILE':
       return { code, message: 'This link opens a web page, not a file.' };
     case 'CHECKSUM_MISMATCH':
