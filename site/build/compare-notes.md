@@ -154,3 +154,16 @@ Maglev numbers on those pages:
 - **Torrent sources: "40+".** The search registry has 46 built-in entries (some are book or file sources), so "40+" holds. The home page's "up to 40" wording was left as it was.
 - **Install channels:** GitHub Releases, Obtainium and the Orion Store, as in the README badges. F-Droid is not available.
 - **Android 7+:** README badge; the engine module has minSdkVersion 24.
+
+## Home-turf restructure and Seal / YTDLnis / Flud recheck (2026-12-02)
+
+- **Comparison groups reorganized:** Added dedicated `Video downloading`, `Link downloading`, `Browser and streams`, `Torrent client`, `Control`, and `Price and privacy` groups. Each `*-alternative` page now defines `homeGroups` and `groupOrder` so its home-turf group(s) appear in full first, before Maglev's extras.
+- **Video downloading rows added:** `video-sites`, `video-quality-pick`, `audio-mp3`, `playlists`, `embed-metadata`, `embed-subs`, `sponsorblock`, `video-editing`, `cookies-signin`, `custom-ytdlp` (alongside `subtitles`). Verified against Seal's README + `strings.xml` + `PreferenceUtil.kt`, YTDLnis's README + `strings.xml`, NewPipe's `doc/README.md` + `newpipe.net` + F-Droid, and Maglev's `utils/videoSites.ts` + `MuxJobs.kt`. Maglev is marked `No` on all 8 video-tool extras where Seal/YTDLnis lead (`audio-mp3`, `playlists`, `embed-metadata`, `embed-subs`, `sponsorblock`, `video-editing`, `cookies-signin`, `custom-ytdlp`).
+- **Link downloading & Torrent client rows added:** `multipart`, `refresh-link`, `batch-links`, `move-while-dl`, `create-torrent`, `bt-v2`, `ip-filter`, `proxy`, `tv-tablet`.
+  - **Maglev proxy:** `Partial` (SOCKS5 peer and web traffic only in `app/settings/network-advanced.tsx`, `toNativeConfig.ts`; no HTTP proxy).
+  - **Maglev BitTorrent v2:** `No` (`native/maglev-core/src/source.rs` rejects v2-only magnets).
+  - **Maglev create-torrent, batch-links, tv-tablet:** `No`.
+- **Flud recheck (`https://delphisoftwares.com/`):** Official website documents VPN interface binding with kill switch (`vpn`: Yes), moving files while downloading (`move-while-dl`: Yes), IP filtering (`ip-filter`: Yes), tracker/peer proxy (`proxy`: Yes), and two-pane tablet UI (`tv-tablet`: Yes).
+- **1DM+ recheck (`https://play.google.com/store/apps/details?id=idm.internet.download.manager.plus&hl=en`):** Confirmed $3.99 paid app (`free`: No for 1DM+, free ad-supported `1DM` exists), up to 32 parts, up to 30 concurrent downloads, `.txt` link import/export, refresh expired links, proxy support, PiP video overlay, userscripts, custom DNS.
+- **ADM recheck (`https://play.google.com/store/apps/details?id=com.dv.adm&hl=en_US`):** Confirmed 16 parts, `.txt` link import, connection profiles, low-battery autostop, home-screen widget.
+- **FDM recheck (`https://play.google.com/store/apps/details?id=org.freedownloadmanager.fdm&hl=en_US`):** Confirmed multi-section downloads, resumes broken and expired links, traffic balancing, YouTube unsupported, no data collected.
