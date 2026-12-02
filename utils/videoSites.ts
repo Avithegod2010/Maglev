@@ -134,6 +134,8 @@ export interface VideoSiteInfo {
   /** The site's own id for the video, used for a fallback file name. */
   id: string;
   thumbnail: string | null;
+  /** The channel or uploader, written into an MP3 as its artist. Null when the site gave none. */
+  uploader: string | null;
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -671,6 +673,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     title,
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
     thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
+    uploader: typeof r.uploader === 'string' && r.uploader.trim() ? r.uploader.trim() : null,
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,

@@ -22,13 +22,14 @@ class VideoSitesTest {
 
     @Test fun trimKeepsOnlyWhatTheAppNeeds() {
         val raw = JSONObject(
-            """{"title":"T","thumbnail":null,"duration":5,"uploader":"x",
+            """{"title":"T","thumbnail":null,"duration":5,"uploader":"x","description":"long text",
                "formats":[{"format_id":"1","url":"https://a.test/1","ext":"mp4","fragments":[1,2],"height":720}]}""",
         )
         val out = VideoSites.trim(raw)
         assertEquals("T", out.getString("title"))
         assertFalse(out.has("thumbnail"))
-        assertFalse(out.has("uploader"))
+        assertEquals("x", out.getString("uploader"))
+        assertFalse(out.has("description"))
         val f = out.getJSONArray("formats").getJSONObject(0)
         assertEquals(720, f.getInt("height"))
         assertFalse(f.has("fragments"))

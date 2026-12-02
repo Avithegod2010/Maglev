@@ -685,7 +685,7 @@ object VideoSites {
     // region trim
 
     private val TOP_KEYS = listOf(
-        "id", "title", "thumbnail", "duration", "extractor_key", "webpage_url", "is_live", "live_status", "_type",
+        "id", "title", "uploader", "thumbnail", "duration", "extractor_key", "webpage_url", "is_live", "live_status", "_type",
         "playlist_count",
     )
     private val FORMAT_KEYS = listOf(
