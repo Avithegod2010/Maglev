@@ -14,6 +14,10 @@ name: Build and Release Android APK
 # changed, so a release they can see keeps minSdk 24 and every APK within 150 MB, the latest mark stays on the newest
 # v<major>.<minor> they can install, and 1.1.2's window (20 releases, one of them the rolling beta prerelease) keeps
 # the newest release they can install.
+#
+# A release ships four APKs, maglev-update.json, its .sig and SHA256SUMS. The Accrescent APK set is off (Accrescent
+# isn't accepting new developers, and its rules forbid an app that updates itself): only a run started by hand with
+# `accrescent: true` builds it, in the fallback build below, with the release key, and attaches Maglev-<tag>.apks.
 
 on:
   push:
@@ -23,6 +27,10 @@ on:
     inputs:
       allow_unreachable:
         description: "Release even if apps on the previous version won't see this one in their updater"
+        type: boolean
+        default: false
+      accrescent:
+        description: "Also build and attach the Accrescent APK set (builds the APKs here instead of reusing main's)"
         type: boolean
         default: false
 
@@ -122,7 +130,9 @@ jobs:
 
       - name: Find and download the CI APKs for this commit
         id: find
-        # Never fail the release because reuse was not possible; the build job is the fallback.
+        # Never fail the release because reuse was not possible; the build job is the fallback. A run asking for the
+        # Accrescent APK set builds everything itself: main's CI doesn't build the app bundle.
+        if: ${{ !inputs.accrescent }}
         continue-on-error: true
         timeout-minutes: 50
         shell: bash
@@ -177,23 +187,6 @@ jobs:
             fi
           done
           echo "ready=true" >> "$GITHUB_OUTPUT"
-          # Optional: the Accrescent APK set exists only when CI had the signing secrets.
-          mkdir -p reuse-apkset
-          if gh run download "$RUN" --name accrescent-apks --dir reuse-apkset 2>/dev/null && [ -f reuse-apkset/maglev.apks ]; then
-            BAD=0
-            mkdir -p "$RUNNER_TEMP/set" && unzip -q -o reuse-apkset/maglev.apks -d "$RUNNER_TEMP/set"
-            while IFS= read -r apk; do
-              CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
-              echo "$RELEASE_CERTS" | grep -qx "$CERT" || BAD=1
-            done < <(find "$RUNNER_TEMP/set" -name '*.apk')
-            if [ "$BAD" = 0 ]; then
-              echo "apkset=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::The APK set from run $RUN is not signed with the release key; releasing APKs only"
-            fi
-          else
-            echo "No accrescent-apks artifact on run $RUN; releasing APKs only"
-          fi
 
       - name: Upload reused APKs
         if: steps.find.outputs.ready == 'true'
@@ -201,15 +194,6 @@ jobs:
         with:
           name: release-apks
           path: reuse-apks/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload reused APK set
-        if: steps.find.outputs.apkset == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-apkset
-          path: reuse-apkset/maglev.apks
           if-no-files-found: error
           retention-days: 7
 
@@ -367,8 +351,8 @@ jobs:
             echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$(basename "$apk") is not signed with the pinned release certificate"; exit 1; }
           done
 
-      - name: Build signed APK set for Accrescent
-        if: env.MAGLEV_KEYSTORE_PATH != ''
+      - name: Build signed APK set for Accrescent (only when asked for)
+        if: inputs.accrescent
         env:
           MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
           MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
@@ -420,7 +404,7 @@ jobs:
           retention-days: 7
 
       - name: Upload APK set
-        if: env.MAGLEV_KEYSTORE_PATH != ''
+        if: inputs.accrescent
         uses: actions/upload-artifact@v7
         with:
           name: release-apkset
@@ -587,8 +571,8 @@ jobs:
       - name: The signed pulled list holds every release pulled so far, checked under the releases lock
         run: node scripts/update-manifest.js pulled --matches build-artifacts/maglev-update.json
 
-      - name: Download APK set (optional)
-        continue-on-error: true
+      - name: Download APK set (only when asked for)
+        if: inputs.accrescent
         uses: actions/download-artifact@v8
         with:
           name: release-apkset
