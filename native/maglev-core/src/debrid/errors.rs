@@ -136,7 +136,8 @@ impl DebridError {
 }
 
 /// The first HTTP-level classification, used when the body gives no service code: 429, 503 and 5xx mean
-/// "try again later"; 401 and 403 mean the key; everything else is not understood.
+/// "try again later"; 401 means the key; everything else (a 403 included, which a service also uses for a plan
+/// limit) is not understood.
 pub fn code_from_status(status: u16) -> DebridCode {
     match status {
         401 => DebridCode::SignIn,
