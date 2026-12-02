@@ -24,17 +24,15 @@ CONSTANTS
 VARIABLES
   app,      \* "up" or "closed"
   engine,   \* the engine's record, saved on disk: "finishing", "done" or "failed"
-  parts,    \* the downloaded input(s) in the save folder: "present" or "gone"
-  work,     \* the output file in the app's own storage: "none", "partial" or "complete"
+  parts,    \* the video and audio parts in the save folder: "present" or "gone"
+  work,     \* the join file in the app's own storage: "none", "partial" or "complete"
   destTmp,  \* the temporary name in the save folder (<name>.mux.tmp): "none", "partial" or "complete"
   final,    \* the file under its real name in the save folder: "none", "partial" or "complete"
-  job,      \* the app's join/extract job, in memory, so gone when Maglev closes:
+  job,      \* the app's join job, in memory, so gone when Maglev closes:
             \* "idle", "claimed", "muxing", "copying", "placing" or "telling"
-  route,    \* where this job writes, in memory: "work" (app storage) or "direct" (the save folder)
-  mode,     \* "join" (video + audio parts -> mp4) or "extract" (single file -> m4a audio track)
-  hasSound  \* TRUE for a two-part join or an extract source with an audio track; FALSE when no sound track
+  route     \* where this job joins, in memory: "work" (app storage) or "direct" (the save folder)
 
-vars == <<app, engine, parts, work, destTmp, final, job, route, mode, hasSound>>
+vars == <<app, engine, parts, work, destTmp, final, job, route>>
 
 Files == {"none", "partial", "complete"}
 
@@ -47,10 +45,8 @@ TypeOK ==
   /\ final \in Files
   /\ job \in {"idle", "claimed", "muxing", "copying", "placing", "telling"}
   /\ route \in {"work", "direct"}
-  /\ mode \in {"join", "extract"}
-  /\ hasSound \in BOOLEAN
 
-\* Input file(s) are in and the engine waits for the join or audio copy.
+\* Both parts are in and the engine waits for the join.
 Init ==
   /\ app = "up"
   /\ engine = "finishing"
@@ -60,8 +56,6 @@ Init ==
   /\ final = "none"
   /\ job = "idle"
   /\ route = "direct"
-  /\ mode \in {"join", "extract"}
-  /\ hasSound \in IF mode = "extract" THEN BOOLEAN ELSE {TRUE}
 
 \* The app notices the download is waiting and starts a job. It first clears
 \* what an earlier, interrupted job of this download left behind. A non-empty
@@ -80,13 +74,12 @@ AppClaimsJoin ==
        ELSE /\ job' = "claimed"
             /\ \E room \in BOOLEAN :
                  route' = IF DESIGN \in {"viaWork", "deletePartsEarly"} /\ room THEN "work" ELSE "direct"
-  /\ UNCHANGED <<app, engine, parts, final, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, parts, final>>
 
 \* The muxer opens its output and starts writing samples.
 MuxStarts ==
   /\ app = "up"
   /\ job = "claimed"
-  /\ hasSound
   /\ job' = "muxing"
   /\ IF DESIGN = "muxIntoFinal"
        THEN /\ final' = "partial"
@@ -96,19 +89,7 @@ MuxStarts ==
             /\ UNCHANGED <<destTmp, final>>
        ELSE /\ destTmp' = "partial"
             /\ UNCHANGED <<work, final>>
-  /\ UNCHANGED <<app, engine, parts, route, mode, hasSound>>
-
-\* Single-file audio extraction finds no audio track: fails cleanly and keeps the source part for Retry.
-NoSoundTrack ==
-  /\ app = "up"
-  /\ job = "claimed"
-  /\ mode = "extract"
-  /\ ~hasSound
-  /\ work' = "none"
-  /\ destTmp' = "none"
-  /\ engine' = "failed"
-  /\ job' = "idle"
-  /\ UNCHANGED <<app, parts, final, route, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, parts, route>>
 
 \* The muxer stops cleanly: its output is complete.
 \* "deletePartsEarly" frees the parts' space at this point.
@@ -127,7 +108,7 @@ MuxEnds ==
             /\ job' = "placing"
             /\ UNCHANGED <<work, final>>
   /\ parts' = IF DESIGN = "deletePartsEarly" /\ route = "work" THEN "gone" ELSE parts
-  /\ UNCHANGED <<app, engine, route, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, route>>
 
 \* The joined file is copied from app storage to the temporary name in the save folder.
 CopyStarts ==
@@ -135,7 +116,7 @@ CopyStarts ==
   /\ job = "copying"
   /\ destTmp = "none"
   /\ destTmp' = "partial"
-  /\ UNCHANGED <<app, engine, parts, work, final, job, route, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, parts, work, final, job, route>>
 
 \* The copy is complete and synced; the file in app storage is deleted.
 CopyEnds ==
@@ -145,7 +126,7 @@ CopyEnds ==
   /\ destTmp' = "complete"
   /\ work' = "none"
   /\ job' = "placing"
-  /\ UNCHANGED <<app, engine, parts, final, route, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, parts, final, route>>
 
 \* One rename in the same folder: the file appears under its real name whole, or not at all.
 RenameIntoPlace ==
@@ -154,7 +135,7 @@ RenameIntoPlace ==
   /\ final' = destTmp
   /\ destTmp' = "none"
   /\ job' = "telling"
-  /\ UNCHANGED <<app, engine, parts, work, route, mode, hasSound>>
+  /\ UNCHANGED <<app, engine, parts, work, route>>
 
 \* The app tells the engine the join is done. The engine checks the file is
 \* there, marks the download done and deletes the parts and any temporary name.
@@ -166,7 +147,7 @@ EngineHearsDone ==
   /\ parts' = "gone"
   /\ destTmp' = "none"
   /\ job' = "idle"
-  /\ UNCHANGED <<app, work, final, route, mode, hasSound>>
+  /\ UNCHANGED <<app, work, final, route>>
 
 \* Joining fails (an unreadable part, a full disk). The job deletes what it
 \* wrote and tells the engine, which shows the error with Retry.
@@ -178,13 +159,13 @@ JoinFails ==
   /\ final' = IF DESIGN = "muxIntoFinal" THEN "none" ELSE final
   /\ engine' = "failed"
   /\ job' = "idle"
-  /\ UNCHANGED <<app, parts, route, mode, hasSound>>
+  /\ UNCHANGED <<app, parts, route>>
 
 YouRetry ==
   /\ app = "up"
   /\ engine = "failed"
   /\ engine' = "finishing"
-  /\ UNCHANGED <<app, parts, work, destTmp, final, job, route, mode, hasSound>>
+  /\ UNCHANGED <<app, parts, work, destTmp, final, job, route>>
 
 \* Android can close Maglev at any moment, even with a foreground service
 \* running (low memory, or you force-stop it). Files stay; the job is lost.
@@ -192,16 +173,15 @@ AndroidKillsMaglev ==
   /\ app = "up"
   /\ app' = "closed"
   /\ job' = "idle"
-  /\ UNCHANGED <<engine, parts, work, destTmp, final, route, mode, hasSound>>
+  /\ UNCHANGED <<engine, parts, work, destTmp, final, route>>
 
 MaglevStarts ==
   /\ app = "closed"
   /\ app' = "up"
-  /\ UNCHANGED <<engine, parts, work, destTmp, final, job, route, mode, hasSound>>
+  /\ UNCHANGED <<engine, parts, work, destTmp, final, job, route>>
 
 Next ==
   \/ AppClaimsJoin
-  \/ NoSoundTrack
   \/ MuxStarts
   \/ MuxEnds
   \/ CopyStarts
@@ -229,9 +209,4 @@ DoneMeansFile == engine = "done" => final = "complete"
 
 \* A finished download leaves no temporary files behind.
 NoLeftoverWhenDone == engine = "done" => (work = "none" /\ destTmp = "none")
-
-\* An extract source without a sound track never finishes as done and keeps its source part for Retry.
-NoSoundNeverDone == (mode = "extract" /\ ~hasSound) => engine # "done"
-
-NoSoundKeepsPart == (mode = "extract" /\ ~hasSound) => parts = "present"
 =============================================================================

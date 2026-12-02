@@ -584,10 +584,8 @@ export interface DownloadSnapshot {
   stalled?: boolean;
   /** Set for a saved HLS or DASH stream. `size` is an estimate until it finishes. */
   stream?: DownloadStream | null;
-  /** True while the video and audio parts of a stream are being joined, or audio is being extracted (state `verifying`). */
+  /** True while the video and audio parts of a stream are being joined, (state `verifying`). */
   muxNeeded?: boolean;
-  /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
-  extractAudio?: boolean;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -683,11 +681,6 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
-  /**
-   * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
-   * when all bytes arrive. Not with `stream` or `parts`.
-   */
-  extractAudio?: boolean;
 }
 
 export interface UrlProbe {

@@ -69,36 +69,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const surroundSizes = ytSurround.options.map((o) => o.estBytes);
   check('youtube surround: sizes decrease monotonically', surroundSizes.every((s, i) => s !== null && (i === 0 || surroundSizes[i - 1] >= s)), surroundSizes);
 
-  // ---- X: plain MP4 files that already have sound, plus Audio only (extracted from the smallest video)
+  // ---- X: plain MP4 files that already have sound, no Audio only
   const x = V.buildVideoSiteInfo(fixture('x'));
-  check('x: two single files, tallest first, then extracted Audio only', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256,null:audio-extract-http-256', x.options.map((o) => o.id));
+  check('x: two single files, tallest first, no Audio only', x.options.map((o) => `${o.height}:${o.id}`).join() === '360:http-832,180:http-256', x.options.map((o) => o.id));
   check('x: no second file', x.options.every((o) => o.audio === null));
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
-  check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
-  const xAud = x.options[x.options.length - 1];
-  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · downloads about '));
+  check('x: HLS formats are skipped, no Audio only', !x.options.some((o) => o.id.startsWith('hls') || o.label.startsWith('Audio')));
   check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
-
-  // ---- WebM / non-M4A single sources are never picked for .m4a extraction
-  const webmMix = V.buildVideoSiteInfo({
-    title: 'WebM Mix',
-    formats: [
-      { format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 240, filesize: 500_000, protocol: 'https' },
-      { format_id: 'm_opus', url: 'https://v.test/m.mp4', ext: 'mp4', vcodec: 'avc1.4D4015', acodec: 'opus', height: 240, filesize: 600_000, protocol: 'https' },
-      { format_id: 'm_aac', url: 'https://v.test/ok.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, filesize: 1_200_000, protocol: 'https' },
-    ],
-  });
-  const mixAud = webmMix.options.find((o) => o.audioOnly);
-  check('extractAudio skips WebM and Opus-in-MP4 and picks MP4 AAC only', mixAud?.id === 'audio-extract-m_aac' && mixAud?.video.url === 'https://v.test/ok.mp4', mixAud);
-  const webmOnly = V.buildVideoSiteInfo({
-    title: 'WebM Only',
-    formats: [{ format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 360, filesize: 900_000, protocol: 'https' }],
-  });
-  check('WebM-only site offers no incompatible .m4a extraction option', !webmOnly.options.some((o) => o.extractAudio));
 
   // ---- Instagram: formats 0/1/2 are plain files; the dash-*v video-only ones have no audio partner and are skipped
   const ig = V.buildVideoSiteInfo(fixture('instagram'));
-  check('instagram: single-file option plus extracted Audio only', ig.options.length === 2 && ig.options[0].audio === null && ig.options[0].height === null && ig.options[1].audioOnly && ig.options[1].extractAudio === true && ig.options[1].ext === 'm4a', ig.options.map((o) => o.id));
+  check('instagram: one single-file option (no height known)', ig.options.length === 1 && ig.options[0].audio === null && ig.options[0].height === null, ig.options.map((o) => o.id));
   check('instagram: the best (last) plain file wins', ig.options[0].id === '2', ig.options[0].id);
   check('instagram: dash video-only files are never offered', !ig.options.some((o) => o.id.startsWith('dash')));
   check('instagram: label shows a dash when the size is unknown', ig.options[0].label === 'Video · —', ig.options[0].label);
@@ -214,7 +195,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
   check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoSiteUrl'));
-  check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
+  check('screen exposes Sound chips', screen.includes('label="Sound"') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
   const mh = await import('../utils/browser/mediaHit.ts');
@@ -244,7 +225,6 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
   check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 2160p.mp4') === null);
   check('pick: no height (Instagram) takes the only plain video', R.pickSameOption(ig, 'Reel.mp4')?.id === '2');
-  check('pick: .m4a on combined site picks its audio extraction option', R.pickSameOption(x, 'Post.m4a')?.extractAudio === true && R.pickSameOption(ig, 'Reel.m4a')?.extractAudio === true);
   check('pick: no height on a page of many qualities gives null', R.pickSameOption(yt, 'Clip.mp4') === null);
   const dl = (o) => ({ id: 'd1', state: 'needs_link', name: 'A 1080p.mp4', pageUrl: 'https://www.youtube.com/watch?v=1', error: { code: 'LINK_REFUSED' }, ...o });
   const t0 = 1_000_000_000;

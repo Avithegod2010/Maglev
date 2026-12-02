@@ -116,8 +116,6 @@ export interface VideoSiteOption {
   height: number | null;
   /** True for the audio-only row. */
   audioOnly: boolean;
-  /** True when Audio only fetches one combined video file and copies its sound track into `.m4a` (#352). */
-  extractAudio?: boolean;
   /** The video part's size when the sound comes separately, so a sound change updates the total. */
   videoEstBytes?: number | null;
   ext: string;
@@ -371,32 +369,6 @@ function trackKeyOf(c: Cand): string {
   return isDescriptionTrack(c.fmt) ? `${base}#ad` : base;
 }
 
-/** True when a single file's container and sound can be copied straight into `.m4a` (#352). */
-function canExtractM4a(f: RawFormat): boolean {
-  if (f.ext !== 'mp4' && f.ext !== 'm4v') return false;
-  const ac = (f.acodec ?? '').trim().toLowerCase();
-  if (!ac || ac === 'none') return true;
-  return /^(?:mp4a|aac)/.test(ac);
-}
-
-function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
-  let picked: VideoSiteOption | null = null;
-  for (const o of list) {
-    if (!picked) {
-      picked = o;
-      continue;
-    }
-    if (o.estBytes !== null && (picked.estBytes === null || o.estBytes < picked.estBytes)) {
-      picked = o;
-      continue;
-    }
-    if (o.estBytes === picked.estBytes && o.height !== null && (picked.height === null || o.height < picked.height)) {
-      picked = o;
-    }
-  }
-  return picked;
-}
-
 /** The two sound qualities of one language: Normal is its best track, Small its smallest when clearly smaller. */
 function tiersOf(pool: Cand[]): { normal: Cand; small: Cand | null } | null {
   // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
@@ -517,7 +489,6 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
 
   const duration = num(r.duration);
   const options: VideoSiteOption[] = [];
-  const extractable: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
     const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
@@ -535,7 +506,6 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         audio: null,
       };
       options.push(opt);
-      if (canExtractM4a(single.fmt)) extractable.push(opt);
     } else if (video) {
       const sound = soundFor(h);
       if (!sound) continue;
@@ -570,23 +540,6 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
       audio: null,
       sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
     });
-  } else if (extractable.length > 0) {
-    // Sites that only offer whole files (X, Instagram, and the seven hosts added in 1.3): Audio only downloads the
-    // smallest whole file and copies its sound out, so the label says what is downloaded, not what is kept.
-    const from = pickSmallestSingle(extractable);
-    if (from) {
-      options.push({
-        id: `audio-extract-${from.id}`,
-        label: from.estBytes ? `Audio only · downloads about ${formatBytes(from.estBytes)}` : 'Audio only · —',
-        height: null,
-        audioOnly: true,
-        extractAudio: true,
-        ext: 'm4a',
-        estBytes: from.estBytes,
-        video: from.video,
-        audio: null,
-      });
-    }
   }
 
   const title = typeof r.title === 'string' ? r.title.trim() : '';
@@ -626,7 +579,7 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const prefix = o.height ? `${o.height}p` : 'Video';
       return { ...o, audio: pickedAudio.part, estBytes, label: labelFor(prefix, estBytes), sound: pickedAudio.tier };
     }
-    if (o.audioOnly && !o.extractAudio) {
+    if (o.audioOnly) {
       return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, label: labelFor('Audio only', pickedAudio.estBytes), sound: pickedAudio.tier };
     }
     return o;

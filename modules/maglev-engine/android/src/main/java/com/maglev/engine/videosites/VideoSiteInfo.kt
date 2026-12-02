@@ -17,7 +17,6 @@ object VideoSiteInfo {
         val id: String,
         val height: Int?,
         val audioOnly: Boolean,
-        val extractAudio: Boolean,
         val ext: String,
         val estBytes: Long?,
         val video: Part,
@@ -111,14 +110,6 @@ object VideoSiteInfo {
         return if (v.isFinite()) v else null
     }
 
-    private fun canExtractM4a(f: JSONObject): Boolean {
-        val ext = str(f, "ext")
-        if (ext != "mp4" && ext != "m4v") return false
-        val ac = (str(f, "acodec") ?: "").trim().lowercase()
-        if (ac.isEmpty() || ac == "none") return true
-        return ac.startsWith("mp4a") || ac.startsWith("aac")
-    }
-
     /** The quality list of a trimmed read, as utils/videoSites.ts builds it with the default sound. */
     fun build(r: JSONObject): Info {
         val arr = r.optJSONArray("formats")
@@ -162,36 +153,25 @@ object VideoSiteInfo {
 
         val duration = num(r, "duration")
         val options = ArrayList<Option>()
-        val extractable = ArrayList<Option>()
         for (h in ordered) {
             val single = best(singles.filter { shortEdge(it.f) == h })
             val video = if (single != null) null else best(videos.filter { shortEdge(it.f) == h })
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
-                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)
+                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)
                 options += o
-                if (canExtractM4a(single.f)) extractable += o
             } else if (video != null && audio != null) {
                 val sound = if (h != null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio != null) smallAudio else audio
                 val v = sizeOf(video.f)
                 val a = sizeOf(sound.f)
                 options += Option(
-                    "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
+                    "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, "mp4",
                     if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
                 )
             }
         }
         if (audio != null) {
-            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null)
-        } else if (extractable.isNotEmpty()) {
-            var from: Option? = null
-            for (o in extractable) {
-                val p = from
-                if (p == null) { from = o; continue }
-                if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
-                if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
-            }
-            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null) }
+            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, "m4a", sizeOf(audio.f), part(audio.f), null)
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
         return Info(
@@ -258,8 +238,6 @@ object VideoSiteInfo {
         if (a != null) {
             fun side(p: Part): Map<String, Any?> = if (p.size != null) mapOf("url" to p.url, "size" to p.size) else mapOf("url" to p.url)
             opts["parts"] = mapOf("video" to side(o.video), "audio" to side(a))
-        } else if (o.extractAudio) {
-            opts["extractAudio"] = true
         }
         return opts
     }

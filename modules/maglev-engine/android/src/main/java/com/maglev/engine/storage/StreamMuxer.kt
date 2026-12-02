@@ -107,28 +107,10 @@ object StreamMuxer {
      * Joins [video] and [audio] into [output] by the fastest safe route, and says which one it took. The work file
      * for download [id] lives in app storage and is gone when this returns, whatever happened.
      */
-    fun mux(context: Context, id: String, video: File, audio: File, output: File): JoinReport =
-        runWithRoute(context, id, video.length() + audio.length(), output) { dest, durable ->
-            writeJoin(video, audio, dest, durable)
-        }
-
-    /**
-     * Copies the audio track of [source] into [output] (`.m4a`, no re-encoding) by the fastest safe route.
-     */
-    fun extractAudio(context: Context, id: String, source: File, output: File): JoinReport =
-        runWithRoute(context, id, source.length(), output) { dest, durable ->
-            writeExtractAudio(source, dest, durable)
-        }
-
-    private fun runWithRoute(
-        context: Context,
-        id: String,
-        bytes: Long,
-        output: File,
-        write: (dest: File, durable: Boolean) -> Unit,
-    ): JoinReport {
-        val folder = output.parentFile ?: return direct(output, "no folder", bytes, write)
-        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, write)
+    fun mux(context: Context, id: String, video: File, audio: File, output: File): JoinReport {
+        val bytes = video.length() + audio.length()
+        val folder = output.parentFile ?: return direct(video, audio, output, "no folder", bytes)
+        if (isAppStorage(context, folder)) return direct(video, audio, output, "parts in app storage", bytes)
         val dir = workDir(context)
         dir.mkdirs()
         val fits = try {
@@ -138,27 +120,17 @@ object StreamMuxer {
         } catch (_: IllegalArgumentException) {
             false
         }
-        if (!fits) return direct(output, "not enough free space for a copy", bytes, write)
-        return viaWork(output, File(dir, workName(id)), bytes, write)
+        if (!fits) return direct(video, audio, output, "not enough free space for a copy", bytes)
+        return viaWork(video, audio, output, File(dir, workName(id)), bytes)
     }
 
-    private fun direct(
-        output: File,
-        reason: String,
-        bytes: Long,
-        write: (dest: File, durable: Boolean) -> Unit,
-    ): JoinReport {
+    private fun direct(video: File, audio: File, output: File, reason: String, bytes: Long): JoinReport {
         val t0 = SystemClock.elapsedRealtime()
-        writeDirect(output, write)
+        mux(video, audio, output)
         return JoinReport("save folder", reason, SystemClock.elapsedRealtime() - t0, 0L, bytes)
     }
 
-    private fun viaWork(
-        output: File,
-        work: File,
-        bytes: Long,
-        write: (dest: File, durable: Boolean) -> Unit,
-    ): JoinReport {
+    private fun viaWork(video: File, audio: File, output: File, work: File, bytes: Long): JoinReport {
         if (output.exists()) throw MuxException("The output file already exists")
         val tmp = File(output.parentFile, output.name + ".mux.tmp")
         work.delete()
@@ -167,7 +139,7 @@ object StreamMuxer {
         try {
             val t0 = SystemClock.elapsedRealtime()
             // No sync here: the work file is thrown away after the copy, and a cut-short join starts over.
-            write(work, false)
+            writeJoin(video, audio, work, durable = false)
             val t1 = SystemClock.elapsedRealtime()
             stage = "Couldn't copy the joined file into the save folder"
             copyDurably(work, tmp)
@@ -201,24 +173,12 @@ object StreamMuxer {
      * Remuxes [video] and [audio] into [output] through `<output>.mux.tmp` in the same folder. Throws [MuxException]
      * when the parts can't be read or written. [output] must not exist.
      */
-    fun mux(video: File, audio: File, output: File) = writeDirect(output) { dest, durable ->
-        writeJoin(video, audio, dest, durable)
-    }
-
-    /**
-     * Copies the audio track of [source] into [output] through `<output>.mux.tmp` in the same folder without
-     * re-encoding. Throws [MuxException] when [source] has no audio track or can't be read/written.
-     */
-    fun extractAudio(source: File, output: File) = writeDirect(output) { dest, durable ->
-        writeExtractAudio(source, dest, durable)
-    }
-
-    private fun writeDirect(output: File, write: (dest: File, durable: Boolean) -> Unit) {
+    fun mux(video: File, audio: File, output: File) {
         if (output.exists()) throw MuxException("The output file already exists")
         val tmp = File(output.parentFile, output.name + ".mux.tmp")
         tmp.delete()
         try {
-            write(tmp, true)
+            writeJoin(video, audio, tmp, durable = true)
             if (!tmp.renameTo(output)) throw MuxException("Couldn't move the joined file into place")
         } catch (e: MuxException) {
             tmp.delete()
@@ -325,67 +285,6 @@ object StreamMuxer {
             try { raf?.close() } catch (_: Throwable) {}
             try { vx.release() } catch (_: Throwable) {}
             try { ax.release() } catch (_: Throwable) {}
-        }
-    }
-
-    /** Copies only the audio track from a combined video file into [dest] (`MUXER_OUTPUT_MPEG_4`, no re-encoding). */
-    private fun writeExtractAudio(source: File, dest: File, durable: Boolean) {
-        var muxer: MediaMuxer? = null
-        var started = false
-        var raf: RandomAccessFile? = null
-        val ex = MediaExtractor()
-        try {
-            FileInputStream(source).use { sin -> ex.setDataSource(sin.fd) }
-            val aIdx = firstTrack(ex, "audio/")
-            if (aIdx < 0) throw MuxException("This video has no sound track")
-            ex.selectTrack(aIdx)
-            val aFormat = ex.getTrackFormat(aIdx)
-
-            val m = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val f = RandomAccessFile(dest, "rw")
-                raf = f
-                f.setLength(0)
-                MediaMuxer(f.fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            } else {
-                MediaMuxer(dest.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            }
-            muxer = m
-            val aTrack = m.addTrack(aFormat)
-            m.start()
-            started = true
-
-            val base = timeBase(-1L, ex.sampleTime)
-            var capacity = MIN_SAMPLE_BUFFER
-            if (aFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                capacity = maxOf(capacity, aFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
-            }
-            val buf = ByteBuffer.allocate(capacity)
-            val info = MediaCodec.BufferInfo()
-            while (ex.sampleTime >= 0) {
-                buf.clear()
-                val size = ex.readSampleData(buf, 0)
-                if (size < 0) break
-                val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                info.set(0, size, maxOf(0L, ex.sampleTime - base), flags)
-                m.writeSampleData(aTrack, buf, info)
-                ex.advance()
-            }
-            m.stop()
-            started = false
-            m.release()
-            muxer = null
-            if (durable) {
-                val f = raf
-                if (f != null) f.fd.sync() else FileOutputStream(dest, true).use { it.fd.sync() }
-            }
-        } finally {
-            val mx = muxer
-            if (mx != null) {
-                try { if (started) mx.stop() } catch (_: Throwable) {}
-                try { mx.release() } catch (_: Throwable) {}
-            }
-            try { raf?.close() } catch (_: Throwable) {}
-            try { ex.release() } catch (_: Throwable) {}
         }
     }
 }

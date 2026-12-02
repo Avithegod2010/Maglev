@@ -3,16 +3,10 @@ package com.maglev.engine
 import com.maglev.engine.storage.StreamMuxer
 import java.io.File
 
-/** One download that waits for its video+audio parts to be joined or its audio track extracted. */
-internal data class MuxJob(
-    val id: String,
-    val folder: String,
-    val name: String,
-    val extractAudio: Boolean = false,
-) {
+/** One stream download that waits for its video and audio parts to be joined. */
+internal data class MuxJob(val id: String, val folder: String, val name: String) {
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
-    val source: File get() = File(folder, "$name.part")
     val output: File get() = File(folder, name)
 }
 
@@ -36,8 +30,7 @@ internal class MuxTracker {
                     if (started.add(id)) {
                         val folder = d["folder"] as? String
                         val name = d["name"] as? String
-                        val extractAudio = d["extract_audio"] == true
-                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, extractAudio))
+                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name))
                     }
                 }
             }
@@ -80,7 +73,6 @@ internal object MuxRunner {
         job: MuxJob,
         mux: (File, File, File) -> Unit,
         finish: (id: String, ok: Boolean, message: String) -> Boolean,
-        extract: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("Audio extraction isn't configured") },
     ): MuxOutcome {
         val out = job.output
         var ok = false
@@ -89,15 +81,6 @@ internal object MuxRunner {
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
-            } else if (job.extractAudio) {
-                if (!job.source.isFile) {
-                    message = "A downloaded part is missing"
-                } else {
-                    if (out.exists()) out.delete()
-                    extract(job.source, out)
-                    ok = true
-                    createdNow = true
-                }
             } else if (!job.video.isFile || !job.audio.isFile) {
                 message = "A downloaded part is missing"
             } else {

@@ -425,7 +425,7 @@ export default function AddDownloadScreen() {
         pageUrl: urlRef.current,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+        ...(joined ? { parts: joined } : { segments: parts }),
       });
       if (res.ok) {
         haptic('commit');
