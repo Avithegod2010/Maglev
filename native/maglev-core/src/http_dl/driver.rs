@@ -37,9 +37,9 @@ use tracing::warn;
 use super::content_disposition::{choose_name, sanitize_filename, unique_name};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
-    is_lan_host, overlap_slices, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    StallClock, SPEED_QUIET,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
+    is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
+    StallClock, OVERLAP_SLICE, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -614,7 +614,7 @@ fn persisted_page_url(url: &str) -> Option<String> {
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
-    if !(rec.resumable && rec.validator.is_some() && !rec.name.is_empty()) {
+    if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
@@ -817,7 +817,8 @@ impl NewLinkBind<'_> {
 }
 
 /// How a paused download that holds bytes may take a link (`specs/link-downloads`). The size must be known on both
-/// sides and equal, and the server must be able to continue (a range answer and a validator of its own). Then the
+/// sides and equal, and the server must be able to continue (a range answer and a validator of its own, or no
+/// validator but a 206 and a size, see `link_can_continue`). Then the
 /// bytes are kept when the ETag or date agree, or when slices of the new link equal the same bytes on disk
 /// (`overlap`, see `overlap_matches`): validators belong to one server, so a mirror on another host rarely repeats
 /// them, while the same bytes prove the same file. An unknown size can't be checked either way. With no bytes there
@@ -839,7 +840,7 @@ fn paused_link_fit(
     if info.size != Some(total) {
         return Err(FILE_CHANGED_MSG);
     }
-    if !info.resumable {
+    if !link_can_continue(info) {
         return Err(CANT_CONTINUE_MSG);
     }
     if validators_agree(validator, info) || overlap == Some(true) {
@@ -847,6 +848,20 @@ fn paused_link_fit(
     } else {
         Err(FILE_CHANGED_MSG)
     }
+}
+
+/// Can a download be continued from a position, with `Range`? Normally the probe says so (`resumable`: a range
+/// answer, a size and a validator for `If-Range`). A record that keeps bytes with no validator (a link that has no
+/// ETag or date, accepted only because slices of it equal the bytes on disk) has `resumable` with no validator: its
+/// size is then what it is checked against, see `bare_resume_holds` and `Downloads::recheck_bare`.
+fn can_resume(resumable: bool, validator: Option<&str>, size: Option<u64>) -> bool {
+    resumable && (validator.is_some() || size.is_some())
+}
+
+/// A new link that can serve a continuation: the probe says so, or it has no ETag or date but answered the range
+/// probe with a 206 and a size (the overlap slices then prove the ranges and the bytes).
+fn link_can_continue(info: &ProbeInfo) -> bool {
+    info.resumable || (info.validator.is_none() && info.probe_was_206 && info.size.is_some())
 }
 
 /// Both sides have a validator and it is the same one.
@@ -882,7 +897,7 @@ impl OverlapPlan {
             || rec.name.is_empty()
             || rec.stream.is_some()
             || info.size != Some(total)
-            || !info.resumable
+            || !link_can_continue(info)
             || validators_agree(rec.validator.as_deref(), info)
         {
             return None;
@@ -923,8 +938,56 @@ impl OverlapPlan {
     }
 }
 
-/// Fetches `len` bytes at `off` of the new link: one ranged GET with the link's own headers, cookies and sign-in,
-/// through the same client (proxy, address guard, timeouts). Anything but an exact 206 for that range is `None`.
+/// Why a slice could not be read.
+enum SliceErr {
+    /// The request or the body failed on the way: the link may be fine, try again.
+    Net,
+    /// The server answered, but not with a 206 (a refusal, a redirect to a page, no ranges).
+    Status,
+    /// A 206 that is not the range asked for, or whose body is not that long.
+    Wrong,
+}
+
+/// Fetches `len` bytes at `off` of a link: one ranged GET with the link's own headers, cookies and sign-in,
+/// through the same client (proxy, address guard, timeouts). Gives the bytes and the file's total size from
+/// `Content-Range` (`None` for `*`).
+async fn fetch_slice_checked(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    off: u64,
+    len: u64,
+) -> Result<(Vec<u8>, Option<u64>), SliceErr> {
+    let last = off.checked_add(len).and_then(|e| e.checked_sub(1)).ok_or(SliceErr::Wrong)?;
+    let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, format!("bytes={off}-{last}")), url);
+    if let Some((u, p)) = auth {
+        b = b.basic_auth(u, Some(p));
+    }
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
+    if resp.status().as_u16() != 206 {
+        return Err(SliceErr::Status);
+    }
+    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
+    if cr.and_then(content_range_span) != Some((off, last)) {
+        return Err(SliceErr::Wrong);
+    }
+    let total = cr.and_then(parse_content_range).and_then(|(_, _, t)| t);
+    let mut got: Vec<u8> = Vec::with_capacity(len as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(|_| SliceErr::Net)? {
+        got.extend_from_slice(&chunk);
+        if got.len() as u64 > len {
+            return Err(SliceErr::Wrong);
+        }
+    }
+    if got.len() as u64 == len {
+        Ok((got, total))
+    } else {
+        Err(SliceErr::Wrong)
+    }
+}
+
+/// `fetch_slice_checked` for the overlap check: anything but the exact bytes is `None`.
 async fn fetch_slice(
     client: &Client,
     url: &str,
@@ -933,27 +996,7 @@ async fn fetch_slice(
     off: u64,
     len: u64,
 ) -> Option<Vec<u8>> {
-    let last = off.checked_add(len)?.checked_sub(1)?;
-    let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, format!("bytes={off}-{last}")), url);
-    if let Some((u, p)) = auth {
-        b = b.basic_auth(u, Some(p));
-    }
-    let mut resp = send_following(client, b, &hdrs.picker(url)).await.ok()?;
-    if resp.status().as_u16() != 206 {
-        return None;
-    }
-    let served = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok()).and_then(content_range_span);
-    if served != Some((off, last)) {
-        return None;
-    }
-    let mut got: Vec<u8> = Vec::with_capacity(len as usize);
-    while let Some(chunk) = resp.chunk().await.ok()? {
-        got.extend_from_slice(&chunk);
-        if got.len() as u64 > len {
-            return None;
-        }
-    }
-    (got.len() as u64 == len).then_some(got)
+    fetch_slice_checked(client, url, auth, hdrs, off, len).await.ok().map(|x| x.0)
 }
 
 /// `bytes 10-19/100` gives `(10, 19)`.
@@ -995,6 +1038,47 @@ async fn overlap_matches(
         true
     };
     tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(false)
+}
+
+/// What asking the link of a validator-less record found.
+enum Recheck {
+    /// The same bytes sit before the resume offset and the size is the saved one.
+    Same,
+    /// Another file now: other bytes, another total, or nothing like the part file.
+    Differs,
+    /// Nothing to compare yet (the network failed): ask again after the usual back-off.
+    Unreachable,
+}
+
+impl Downloads {
+    /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
+    /// reconnect the link is asked itself: one 64 KiB slice just before `held`, whose 206 must carry the saved total
+    /// and whose bytes must equal the part file's. Any other answer (a refusal, no ranges) is left to the request
+    /// that follows, which judges it as it does for every download. Never writes.
+    async fn recheck_bare(&self, id: &str, client: &Client, held: u64) -> Recheck {
+        let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
+            (r.url.clone(), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+        }) else {
+            return Recheck::Same;
+        };
+        let off = held.saturating_sub(OVERLAP_SLICE);
+        let len = held - off;
+        let fetched = tokio::time::timeout(OVERLAP_TIMEOUT, fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len)).await;
+        match fetched {
+            Err(_) | Ok(Err(SliceErr::Net)) => Recheck::Unreachable,
+            Ok(Err(SliceErr::Status)) => Recheck::Same,
+            Ok(Err(SliceErr::Wrong)) => Recheck::Differs,
+            Ok(Ok((remote, got_total))) => {
+                if total.is_none() || got_total != total {
+                    return Recheck::Differs;
+                }
+                match tokio::task::block_in_place(|| read_local(&part, off, len)) {
+                    Ok(local) if local == remote => Recheck::Same,
+                    _ => Recheck::Differs,
+                }
+            }
+        }
+    }
 }
 
 /// Does a link to the same file match what was stored? Size must agree; validators must agree when both exist,
@@ -2188,11 +2272,12 @@ impl Downloads {
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
-            rec.resumable = reply.info.resumable;
+            // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
+            rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
             rec.parts_ok = reply.ranges_ok;
             if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
-                // A resume trusts the record on disk only when its validator is the link's own, so the bytes the
-                // overlap vouched for are recorded under the new validator, split layout and all.
+                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
+                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
                 let folder = PathBuf::from(&rec.folder);
                 let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone());
                 sc.segments = p.segments.clone();
@@ -2675,10 +2760,31 @@ impl Downloads {
             .unwrap_or_default();
         // One stall window for the whole transfer, across reconnects.
         let mut clock = StallClock::new(Instant::now());
+        // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
+        let mut skip_recheck = false;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
                 return;
             }
+            // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
+            let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
+            if bare && held > 0 && !skip_recheck {
+                match self.recheck_bare(&id, &client, held).await {
+                    Recheck::Same => {}
+                    Recheck::Differs => {
+                        // The part file stays as it is (KeepPart); nothing of this link is written after it.
+                        self.dispatch(&id, Event::ValidatorChanged);
+                        return;
+                    }
+                    Recheck::Unreachable => {
+                        if !self.transient(&id, None).await {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            skip_recheck = false;
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
@@ -2703,7 +2809,14 @@ impl Downloads {
             }
             // A server that answers a chunk request with the whole file (200) is read like an unranged request.
             let judged_ranged = ranged && !(chunked && status == 200);
-            match judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged) {
+            // Resumed with a plain Range (no validator): the total in the 206 is the only proof of the same file.
+            let bare_changed = bare && judged_ranged && held > 0 && status == 206 && !bare_resume_holds(&headers, total);
+            let reply = if bare_changed {
+                Reply::Event(Event::ValidatorChanged)
+            } else {
+                judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
+            };
+            match reply {
                 Reply::Body { offset, total: learned } => {
                     if offset == 0 {
                         held = 0;
@@ -2753,6 +2866,7 @@ impl Downloads {
                                 // One range arrived whole: ask for the next one on a fresh request.
                                 held = pos;
                                 self.update(&id, |rec, _| rec.held = pos);
+                                skip_recheck = true;
                                 continue;
                             }
                             // The server closed early: treat it as a broken connection.
@@ -2857,7 +2971,7 @@ impl Downloads {
     /// Where to ask the server to continue after a broken connection.
     fn resume_point(&self, id: &str, pos: u64) -> u64 {
         self.update(id, |rec, _| {
-            let at = if rec.resumable && rec.validator.is_some() { pos } else { 0 };
+            let at = if can_resume(rec.resumable, rec.validator.as_deref(), rec.size) { pos } else { 0 };
             rec.held = at;
             at
         })
@@ -2878,8 +2992,7 @@ impl Downloads {
         let side = Sidecar::load(&side_path);
         let part_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let side_held = side.as_ref().map(|s| s.resume_offset()).unwrap_or(0);
-        let usable = resumable
-            && validator.is_some()
+        let usable = can_resume(resumable, validator.as_deref(), total)
             && side_held > 0
             && part_len >= side_held
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
@@ -2905,7 +3018,7 @@ impl Downloads {
                 file.set_len(t).map_err(|e| io_event(&e, 0))?;
             }
         }
-        if resumable && validator.is_some() {
+        if can_resume(resumable, validator.as_deref(), total) {
             let mut sc = Sidecar::new(&url, &name, total, validator);
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
@@ -2949,6 +3062,10 @@ impl Downloads {
                 _ if held > 0 => {
                     if let Some(v) = validator {
                         b = b.header(RANGE, format!("bytes={held}-")).header(IF_RANGE, v);
+                        ranged = true;
+                    } else if can_resume(rec.resumable, None, rec.size) {
+                        // No validator to put in If-Range: a plain Range, whose 206 `bare_resume_holds` then checks.
+                        b = b.header(RANGE, format!("bytes={held}-"));
                         ranged = true;
                     }
                 }
@@ -4878,6 +4995,13 @@ mod relink_tests {
     /// Every ranged request the server saw: (path, Range header). Tests filter by their own path.
     static RANGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
+    /// Paths that sent `If-Range` on a ranged request, so a test can see a plain `Range` was used.
+    static IF_RANGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    /// What `/bare-bytes.bin` is filled with and how long `/bare-total.bin` is now: a test changes them to play a
+    /// server whose file changes after the link was accepted.
+    static BARE_FILL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(7);
+    static BARE_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(LEN);
+
     /// `/same.bin`: the stored file (ETag "v1"), resumable. `/other.bin`: another file (other size and ETag).
     /// `/stuck.bin`: the stored file, but the server can't continue (no ranges). `/lm.bin`: a mirror that sends a
     /// weak ETag and the stored Last-Modified. `/lm-other.bin`: the same size with another Last-Modified and other
@@ -4906,6 +5030,9 @@ mod relink_tests {
             .map(|l| l.split_once(':').map(|x| x.1.trim().to_string()).unwrap_or_default());
         if let Some(r) = &range {
             RANGES.lock().unwrap().push((path.clone(), r.clone()));
+            if text.lines().any(|l| l.to_ascii_lowercase().starts_with("if-range:")) {
+                IF_RANGES.lock().unwrap().push(path.clone());
+            }
         }
         let (len, tag, ranges, fill) = match path.as_str() {
             "/other.bin" => (LEN + 7, "ETag: \"v2\"", true, 7u8),
@@ -4915,6 +5042,8 @@ mod relink_tests {
             "/mirror.bin" | "/split-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
             "/mirror-diff.bin" => (LEN, "ETag: \"m2\"", true, 9),
             "/mirror-bare.bin" => (LEN, "", true, 7),
+            "/bare-bytes.bin" => (LEN, "", true, BARE_FILL.load(std::sync::atomic::Ordering::SeqCst)),
+            "/bare-total.bin" => (BARE_LEN.load(std::sync::atomic::Ordering::SeqCst), "", true, 7),
             "/mirror-stuck.bin" => (LEN, "ETag: \"m3\"", false, 7),
             _ => (LEN, "ETag: \"v1\"", true, 7),
         };
@@ -5250,16 +5379,67 @@ mod relink_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_new_link_with_no_etag_or_date_cannot_continue_even_with_the_same_bytes() {
-        // A resume needs a validator of the link's own to ask "still the same?"; without one the engine never
-        // continues, so keeping the bytes would only end in a silent restart.
+    async fn a_link_with_no_etag_or_date_keeps_its_progress_when_the_bytes_match_and_resumes_with_a_plain_range() {
         let (dir, port) = (tmp("bare"), serve().await);
         let d = build(&dir, &[]);
         put(&d, &dir, port, State::Paused(PauseReason::User));
-        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-bare.bin"), "").await.unwrap_err();
-        assert_eq!(e.message, CANT_CONTINUE_MSG);
-        assert!(rec(&d).url.ends_with("/old.bin"));
-        assert!(ranges_of("/mirror-bare.bin").iter().all(|r| r == "bytes=0-0"), "nothing to compare, nothing fetched");
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-bare.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/mirror-bare.bin"));
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator, None);
+        assert!(r.resumable, "the bytes vouch for the link, so it continues from them");
+        // The record on disk has no validator either, which is what lets a resume trust it.
+        let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+        assert_eq!(sc.validator, None);
+        assert_eq!(sc.resume_offset(), 1000);
+        // Resume: the transfer continues from byte 1000 and finishes the same file.
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Finished).await;
+        let bytes = std::fs::read(final_path(&dir, "a.bin")).unwrap();
+        assert_eq!(bytes.len(), LEN);
+        assert!(bytes.iter().all(|b| *b == 7));
+        let asked = ranges_of("/mirror-bare.bin");
+        assert!(asked.contains(&"bytes=1000-".to_string()), "{asked:?}");
+        assert!(!IF_RANGES.lock().unwrap().iter().any(|p| p == "/mirror-bare.bin"), "no validator, no If-Range");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_with_no_etag_whose_bytes_change_before_a_later_resume_asks_and_writes_nothing() {
+        let (dir, port) = (tmp("bare-bytes"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-bytes.bin"), "").await.unwrap();
+        assert_eq!(rec(&d).held, 1000);
+        // The server's file changes (same size) after the link was accepted.
+        BARE_FILL.store(9, std::sync::atomic::Ordering::SeqCst);
+        d.resume("dl_a").unwrap();
+        let r = wait_for(&d, State::Error(DlError::FileChanged)).await;
+        assert_eq!(r.held, 1000);
+        // The old bytes are as they were and nothing of the changed file is after them.
+        let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+        assert_eq!(part.len(), 1000);
+        assert!(part.iter().all(|b| *b == 7), "no mixed bytes");
+        assert!(!ranges_of("/bare-bytes.bin").contains(&"bytes=1000-".to_string()), "the file was never asked to continue");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_with_no_etag_whose_total_size_changes_before_a_later_resume_asks() {
+        let (dir, port) = (tmp("bare-total"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-total.bin"), "").await.unwrap();
+        assert_eq!(rec(&d).held, 1000);
+        // The same first bytes, but the file is longer now.
+        BARE_LEN.store(LEN + 500, std::sync::atomic::Ordering::SeqCst);
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Error(DlError::FileChanged)).await;
+        let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+        assert_eq!(part.len(), 1000);
+        assert!(!ranges_of("/bare-total.bin").contains(&"bytes=1000-".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

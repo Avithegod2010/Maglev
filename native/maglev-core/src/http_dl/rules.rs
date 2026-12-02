@@ -249,6 +249,15 @@ pub fn judge_get(
     reply
 }
 
+/// A record with no validator has no `If-Range` to say "still the same file", so the 206 to its plain `Range` must
+/// carry the size the record holds: a `Content-Range` total that is missing or different means another file.
+pub fn bare_resume_holds(h: &Headers, total: Option<u64>) -> bool {
+    matches!(
+        (total, h.content_range.as_deref().and_then(parse_content_range)),
+        (Some(t), Some((_, _, Some(got)))) if t == got
+    )
+}
+
 /// True when writing `len` more bytes at `pos` would pass the declared `total`.
 pub fn overruns(pos: u64, len: u64, total: Option<u64>) -> bool {
     total.map(|t| pos.saturating_add(len) > t).unwrap_or(false)
@@ -646,6 +655,16 @@ mod tests {
 
     fn inside(slice: (u64, u64), ranges: &[(u64, u64)]) -> bool {
         ranges.iter().any(|r| slice.0 >= r.0 && slice.0 + slice.1 <= r.1)
+    }
+
+    #[test]
+    fn a_plain_range_resume_needs_the_saved_total_in_the_206() {
+        let h = |cr: Option<&str>| Headers { content_range: cr.map(str::to_string), ..Headers::default() };
+        assert!(bare_resume_holds(&h(Some("bytes 1000-3999/4000")), Some(4000)));
+        assert!(!bare_resume_holds(&h(Some("bytes 1000-4499/4500")), Some(4000)));
+        assert!(!bare_resume_holds(&h(Some("bytes 1000-3999/*")), Some(4000)), "an unknown total proves nothing");
+        assert!(!bare_resume_holds(&h(None), Some(4000)));
+        assert!(!bare_resume_holds(&h(Some("bytes 1000-3999/4000")), None));
     }
 
     #[test]
