@@ -385,7 +385,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         <View style={styles.centered}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
           <View style={styles.loadingBar}>
-            <ProgressBar indeterminate accessibilityLabel="Reading the video" />
+            <ProgressBar indeterminate decorative />
           </View>
           <Button label="Cancel" variant="ghost" onPress={close} />
         </View>

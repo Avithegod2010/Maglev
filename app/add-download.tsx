@@ -452,9 +452,9 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Reading the video…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">Reading the video…</Text>
           <View style={styles.loadingBar}>
-            <ProgressBar indeterminate accessibilityLabel="Reading the video" />
+            <ProgressBar indeterminate decorative />
           </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
@@ -467,9 +467,9 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Checking the link…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">Checking the link…</Text>
           <View style={styles.loadingBar}>
-            <ProgressBar indeterminate accessibilityLabel="Checking the link" />
+            <ProgressBar indeterminate decorative />
           </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>

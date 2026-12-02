@@ -31,6 +31,8 @@ export interface ProgressBarProps {
   tone?: ProgressTone;
   indeterminate?: boolean;
   accessibilityLabel?: string;
+  /** Hide the bar from screen readers: a heading, live region or card label next to it already says what it says. */
+  decorative?: boolean;
   testID?: string;
   /**
    * Identity of what the bar shows (a torrent id). When it changes, the fill jumps instead of
@@ -39,7 +41,7 @@ export interface ProgressBarProps {
   resetKey?: string;
 }
 
-export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, testID, resetKey }: ProgressBarProps) {
+export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey }: ProgressBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [w, setW] = useState(0);
@@ -52,11 +54,14 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
   // Material 3's indeterminate bar: a long and a short segment cross the track on one shared clock.
   const primaryW = w * PRIMARY_SHARE;
   const secondaryW = w * SECONDARY_SHARE;
-  // A bar that was busy a moment ago grows from empty instead of jumping to its first amount.
-  const wasIndeterminate = useRef(indeterminate);
-  const enterFrom = wasIndeterminate.current && !indeterminate ? 0 : undefined;
+  // A bar that was busy a moment ago on the same download grows from empty instead of jumping to its
+  // first amount. Not on finish (a bar going full must not drain and refill), and not when a recycled
+  // list row now shows another download (the key changed, so the remembered state is dropped).
+  const busyBefore = useRef({ indeterminate, key: resetKey });
+  if (busyBefore.current.key !== resetKey) busyBefore.current = { indeterminate, key: resetKey };
+  const enterFrom = busyBefore.current.indeterminate && !indeterminate && p < 1 ? 0 : undefined;
   useEffect(() => {
-    wasIndeterminate.current = indeterminate;
+    busyBefore.current.indeterminate = indeterminate;
   }, [indeterminate]);
 
   // A bar that comes back (indeterminate again, or the screen focused again) gets its sweeps again.
@@ -80,16 +85,24 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
   }, [sweeping, sweeps, w, clock]);
 
   // Each segment eases across its own stretch of the cycle, then waits off the track for the other.
-  const primaryX = clock.interpolate({ inputRange: [0, 0.6, 1], outputRange: [-primaryW, w, w], easing: SWEEP_EASING });
-  const secondaryX = clock.interpolate({ inputRange: [0, 0.25, 0.85, 1], outputRange: [-secondaryW, -secondaryW, w, w], easing: SWEEP_EASING });
+  const primaryX = useMemo(
+    () => clock.interpolate({ inputRange: [0, 0.6, 1], outputRange: [-primaryW, w, w], easing: SWEEP_EASING }),
+    [clock, primaryW, w],
+  );
+  const secondaryX = useMemo(
+    () => clock.interpolate({ inputRange: [0, 0.25, 0.85, 1], outputRange: [-secondaryW, -secondaryW, w, w], easing: SWEEP_EASING }),
+    [clock, secondaryW, w],
+  );
 
   return (
     <View
       style={styles.track}
       testID={testID}
       onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}
-      accessibilityRole="progressbar"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityRole={decorative ? undefined : 'progressbar'}
+      accessibilityLabel={decorative ? undefined : accessibilityLabel}
+      importantForAccessibility={decorative ? 'no-hide-descendants' : undefined}
+      accessibilityElementsHidden={decorative || undefined}
       accessibilityValue={indeterminate ? undefined : { min: 0, max: 100, now: Math.round(p * 100) }}
     >
       {indeterminate && sweeping ? (

@@ -197,9 +197,9 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     return (
       <Screen title={C.title} onBack={onClose}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>{C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.reading}</Text>
           <View style={styles.loadingBar}>
-            <ProgressBar indeterminate accessibilityLabel="Reading the playlist" />
+            <ProgressBar indeterminate decorative />
           </View>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
         </View>
@@ -386,7 +386,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     return (
       <Screen title={C.title} onBack={onClose}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>{C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.reading}</Text>
         </View>
       </Screen>
     );
