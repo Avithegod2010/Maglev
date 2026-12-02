@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const stripKotlinComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 let failed = 0;
@@ -176,7 +176,18 @@ check('the snapshot carries stream and mux_needed', () => {
   const driver = read('native/maglev-core/src/http_dl/driver.rs');
   assert(/"stream": r\.stream/.test(driver) && /"segments_done"/.test(driver) && /"segments_total"/.test(driver), 'stream object');
   assert(/"mux_needed":/.test(driver), 'mux_needed');
+  assert(/"extract_audio": r\.extract_audio/.test(driver), 'extract_audio');
   assert(/E::Verifying|S::Verifying, E::MuxFailed/.test(machine) || /\(S::Verifying, E::MuxFailed\)/.test(machine), 'MuxFailed row');
+});
+
+check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
+  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
+  assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
+  assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');
+  assert(/StreamMuxer\.extractAudio\(/.test(host), 'EngineHost calls StreamMuxer.extractAudio');
+  assert(/fun extractAudio\(/.test(muxer) && /firstTrack\(ex, "audio\/"\)/.test(muxer), 'StreamMuxer extracts audio track cleanly');
+  assert(types.includes('extractAudio?: boolean'), 'TS types expose extractAudio');
 });
 
 check('the contract test runs with npm test', () => {
