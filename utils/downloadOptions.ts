@@ -1,6 +1,9 @@
 import { formatBytes } from '../constants/format';
 import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites';
 
+/** What one download is: the picture and sound, or the sound alone. */
+export type DownloadMode = 'video' | 'audio';
+
 /** A read answer is usable for a download for this long: site links expire (the same 10 minutes the native read cache keeps). */
 export const OPTIONS_FRESH_MS = 10 * 60 * 1000;
 
@@ -22,16 +25,40 @@ export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height'>): str
   return o.audioOnly ? 'audio' : String(o.height);
 }
 
+/** The Video | Audio switch: only when the video has both a picture row and an audio row. */
+export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: boolean; hasAudio: boolean } {
+  return { hasVideo: options.some((o) => !o.audioOnly), hasAudio: options.some((o) => o.audioOnly) };
+}
+
+/**
+ * The "You'll get" line under the choices, from what is picked and nothing else: "1080p video, English sound, 2
+ * subtitles · about 252 MB", "M4A audio, Small quality · about 4 MB". The sound language shows only when the video
+ * has more than one; the sound quality only when there is a choice. The size is "size unknown" when the site gave none.
+ */
+export function youllGet(p: {
+  mode: DownloadMode;
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes'>;
+  soundLanguage: string | null;
+  soundQuality: 'small' | 'normal' | null;
+  subtitleCount: number;
+}): string {
+  const parts: string[] = [];
+  if (p.mode === 'audio') {
+    parts.push('M4A audio');
+    if (p.soundQuality) parts.push(`${p.soundQuality === 'small' ? 'Small' : 'Normal'} quality`);
+  } else {
+    parts.push(p.picked.height ? `${p.picked.height}p video` : 'Video');
+    if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
+    if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
+  }
+  const size = p.picked.estBytes ? `about ${formatBytes(p.picked.estBytes)}` : 'size unknown';
+  return `${parts.join(', ')} · ${size}`;
+}
+
 /** The Languages row's value: the picked names, or "None". */
 export function subtitleSummary(picked: readonly string[]): string {
   if (picked.length === 0) return 'None';
   return picked.map((l) => languageName(l) || l).join(', ');
-}
-
-/** The footer's size line: "About 240 MB", "About 240 MB, plus subtitles", "Plus subtitles", or nothing when unknown. */
-export function footerSize(estBytes: number | null, withSubtitles: boolean): string | null {
-  if (estBytes) return `About ${formatBytes(estBytes)}${withSubtitles ? ', plus subtitles' : ''}`;
-  return withSubtitles ? 'Plus subtitles' : null;
 }
 
 /** The site's own subtitle tracks, then the ones it made automatically. */
@@ -52,6 +79,9 @@ export const OPTIONS_COPY = {
   readThis: 'Read this video',
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
   video: 'Video',
+  audio: 'Audio',
+  youllGet: "You'll get",
+  saves: 'Download saves',
   sound: 'Sound',
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',

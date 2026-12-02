@@ -8,7 +8,7 @@ import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { banners, empty, mobileDataLine, notices } from '../constants/copy';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -17,12 +17,14 @@ import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils
 import { effectiveLanguages } from '../utils/subtitles/prefs';
 import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
+import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, OPTIONS_HARD_LIMIT_MS, answerIsFresh, footerSize, msUntilStale, optionKey, splitSubtitles, subtitleSummary,
+  OPTIONS_COPY as C, OPTIONS_HARD_LIMIT_MS, answerIsFresh, modeChoices, msUntilStale, optionKey, splitSubtitles,
+  subtitleSummary, youllGet, type DownloadMode,
 } from '../utils/downloadOptions';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultSubtitlePicks, engineHeaders, errorEndsHere,
-  languageName, partsOption, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
+  languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
   videoSiteErrorAction, videoSiteErrorMessage, videoSiteName, type SoundQuality, type VideoSiteOption,
 } from '../utils/videoSites';
 
@@ -56,6 +58,8 @@ export default function DownloadOptionsScreen() {
   const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
   const { defaultStoragePath, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
+  // The Video sites defaults are where this screen starts; every change below is for this download only.
+  const [videoPrefs] = useBrowserPrefs();
 
   const [phase, setPhase] = useState<Phase>(url ? 'ask' : 'error');
   const [errorCode, setErrorCode] = useState<string | null>(url ? null : 'SITE_FAILED');
@@ -66,6 +70,7 @@ export default function DownloadOptionsScreen() {
   const [trackKey, setTrackKey] = useState<string | null>(null);
   const [tier, setTier] = useState<SoundQuality | null>(null);
   const [pickKey, setPickKey] = useState<string | null>(null);
+  const [mode, setMode] = useState<DownloadMode>(videoPrefs.videoType);
   const [baseName, setBaseName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [subsOn, setSubsOn] = useState(false);
@@ -101,7 +106,13 @@ export default function DownloadOptionsScreen() {
 
   const info = useMemo(() => (raw ? buildVideoSiteInfo(raw, { track: trackKey }) : null), [raw, trackKey]);
   const displayed = useMemo(() => (info ? (tier ? applySoundQuality(info, tier) : info.options) : []), [info, tier]);
-  const picked: VideoSiteOption | null = displayed.find((o) => optionKey(o) === pickKey) ?? displayed[0] ?? null;
+  const choices = modeChoices(displayed);
+  // A video with no audio row can't be saved as Audio, and one with no picture row can only be.
+  const activeMode: DownloadMode = !choices.hasAudio ? 'video' : !choices.hasVideo ? 'audio' : mode;
+  const audioRow = displayed.find((o) => o.audioOnly) ?? null;
+  const videoRows = displayed.filter((o) => !o.audioOnly);
+  const picked: VideoSiteOption | null =
+    activeMode === 'audio' ? audioRow : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality) ?? displayed[0] ?? null);
   const activeTier: SoundQuality = tier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
   const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(picked?.estBytes ?? null, phase === 'open');
@@ -160,9 +171,12 @@ export default function DownloadOptionsScreen() {
       setRaw(parsed);
       setReadAt(res.readAt);
       // A read again after the answer went stale keeps what you chose, where the new read still offers it.
-      setTrackKey((k) => (k && built.audioTracks.some((t) => t.key === k) ? k : null));
-      setPickKey((k) => (k && built.options.some((o) => optionKey(o) === k) ? k : optionKey(built.options[0])));
-      setBaseName((n) => (n && nameTouched ? n : suggestedBaseName(built, built.options[0])));
+      // The first read starts from the Sound language setting: the phone's language track when the video has one.
+      const phoneKey = videoPrefs.soundLanguage === 'phone' ? phoneTrackKey(built) : null;
+      setTrackKey((k) => (k && built.audioTracks.some((t) => t.key === k) ? k : phoneKey));
+      const start = defaultVideoOption(built.options, videoPrefs.streamQuality) ?? built.options[0];
+      setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
+      setBaseName((n) => (n && nameTouched ? n : suggestedBaseName(built, start)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(settings.subtitles))));
       setPhase('open');
     },
@@ -207,6 +221,13 @@ export default function DownloadOptionsScreen() {
     haptic('select');
     setPickKey(optionKey(o));
     if (info && !nameTouched) setBaseName(suggestedBaseName(info, o));
+  };
+
+  /** The Video | Audio switch: this download only, the setting stays. The file name follows the row it lands on. */
+  const switchMode = (next: DownloadMode) => {
+    setMode(next);
+    const row = next === 'audio' ? audioRow : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality));
+    if (info && row && !nameTouched) setBaseName(suggestedBaseName(info, row));
   };
 
   const pickLanguage = (key: string) => {
@@ -262,7 +283,7 @@ export default function DownloadOptionsScreen() {
       if (res.ok) {
         haptic('commit');
         // The subtitles are fetched in the background and saved next to the video when it finishes.
-        if (subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id);
+        if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id);
         router.dismissTo('/');
         return;
       }
@@ -331,8 +352,15 @@ export default function DownloadOptionsScreen() {
   const { own, auto } = splitSubtitles(info.subtitles);
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
+  const audioMode = activeMode === 'audio';
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
-  const size = footerSize(picked.estBytes, subsOn && subLangs.length > 0);
+  const summary = youllGet({
+    mode: activeMode,
+    picked,
+    soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
+    soundQuality: showSoundQuality ? activeTier : null,
+    subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
+  });
   const siteName = videoSiteName(url) ?? info.site;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null;
@@ -347,12 +375,21 @@ export default function DownloadOptionsScreen() {
           </View>
         </View>
 
+        {choices.hasVideo && choices.hasAudio ? (
+          <SegmentedControl<DownloadMode>
+            options={[{ value: 'video', label: C.video }, { value: 'audio', label: C.audio }]}
+            value={activeMode}
+            onChange={switchMode}
+            accessibilityLabel={C.saves}
+          />
+        ) : null}
+
         <View style={styles.labelRow}>
-          <Text style={styles.label}>{C.video}</Text>
+          <Text style={styles.label}>{audioMode ? C.audio : C.video}</Text>
           <ExperimentalTag />
         </View>
         <View style={styles.cards} accessibilityRole="radiogroup">
-          {displayed.map((o) => (
+          {(audioMode ? [picked] : videoRows).map((o) => (
             <RadioCard
               key={optionKey(o)}
               title={o.label}
@@ -380,7 +417,7 @@ export default function DownloadOptionsScreen() {
           />
         ) : null}
 
-        {info.subtitles.length > 0 ? (
+        {info.subtitles.length > 0 && !audioMode ? (
           <>
             <Text style={styles.label}>{C.subtitles}</Text>
             <ListRow
@@ -435,7 +472,7 @@ export default function DownloadOptionsScreen() {
       </ScrollView>
 
       <View style={styles.footer}>
-        {size ? <Text style={styles.footerSize}>{size}</Text> : null}
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
         <Button label={C.download} size="lg" fullWidth loading={adding} disabled={blocked} onPress={() => void download()} />
       </View>
 
