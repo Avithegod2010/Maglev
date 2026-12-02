@@ -251,6 +251,10 @@ section { padding: 56px 0; }
 .crumbs ol { align-items: center; }
 .crumbs a { display: inline-flex; align-items: center; min-height: 44px; color: var(--copy); }
 .cmp-full { padding-top: 32px; }
+.src-toggle { margin-top: 20px; }
+.src-toggle .notes { margin-top: 8px; }
+.src-toggle .src-h { margin-top: 24px; }
+.src-toggle .src-h:first-child { margin-top: 8px; }
 .notes { margin: 20px 0 0; padding-left: 1.4em; font-size: 0.875rem; color: var(--copy); overflow-wrap: anywhere; }
 .notes li { margin-top: 6px; }
 .notes b { color: var(--text); }

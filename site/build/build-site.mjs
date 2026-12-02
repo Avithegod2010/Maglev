@@ -514,6 +514,22 @@ function sourceItems(apps) {
     .join('\n');
 }
 
+/** Collapsible sources and footnotes under a comparison table so visitors aren't forced past long link lists. */
+function sourcesDrawer(foot, apps) {
+  const parts = [];
+  if (foot.length) parts.push(`${foot.length} ${foot.length === 1 ? 'note' : 'notes'}`);
+  parts.push(`${apps.length} ${apps.length === 1 ? 'app' : 'apps'}`);
+  return `    <details class="more src-toggle" id="sources">
+      <summary>Sources and notes (${parts.join(', ')})</summary>
+      <div class="more-body">
+${foot.length ? `        <ol class="notes">\n${foot.map((f) => `          <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n        </ol>\n` : ''}        <h3 class="src-h">Where each answer comes from</h3>
+        <ul class="sources">
+${sourceItems(apps)}
+        </ul>
+      </div>
+    </details>`;
+}
+
 function comparePage(d) {
   const url = abs('compare');
   const p = d.page;
@@ -547,7 +563,6 @@ function comparePage(d) {
       PERSON,
     ],
   };
-  const sources = sourceItems(d.apps);
   // Switching guides: one page per app people replace with Maglev, listed near the top so visitors see them.
   const appName = (id) => (d.apps.find((a) => a.id === id) || {}).name || id;
   const altList = (d.alternatives || []).length ? `
@@ -588,11 +603,7 @@ ${altList}
     <h2 id="table-title" class="h2">Feature by feature</h2>
     <p class="section-lede">${MARK.yes.replace('class="px s"', 'class="px s inl"')} Yes, ${MARK.partial.replace('class="px s"', 'class="px s inl"')} Partial, ${MARK.no.replace('class="px s"', 'class="px s inl"')} No, ${MARK.soon.replace('class="px s"', 'class="px s inl"')} Not yet (Maglev doesn't do this today; it may come in a later version). Anything an app's own pages don't list counts as No. The table scrolls sideways on small screens.</p>
     ${table}
-${foot.length ? `    <ol class="notes">\n${foot.map((f) => `      <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n    </ol>` : ''}
-    <h3 class="src-h">Where each answer comes from</h3>
-    <ul class="sources">
-${sources}
-    </ul>
+${sourcesDrawer(foot, d.apps)}
   </div>
 </section>
 ${(p.sections || []).length ? `
@@ -716,11 +727,7 @@ ${header(A, HOME, { current: 'compare' })}
     <h2 id="table-title" class="h2">Side by side</h2>
     <p class="section-lede">${(alt.homeGroups || []).length ? `${esc(other.name)}'s main area comes first, followed by where the two apps differ.` : 'Only the rows where the two apps differ.'} The <a href="${COMPARE}">full comparison</a> has every row.</p>
     ${table}
-${foot.length ? `    <ol class="notes">\n${foot.map((f) => `      <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n    </ol>` : ''}
-    <h3 class="src-h">Where each answer comes from</h3>
-    <ul class="sources">
-${sourceItems([maglev, other])}
-    </ul>
+${sourcesDrawer(foot, [maglev, other])}
   </div>
 </section>
 
