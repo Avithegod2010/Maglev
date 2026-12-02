@@ -15,15 +15,80 @@ class StreamMuxerTest {
     }
 
     @Test fun anEndedSourceLetsTheOtherFinish() {
-        assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(-1, 500))
-        assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(500, -1))
-        assertEquals(StreamMuxer.Source.NONE, StreamMuxer.nextSource(-1, -1))
+        assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(null, 500))
+        assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(500, null))
+        assertEquals(StreamMuxer.Source.NONE, StreamMuxer.nextSource(null, null))
+    }
+
+    @Test fun aNegativeSampleTimeIsNotTheEnd() {
+        // AAC priming and B-frame offsets give a first sample just below zero.
+        assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(0, -1_400))
+        assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(-5_000, 0))
+        assertEquals(-1_400L, StreamMuxer.timeBase(0, -1_400))
     }
 
     @Test fun theEarlierFirstSampleBecomesTimeZero() {
         assertEquals(1_400_000L, StreamMuxer.timeBase(1_500_000, 1_400_000))
-        assertEquals(1_500_000L, StreamMuxer.timeBase(1_500_000, -1))
-        assertEquals(0L, StreamMuxer.timeBase(-1, -1))
+        assertEquals(1_500_000L, StreamMuxer.timeBase(1_500_000, null))
+        assertEquals(0L, StreamMuxer.timeBase(null, null))
+    }
+
+    @Test fun aPartThatStopsWellShortOfItsDeclaredLengthIsCutOff() {
+        assertTrue(StreamMuxer.endsTooEarly(30_000_000, 60_000_000))
+        assertFalse(StreamMuxer.endsTooEarly(59_900_000, 60_000_000))
+        assertFalse(StreamMuxer.endsTooEarly(1_000_000, null))
+        assertFalse(StreamMuxer.endsTooEarly(0, 0))
+    }
+
+    @Test fun aFullDiskIsRecognisedThroughTheCauseChain() {
+        assertTrue(StreamMuxer.isOutOfSpace(RuntimeException("x", java.io.IOException("write failed: ENOSPC (No space left on device)"))))
+        assertFalse(StreamMuxer.isOutOfSpace(java.io.IOException("Permission denied")))
+    }
+
+    @Test fun roomForAJoinCountsTheMuxersExtraSpace() {
+        val gb = 1024L * 1024 * 1024
+        assertFalse(StreamMuxer.roomForWork(gb, 2 * gb + 40 * 1024 * 1024, 100 * gb, 0, 100 * gb))
+        assertTrue(StreamMuxer.roomForWork(gb, 3 * gb, 100 * gb, 0, 100 * gb))
+    }
+
+    @Test fun h264FromAnyContainerIsWrittenWithLengthPrefixes() {
+        // Media3's extractors give start-code (Annex B) samples for mp4, fMP4, WebM and MPEG-TS alike.
+        val sps = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1F, 0xAC.toByte(), 0xD9.toByte(), 0x40, 0x50, 0x05, 0xBB.toByte(), 0x01, 0x10)
+        val pps = byteArrayOf(0, 0, 0, 1, 0x68, 0xEB.toByte(), 0xE3.toByte(), 0xCB.toByte(), 0x22, 0xC0.toByte())
+        val format = androidx.media3.common.Format.Builder()
+            .setSampleMimeType("video/avc").setWidth(1280).setHeight(720)
+            .setInitializationData(listOf(sps, pps)).build()
+        val file = java.io.File.createTempFile("annexb", ".mp4")
+        try {
+            java.io.FileOutputStream(file).use { out ->
+                val muxer = StreamMuxer.newMuxer(out)
+                val track = muxer.addTrack(format)
+                val nal = byteArrayOf(0x65, 1, 2, 3, 4, 5)
+                val sample = java.nio.ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1) + nal)
+                muxer.writeSampleData(track, sample, androidx.media3.muxer.BufferInfo(0, sample.remaining(), 1))
+                try {
+                    muxer.close()
+                } catch (e: RuntimeException) {
+                    throw AssertionError("close failed: $e at ${e.stackTrace.take(6).joinToString(" | ")} cause=${e.cause}", e)
+                }
+            }
+            val bytes = file.readBytes()
+            assertTrue("no mdat box", indexOf(bytes, "mdat".toByteArray()) > 0)
+            val prefixed = byteArrayOf(0, 0, 0, 6, 0x65, 1, 2, 3, 4, 5)
+            val startCode = byteArrayOf(0, 0, 0, 1, 0x65, 1, 2, 3, 4, 5)
+            assertTrue("the sample must start with a 4-byte length", indexOf(bytes, prefixed) >= 0)
+            assertEquals("a start code must not reach the file", -1, indexOf(bytes, startCode))
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+            return i
+        }
+        return -1
     }
 
     @Test fun onlyRealRotationsAreApplied() {
@@ -73,6 +138,10 @@ class StreamMuxerTest {
         assertTrue(StreamMuxer.canJoinCodecs("hvc1.1.6.L93", "mp4a.40.2"))
         assertEquals(StreamMuxer.OPUS_IN_MP4, StreamMuxer.canJoinCodecs("vp09.00.40.08", "opus"))
         assertFalse(StreamMuxer.canJoinCodecs("vp8", "mp4a.40.2"))
+        assertFalse(StreamMuxer.canJoinCodecs("vp09.02.50.10", "mp4a.40.2"))
+        assertFalse(StreamMuxer.canJoinCodecs("vp09.01.40.08", "mp4a.40.2"))
+        assertFalse(StreamMuxer.canJoinCodecs("avc1.640028", "mp4a.69"))
+        assertFalse(StreamMuxer.canJoinCodecs("avc1.640028", "mp4a.a5"))
         assertFalse(StreamMuxer.canJoinCodecs("none", "mp4a.40.2"))
         assertFalse(StreamMuxer.canJoinCodecs(null, null))
     }
@@ -89,13 +158,6 @@ class StreamMuxerTest {
 
     // ---- reading the parts -----------------------------------------------------------------------------------
 
-    @Test fun mpegTsIsRecognisedByItsSyncBytes() {
-        val ts = ByteArray(189).also { it[0] = 0x47; it[188] = 0x47 }
-        assertTrue(StreamMuxer.looksLikeMpegTs(ts, 189))
-        assertFalse(StreamMuxer.looksLikeMpegTs(ts, 100))
-        assertFalse(StreamMuxer.looksLikeMpegTs(ByteArray(189), 189))
-    }
-
     @Test fun vp9SetupGetsALevelForThePictureSize() {
         val hd = StreamMuxer.vp9Setup(1920, 1080)
         val uhd = StreamMuxer.vp9Setup(3840, 2160)
@@ -103,5 +165,7 @@ class StreamMuxerTest {
         assertEquals(40.toByte(), hd[5])
         assertEquals(50.toByte(), uhd[5])
         assertEquals(8.toByte(), uhd[8])
+        assertEquals(51.toByte(), StreamMuxer.vp9Setup(3840, 2160, 60f)[5])
+        assertEquals(2.toByte(), StreamMuxer.vp9Setup(1920, 1080, 30f, 10)[2])
     }
 }
