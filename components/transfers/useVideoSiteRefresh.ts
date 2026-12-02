@@ -31,6 +31,7 @@ export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownl
       headers: engineHeaders(option.video),
       pageUrl,
       ...(parts ? { parts } : {}),
+      ...(option.extractAudio ? { extractAudio: true } : {}),
     });
     return out.ok;
   } catch {

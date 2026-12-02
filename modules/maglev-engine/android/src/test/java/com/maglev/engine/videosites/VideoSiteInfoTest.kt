@@ -25,9 +25,10 @@ class VideoSiteInfoTest {
 
     @Test fun xAndInstagramMatchTheAppPick() {
         val x = VideoSiteInfo.build(fixture("x"))
-        assertEquals("360:http-832,180:http-256", x.options.joinToString(",") { "${it.height}:${it.id}" })
+        assertEquals("360:http-832,180:http-256,null:audio-extract-http-256", x.options.joinToString(",") { "${it.height}:${it.id}" })
         assertEquals(4843570L, x.options.first().estBytes)
         val ig = VideoSiteInfo.build(fixture("instagram"))
-        assertEquals("2", ig.options.joinToString(",") { it.id })
+        assertEquals("2,audio-extract-2", ig.options.joinToString(",") { it.id })
+        assertEquals(true, VideoSiteInfo.addOptions(ig, ig.options.last(), "https://www.instagram.com/reel/a/", null)["extractAudio"])
     }
 }

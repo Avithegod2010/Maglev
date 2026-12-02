@@ -12,16 +12,20 @@ fix/<area>-<task>
 | Branch | What lands there | Who merges |
 |---|---|---|
 | `feature/…`, `fix/…` | One change. Branch from `dev`. | You open a PR against `dev`. |
-| `dev` | Every accepted change. CI builds one ABI (arm64-v8a) here to keep runs short. | The maintainer, once CI is green. |
+| `dev` | Every accepted change. CI builds the three ABIs and the universal APK here; pull requests into `dev` build arm64-v8a only. | The maintainer, once CI is green. |
 | `main` | Releases only. Reached by a PR from `dev`, never a direct push. | The maintainer, once every CI check on the PR is green. |
 
-On a PR into `main` and on `main` itself, CI builds the three ABIs (arm64-v8a, armeabi-v7a, x86_64) plus the universal APK and the app bundle for the Accrescent APK set. A push to `main` re-signs the APKs and bundle the PR already built when nothing changed after the merge (jobs `reuse` and `sign` in `.github/workflows/ci.yml`), so the release ships the bytes the PR tested. See [Signing](#signing).
+On a PR into `main` and on `main` itself, CI builds the three ABIs (arm64-v8a, armeabi-v7a, x86_64) plus the universal APK. A push to `main` re-signs the APKs the PR already built when nothing changed after the merge (jobs `reuse` and `sign` in `.github/workflows/ci.yml`), so the release ships the bytes the PR tested. See [Signing](#signing).
+
+The Accrescent APK set is off: Accrescent isn't accepting new developers, and its rules forbid an app that updates itself. No pull request, push or release builds the app bundle unless asked. Start CI by hand with `accrescent: true` to build the bundle and try the set with the test key, or start the release workflow by hand from the tag with `accrescent: true` to build the APKs there (instead of reusing main's) together with the release-signed set, which is then attached as `Maglev-<tag>.apks`.
 
 Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search): …`, `docs: …`. Keep commits atomic: one concern each.
 
 ## Required checks
 
 Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
+
+Models no longer holds up the other jobs: it runs next to them, so the APK build starts at once. Being required is what keeps a failing model from merging. On a pull request into `dev` it checks the must-pass models and every spec folder that changed; on a pull request into `main` it checks every model (see [testing.md](testing.md#what-ci-runs)). A nightly CI run (02:17 UTC) checks every model and builds every ABI on `dev`'s tree. GitHub runs scheduled workflows only on the default branch, `main`, so the run appears under `main` with the event `schedule`, and its jobs check out `dev`. It only reads the build caches (Gradle, Cargo, C++, npm); only pushes to `dev` and `main` write them, each push then deletes the older copies (job Prune old caches), and a closed pull request's caches are deleted by `cache-cleanup.yml`.
 
 ## Versions
 
@@ -65,9 +69,9 @@ What the release workflow does:
 | Check the tag | `node scripts/bump-version.js check <tag>` refuses a tag that doesn't match `app.json`. |
 | Check the notes | `node scripts/release-notes.js build <tag>` fails when `release-notes/<version>.md` is missing or malformed. |
 | Legacy reach | `node scripts/check-updater-reach.js <tag>` loads the updater of every earlier tag from 0.23 on and checks it offers the release to every ABI, or, for a tag none of them reads, that none can see it. |
-| Get the APKs | Reuses the APKs CI built for the same commit on `main`. If that run is missing, failed or expired, it builds them itself. |
+| Get the APKs | Reuses the APKs CI built for the same commit on `main` (that run passed its models, or skipped them because the pull request's run had checked every model on the same tree). If that run is missing, failed or expired, it checks every model (**Models (fallback build)**) and then builds them itself. |
 | Manifest | In the `release-signing` environment: `scripts/update-manifest.js build` reads every release-signed APK with `aapt2` (versionCode, minSdk, ABI) and hashes it, adds every release ever pulled, then the legacy limits run on the real APKs (`check-updater-reach.js <tag> --manifest`: minSdk at most 24, every APK at most 150 MB, versionCode above every earlier release), then 1.1.2's window with this release added (`window --manifest`). Only then is it signed with `MAGLEV_UPDATE_KEY` and checked with the pinned public keys, and with the stepping stone's own parsing rules (`scripts/lib/stone-manifest.js`): a manifest the stone would read differently is refused. |
-| Publish | Names the APKs `Maglev-<tag>-<abi>.apk`, checks them against the signed manifest, writes `SHA256SUMS`, and creates the release **as a draft** with the four APKs, `Maglev-<tag>.apks` when the signed APK set exists, `maglev-update.json`, its `.sig` and the notes. It refuses a tag that is already published. |
+| Publish | Names the APKs `Maglev-<tag>-<abi>.apk`, checks them against the signed manifest, writes `SHA256SUMS`, and creates the release **as a draft** with the four APKs, `maglev-update.json`, its `.sig` and the notes (plus `Maglev-<tag>.apks` only on a run started by hand with `accrescent: true`). It refuses a tag that is already published. |
 | Check, then publish | `update-manifest.js check-release` compares GitHub's digest and size of every APK, and the manifest's bytes, with what was built. 1.1.2's window is checked again, now under the `releases` lock that publishing and pulling share. Then the draft is published with `make_latest` passed explicitly (`true` only for `v<major>.<minor>`). GitHub keeps only one run waiting for the lock: a third run cancels the waiting one, which then has to be run again. |
 | After publishing | The manifest downloads without a token and verifies; `GET /releases/latest` returns the newest `v<major>.<minor>` that 0.23 to 1.0 can install (`check-updater-reach.js latest`); 1.1.2's window still holds the newest release it can install (`window`). |
 | Draft superseded releases | Off. Waits for the fork test in [the design](designs/updater-never-strand.md#the-11-to-112-horizon); switched on by the repository variable `UPDATER_DRAFT_SUPERSEDED=true`. |
@@ -180,7 +184,7 @@ Only builds of `main`, `dev` and `v*` tags are signed with the release key. Ever
 | `MAGLEV_KEY_ALIAS` | The key alias |
 | `MAGLEV_KEY_PASSWORD` | The key password |
 
-**No build job sees the release key.** The jobs that run npm and Gradle sign with the test key in `android-test-key/` (its password `maglev-test` is in `ci.yml` on purpose). The job **Sign with the release key** then re-signs the finished APKs with `apksigner` (v2 and v3, no v1, the same schemes Gradle uses) and builds the Accrescent APK set from the bundle with `bundletool`. It runs none of the repository's build code. Re-signing replaces only the signature: the job checks that every file inside each APK is unchanged and still 16 KB aligned. Every job that signs with the release key checks each APK it produced against the certificate pinned in `update/ReleaseSigner.kt` and fails on anything else. The job that builds with the test key fails if an APK carries any other key, so a `com.maglev.pr` build can never carry the release key.
+**No build job sees the release key.** The jobs that run npm and Gradle sign with the test key in `android-test-key/` (its password `maglev-test` is in `ci.yml` on purpose). The job **Sign with the release key** then re-signs the finished APKs with `apksigner` (v2 and v3, no v1, the same schemes Gradle uses). It runs none of the repository's build code. Re-signing replaces only the signature: the job checks that every file inside each APK is unchanged and still 16 KB aligned. Every job that signs with the release key checks each APK it produced against the certificate pinned in `update/ReleaseSigner.kt` and fails on anything else. The job that builds with the test key fails if an APK carries any other key, so a `com.maglev.pr` build can never carry the release key.
 
 **Why `com.maglev.pr`.** Android only installs an update signed with the same key as the installed app, and two apps with different ids live side by side. A PR build ("Maglev PR" in the launcher) installs next to the real app, with its own data and settings, and never needs anything uninstalled. `plugins/withPrBuild.js` sets it when `MAGLEV_APP_VARIANT=pr` at prebuild: only the application id changes (`applicationIdSuffix ".pr"`); the Kotlin namespace stays `com.maglev`. Both apps answer `maglev://`, `magnet:` and `.torrent` links, so with both installed Android asks which one to open. They share the public `Download/Maglev` folder if both use it. A PR build shows "built by someone else" in Settings → Updates and never downloads an update, because the test key isn't the release key.
 
@@ -200,11 +204,11 @@ Android only installs an update signed with the same key as the installed app. L
 
 | Channel | How it gets builds | Notes |
 |---|---|---|
-| GitHub Releases | The release workflow attaches four APKs, the APK set, `maglev-update.json` with its `.sig`, and `SHA256SUMS`. | The source for every other channel. |
+| GitHub Releases | The release workflow attaches four APKs, `maglev-update.json` with its `.sig`, and `SHA256SUMS`. | The source for every other channel. |
 | Obtainium | Reads GitHub Releases directly. | No work per release. |
 | Self-hosted F-Droid repo | `pages.yml` runs `scripts/build-fdroid-repo.sh` and publishes it under `/fdroid/repo` on the project site. | Refreshes after each release, after each pull and once a day. Leaves out drafts, prereleases (so `beta` too) and every release in a verified manifest's pulled list. |
 | F-Droid main repo | Not listed yet. A draft recipe is in `distribution/fdroid/com.maglev.yml`, and `distribution/fdroid/NOTES.md` lists what still blocks it. | F-Droid builds from source, so a reproducible Rust build matters here. |
-| Accrescent | Takes the signed APK set (`Maglev-<tag>.apks`), built on `main` with the release key. | The set uses the base versionCode (digit 0). |
+| Accrescent | Not listed; the build is off by default — Accrescent isn't accepting new developers, and its rules forbid self-updaters. | The release workflow started by hand with `accrescent: true` still builds a release-signed `Maglev-<tag>.apks` (base versionCode, digit 0). |
 
 When Maglev was installed by F-Droid, Obtainium, Accrescent or another store, the in-app updater sees it (`update/InstallSource.kt`; it also knows Google Play and other stores such as Aurora Store, Galaxy Store, Amazon Appstore, Xiaomi, Huawei and Oppo) and leaves updates to that app. It never downloads or installs an update over a store-managed install.
 

@@ -2135,6 +2135,14 @@ object EngineHost {
                         Log.i(TAG, "join $id: engine told ok=$ok accepted=$told, ${SystemClock.elapsedRealtime() - claimedAt} ms after the claim")
                         told
                     },
+                    extract = { src, o ->
+                        if (c == null) {
+                            StreamMuxer.extractAudio(src, o)
+                        } else {
+                            val r = StreamMuxer.extractAudio(c, job.id, src, o)
+                            Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
+                        }
+                    },
                 )
                 // The download was removed, or Rust couldn't be told: let the next poll try again if it still waits.
                 if (outcome == MuxOutcome.NOT_REPORTED) muxTracker.release(job.id)
