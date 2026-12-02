@@ -419,6 +419,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("version") { promise: Promise ->
             native(promise) { NativeCore.nativeVersion() }
         }
+        AsyncFunction("sortPreview") { request: Map<String, Any?>, promise: Promise ->
+            native(promise) { NativeCore.nativeSortPreview(Json.toJson(Json.snakeify(request))) }
+        }
 
         // endregion
 

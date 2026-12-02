@@ -3,6 +3,7 @@ import { REPO_URL } from '../components/settings/StarTicket';
 export const LICENCE_URL = `${REPO_URL}/blob/main/LICENSE`;
 
 export const SPONSORS_URL = 'https://github.com/sponsors/Kaos599';
+export const KOFI_URL = 'https://ko-fi.com/kaos599';
 export const UPI_ID = 'dayal.28@superyes';
 // The UPI ID stays literal: its @ must not be escaped. Name and note are escaped. No amount, so the payer chooses it.
 export const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')}&tn=${encodeURIComponent('Maglev tip')}&cu=INR`;
@@ -46,6 +47,13 @@ export const aboutExtrasCopy = {
       linkCopied: "Couldn't open the link. Link copied.",
       linkFailed: (url: string) => `Couldn't open the link. ${url}`,
     },
+    kofi: {
+      title: 'Ko-fi',
+      subtitle: 'One-time tips',
+      hint: 'Opens Ko-fi',
+      linkCopied: "Couldn't open the link. Link copied.",
+      linkFailed: (url: string) => `Couldn't open the link. ${url}`,
+    },
     upi: {
       title: 'UPI',
       subtitle: 'Scan the code or open your UPI app',
@@ -64,7 +72,7 @@ export const aboutExtrasCopy = {
     ticket: {
       top: 'FREE · NO ADS · OPEN SOURCE',
       title: 'Enjoying Maglev? Support it',
-      body: 'GitHub Sponsors or UPI. Every bit keeps it going.',
+      body: 'GitHub Sponsors, Ko-fi or UPI. Every bit keeps it going.',
       stub: 'TIP',
       label: 'Enjoying Maglev? Support it',
       hint: 'Opens the support options',

@@ -12,12 +12,24 @@
    The scheduler tick is split in three steps, because the user's pause and resume
    don't wait for it: TickPlans (snapshot and plan under the tick lock),
    TickApplies (write paused_by) and TickFinishes (the awaited librqbit pause or
-   unpause returns). Anything you or Kotlin do can land between them. *)
+   unpause returns). Anything you or Kotlin do can land between them.
+
+   A second torrent can be moving its files to another folder. do_move takes the
+   tick lock to pause it (MovePauses), copies without the lock (MoveCopies), and
+   takes the lock again to point the torrent at the new folder (MoveSwaps). While
+   it copies, other callers can take the lock: the free-space poll clearing
+   storage_full (HealthCheckedBeforeLock, then ClearHealth) and the file scan's
+   recheck (ScanCheckedBeforeLock, then ScanRechecks). Each checked for the move
+   before waiting for the lock, and must check again once it has the lock. *)
 
 CONSTANTS
-  DESIGN  \* "shipped", "overrideBypassesAll", "overrideLeaksToSeeding",
-          \* "userPauseOverwritten", "noGenGuard", "noTickLoop" or
-          \* "maintenanceNoRecheck"
+  DESIGN, \* "shipped", "overrideBypassesAll", "overrideLeaksToSeeding",
+          \* "userPauseOverwritten", "noGenGuard", "noTickLoop",
+          \* "maintenanceNoRecheck", "moveHoldsTickLock" or "noMoveRecheck"
+  CALLERS \* TRUE: model the callers that take the tick lock during a move's copy (set_health
+          \* and the file scan's recheck). Their steps are single steps under the lock, so they
+          \* never hold off a tick; the temporal check leaves them out to stay fast, and
+          \* MoveCallers.cfg checks the rules with them.
 
 Exemptable    == {"wifi_only", "battery", "schedule", "seed_metered"}
 NonExemptable == {"vpn_required", "storage_full", "startup"}
@@ -41,11 +53,18 @@ VARIABLES
   planRun,              \* the plan's running value
   planBy,               \* the plan's paused_by value
   kick,                 \* noTickLoop only: a caller is waiting to start a tick (always FALSE otherwise)
-  maint                 \* TRUE while the engine holds the tick lock with the torrent briefly paused
+  maint,                \* TRUE while the engine holds the tick lock with the torrent briefly paused
                         \* (remove files, find more peers, forget files' data)
+  move,                 \* the second torrent's move: "none", "copying" (MovePauses done, files being
+                        \* copied) or "copied" (waiting for the lock to swap); state MOVING
+  movedRunning,         \* the second torrent: librqbit is running it or checking its files
+  waiting               \* the second torrent: a caller that found no move before it waited for the
+                        \* tick lock: "none", "health" (set_health) or "scan" (scan_one)
+
+MoveVars == <<move, movedRunning, waiting>>
 
 vars == <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-          tick, owed, touched, planAct, planRun, planBy, kick, maint>>
+          tick, owed, touched, planAct, planRun, planBy, kick, maint, MoveVars>>
 
 TypeOK ==
   /\ phase \in {"downloading", "seeding"}
@@ -63,6 +82,9 @@ TypeOK ==
   /\ planBy \in ({"none", "user"} \cup AllBlocks)
   /\ kick \in BOOLEAN
   /\ maint \in BOOLEAN
+  /\ move \in {"none", "copying", "copied"}
+  /\ movedRunning \in BOOLEAN
+  /\ waiting \in {"none", "health", "scan"}
 
 \* Exact Rust tag_blocks(tag, facts) logic from scheduler.rs.
 TagBlocks(tag, ph, exempt) ==
@@ -110,11 +132,20 @@ Init ==
   /\ planBy = "none"
   /\ kick = FALSE
   /\ maint = FALSE
+  /\ move = "none"
+  /\ movedRunning = FALSE
+  /\ waiting = "none"
 
 \* The shipped engine ticks every second (start_tick_loop), so an owed tick always starts.
 \* noTickLoop is a rejected design with no loop: only tick_soon starts a tick, and it gives up
 \* when a tick is already in flight instead of waiting for the lock.
 NoLoop == DESIGN = "noTickLoop"
+MoveEnabled == DESIGN \in {"shipped", "moveHoldsTickLock", "noMoveRecheck"}
+MoveBlocksTick == DESIGN = "moveHoldsTickLock"
+\* Callers that take the tick lock and then touch the torrent check for a move again once they hold it.
+RechecksMoveAfterLock == DESIGN /= "noMoveRecheck"
+\* The tick lock is free: no tick, maintenance or (moveHoldsTickLock only) move holds it.
+LockFree == tick = "idle" /\ ~maint /\ ~(MoveBlocksTick /\ move /= "none")
 \* kick' for an action that calls tick_soon.
 KickAfter(inFlightGivesUp) == NoLoop /\ ~(inFlightGivesUp /\ tick /= "idle")
 
@@ -128,7 +159,7 @@ RuleTurnsOn(t) ==
   /\ blocks' = blocks \cup {t}
   /\ owed' = TRUE
   /\ kick' = (kick \/ KickAfter(TRUE))
-  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars, maint>>
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars, maint, MoveVars>>
 
 \* Kotlin lifts a rule block when the condition clears.
 RuleTurnsOff(t) ==
@@ -136,7 +167,7 @@ RuleTurnsOff(t) ==
   /\ blocks' = blocks \ {t}
   /\ owed' = TRUE
   /\ kick' = (kick \/ KickAfter(TRUE))
-  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars, maint>>
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, TickVars, maint, MoveVars>>
 
 \* The user pauses the transfer: sets paused_by = "user", clears allowed_anyway and pauses
 \* librqbit right away, without waiting for the tick.
@@ -148,7 +179,7 @@ YouPause ==
   /\ allowedAnyway' = FALSE
   /\ allowedAnywaySeeding' = FALSE
   /\ touched' = TRUE
-  /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy, kick, maint>>
+  /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy, kick, maint, MoveVars>>
 
 \* The user taps Resume (without override): clears paused_by, and the next tick decides.
 YouResume ==
@@ -158,7 +189,7 @@ YouResume ==
   /\ owed' = TRUE
   /\ touched' = TRUE
   /\ kick' = (kick \/ KickAfter(FALSE))
-  /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy, maint>>
+  /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy, maint, MoveVars>>
 
 \* The user taps "Resume anyway": sets allowed_anyway (and remembers if already seeding), and the next tick decides.
 YouResumeAnyway ==
@@ -170,7 +201,7 @@ YouResumeAnyway ==
   /\ owed' = TRUE
   /\ touched' = TRUE
   /\ kick' = (kick \/ KickAfter(FALSE))
-  /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy, maint>>
+  /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy, maint, MoveVars>>
 
 \* A running download finishes. The next tick sees it.
 DownloadFinishes ==
@@ -179,10 +210,10 @@ DownloadFinishes ==
   /\ phase' = "seeding"
   /\ owed' = TRUE
   /\ kick' = (kick \/ KickAfter(FALSE))
-  /\ UNCHANGED <<running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks, TickVars, maint>>
+  /\ UNCHANGED <<running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks, TickVars, maint, MoveVars>>
 
 \* Engine restarts: nativeInit holds every transfer with "startup" until Kotlin evaluates governance.
-\* A tick that was running is gone.
+\* A tick or move that was running is gone.
 EngineRestarts ==
   /\ "startup" \notin blocks
   /\ blocks' = blocks \cup {"startup"}
@@ -191,14 +222,16 @@ EngineRestarts ==
   /\ touched' = FALSE
   /\ kick' = NoLoop
   /\ maint' = FALSE
+  /\ move' = "none"
+  /\ movedRunning' = FALSE
+  /\ waiting' = "none"
   /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding,
                  planAct, planRun, planBy>>
 
 \* The tick takes the tick lock, snapshots the facts under the meta lock and runs plan().
 \* The snapshot drops a download's "Resume anyway" once it has finished.
 TickPlans ==
-  /\ tick = "idle"
-  /\ ~maint
+  /\ LockFree
   /\ NoLoop => kick
   /\ kick' = FALSE
   /\ LET exempt == IF DESIGN = "overrideLeaksToSeeding" THEN allowedAnyway
@@ -212,7 +245,7 @@ TickPlans ==
   /\ tick' = "planned"
   /\ owed' = FALSE
   /\ touched' = FALSE
-  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnywaySeeding, blocks, maint>>
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnywaySeeding, blocks, maint, MoveVars>>
 
 \* apply_action writes paused_by under the meta lock, then starts the librqbit call.
 \* The shipped design skips the action when the user paused or resumed since the snapshot.
@@ -224,7 +257,7 @@ TickApplies ==
        ELSE /\ tick' = "idle"
             /\ UNCHANGED pausedBy
   /\ UNCHANGED <<phase, running, userPaused, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy, kick, maint>>
+                 owed, touched, planAct, planRun, planBy, kick, maint, MoveVars>>
 
 \* The awaited librqbit pause or unpause returns. The shipped design pauses again when the
 \* user paused while the unpause was in flight (their own pause found it still paused).
@@ -233,18 +266,17 @@ TickFinishes ==
   /\ running' = IF ChecksUser /\ pausedBy = "user" THEN FALSE ELSE planRun
   /\ tick' = "idle"
   /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy, kick, maint>>
+                 owed, touched, planAct, planRun, planBy, kick, maint, MoveVars>>
 
 \* Remove files, Find more peers or forget files' data on a live torrent: take the tick lock
 \* (no tick in flight), pause librqbit, do the work. paused_by is not touched.
 MaintenancePauses ==
-  /\ tick = "idle"
-  /\ ~maint
+  /\ LockFree
   /\ running
   /\ maint' = TRUE
   /\ running' = FALSE
   /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-                 tick, owed, touched, planAct, planRun, planBy, kick>>
+                 tick, owed, touched, planAct, planRun, planBy, kick, MoveVars>>
 
 \* ...then unpause and release the lock. The shipped design pauses again if you paused meanwhile
 \* (your pause found librqbit already paused and did nothing).
@@ -253,7 +285,82 @@ MaintenanceUnpauses ==
   /\ maint' = FALSE
   /\ running' = ~(DESIGN /= "maintenanceNoRecheck" /\ pausedBy = "user")
   /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-                 tick, owed, touched, planAct, planRun, planBy, kick>>
+                 tick, owed, touched, planAct, planRun, planBy, kick, MoveVars>>
+
+\* do_move's first locked step: take the tick lock and pause the second torrent's handle (the one
+\* the session holds now). Its `moves` entry is added just before, without the lock; a caller that
+\* takes the lock in between sees no move and does its work before this pause, so the two are one
+\* step here. Under moveHoldsTickLock the lock stays held until MoveSwaps.
+MovePauses ==
+  /\ MoveEnabled
+  /\ move = "none"
+  /\ LockFree
+  /\ move' = "copying"
+  /\ movedRunning' = FALSE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, waiting>>
+
+\* execute_moves copies the files, without the tick lock (moveHoldsTickLock: still holding it). A
+\* copy can take minutes, so this step has no fairness: rules for the first torrent must not wait
+\* for it. A failed copy rolls the files back and the move ends here (run_move records the error,
+\* the torrent stays paused and the MOVING marker goes).
+MoveCopies ==
+  /\ move = "copying"
+  /\ move' \in {"copied", "none"}
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, movedRunning, waiting>>
+
+\* do_move's second locked step: forget the torrent and add it back, paused, at the new folder (or
+\* at the old one when the re-add fails, after the files are moved back). The MOVING marker goes
+\* when the move task ends, after the lock is let go; callers still refuse until then, so ending
+\* the move here only lets them act a little earlier on a torrent that no longer moves.
+MoveSwaps ==
+  /\ move = "copied"
+  /\ tick = "idle" /\ ~maint
+  /\ move' = "none"
+  /\ movedRunning' = FALSE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, waiting>>
+
+\* Kotlin's free-space poll (StorageHealthDriver.pollFreeSpace) calls set_health(id, "") on the second
+\* torrent, tagged storage_full and stopped by librqbit's write error. set_health refuses a moving
+\* torrent first (reject_if_moving), then waits for the tick lock.
+HealthCheckedBeforeLock ==
+  /\ CALLERS
+  /\ waiting = "none"
+  /\ move = "none"
+  /\ waiting' = "health"
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, move, movedRunning>>
+
+\* ...then, holding the lock, it clears the tag and restarts the torrent (restart_after_disk_full).
+\* The shipped design checks for a move again first and refuses.
+ClearHealth ==
+  /\ waiting = "health"
+  /\ LockFree
+  /\ waiting' = "none"
+  /\ movedRunning' = IF RechecksMoveAfterLock /\ move /= "none" THEN movedRunning ELSE TRUE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, move>>
+
+\* The file scan (scan_one) skips a moving torrent, then finds every missing file is back...
+ScanCheckedBeforeLock ==
+  /\ CALLERS
+  /\ waiting = "none"
+  /\ move = "none"
+  /\ waiting' = "scan"
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, move, movedRunning>>
+
+\* ...and rechecks it (recheck_async): under the tick lock it forgets the torrent and adds it back,
+\* and librqbit reads every piece of its files. The shipped design checks for a move again first.
+ScanRechecks ==
+  /\ waiting = "scan"
+  /\ LockFree
+  /\ waiting' = "none"
+  /\ movedRunning' = IF RechecksMoveAfterLock /\ move /= "none" THEN movedRunning ELSE TRUE
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
+                 tick, owed, touched, planAct, planRun, planBy, kick, maint, move>>
 
 Next ==
   \/ \E t \in (AllBlocks \ {"startup"}) : RuleTurnsOn(t)
@@ -268,6 +375,13 @@ Next ==
   \/ TickFinishes
   \/ MaintenancePauses
   \/ MaintenanceUnpauses
+  \/ MovePauses
+  \/ MoveCopies
+  \/ MoveSwaps
+  \/ HealthCheckedBeforeLock
+  \/ ClearHealth
+  \/ ScanCheckedBeforeLock
+  \/ ScanRechecks
 
 \* A tick that is owed starts: the loop's next pass, or a waiting tick_soon.
 OwedTickStarts == owed /\ TickPlans
@@ -281,7 +395,7 @@ Spec == Init /\ [][Next]_vars
         /\ SF_vars(MaintenanceUnpauses)
 
 \* No tick is in flight and none is owed: rule changes have been acted on.
-Settled == tick = "idle" /\ ~owed /\ ~maint
+Settled == LockFree /\ ~owed
 
 \* --- Rules (invariants) ---
 
@@ -308,6 +422,11 @@ NoSeedLeak ==
 NoStuckRuleTag ==
   (Settled /\ ~userPaused /\ BlockingTag(blocks, phase, allowedAnyway) = "none")
     => (running /\ pausedBy = "none")
+
+\* While the second torrent's files are being copied, nothing starts it or makes librqbit read
+\* its files: they are half in the old folder and half in the new one.
+MoveCopying == move /= "none"
+MoveStaysStopped == MoveCopying => ~movedRunning
 
 \* --- Rule that something eventually happens (temporal property) ---
 

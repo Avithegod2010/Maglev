@@ -46,7 +46,7 @@ maglevEngine.pause(id)
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
 
-These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder` and `pickDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield` and `version` are plain too (see their rows).
+These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder` and `pickDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
 
 ### Engine and torrents
 
@@ -82,6 +82,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `getPieceBitfield(id)` | `nativeGetPieceBitfield` | Resolves a plain 256-number array (16×16 grid; 0 missing, 1 have, 2 partial). Not an envelope. |
 | `streamUrl(id, fileIndex)` | `nativeStreamUrl` | `{url, mime}`, a loopback URL with a per-session token. |
 | `version()` | `nativeVersion` | `{engine, version}`. Not an envelope. About shows it. |
+| `sortPreview({name?, contentType?, files?})` | `nativeSortPreview` | `{folder, known}` (`folder` is the type folder name or `null`). Not an envelope. |
 
 ### Link downloads
 
@@ -92,7 +93,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `resolveFreshStreamLink(frameUrl, foundUrl, userAgent, {cookie, referer}, timeoutMs)` | Kotlin (`StreamLinkRefresh`) | Reads the player page once with the one `userAgent` (read timeout at least 10 s, local-network pages refused, redirects checked), then up to 3 of its iframes on the player's site, and returns `{url, userAgent}`: a link whose path equals `foundUrl`'s, from the HTML or from a p.a.c.k.e.r-packed script. When `frameUrl` is only an origin (a cross-site request's Referer under the default referrer policy) and `referer` (the tab's page) is given, it reads the tab's page instead, since the origin's root is the home page. No host is named. `NOT_FOUND` when the page holds none, `NETWORK`, `INVALID_SOURCE`. Skips the engine and its restart rule. The stream sheet calls it once per round, only after every candidate User-Agent was refused. |
 | `addDownload(url, options)` | `nativeAddDownload` | `{id}`. Kotlin fills `folder` with the active download folder when the caller didn't. `options.extractAudio` (`extract_audio` in Rust, mutually exclusive with `parts` and `stream`) saves a single video file and keeps it in `verifying` (`muxNeeded: true`, `extractAudio: true`) until Kotlin copies its audio track into `<name>` and calls `nativeFinishMux`. |
 | `pauseDownload`, `resumeDownload`, `resumeDownloadAnyway`, `retryDownload`, `removeDownload(id, deleteFiles)` | same names with `native` prefix | `retryDownload` after `FILE_CHANGED` starts over from zero. On a `finished` download it is **Download again** (`specs/download-files`): Kotlin looks at the file first and answers `INVALID_STATE` when it is there and `STORAGE_UNAVAILABLE` when it can't look; otherwise it forgets the copy in the chosen folder and Rust drops every byte the record held and starts from 0 under the same name. Rust also answers `INVALID_STATE` when the file is still at its path. |
-| `refreshDownloadUrl(id, url, options)` | `nativeRefreshDownloadUrl` | Only for `needs_link`. `FILE_CHANGED` when the new link is another file. |
+| `refreshDownloadUrl(id, url, options)` | `nativeRefreshDownloadUrl` | A new link for a `needs_link` or a paused download (`specs/link-downloads`). Rust probes it and compares size and validator (`link_matches`, used as before by `needs_link`). `needs_link`, as before: the same file goes back in the queue; another file moves it to the `FILE_CHANGED` error, whose Restart starts over. Paused plain file: the same file takes the link, keeps its bytes and stays paused (the app resumes it when Change link paused it). Bytes are kept only when the record has a size, the new link has the same size, and the server can continue (a range answer, and an ETag or date of its own unless the bytes vouch for the link). Then the ETag or date must agree, or the overlap check must pass: validators belong to one server, so for a mirror on another host (or a record with no validator) Maglev fetches up to six 64 KiB slices of the new link with `Range` (just before the resume offset, then evenly spaced over the written bytes starting at the start, at most 384 KiB in all, fewer when less is on disk) and compares them byte for byte with the part file; a split download compares only bytes already written. A slice that differs, a short read or a non-206 answer counts as a different file. A new link with no ETag or date that answers the range probe with a 206 and the same size keeps the progress when the slices are equal: the record is then stored with no validator (the resume record too) and resumes with a plain `Range` and no `If-Range`. Because nothing else proves "still the same file" for such a record, every later resume or reconnect first fetches the same spread of slices (each 206 must carry the saved total size and equal bytes to the part file), and the 206 of the continuing request must carry the saved total too; a difference, a longer or shorter file, or other bytes ends in `FILE_CHANGED` before a byte is written, with the part file kept. Once every byte is in, the spread is fetched again over the whole file; a difference ends in `CHANGED_WHILE_DOWNLOADING` with the part kept and the download never reported finished (`retry` starts from 0). Such a link never starts a split, but a split layout it already holds is kept and finished with plain ranges. Slices prove only the bytes they cover: a change that falls between them is not seen. A record with no size, holding bytes, is treated as a different file and nothing is fetched. The slices are read while nothing writes, outside the lock; the decision, the swap (the resume record is rewritten with the new link's validator) and the state change run under one lock that first checks the record and the part file are as they were when the slices were read, so a download resumed meanwhile changes nothing. The LAN permission carries over when the new host is the old host or one already allowed. Another file, or a server that can't continue from the bytes held, changes nothing and answers `FILE_CHANGED` ("That link points to a different file" or "That link can't continue from where this download stopped"). `options.restart: true` (paused only) is **Start over with this link**: the part file goes, the stored name is cleared (a name the user typed is kept), the link is bound, and it probes from 0 (also after a rule that held it clears). The headers and `pageUrl` in `options` replace the old ones. `INVALID_STATE` for any other state, for a paused stream, and when the download left its pause while the link was checked. |
 | `setDownloadLimits(id, {downLimitBps})` | `nativeSetDownloadLimits` | |
 | `allowLanHost(id)` | `nativeAllowLanHost` | Allows a host on the user's own network. Call `retryDownload` next. |
 | `openDownload`, `shareDownload` | Kotlin | `NO_APP` when nothing can open the file. |
@@ -145,6 +146,29 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 | `MaglevQuickShare` | `open` | Quick share card |
 | `MaglevBrowserView` (view inside `MaglevEngine`) | Commands `goBack`, `goForward`, `reload`, `stop`, `loadUrl`, `scan`, `findInPage`, … Events `onPage`, `onFound`, `onDownloadRequest`, `onMagnet`, `onPopupRequest`, `onPopupBlocked`, `onMediaHit`, … | `modules/maglev-engine/src/MaglevBrowser.tsx` |
 
+### Saving sound as MP3 (`Mp3Converter.kt`, `Mp3Route.kt`, `native/maglev-core/src/mp3.rs`)
+
+`addDownload` takes `audioFormat: 'mp3'` (with `mp3Bitrate`, `audioTitle`, `audioArtist`, `audioCoverPath`). Rust treats it as `extractAudio` with a conversion recorded in the download (`audioConvert`, saved), so the one downloaded file waits in `verifying` with `muxNeeded` like any extraction. Kotlin then decodes the sound with `MediaCodec` (AAC, Opus, whatever Android decodes) in chunks and passes each chunk to `nativeMp3Encode`; Rust encodes with LAME (static, LGPL-2.0-or-later, linked through `mp3lame-sys`, LGPL-3.0; both texts are in `assets/licenses`) and writes it at once. Memory is one chunk, not the track; sound with more than two channels is mixed down to stereo in Kotlin, and one conversion runs at a time. The output name always ends in `.mp3` (Rust replaces any other extension). The ID3v2.3 tag (title and artist as UTF-16, cover as APIC) is written by Rust itself, first in the file, because LAME's own writer gives version 2.4 frames plain instead of synchsafe sizes; LAME's length header replaces the first frame after the tag at the end. `nativeMp3Open` returns 0 on failure and -1 when the storage is full; `nativeMp3Encode` and `nativeMp3Finish` return 0 done, 1 storage full (shown as "Not enough space"), 2 anything else. Progress stops at 990 permille until the file is copied and renamed. A decoder that gives nothing for 30 seconds fails the conversion. The cover is copied at add time to a file of the download's own under `noBackupFilesDir/covers` and deleted when the conversion finishes or the download is removed. The file is written to a temp file (`<name>.mux.tmp` in the save folder, or a work file in app storage that is then copied) and renamed, the same route as a join, so a kill mid-conversion leaves no `<name>.mp3`; the next start converts again from the kept source. A removed download cancels the conversion (the poll stops listing it). Failure copy: "Couldn't make the MP3. Try again." Tiers: Normal is `mp3Bitrate: 0` (about 190 kbps variable), Small is `128`.
+
+### Joining video and audio (`StreamMuxer.kt`, behind `nativeFinishMux`)
+
+Kotlin joins a download's video part and audio part into one mp4, or copies a video's sound into an `.m4a`, without re-encoding. It reads the parts with Media3's extractors (`MediaExtractorCompat`, so MPEG-TS, MP4, fragmented MP4 and WebM all open) and writes with Media3's `Mp4Muxer`, pinned at `androidx.media3` 1.11.1. The platform `MediaMuxer` is no longer used. Nothing changes across the boundary: the same `muxNeeded` wait, the same `nativeFinishMux` report, the same temp-file-then-rename rule.
+
+What goes into an mp4 (`StreamMuxer.canJoin`, checked before any writing):
+
+| Video | AAC | Opus |
+|---|---|---|
+| H.264 | yes | not yet |
+| H.265 (HEVC) | yes | not yet |
+| VP9 | yes | not yet |
+| AV1 | yes | not yet |
+
+Opus is off (`StreamMuxer.OPUS_IN_MP4`) because Media3 1.11 writes its `dOps` box with the wrong byte order; turn it on when the dependency moves to a 1.12 release. Everything else (VP8, Dolby Vision, Vorbis, AC-3) is refused: the join fails at once with "This video and sound can't be joined into one file." and Retry cannot help. VP9 from WebM files has no setup data, so Kotlin fills in profile 0, 8 bit, 4:2:0 and a level taken from the picture size.
+
+A format picker should offer a video and audio pair only when `StreamMuxer.canJoinCodecs(vcodec, acodec)` (yt-dlp codec names, such as `avc1.640028`, `vp09.00.40.08`, `av01.0.08M.08`, `mp4a.40.2`, `opus`) is true, and should prefer AAC whenever a site has it: Opus in an mp4 also plays only from Android 10. Pictures other than H.264 add decode cost on phones without hardware support, which is a picker decision, not a join one.
+
+Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video and audio. Try again." and "Couldn't take the sound from this video. Try again.". A platform exception's class name and message stay in the log.
+
 ## Events
 
 | Event | Payload | When |
@@ -195,8 +219,14 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
+| `nativeMuxProgress` | `id`, `permille` (0 to 1000, negative = unknown). Kotlin reports how far a sound conversion has come; the snapshot shows it as `muxProgress` while the download waits in `verifying`. Not saved: a restart converts again from the start. |
+| `nativeMp3Open` | `path` (must not exist), `sampleRate`, `channels` (1 or 2), `kbps` (0 = variable), `title`, `artist` (may be empty), `cover` (picture bytes, may be empty, at most 128 KB). Returns a handle, 0 when it failed. Not JSON. |
+| `nativeMp3Encode` | `handle`, `pcm` (16-bit samples, interleaved), `count`. Encodes and writes at once; false on failure. |
+| `nativeMp3Finish` | `handle`. Writes the last frames and the length header, closes the file. False on failure. The handle is gone either way. |
+| `nativeMp3Abort` | `handle`. Drops the encoder; Kotlin deletes the half file. Safe to call twice. |
+| `nativeSortPreview` | `requestJson` (`{name?, content_type?, files?}`). Returns plain JSON `{folder, known}`. |
 
-48 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+54 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
@@ -312,6 +342,7 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `UNSUPPORTED`, `INVALID_ARGUMENT`, `INVALID_STATE`, `NOT_READY`, `INTERNAL` | Rust, Kotlin | Programming or timing errors. `INTERNAL` also covers a Rust panic. |
 | `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and block lists | Link download failures. |
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
+| `COPY_FAILED` | Kotlin (`exportTorrent`) | Saving into the chosen folder didn't finish (a folder is in the way, the provider refused the write or the rename). The message says which; saving again is safe. A folder that can't be opened at all stays `PERMISSION`. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
 | `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
@@ -355,7 +386,8 @@ Search and Feeds use a short notice instead of a screen.
 
 | Code | Card line | Buttons |
 |---|---|---|
-| `FILE_CHANGED` | The file changed on the server · Restart | Restart |
+| `FILE_CHANGED` | That link points to a different file · Start over | Start over (`retry`: drops the part and starts from 0) |
+| `CHANGED_WHILE_DOWNLOADING` | The file changed on the server while downloading · Download again | Download again (`retry`: drops the part and starts from 0) |
 | `NOT_A_FILE` | This link opens a web page, not a file | Remove |
 | `CHECKSUM_MISMATCH` | File doesn't match the checksum | Remove |
 | `HTTP_STATUS` (final 4xx) | the server's message | Remove |

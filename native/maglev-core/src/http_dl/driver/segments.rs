@@ -126,7 +126,7 @@ pub(super) enum PartReply {
     Fallback,
 }
 
-/// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>`.
+/// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>` (no `If-Range` when the validator is empty).
 pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: u64, validator: &str) -> PartReply {
     match status {
         206 => {
@@ -136,7 +136,10 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
             if a != start || b != end || got_total.map(|t| t != total).unwrap_or(false) {
                 return PartReply::Fallback;
             }
-            if pick_validator(h.etag.as_deref(), h.last_modified.as_deref()).is_some_and(|v| v != validator) {
+            // An empty validator is a link with no ETag or date: the total in the 206 is all there is to compare.
+            if !validator.is_empty()
+                && pick_validator(h.etag.as_deref(), h.last_modified.as_deref()).is_some_and(|v| v != validator)
+            {
                 return PartReply::Fallback;
             }
             let html = h.content_type.as_deref().map(|c| c.trim().to_ascii_lowercase().starts_with("text/html"));
@@ -299,6 +302,19 @@ impl Downloads {
             probe_ok: parts_ok,
             split_off,
         });
+        // A record with no ETag or date (a new link taken on the strength of equal bytes) never starts a split, but a
+        // split layout it already holds is kept: every segment that is complete stays, and the rest is fetched with a
+        // plain `Range`, each 206 held to the saved total, and the whole is looked at again when it is finished.
+        let keeps_layout = validator.is_none()
+            && split_count(&SplitFacts {
+                requested,
+                size: total,
+                validator: Some("-"),
+                resumable,
+                probe_ok: parts_ok,
+                split_off,
+            })
+            .is_some();
         let side_path = sidecar_path(&folder, &name);
         let part_len = std::fs::metadata(part_path(&folder, &name)).map(|m| m.len()).unwrap_or(0);
         let side = Sidecar::load(&side_path);
@@ -306,7 +322,8 @@ impl Downloads {
 
         if let (Some(mut s), true) = (side.clone(), side_matches) {
             if s.is_split() {
-                let reuse = matches!((want, total), (Some(_), Some(t)) if part_len == t && valid_layout(&s.segments, t));
+                let reuse = (want.is_some() || keeps_layout)
+                    && matches!(total, Some(t) if part_len == t && valid_layout(&s.segments, t));
                 if reuse {
                     return Parts::Split { segs: s.segments, fresh: false };
                 }
@@ -350,9 +367,33 @@ impl Downloads {
         }) else {
             return PartsEnd::Stop;
         };
-        let (Some(total), Some(validator)) = (total, validator) else {
+        // No validator is only for a layout that is already on disk (`choose_parts`); a fresh split needs one.
+        let Some(total) = total else {
             return PartsEnd::Fallback;
         };
+        if validator.is_none() {
+            if fresh {
+                return PartsEnd::Fallback;
+            }
+            // Nothing vouches for the file but the link itself: look at it first, at slices spread over every
+            // range that is on disk, exactly as a single connection does before it resumes.
+            let ranges = complete_ranges(&segs);
+            loop {
+                match self.recheck_bare(id, client, &ranges).await {
+                    Recheck::Same => break,
+                    Recheck::Differs => {
+                        self.dispatch(id, Event::ValidatorChanged);
+                        return PartsEnd::Stop;
+                    }
+                    Recheck::Unreachable => {
+                        if !self.transient(id, None).await {
+                            return PartsEnd::Stop;
+                        }
+                    }
+                }
+            }
+        }
+        let validator_key = validator.clone().unwrap_or_default();
         let file = match tokio::task::block_in_place(|| open_parts_file(&folder, &name, total, held_of(&segs), fresh)) {
             Ok(f) => f,
             Err(ev) => {
@@ -361,9 +402,9 @@ impl Downloads {
             }
         };
         let side_path = sidecar_path(&folder, &name);
-        let mut side = Sidecar::new(&url, &name, Some(total), Some(validator.clone()));
+        let mut side = Sidecar::new(&url, &name, Some(total), validator);
         let n = segs.len();
-        let shared = Arc::new(PartsShared::new(file, segs, total, validator, limit));
+        let shared = Arc::new(PartsShared::new(file, segs, total, validator_key, limit));
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
             r.held = held_of(&shared.snapshot());
@@ -505,7 +546,7 @@ impl Downloads {
                         rec.size = Some(total);
                         rec.held = total;
                     });
-                    self.finish(id, &shared.file);
+                    self.finish_checked(id, client, &shared.file).await;
                     return PartsEnd::Done;
                 }
                 Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
@@ -583,6 +624,7 @@ impl Downloads {
                 b = b.basic_auth(u, Some(p));
             }
             let b = match HeaderValue::from_str(validator) {
+                Ok(_) if validator.is_empty() => b.header(RANGE, format!("bytes={start}-{end}")),
                 Ok(v) => b.header(RANGE, format!("bytes={start}-{end}")).header(IF_RANGE, v),
                 // Cannot happen (it came from a header), and without a range the answer is a 200: a fallback.
                 Err(_) => b,

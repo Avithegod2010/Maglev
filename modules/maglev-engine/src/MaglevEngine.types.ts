@@ -207,6 +207,8 @@ export type EngineErrorCode =
   | 'LINK_REFUSED'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
+  /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
+  | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
@@ -218,6 +220,8 @@ export type EngineErrorCode =
   | 'STORAGE_UNAVAILABLE'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
+  /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
+  | 'COPY_FAILED'
   /** A redirect pointed at a device on the local network. */
   | 'LOCAL_REDIRECT'
   /** The link is blocked by the user's own rules. */
@@ -432,6 +436,22 @@ export interface TorrentExport {
   bytes: number;
 }
 
+export type SortPreviewFile =
+  | { path: string; length: number }
+  | { name: string; size: number };
+
+export interface SortPreviewRequest {
+  name?: string | null;
+  contentType?: string | null;
+  files?: SortPreviewFile[] | null;
+}
+
+export interface SortPreviewResult {
+  /** Type folder name (e.g. "Videos"), or null when the type is not yet known. */
+  folder: string | null;
+  known: boolean;
+}
+
 /** Whether a file is as expected, gone, or changed outside Maglev. */
 export type FileHealthState = 'ok' | 'missing' | 'changed';
 
@@ -534,7 +554,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -575,6 +595,10 @@ export interface DownloadSnapshot {
   muxNeeded?: boolean;
   /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
   extractAudio?: boolean;
+  /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
+  audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Finishing" with no number). */
+  muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -671,10 +695,28 @@ export interface DownloadOptions {
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
   /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
+  /**
    * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
    * when all bytes arrive. Not with `stream` or `parts`.
    */
   extractAudio?: boolean;
+  /**
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
+   * encoder, so the core decodes the sound and encodes it with LAME. It implies `extractAudio`, so it is not allowed
+   * with `stream` or `parts`. `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
+   */
+  audioFormat?: 'm4a' | 'mp3';
+  /** For MP3: a constant bitrate in kbps (`128` is "Small"), or `0` / absent for variable bit rate at about 190 kbps ("Normal"). One of 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256. */
+  mp3Bitrate?: number;
+  /** Written into the MP3 as its title and artist (the uploader), when not empty. */
+  audioTitle?: string;
+  audioArtist?: string;
+  /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
+  audioCoverPath?: string;
 }
 
 export interface UrlProbe {
@@ -872,6 +914,7 @@ export interface MaglevEngineApi {
   /** What this phone can decode and display (CodecProbe.kt). Cached natively for the process. */
   getPlaybackSupport(): Promise<PlaybackSupport>;
   streamUrl(id: string, fileIndex: number): Promise<EngineResult<{ url: string; mime: string }>>;
+  sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
@@ -1006,7 +1049,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Events
