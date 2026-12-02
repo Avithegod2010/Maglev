@@ -108,8 +108,9 @@ internal object MuxRunner {
             }
         } catch (e: StreamMuxer.MuxException) {
             message = e.message
-        } catch (t: Throwable) {
-            message = t.javaClass.simpleName
+        } catch (_: Throwable) {
+            // Anything the platform threw: plain words for the person, the detail was logged where it happened.
+            message = StreamMuxer.failedMessage(job.extractAudio)
         }
         val told = finish(job.id, ok, message ?: "")
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED

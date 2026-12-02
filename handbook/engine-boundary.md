@@ -145,6 +145,25 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 | `MaglevQuickShare` | `open` | Quick share card |
 | `MaglevBrowserView` (view inside `MaglevEngine`) | Commands `goBack`, `goForward`, `reload`, `stop`, `loadUrl`, `scan`, `findInPage`, … Events `onPage`, `onFound`, `onDownloadRequest`, `onMagnet`, `onPopupRequest`, `onPopupBlocked`, `onMediaHit`, … | `modules/maglev-engine/src/MaglevBrowser.tsx` |
 
+### Joining video and audio (`StreamMuxer.kt`, behind `nativeFinishMux`)
+
+Kotlin joins a download's video part and audio part into one mp4, or copies a video's sound into an `.m4a`, without re-encoding. It reads the parts with Media3's extractors (`MediaExtractorCompat`, so MPEG-TS, MP4, fragmented MP4 and WebM all open) and writes with Media3's `Mp4Muxer`, pinned at `androidx.media3` 1.11.1. The platform `MediaMuxer` is no longer used. Nothing changes across the boundary: the same `muxNeeded` wait, the same `nativeFinishMux` report, the same temp-file-then-rename rule.
+
+What goes into an mp4 (`StreamMuxer.canJoin`, checked before any writing):
+
+| Video | AAC | Opus |
+|---|---|---|
+| H.264 | yes | not yet |
+| H.265 (HEVC) | yes | not yet |
+| VP9 | yes | not yet |
+| AV1 | yes | not yet |
+
+Opus is off (`StreamMuxer.OPUS_IN_MP4`) because Media3 1.11 writes its `dOps` box with the wrong byte order; turn it on when the dependency moves to a 1.12 release. Everything else (VP8, Dolby Vision, Vorbis, AC-3) is refused: the join fails at once with "This video and sound can't be joined into one file." and Retry cannot help. VP9 from WebM files has no setup data, so Kotlin fills in profile 0, 8 bit, 4:2:0 and a level taken from the picture size.
+
+A format picker should offer a video and audio pair only when `StreamMuxer.canJoinCodecs(vcodec, acodec)` (yt-dlp codec names, such as `avc1.640028`, `vp09.00.40.08`, `av01.0.08M.08`, `mp4a.40.2`, `opus`) is true, and should prefer AAC whenever a site has it: Opus in an mp4 also plays only from Android 10. Pictures other than H.264 add decode cost on phones without hardware support, which is a picker decision, not a join one.
+
+Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video and audio. Try again." and "Couldn't take the sound from this video. Try again.". A platform exception's class name and message stay in the log.
+
 ## Events
 
 | Event | Payload | When |
