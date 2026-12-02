@@ -21,6 +21,14 @@ internal object Mp3Route {
     /** Plain words for the person. */
     const val FAILED = "Couldn't make the MP3. Try again."
 
+    private const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
+
+    private fun diskNearlyFull(folder: File): Boolean = try {
+        StatFs(folder.path).availableBytes < 4L * 1024 * 1024
+    } catch (_: Throwable) {
+        false
+    }
+
     /** How one conversion went, for the log. Sizes and times only. */
     data class Report(val route: String, val bytes: Long)
 
@@ -74,13 +82,14 @@ internal object Mp3Route {
         } catch (e: StreamMuxer.MuxException) {
             work?.delete()
             tmp.delete()
-            throw e
+            // The encoder only says "failed" when a write fails; a full disk is the usual reason, so say so.
+            throw if (e.message == FAILED && diskNearlyFull(folder)) StreamMuxer.MuxException(STORAGE_FULL) else e
         } catch (t: Throwable) {
             work?.delete()
             tmp.delete()
             if (t is Mp3Converter.Cancelled) throw t
             android.util.Log.w("Mp3Route", "conversion failed (${t.javaClass.simpleName})")
-            throw StreamMuxer.MuxException(FAILED)
+            throw StreamMuxer.MuxException(if (StreamMuxer.isOutOfSpace(t)) STORAGE_FULL else FAILED)
         }
     }
 
