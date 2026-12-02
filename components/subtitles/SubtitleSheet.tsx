@@ -356,7 +356,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     const id = key.slice(2);
     const call = key.startsWith('d:') ? maglevEngine.openDownloadFolder(id) : maglevEngine.openFolder(id);
     void call.then((r) => {
-      if (!r.ok) showNotice({ message: r.message || "Maglev can't open this folder." });
+      if (!r.ok) showNotice({ message: r.debugMessage || "Maglev can't open this folder." });
     });
   };
 

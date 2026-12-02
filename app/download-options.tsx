@@ -27,7 +27,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteOption,
+  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteErrorDetails, type VideoSiteOption,
 } from '../utils/videoSites';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
@@ -176,7 +176,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
-      const fail = (code: string, message?: string | null) => {
+      const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
         if (quiet && !fromDownload) {
           // The form stays as it is; the next Download tries again.
           setRefresh(null);
@@ -184,13 +184,13 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, message));
+        setErrorText(videoSiteErrorMessage(code, details));
         setPhase('error');
       };
       if (!res.ok) {
         // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
         const limitHit = timedOut || res.code === 'CANCELLED';
-        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.message);
+        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.details);
         return;
       }
       let parsed: { _type?: string; formats?: unknown } | null = null;
@@ -364,7 +364,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.message) || notices.inline.startDownloadFailed);
+      setAddError((stopped ? engineStoppedBody(res) : res.debugMessage) || notices.inline.startDownloadFailed);
     } finally {
       addingRef.current = false;
       setAdding(false);

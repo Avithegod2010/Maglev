@@ -10,7 +10,7 @@ import { Button, EmptyBlock, ProgressBar, Screen, Sheet, TextField } from '../co
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
-import { videoSiteErrorMessage } from '../utils/videoSites';
+import { isVideoSiteErrorCode, videoSiteErrorMessage } from '../utils/videoSites';
 import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, defaultPlaylistQuality, entryResultLabel, formatPlaylistDuration,
   rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
@@ -79,7 +79,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     const res = await maglevEngine.videoSitesResolvePlaylist(url, 1);
     if (mine !== token.current) return;
     if (!res.ok) {
-      setError(videoSiteErrorMessage(res.code, res.message));
+      setError(videoSiteErrorMessage(res.code, res.details));
       setPhase('error');
       return;
     }
@@ -186,7 +186,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setStarting(false);
     if (!res.ok) {
       haptic('fail');
-      setStartError(res.message || C.startFailed);
+      setStartError(isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed);
       return;
     }
     haptic('commit');

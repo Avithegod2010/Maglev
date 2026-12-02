@@ -129,7 +129,7 @@ export default function DownloadScreen() {
       const res = await actions.newLink(d.id, text);
       setBusy(false);
       if (res.ok) setLink('');
-      else setLinkError(res.code === 'FILE_CHANGED' ? 'That link is a different file.' : res.message || "Couldn't use that link.");
+      else setLinkError(res.code === 'FILE_CHANGED' ? 'That link is a different file.' : res.debugMessage || "Couldn't use that link.");
     },
     [d, actions],
   );

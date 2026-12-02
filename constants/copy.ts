@@ -743,7 +743,17 @@ export const quickShareCopy = {
       SITE_NO_FORMAT: "Maglev can't save this video",
       SITE_PROTECTED: 'This video is locked',
       SITE_UNAVAILABLE: "This video isn't available",
-      SITE_NEEDS_LOGIN: 'Sign-in needed',
+      SITE_NEEDS_LOGIN: 'Needs your account',
+      SITE_SIGN_IN_REFUSED: "Your account can't watch this",
+      SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
+      SITE_RATE_LIMITED: 'Too many videos for now',
+      SIGN_IN_PRIVATE: 'Private browsing is on',
+      SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
+      SIGN_IN_MISSING: 'Needs your account',
+      /** `SIGN_IN_MISSING` from your cookies file. */
+      SIGN_IN_MISSING_FILE: 'Not in your cookies file',
+      SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
+      SIGN_IN_UNAVAILABLE: "Couldn't use your account",
       SITE_NO_VIDEO: 'No video in this post',
       STREAM_LIVE: 'This is a live stream',
       SITE_UPCOMING: "This video hasn't started yet",
@@ -1144,6 +1154,8 @@ export const PLAYLIST_COPY = {
     timeout: 'Took too long',
     no_space: 'Not added: storage full',
     stopped: 'Not added: you stopped',
+    /** An entry that never ran because the list stopped itself. The queue card's line is `signInCopy.queueListStoppedLine`. */
+    listStopped: 'The list stopped',
     waiting: 'Waiting',
     reading: 'Reading…',
     adding: 'Adding…',
@@ -1166,6 +1178,125 @@ export const PLAYLIST_COPY = {
   jobFailedTitle: "Couldn't add the video",
 } as const;
 
+// region sign-in
+/**
+ * Sign-in for video sites: every word a screen shows about it. Built from codes only (never an engine message or a
+ * code string); the card's and the notifications' copy is `share/QuickShareText.kt`, mirrored in
+ * `quickShareCopy.video.errorTitles`. `{site}` in the spec is the `site` argument, `{n}` a count.
+ */
+export const signInCopy = {
+  needsTitle: 'This video needs your account',
+  needsTitleShort: 'Needs your account',
+  needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
+  signInTo: (site: string) => `Sign in to ${site}`,
+  signInToCaption: "Opens Maglev's browser. Come back here when you're done.",
+  tryWithAccount: 'Try again with my account',
+  signedInTo: (site: string) => `Signed in to ${site}`,
+  anotherAccount: 'Sign in with another account',
+  otherWays: 'Other ways to sign in',
+  otherWaysCaption: "For sites that won't sign in here",
+  askNextTime: (site: string) => `Use your account on ${site} automatically next time?`,
+  yes: 'Yes',
+  no: 'No',
+  ytRisk: 'Using your account for lots of downloads can get it limited or banned by YouTube.',
+  optionsRow: 'Your account',
+  optionsDontUse: "Don't use",
+  optionsUse: 'Use my account',
+  checkingAgain: 'Checking the video again…',
+  tabBar: 'Signed in? Back to the video',
+  tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
+  privateSignInTitle: 'Private browsing is on',
+  privateSignInBody: 'On this phone, signing in only lasts until you leave the browser.',
+  openSettings: 'Open settings',
+  close: 'Close',
+  tryAgain: 'Try again',
+  openCookiesFile: 'Open cookies file',
+  queueUseAccount: (n: number) => `Use my account for these ${n} videos`,
+  queueNextTime: (site: string) => `Also use it on ${site} next time`,
+  queueTryWithAccount: 'Try these with my account',
+  queueListStopped: 'The list stopped',
+  queueListStoppedLine: (reason: string) => `The list stopped. ${reason}`,
+  queueNeedAccount: (n: number) => `${n} need your account`,
+  queueRetryFailed: "Couldn't run these again.",
+  queueStopAccount: 'Stop using my account',
+  /** Why a queue stopped itself, by the code that stopped it (`VideoQueue.listStoppedBy`). */
+  listStoppedReasons: {
+    SITE_RATE_LIMITED: 'YouTube is limiting your account for up to an hour.',
+    SIGN_IN_PRIVATE: 'Private browsing is on.',
+    SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again.',
+    SIGN_IN_BROWSER_UNSUPPORTED: "Maglev's browser can't share its sign-in on this phone.",
+  },
+  listStoppedNotSignedIn: (site: string) => `Maglev isn't signed in to ${site}.`,
+  settingsRow: 'Sites that use your account',
+  settingsRowNone: 'None yet',
+  settingsRowMore: (site: string, n: number) => `${site} and ${n} more`,
+  pageIntro:
+    "When a video needs it, Maglev uses your account for that site only. It gives the downloader a copy of that site's sign-in for one download, then deletes the copy.",
+  /** The status word of a site's row (`SignInStatusWord`). */
+  status: {
+    signedIn: 'Signed in',
+    notSignedIn: 'Not signed in',
+    signedInHere: 'Signed in here',
+    notSignedInYet: 'Not signed in yet',
+    file: 'Uses your cookies file',
+    private: 'Turn off private browsing to use it',
+  },
+  addSite: 'Add a site',
+  siteField: 'Site',
+  add: 'Add',
+  siteBad: "That isn't a site Maglev can use your account on. Try something like youtube.com.",
+  stopUsing: 'Stop using my account',
+  removeTitle: (site: string) => `Stop using your account on ${site}?`,
+  removeKeep: 'Stop, stay signed in',
+  removeSignOut: 'Stop and sign out',
+  cancel: 'Cancel',
+  removeSignOutCaption: (site: string) => `Also signs you out of ${site} in Maglev's browser.`,
+  removeSignOutCaptionGoogle: "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.",
+  otherIntro:
+    "If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file.",
+  otherStep1: 'On a computer, sign in to the site in Chrome or Firefox.',
+  otherStep2: 'Use a browser add-on that saves a "cookies.txt" file.',
+  otherStep3: 'Send the file to your phone and tap Import here.',
+  importRow: 'Import a cookies file',
+  importCaption: 'Maglev keeps it encrypted on this phone and never backs it up.',
+  fileRow: 'Cookies file',
+  /** `list` is up to three sites joined with commas and "and", then "and {n} more"; `date` is the short date (2 Dec). */
+  fileCovers: (list: string, date: string) => `Covers ${list}. Imported ${date}.`,
+  fileUnreadable: 'Import your cookies file again',
+  imported: (n: number) => `Imported cookies for ${n} ${n === 1 ? 'site' : 'sites'}.`,
+  /** The inline line under Import, by the code Kotlin answered. */
+  importErrors: {
+    COOKIES_FILE_UNREADABLE: "Maglev couldn't open that file.",
+    COOKIES_FILE_TOO_BIG: 'That file is too big for a cookies file.',
+    COOKIES_FILE_JSON: 'This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead.',
+    COOKIES_FILE_NOT_NETSCAPE: "This isn't a cookies.txt file. Export it in Netscape format.",
+    COOKIES_FILE_EMPTY: 'That file has no cookies Maglev can use. They may have run out.',
+  },
+  replace: 'Replace',
+  removeFile: 'Remove',
+  ytRotation:
+    'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
+  privateOffTitle: 'Turn off private browsing?',
+  privateOffBody:
+    "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account.",
+  privateOffYes: 'Turn off and sign out',
+  privateOffNo: 'Keep it on',
+  /** A title by code, for the screens (the card's shorter ones are `quickShareCopy.video.errorTitles`). */
+  titles: {
+    SITE_NEEDS_LOGIN: 'This video needs your account',
+    SITE_SIGN_IN_REFUSED: "Your account can't watch this",
+    SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
+    SITE_RATE_LIMITED: 'Too many videos for now',
+    SIGN_IN_PRIVATE: 'Private browsing is on',
+    SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
+    SIGN_IN_MISSING: 'This video needs your account',
+    SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
+    SIGN_IN_UNAVAILABLE: "Couldn't use your account",
+  },
+  notInCookiesFile: 'Not in your cookies file',
+} as const;
+// endregion sign-in
+
 /**
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
@@ -1177,7 +1308,17 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
     case 'SITE_UNAVAILABLE':
       return "This video isn't available";
     case 'SITE_NEEDS_LOGIN':
-      return 'This video needs a sign-in';
+      return signInCopy.needsTitle;
+    case 'SITE_SIGN_IN_REFUSED':
+    case 'SITE_BLOCKED_WITH_SIGN_IN':
+    case 'SITE_RATE_LIMITED':
+    case 'SIGN_IN_PRIVATE':
+    case 'SIGN_IN_BROWSER_UNSUPPORTED':
+    case 'SIGN_IN_FILE_UNREADABLE':
+    case 'SIGN_IN_UNAVAILABLE':
+      return signInCopy.titles[code];
+    case 'SIGN_IN_MISSING':
+      return signInCopy.needsTitle;
     case 'SITE_PROTECTED':
       return "Maglev can't save this video";
     case 'SITE_UPCOMING':

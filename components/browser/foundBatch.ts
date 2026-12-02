@@ -68,7 +68,7 @@ export function batchTotals(items: readonly FoundItem[], sizeOf: (item: FoundIte
   return { knownBytes, knownCount, unknownCount };
 }
 
-export type StartOutcome = { ok: true } | { ok: false; code?: string; message?: string };
+export type StartOutcome = { ok: true } | { ok: false; code?: string; debugMessage?: string };
 
 export interface BatchResult {
   added: number;

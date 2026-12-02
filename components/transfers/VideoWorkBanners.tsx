@@ -120,7 +120,7 @@ export function VideoWorkBanners() {
             key={j.id}
             tone="danger"
             title={j.title || C.jobFailedTitle}
-            body={videoSiteErrorMessage(j.code ?? undefined, j.message)}
+            body={videoSiteErrorMessage(j.code ?? undefined, j)}
             actionLabel={action?.label}
             onAction={action?.onPress}
             onDismiss={() => void dismiss(j.id)}

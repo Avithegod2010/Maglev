@@ -204,7 +204,7 @@ export default function AddDownloadScreen() {
     setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.message), primary: 'retry' });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
     setPhase('error');
     return true;
   }, []);
@@ -275,7 +275,7 @@ export default function AddDownloadScreen() {
       if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
-      setErrorView(probeErrorView(res.code, res.message, res.httpStatus));
+      setErrorView(probeErrorView(res.code, res.debugMessage, res.httpStatus));
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState],
@@ -433,7 +433,7 @@ export default function AddDownloadScreen() {
       }
       haptic('fail');
       const stopped = isEngineStopped(res);
-      const reason = stopped ? engineStoppedBody(res) : res.message;
+      const reason = stopped ? engineStoppedBody(res) : res.debugMessage;
       if (fromError) {
         setErrorView({ body: reason || "Couldn't start this download.", primary: 'retry' });
         setPhase('error');
@@ -476,7 +476,7 @@ export default function AddDownloadScreen() {
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.message) || notices.inline.startDownloadFailed);
+      setAddError((stopped ? engineStoppedBody(res) : res.debugMessage) || notices.inline.startDownloadFailed);
       setPhase('ready');
     } finally {
       startingRef.current = false;
