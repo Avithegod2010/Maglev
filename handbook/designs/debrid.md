@@ -654,3 +654,15 @@ Avoid:
 - Whole-list `bypass_cache` sweeps on TorBox ([decypharr #415](https://github.com/sirrobot01/decypharr/issues/415)).
 - Trusting fixed link lifetimes; fetch a fresh link on failure instead.
 - Strict parsing: Real-Debrid has changed response shapes before ([rdt-client #545](https://github.com/rogerfar/rdt-client/issues/545)).
+
+## Owner decisions (2026-12-02)
+
+All recommendations approved:
+
+1. TorBox and AllDebrid first; Real-Debrid later.
+2. F-Droid's NonFreeNet label is accepted; there is no separate build without debrid.
+3. Defaults: "Ask" when the service doesn't have the torrent; "Remove from the service after download" on.
+4. While Maglev is closed, a waiting job is checked every 15 minutes (WorkManager), only while a job waits.
+5. On Disconnect, unfinished files are kept and Maglev asks; nothing is deleted silently.
+6. Wi-Fi only holds the downloads, not the small calls to the service.
+7. Release: after 1.4.
