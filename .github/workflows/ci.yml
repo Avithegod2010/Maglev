@@ -847,3 +847,39 @@ jobs:
 
       - name: Version scheme (major.minor[.patch])
         run: node scripts/test-version.js
+
+  # Keeps one cache per kind on the ref that just saved. Each save leaves the older copy behind (a new Gradle, Cargo,
+  # npm or ccache key every time the inputs change), and the repository's caches share GitHub's 10 GB cap. Never
+  # fails the run: a cache that stays is only wasted space.
+  cache-prune:
+    name: Prune old caches
+    needs: [models, rust-test, js, rust-android, apk]
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REF: ${{ github.ref }}
+    steps:
+      - name: Delete all but the newest cache of each kind
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          # A kind is the key without its trailing hash, timestamp or run number (-<hex 16+>, -<8 hex>-<8 hex>,
+          # -YYYY-MM-DDTHH:MM:SS.sssZ, models-<run>-<attempt>), and without the [hash] in Gradle's job keys.
+          gh cache list --ref "$REF" --limit 1000 --json id,key,createdAt | jq -r '
+            def kind: sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"; "")
+              | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; "")
+              | sub("-[0-9a-f]{16,}$"; "")
+              | sub("\\[[0-9a-f]+\\]"; "")
+              | sub("^models-[0-9]+-[0-9]+$"; "models");
+            group_by(.key | kind)[] | sort_by(.createdAt) | reverse | .[1:][] | "\(.id)\t\(.key)"' |
+          while IFS=$'\t' read -r id key; do
+            echo "Deleting $key"
+            gh cache delete "$id" || true
+          done
