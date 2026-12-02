@@ -22,7 +22,7 @@ node scripts/check-models.js specs/filter-lists
 Today the browser blocks whole domains from one hosts list. Two of the rejected designs below are today's code:
 
 - **The first page can load with no blocking.** `BlocklistStore.matcher()` waits at most 3 seconds for the first load, then returns the empty set. On a slow phone at a cold start, the first page loads unfiltered. `NeverEmpty` breaks in 3 steps in `Today.cfg`.
-- **The element-hiding CSS comes late, and only in the top frame.** `PageScan.COSMETIC_JS` goes in with `evaluateJavascript` from `onPageStarted`. The page's scripts may run first, and ad iframes never get it. `ScriptletsFirst` breaks in 3 steps in `OnPageStarted.cfg`.
+- **The element-hiding CSS comes late, and only in the top frame.** `PageScan.COSMETIC_JS` goes in with `evaluateJavascript` from `onPageStarted`. The page's scripts may run first, and ad iframes never get it. `ScriptletsFirst` breaks in 3 steps in `OnPageStarted.cfg`. Phase 1 of the code keeps this; document-start injection is phase 2.
 
 The list update itself (`ListUpdate.tla` in `specs/self-updating-parts/`) already keeps the last good list and a real "Updated" time. This model keeps those rules for the new engine, where an update ends in a compile.
 
@@ -149,36 +149,36 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 
 ## Actions and the code they stand for
 
-There is no code yet. `KT/` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/`. Names below are the planned ones.
+`KT/` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/`. `FilterStore` is `KT/browser/filters/FilterStore.kt`; every step below is one function, and a function that changes the state does it under `FilterStore`'s one lock.
 
 `FilterLists.tla`:
 
 | Action | Code |
 |---|---|
-| `Start`, `Load` | `FilterStore.init` on the request-thread pool: reads the `current` pointer in `filesDir/browser/filters/`, then `filtersLoad` (JNI) on `engine.bin`, which checks its checksum and format version. On a miss it writes `tries`, then calls `filtersCompile` on the stored texts, or on the APK's texts after two unfinished tries. |
-| `Die` | Android ends the process. At the next start `FilterStore.init` deletes every `staging-*` folder and any `engine.new.bin`. |
-| `CompileKilled` | The low-memory killer or a native crash ends the process during `filtersCompile`. |
-| `EngineFileBreaks` | An app update with another adblock-rust format, or a damaged file. |
-| `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now. |
-| `Fetch` | One list's conditional request, `!#include` expansion and `!#if` evaluation, then the shape, size and shrink checks. A list that passes goes to `staging/`. |
-| `CompileStep`, `RebuildFails` | `filtersCompile` (JNI) on the staged and stored texts, with a time and memory budget, into `engine.new.bin`. On an error or the budget: with an engine in use, `FilterStore` puts the switches back and shows "Couldn't apply that change"; with none, it compiles the texts from `assets/`. |
-| `Swap`, `CanaryFails` | Write and sync, read back with `filtersLoad`, run the canaries; then, under the swap lock and only if the job's epoch is current, rename `current` and `ArcSwap::store` in Rust. |
-| `ZombieEnds` | A job whose epoch is no longer current reaches the swap lock, deletes its staging folder and ends. |
-| `Toggle` | A switch on the Filter lists screen calls `FilterStore.setEnabled`, which waits 500 ms for more taps, adds one to the epoch, and starts `filtersCompile` on the stored texts. |
-| `RequestPage`, `OpenPage` | `shouldInterceptRequest` for the main frame calls `FilterStore.awaitCurrent(budget)` before anything else. |
-| `PageTimeOut` | `awaitCurrent` runs out of time: `FilterStore.giveUp()` adds one to the epoch, puts the switches back and returns the engine in use; with none, it switches to the APK's texts, and after a second budget the page shows "Blocking couldn't start". |
+| `Start`, `Load` | `FilterStore.warm`, then `startUp` on a pool thread. It deletes every `staging-*` folder and each `gen-*` that `current` doesn't name, then, in one locked step, loads `engine.bin` (`nativeFiltersLoad`, which checks its checksum and format version) when it was built from exactly the lists switched on and nothing else has started. Otherwise it counts a try in `tries` and compiles the stored texts, or the APK's texts on the first launch and after two unfinished tries. |
+| `Die` | Android ends the process. The next `startUp` deletes the staging folders. |
+| `CompileKilled` | The low-memory killer or a native crash ends the process during `nativeFiltersCompile`. |
+| `EngineFileBreaks` | An app update with another adblock-rust format, or a damaged file: the load answers an error and `startUp` compiles the stored texts. |
+| `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now, both into `FilterStore.update`. |
+| `Fetch` | `runFetch`: one list's conditional request through `FilterFetch`, then `checkList` (shape, shrink and the change cap). A list that passes goes to `staging-<epoch>/`. A first download of a list switched on that isn't on the phone is `startFetchLocked("download")`. |
+| `CompileStep`, `RebuildFails` | `runCompile` (rounds in `compileRound`) with `nativeFiltersCompile`. A compile of the stored or staged texts has a budget of 10 s; a compile of the APK's texts has none (`FloorCompile`: nothing sits below it). On an error or the budget: with an engine in use, `compileFailed` puts the switches back (`revertLocked`) and the screen says "Couldn't apply that change"; with none, `startCompileLocked(floor = true)` compiles the APK's texts. A build whose APK lacks a list that is switched on fails the floor too. |
+| `Swap`, `CanaryFails` | The canaries run in Rust before the compile answers. `swap` then, under the lock and only for the current epoch, promotes the staging folder (`promote`: one rename of the folder and one of `current`) and calls `nativeFiltersLoad` with the epoch. When a switch moved meanwhile, `swap` answers `behind` and `runCompile` goes round again with the switches as they are. |
+| `ZombieEnds` | `swap` for an epoch that is no longer current deletes its staging folder and calls `nativeFiltersDrop`. A compile that ran over its budget does the same when it ends. |
+| `Toggle` | `FilterStore.configure` saves the switches, and `applyPending` waits 500 ms for more taps, then `applySwitches`: a rebuild (`giveUpLocked`, `startCompileLocked`), or a download first for a list that isn't on the phone. |
+| `RequestPage`, `OpenPage` | `FilterStore.awaitPage` (from `shouldInterceptRequest` for the main frame, before anything else) waits until `canOpenLocked`. |
+| `PageTimeOut` | `awaitPage` runs out of time. With an engine in use: `giveUpLocked`, `revertLocked`, `idleLocked`, and the page opens on that engine. With none and a compile of stored texts: give it up and start the APK's texts. With the APK's texts compiling (`FloorCompile`): the model's `held`. The page is not let through, and in code it keeps waiting until that compile ends, since the compile has no limit. Only a failed floor shows "Blocking couldn't start", with Try again (`floorFailed`). |
 | `PageDone` | No code. |
 
 `PageBlocking.tla`:
 
 | Action | Code |
 |---|---|
-| `Navigate` | `shouldOverrideUrlLoading` or a reload: the WebView reads the site switch and the tab's exemption for the new top page; a different site clears the exemption. |
-| `DocCreated` | The script registered with `WebViewCompat.addDocumentStartJavaScript` calls `MaglevFilters.forUrl(location.href)` and adds the stylesheet and scriptlets before returning. |
+| `Navigate` | `MaglevBrowserView` `onPageStarted` and `shouldInterceptRequest`: the view reads the site switch (`blockingOn`) and the tab's exemption for the new top page; another site (`RegistrableHost.sameSite`) clears the exemption. |
+| `DocCreated` | Phase 2: not built. The element-hiding CSS still goes in late, from `onPageStarted` with `evaluateJavascript`, top frame only, and there are no scriptlets. `ScriptletsFirst` is therefore not met by the code of phase 1; the network check (`AdRequest`) and the switches are. |
 | `PageScript` | No code: the page's own scripts. |
-| `AdRequest` | `shouldInterceptRequest` calls `filtersCheck` with the top page as the source. |
-| `FlipSite` | "Blocking on this site" in `SiteSettingsSheet.tsx` (saved; Allowed sites), then `reload()`. |
-| `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the page's ⋮ menu, or "Turn it back on" on the note: the tab's exemption is set or cleared, then `reload()`. |
+| `AdRequest` | `shouldInterceptRequest` calls `FilterStore.check` (`nativeFiltersCheck`) with the top page as the source. |
+| `FlipSite` | "Blocking on this site" in the ⋮ menu (saved; Allowed sites), then a reload once the new value has reached the view. |
+| `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the ⋮ menu, or "Turn it back on" on the note: `setVisitExempt`, then `reload()`. |
 | `InjectLate`, `ReplyArrives` | Rejected designs only. |
 | `Leave` | No code. |
 
