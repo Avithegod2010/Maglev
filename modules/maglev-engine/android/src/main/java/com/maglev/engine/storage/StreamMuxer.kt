@@ -14,6 +14,7 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.AnnexBToAvccConverter
+import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.ByteBufferAllocator
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.SeekableMuxerOutput
@@ -475,7 +476,6 @@ object StreamMuxer {
 
                     val base = timeBase(vx.sampleTime, ax.sampleTime)
                     var buf = ByteBuffer.allocate(sampleBufferSize(vMedia, aMedia))
-                    val info = MediaCodec.BufferInfo()
                     while (true) {
                         val source = nextSource(vx.sampleTime, ax.sampleTime)
                         if (source == Source.NONE) break
@@ -489,8 +489,7 @@ object StreamMuxer {
                             continue
                         }
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                        info.set(0, size, maxOf(0L, ex.sampleTime - base), flags)
-                        muxer.writeSampleData(track, buf, info)
+                        muxer.writeSampleData(track, buf, BufferInfo(maxOf(0L, ex.sampleTime - base), size, flags))
                         ex.advance()
                     }
                     val done = muxer
@@ -525,14 +524,12 @@ object StreamMuxer {
                 val aTrack = muxer.addTrack(aFormat)
                 val base = timeBase(-1L, ex.sampleTime)
                 var buf = ByteBuffer.allocate(sampleBufferSize(aMedia))
-                val info = MediaCodec.BufferInfo()
                 while (ex.sampleTime >= 0) {
                     val (b, size) = readSample(ex, buf)
                     buf = b
                     if (size < 0) break
                     val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                    info.set(0, size, maxOf(0L, ex.sampleTime - base), flags)
-                    muxer.writeSampleData(aTrack, buf, info)
+                    muxer.writeSampleData(aTrack, buf, BufferInfo(maxOf(0L, ex.sampleTime - base), size, flags))
                     wroteSample = true
                     ex.advance()
                 }
