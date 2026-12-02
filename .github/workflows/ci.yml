@@ -343,6 +343,17 @@ jobs:
       - name: List APKs
         run: ls -lh android/app/build/outputs/apk/release/*.apk
 
+      - name: Verify every APK carries the seven filter lists
+        # Without them the first launch has nothing to compile and the browser shows "Blocking couldn't start".
+        shell: bash
+        run: |
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for id in easylist ubo-filters easyprivacy ubo-privacy ubo-badware ubo-unbreak ubo-quick-fixes; do
+              SIZE=$(unzip -l "$apk" "assets/filters/$id.txt" | awk '$4 == "assets/filters/'"$id"'.txt" {print $1}')
+              [ "${SIZE:-0}" -gt 1000 ] || { echo "::error::$(basename "$apk") has no usable assets/filters/$id.txt"; exit 1; }
+            done
+          done
+
       - name: Verify versionCodes (base*10 + ABI digit; universal is base*10)
         shell: bash
         run: |

@@ -442,6 +442,12 @@ object FilterStore {
                 }
             }
             for ((id, s) in staged) metas[id] = s.meta
+            // A build without one of its lists would give an engine that blocks less than the switches say, and
+            // pages would open that way. That is the floor failing, not a smaller engine.
+            if (floor && staged.isEmpty()) {
+                val missing = wantIds.filter { it !in metas }
+                if (missing.isNotEmpty()) throw IllegalStateException("the APK has no readable text for $missing")
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't stage the texts: ${t.message}")
             compileFailed(e, staged.isNotEmpty(), canary = false)
