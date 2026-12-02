@@ -45,13 +45,16 @@ VARIABLES
   pausedFull, \* TRUE once the engine holds a download paused with storage_full
   fullAdds,   \* how many entries were added while the disk was full
   alive,      \* FALSE while Android has Maglev closed
-  deaths      \* how many times Android closed Maglev
+  deaths,     \* how many times Android closed Maglev
+  stopWhy     \* why the list last stopped itself: "none", "account" (SIGN_IN_MISSING: Maglev has no
+              \* account for the site) or "other" (rate limit, private browsing, the cookies file, the
+              \* browser can't share its sign-in); kept with the queue on disk
 
 vars == <<picker, picked, queue, result, current, checked, readProc, hangs, engine, adds, frozen, disk,
-          pausedFull, fullAdds, alive, deaths>>
+          pausedFull, fullAdds, alive, deaths, stopWhy>>
 
 Available == Entries \ Unavailable
-Final == {"added", "duplicate", "readFailed", "tooLong", "noSpace", "stopped"}
+Final == {"added", "duplicate", "readFailed", "tooLong", "noSpace", "stopped", "listStopped"}
 InFlight == {"waiting", "reading", "found", "spaceOk", "adding"}
 
 TypeOK ==
@@ -71,6 +74,7 @@ TypeOK ==
   /\ fullAdds \in 0..3
   /\ alive \in BOOLEAN
   /\ deaths \in 0..1
+  /\ stopWhy \in {"none", "account", "other"}
 
 Init ==
   /\ picker = "closed"
@@ -89,6 +93,7 @@ Init ==
   /\ fullAdds = 0
   /\ alive = TRUE
   /\ deaths = 0
+  /\ stopWhy = "none"
 
 \* Every entry still waiting, being read or about to be added gets this ending.
 EndAll(r, why) == [e \in Entries |-> IF r[e] \in InFlight THEN why ELSE r[e]]
@@ -113,7 +118,7 @@ YouOpenPicker ==
   /\ picker' = "open"
   /\ picked' = Available
   /\ UNCHANGED <<queue, result, current, checked, readProc, hangs, engine, adds, frozen, disk, pausedFull,
-                 fullAdds, alive, deaths>>
+                 fullAdds, alive, deaths, stopWhy>>
 
 \* You tick or untick an entry (Select all, Clear and Pick a range are several of these).
 YouToggle(e) ==
@@ -122,7 +127,7 @@ YouToggle(e) ==
   /\ e \in Available
   /\ picked' = IF e \in picked THEN picked \ {e} ELSE picked \cup {e}
   /\ UNCHANGED <<picker, queue, result, current, checked, readProc, hangs, engine, adds, frozen, disk,
-                 pausedFull, fullAdds, alive, deaths>>
+                 pausedFull, fullAdds, alive, deaths, stopWhy>>
 
 \* Download N videos: PlaylistQueue.start writes the queue and every picked entry
 \* to disk under the lock.
@@ -135,7 +140,7 @@ YouTapDownload ==
   /\ result' = [e \in Entries |-> IF e \in picked THEN "waiting" ELSE "none"]
   /\ frozen' = engine
   /\ UNCHANGED <<picked, current, checked, readProc, hangs, engine, adds, disk, pausedFull, fullAdds,
-                 alive, deaths>>
+                 alive, deaths, stopWhy>>
 
 \* Stop adding: PlaylistQueue.stop, under the lock, gives every entry left
 \* "stopped" and ends the queue; then (outside the lock) it starts killing the
@@ -152,7 +157,30 @@ YouStop ==
        ELSE /\ result' = EndAll(result, "stopped")
             /\ readProc' = IF readProc = "running" THEN "killing" ELSE readProc
   /\ UNCHANGED <<picker, picked, current, checked, hangs, engine, adds, disk, pausedFull, fullAdds, alive,
-                 deaths>>
+                 deaths, stopWhy>>
+
+\* Try these with my account (videoQueueRetryWithAccount, sign-in for video
+\* sites): on a queue that is done, the entries whose read failed because they
+\* need your account, and the entries the list stopped for want of an account,
+\* go back to waiting and the queue runs again. It is not offered when the list
+\* stopped itself for any other reason (a rate limit, private browsing, the
+\* cookies file, a browser that can't share its sign-in): running it again at
+\* once would fail the same way. Which entries need your account, and the
+\* account's grant, are modelled in specs/video-sites-cookies/QueueAccount.tla;
+\* here any failed read stands in.
+YouRetryWithAccount ==
+  /\ alive
+  /\ queue = "done"
+  /\ stopWhy # "other"
+  /\ LET again == {e \in Entries : result[e] \in {"readFailed", "listStopped"}}
+     IN /\ again # {}
+        /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
+  /\ queue' = "running"
+  /\ frozen' = engine
+  /\ checked' = FALSE
+  /\ stopWhy' = "none"
+  /\ UNCHANGED <<picker, picked, current, readProc, hangs, engine, adds, disk, pausedFull, fullAdds,
+                 alive, deaths>>
 
 \* ---- The queue ------------------------------------------------------------
 
@@ -166,7 +194,7 @@ QueueChecksPause ==
        THEN StorageFull /\ UNCHANGED checked
        ELSE checked' = TRUE /\ UNCHANGED <<queue, result, frozen>>
   /\ UNCHANGED <<picker, picked, current, readProc, hangs, engine, adds, disk, pausedFull, fullAdds,
-                 alive, deaths>>
+                 alive, deaths, stopWhy>>
 
 \* The next waiting entry is marked "reading" on disk and its read starts.
 NextEntry(e) ==
@@ -178,7 +206,7 @@ NextEntry(e) ==
   /\ readProc' = "running"
   /\ result' = [result EXCEPT ![e] = "reading"]
   /\ UNCHANGED <<picker, picked, queue, hangs, engine, adds, frozen, disk, pausedFull, fullAdds, alive,
-                 deaths>>
+                 deaths, stopWhy>>
 
 \* After a restart, an entry left at "adding" is looked up in Transfers by its
 \* page link (compared the way the engine saves it: a secret-looking query cut
@@ -196,7 +224,7 @@ ResumeAdding(e) ==
             /\ current' = e
             /\ readProc' = "running"
   /\ UNCHANGED <<picker, picked, queue, hangs, engine, adds, frozen, disk, pausedFull, fullAdds, alive,
-                 deaths>>
+                 deaths, stopWhy>>
 
 \* The entry's read answers: found (held in memory) or failed (written). A site
 \* that hangs never answers. After Stop, the write is refused and the runner moves on.
@@ -210,6 +238,27 @@ EntryReadAnswers(ok) ==
               THEN result' = [result EXCEPT ![current] = "found"] /\ UNCHANGED current
               ELSE result' = [result EXCEPT ![current] = "readFailed"] /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, checked, hangs, engine, adds, frozen, disk, pausedFull, fullAdds,
+                 alive, deaths, stopWhy>>
+
+\* The entry's read answers with a code that every later entry would get too
+\* (SITE_RATE_LIMITED, SIGN_IN_PRIVATE, SIGN_IN_MISSING, SIGN_IN_FILE_UNREADABLE,
+\* SIGN_IN_BROWSER_UNSUPPORTED). PlaylistQueue.stopItself, under the lock while
+\* the queue runs: the entry gets its failure, every entry left gets
+\* "listStopped", the reason is kept, and the queue ends as done (not as stopped
+\* by you). After your Stop the write is refused, as for any answer.
+ListStopsItself(why) ==
+  /\ alive /\ readProc = "running"
+  /\ current \notin hangs
+  /\ readProc' = "none"
+  /\ current' = "none"
+  /\ IF queue = "running"
+       THEN /\ result' = [e \in Entries |-> IF e = current THEN "readFailed"
+                                           ELSE IF result[e] \in InFlight THEN "listStopped"
+                                           ELSE result[e]]
+            /\ queue' = "done"
+            /\ stopWhy' = why
+       ELSE UNCHANGED <<result, queue, stopWhy>>
+  /\ UNCHANGED <<picker, picked, checked, hangs, engine, adds, frozen, disk, pausedFull, fullAdds,
                  alive, deaths>>
 
 \* The entry's read hits its 90 s limit and is killed. The rejected "noItemLimit"
@@ -221,7 +270,7 @@ EntryTimeLimit ==
   /\ current' = "none"
   /\ result' = IF Going THEN [result EXCEPT ![current] = "tooLong"] ELSE result
   /\ UNCHANGED <<picker, picked, queue, checked, hangs, engine, adds, frozen, disk, pausedFull, fullAdds,
-                 alive, deaths>>
+                 alive, deaths, stopWhy>>
 
 \* Stop's kill lands: the read throws CANCELLED, and the runner moves on.
 KillLands ==
@@ -229,7 +278,7 @@ KillLands ==
   /\ readProc' = "none"
   /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, result, checked, hangs, engine, adds, frozen, disk, pausedFull,
-                 fullAdds, alive, deaths>>
+                 fullAdds, alive, deaths, stopWhy>>
 
 \* After Stop, the runner's next write for the entry in hand is refused (the
 \* queue no longer runs), so it drops the entry and goes back to the top.
@@ -237,7 +286,7 @@ RunnerSeesStop ==
   /\ alive /\ current # "none" /\ readProc = "none" /\ ~Going
   /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, result, checked, readProc, hangs, engine, adds, frozen, disk,
-                 pausedFull, fullAdds, alive, deaths>>
+                 pausedFull, fullAdds, alive, deaths, stopWhy>>
 
 \* With the entry's size known, the runner checks free space (lowSpace); too
 \* little ends the queue (storageFull). With the size unknown there's nothing to
@@ -250,7 +299,7 @@ SpaceCheck(known) ==
               THEN StorageFull /\ current' = "none"
               ELSE result' = [result EXCEPT ![current] = "spaceOk"] /\ UNCHANGED <<queue, frozen, current>>
   /\ UNCHANGED <<picker, picked, checked, readProc, hangs, engine, adds, disk, pausedFull, fullAdds,
-                 alive, deaths>>
+                 alive, deaths, stopWhy>>
 
 \* The entry is marked "adding" on disk, under the lock, while the queue runs.
 MarkAdding ==
@@ -259,7 +308,7 @@ MarkAdding ==
        THEN result' = [result EXCEPT ![current] = "adding"] /\ UNCHANGED current
        ELSE current' = "none" /\ UNCHANGED result
   /\ UNCHANGED <<picker, picked, queue, checked, readProc, hangs, engine, adds, frozen, disk, pausedFull,
-                 fullAdds, alive, deaths>>
+                 fullAdds, alive, deaths, stopWhy>>
 
 \* Under the lock: the queue still runs, addDownload, the result written. The
 \* engine takes it ("ok"; on a full disk it's added paused with storage_full) or
@@ -278,7 +327,7 @@ EngineAdds(o) ==
                    /\ fullAdds' = IF disk = "full" THEN fullAdds + 1 ELSE fullAdds
               ELSE /\ result' = [result EXCEPT ![current] = "duplicate"]
                    /\ UNCHANGED <<engine, adds, pausedFull, fullAdds>>
-  /\ UNCHANGED <<picker, picked, queue, checked, readProc, hangs, frozen, disk, alive, deaths>>
+  /\ UNCHANGED <<picker, picked, queue, checked, readProc, hangs, frozen, disk, alive, deaths, stopWhy>>
 
 \* The disk fills (another app, or a download already running). A download that
 \* was running may be paused with storage_full now, or not.
@@ -287,7 +336,7 @@ DiskFills ==
   /\ disk' = "full"
   /\ \E p \in BOOLEAN : pausedFull' = p
   /\ UNCHANGED <<picker, picked, queue, result, current, checked, readProc, hangs, engine, adds, frozen,
-                 fullAdds, alive, deaths>>
+                 fullAdds, alive, deaths, stopWhy>>
 
 \* Every picked entry has a result: the queue is done.
 QueueEnds ==
@@ -295,7 +344,7 @@ QueueEnds ==
   /\ \A e \in Entries : result[e] \notin InFlight
   /\ queue' = "done"
   /\ UNCHANGED <<picker, picked, result, current, checked, readProc, hangs, engine, adds, frozen, disk,
-                 pausedFull, fullAdds, alive, deaths>>
+                 pausedFull, fullAdds, alive, deaths, stopWhy>>
 
 \* ---- Android ----------------------------------------------------------------
 
@@ -322,7 +371,7 @@ AndroidKillsMaglev ==
        THEN queue' = "lost" /\ UNCHANGED result
        ELSE /\ result' = [e \in Entries |-> IF result[e] \in {"reading", "found", "spaceOk"} THEN "waiting" ELSE result[e]]
             /\ UNCHANGED queue
-  /\ UNCHANGED <<picked, hangs, frozen, disk>>
+  /\ UNCHANGED <<picked, hangs, frozen, disk, stopWhy>>
 
 \* The service restarts (RestartPolicy) and VideoWork.resume starts the runner,
 \* which picks the queue up from disk.
@@ -330,7 +379,7 @@ MaglevRestarts ==
   /\ ~alive
   /\ alive' = TRUE
   /\ UNCHANGED <<picker, picked, queue, result, current, checked, readProc, hangs, engine, adds, frozen,
-                 disk, pausedFull, fullAdds, deaths>>
+                 disk, pausedFull, fullAdds, deaths, stopWhy>>
 
 \* Nothing more happens.
 Done ==
@@ -342,10 +391,11 @@ Done ==
 
 Next ==
   \/ YouOpenPicker \/ \E e \in Entries : YouToggle(e)
-  \/ YouTapDownload \/ YouStop
+  \/ YouTapDownload \/ YouStop \/ YouRetryWithAccount
   \/ QueueChecksPause
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)
   \/ \E ok \in BOOLEAN : EntryReadAnswers(ok)
+  \/ \E why \in {"account", "other"} : ListStopsItself(why)
   \/ EntryTimeLimit \/ KillLands \/ RunnerSeesStop
   \/ \E known \in BOOLEAN : SpaceCheck(known)
   \/ MarkAdding
@@ -389,6 +439,9 @@ StorageFullStopsQueue ==
 
 \* Android closing Maglev mid-add never adds an entry twice.
 ProcessDeathMidAdd == \A e \in Entries : adds[e] <= 1
+
+\* An entry the list stopped was never added: the list stopped before its turn.
+ListStoppedNeverAdded == \A e \in Entries : result[e] = "listStopped" => e \notin engine
 
 \* When the queue ends, for whatever reason, every picked entry has a result.
 AllPickedAccountedFor ==
