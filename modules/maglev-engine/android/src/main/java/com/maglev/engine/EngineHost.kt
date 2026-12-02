@@ -210,6 +210,8 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+    @Volatile private var safTempSwept = false
+    private val safSweepStarted = AtomicBoolean(false)
 
     /**
      * Finished link downloads whose file the latest check found absent (deleted or moved outside Maglev). Memory only:
@@ -2370,11 +2372,34 @@ object EngineHost {
 
     fun emitStorageStatus() = emit("onStorageStatus", storageStatus())
 
+    /**
+     * Sweeps leftover `.maglev.tmp` documents from an interrupted SAF copy once per process before any new copy starts.
+     * Returns true once the sweep has completed (or none was needed) so copy dispatchers wait until it finishes.
+     */
+    private fun ensureSafTempSwept(c: Context, tree: android.net.Uri): Boolean {
+        if (safTempSwept) return true
+        if (safSweepStarted.compareAndSet(false, true)) {
+            ioScope.launch {
+                try {
+                    val n = SafStorageManager.sweepTempFiles(c, tree)
+                    if (n > 0) Log.i(TAG, "saf copy: removed $n leftover temp file(s) from an earlier run")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "saf copy: couldn't clear leftovers (${t.javaClass.simpleName})")
+                } finally {
+                    safTempSwept = true
+                    pollNow()
+                }
+            }
+        }
+        return false
+    }
+
     /** Copies finished staging torrents into the user's tree. Idempotent, retried after failures. */
     private fun copyStagedTorrents(torrents: List<Map<String, Any?>>) {
         val c = ctx ?: return
         val treeStr = StorageManager.customUri(c) ?: return
         val tree = android.net.Uri.parse(treeStr)
+        if (!ensureSafTempSwept(c, tree)) return
         for (t in torrents) {
             val id = t["id"] as? String ?: continue
             val folder = t["output_folder"] as? String ?: continue
@@ -2433,6 +2458,7 @@ object EngineHost {
         val c = ctx ?: return
         val treeStr = StorageManager.customUri(c) ?: return
         val tree = android.net.Uri.parse(treeStr)
+        if (!ensureSafTempSwept(c, tree)) return
         for (d in downloads) {
             if (d["state"] != "finished") continue
             val id = d["id"] as? String ?: continue

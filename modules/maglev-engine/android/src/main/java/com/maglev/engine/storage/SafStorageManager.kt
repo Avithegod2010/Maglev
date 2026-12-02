@@ -66,15 +66,24 @@ object SafStorageManager {
         val name = parts.last()
         val existing = dir.findFile(name)
         if (existing != null && existing.isFile && existing.length() == source.length() && source.length() > 0) return null
-        existing?.delete()
-        val target = dir.createFile(mimeFor(name), name) ?: return "Could not create $name"
+        val tempName = SafCopyTemp.tempName(name)
+        dir.findFile(tempName)?.delete()
+        val tmp = dir.createFile("application/octet-stream", tempName) ?: return "Could not create $name"
+        fun fail(message: String): String {
+            try { tmp.delete() } catch (_: Exception) {}
+            return message
+        }
         return try {
-            context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            context.contentResolver.openOutputStream(tmp.uri, "wt")?.use { out ->
                 source.inputStream().use { it.copyTo(out, 256 * 1024) }
-            } ?: return "Could not write $name"
-            if (target.length() != source.length()) "Copy of $name is incomplete" else null
+                out.flush()
+            } ?: return fail("Could not write $name")
+            if (tmp.length() != source.length()) return fail("Copy of $name is incomplete")
+            existing?.delete()
+            val renamed = DocumentsContract.renameDocument(context.contentResolver, tmp.uri, name)
+            if (renamed == null) fail("Could not move $name into place") else null
         } catch (e: Exception) {
-            e.message ?: "Copy failed for $name"
+            fail(e.message ?: "Copy failed for $name")
         }
     }
 
@@ -82,30 +91,54 @@ object SafStorageManager {
     data class CopyOutcome(val error: String?, val uri: Uri?, val name: String?)
 
     /**
-     * Copies [source] into the root of the tree as a NEW file. It never overwrites or adopts an existing file: when
-     * [name] is taken the copy gets a free name (`a (1).zip`). On success the created document is returned so the
-     * caller can remember exactly it. A copy that fails deletes only the document it created itself.
+     * Copies [source] into the root of the tree as a NEW file via a temp document, then renames to the final name
+     * only once every byte matches [source]. Never leaves a half-written file under the real name if stopped early.
      * Blocking, call from IO.
      */
     fun copyNewFileIntoTree(context: Context, treeUri: Uri, name: String, source: File): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome("Folder is no longer available", null, null)
-        val finalName = FreeName.pick(name) { root.findFile(it) != null }
-        val target = root.createFile(mimeFor(finalName), finalName)
-            ?: return CopyOutcome("Could not create $finalName", null, null)
-        // From here on the document is ours: a failure removes it.
+        val initialName = FreeName.pick(name) { root.findFile(it) != null }
+        val tempName = SafCopyTemp.tempName(initialName, java.util.UUID.randomUUID().toString().take(8))
+        val tmp = root.createFile("application/octet-stream", tempName)
+            ?: return CopyOutcome("Could not create $initialName", null, null)
+        // From here on the temp document is ours: a failure removes it and never touches a real name.
         fun fail(message: String): CopyOutcome {
-            try { target.delete() } catch (_: Exception) {}
+            try { tmp.delete() } catch (_: Exception) {}
             return CopyOutcome(message, null, null)
         }
         return try {
-            context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            context.contentResolver.openOutputStream(tmp.uri, "wt")?.use { out ->
                 source.inputStream().use { it.copyTo(out, 256 * 1024) }
-            } ?: return fail("Could not write $finalName")
-            if (target.length() != source.length()) fail("Copy of $finalName is incomplete") else CopyOutcome(null, target.uri, target.name ?: finalName)
+                out.flush()
+            } ?: return fail("Could not write $initialName")
+            if (tmp.length() != source.length()) return fail("Copy of $initialName is incomplete")
+            val finalName = FreeName.pick(name) { root.findFile(it) != null }
+            val renamedUri = DocumentsContract.renameDocument(context.contentResolver, tmp.uri, finalName)
+                ?: return fail("Could not move $finalName into place")
+            val renamedName = DocumentFile.fromSingleUri(context, renamedUri)?.name ?: finalName
+            CopyOutcome(null, renamedUri, renamedName)
         } catch (e: Exception) {
-            fail(e.message ?: "Copy failed for $finalName")
+            fail(e.message ?: "Copy failed for $initialName")
         }
+    }
+
+    /** Removes leftover `.maglev.tmp` files left in [treeUri] when an earlier copy was interrupted. Blocking, call from IO. */
+    fun sweepTempFiles(context: Context, treeUri: Uri, maxDepth: Int = 8): Int {
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return 0
+        var removed = 0
+        fun walk(dir: DocumentFile, depth: Int) {
+            val children = try { dir.listFiles() } catch (_: Exception) { return }
+            for (doc in children) {
+                if (SafCopyTemp.isTempName(doc.name)) {
+                    if (try { doc.delete() } catch (_: Exception) { false }) removed++
+                } else if (depth < maxDepth && doc.isDirectory) {
+                    walk(doc, depth + 1)
+                }
+            }
+        }
+        walk(root, 0)
+        return removed
     }
 
     /** Deletes one document by its URI. True when it is gone (a missing document counts). */
