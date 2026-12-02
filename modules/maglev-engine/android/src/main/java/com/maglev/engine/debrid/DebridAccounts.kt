@@ -20,8 +20,20 @@ object DebridAccounts {
      */
     fun handTokensToEngine(c: Context) {
         if (!NativeCore.loaded) return
-        for ((s, key) in DebridTokenStore.usableKeys(c)) {
-            NativeCore.nativeSetDebridToken(s.wire, key)
+        for (s in DebridService.values()) {
+            if (!DebridTokenStore.hasKey(c, s) || DebridTokenStore.isBad(c, s)) continue
+            // A Keystore that fails for a moment gets a second try. A key that can never open is marked bad, so the app
+            // says "Sign in again"; it is not deleted, and Rust moves the service's jobs to the same question.
+            var read = DebridTokenStore.read(c, s)
+            if (read is DebridTokenStore.Read.Later) {
+                Thread.sleep(300)
+                read = DebridTokenStore.read(c, s)
+            }
+            when (read) {
+                is DebridTokenStore.Read.Key -> NativeCore.nativeSetDebridToken(s.wire, read.plain)
+                DebridTokenStore.Read.Dead -> DebridTokenStore.setBad(c, s, true)
+                else -> Log.w(TAG, "the Keystore did not open the ${s.wire} key; it will be tried again at the next start")
+            }
         }
     }
 
@@ -32,7 +44,10 @@ object DebridAccounts {
         return true
     }
 
-    /** Forgets the key everywhere: the store, and Rust (which also cancels that service's jobs once jobs exist). */
+    /**
+     * Forgets the key everywhere: the store, and Rust, which ends the service's jobs but keeps their unfinished files and
+     * records what stays on the service. The app asks the user about those before it calls this.
+     */
     fun disconnect(c: Context, service: DebridService) {
         DebridTokenStore.forget(c, service)
         if (NativeCore.loaded) NativeCore.nativeSetDebridToken(service.wire, "")
