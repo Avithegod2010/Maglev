@@ -13,6 +13,10 @@ android {
 const once = applyAbiSplits(sample);
 assert(/splits\s*\{\s*abi\s*\{/.test(once), 'splits block missing');
 assert(once.includes('universalApk true'), 'universalApk missing');
+// One ABI (com.maglev.pr builds): no universal APK, which would only repeat the arm64 APK under digit 0.
+const arm64Only = applyAbiSplits(sample, ['arm64-v8a']);
+assert(arm64Only.includes('universalApk false'), 'a one-ABI build must not make a universal APK');
+assert(arm64Only.includes('include "arm64-v8a"'), 'a one-ABI build includes its ABI');
 assert(/enable !gradle\.startParameter\.taskNames\.any \{ it\.toLowerCase\(\)\.contains\("bundle"\) \}/.test(once), 'splits must be off for bundle tasks');
 for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64']) assert(once.includes(`"${abi}"`), abi);
 assert(!/"x86"/.test(once), 'x86 must not be present');
