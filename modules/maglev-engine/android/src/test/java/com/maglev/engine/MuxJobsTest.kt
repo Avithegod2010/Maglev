@@ -113,11 +113,20 @@ class MuxJobsTest {
         assertFalse(j.output.exists())
     }
 
-    @Test fun anUnexpectedErrorIsReportedByClassNameWithoutDetails() {
+    @Test fun anUnexpectedErrorIsReportedInPlainWordsWithoutDetails() {
         val j = job()
         val told = Told()
         MuxRunner.run(j, { _, _, _ -> throw IllegalStateException("secret path /x/y") }, told::finish)
-        assertEquals(Triple("a", false, "IllegalStateException"), told.calls.single())
+        assertEquals(Triple("a", false, "Couldn't join the video and audio. Try again."), told.calls.single())
+    }
+
+    @Test fun anUnexpectedErrorWhileTakingTheSoundIsAlsoInPlainWords() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "clip.m4a", extractAudio = true)
+        j.source.writeText("mp4bytes")
+        val told = Told()
+        MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> throw java.io.IOException("/storage/x") })
+        assertEquals(Triple("e", false, "Couldn't take the sound from this video. Try again."), told.calls.single())
     }
 
     @Test fun aMissingPartFailsWithoutStartingTheMuxer() {
