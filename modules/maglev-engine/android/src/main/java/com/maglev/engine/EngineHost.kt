@@ -34,6 +34,8 @@ import com.maglev.engine.storage.GalleryHide
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.storage.Mp3Converter
+import com.maglev.engine.storage.Mp3Route
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -2091,6 +2093,12 @@ object EngineHost {
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
 
+    /** Lets one MP3 conversion run at a time (see [runPendingMuxes]). */
+    private val mp3Slot = java.util.concurrent.Semaphore(1)
+
+    /** The picture each MP3 download carries, from the last poll, so removing a download can delete it. */
+    private val coverByDownload = ConcurrentHashMap<String, String>()
+
     /**
      * A stream download with separate video and audio parts waits in `verifying` with `mux_needed`.
      * Joins them once per wait on an IO thread (no re-encode), then tells Rust. Runs before the copy into a chosen
@@ -2111,7 +2119,22 @@ object EngineHost {
             } catch (t: Throwable) {
                 Log.w(TAG, "join: couldn't clear leftovers (${t.javaClass.simpleName})")
             }
+            try {
+                // Pictures of downloads that are gone (removed while the app was closed, or never added).
+                val keep = downloads.mapNotNull { AudioConvert.from(it["audio_convert"])?.coverPath?.takeIf { p -> p.isNotEmpty() } }.toSet()
+                Mp3Converter.sweepCovers(c, keep, 10 * 60 * 1000L)
+            } catch (t: Throwable) {
+                Log.w(TAG, "mp3: couldn't clear old pictures (${t.javaClass.simpleName})")
+            }
         }
+        val withCover = HashSet<String>()
+        for (d in downloads) {
+            val id = d["id"] as? String ?: continue
+            val cover = AudioConvert.from(d["audio_convert"])?.coverPath?.takeIf { it.isNotEmpty() } ?: continue
+            coverByDownload[id] = cover
+            withCover.add(id)
+        }
+        coverByDownload.keys.retainAll(withCover)
         for (job in muxTracker.claim(downloads)) {
             // The poll sees `verifying` at most one busy poll period after Rust enters it.
             Log.i(TAG, "join ${job.id}: claimed")
@@ -2140,7 +2163,33 @@ object EngineHost {
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
+                    convert = { src, o, spec ->
+                        if (c == null) throw StreamMuxer.MuxException(Mp3Route.FAILED)
+                        val stillWanted = { muxTracker.isWaiting(job.id) }
+                        // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
+                        // hardware decoders. The others wait here, and drop out when their download is removed.
+                        while (!mp3Slot.tryAcquire(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                            if (!stillWanted()) throw Mp3Converter.Cancelled()
+                        }
+                        try {
+                            // Only a picture Maglev made for this download is read; anything else is ignored.
+                            val cover = Mp3Converter.prepareCover(
+                                spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
+                            )
+                            val r = Mp3Route.convert(
+                                c, job.id, src, o,
+                                Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                isCancelled = { !stillWanted() },
+                                onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                            )
+                            Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                        } finally {
+                            mp3Slot.release()
+                        }
+                    },
                 )
+                // A finished conversion no longer needs its picture; a failed one keeps it for Retry.
+                if (outcome == MuxOutcome.JOINED && c != null) Mp3Converter.deleteCover(c, job.convert?.coverPath)
                 // The download was removed, or Rust couldn't be told: let the next poll try again if it still waits.
                 if (outcome == MuxOutcome.NOT_REPORTED) muxTracker.release(job.id)
                 pollNow()
@@ -2152,7 +2201,15 @@ object EngineHost {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
         if (opts["folder"] == null && c != null) opts["folder"] = StorageManager.activeTarget(c).path
+        // An MP3's cover is copied to a file of this download's own: the caller may hand over the shared thumbnail, which
+        // the list still shows after the download is gone and which another download may use too.
+        var ownCover: String? = null
+        if (c != null && opts["audio_format"] == "mp3") {
+            ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
+            if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
+        }
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
+        if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
         pollNow()
         return res
     }
@@ -2245,6 +2302,8 @@ object EngineHost {
         val copyUri = if (deleteFiles) ctx?.let { StorageManager.copiedUri(it, DL_PREFIX + id) } else null
         val res = call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
         if (isOk(res)) {
+            // Its MP3 cover picture goes too, not only after a finished conversion.
+            ctx?.let { c -> Mp3Converter.deleteCover(c, coverByDownload.remove(id)) }
             val key = DL_PREFIX + id
             ctx?.let { StorageManager.clearCopied(it, key) }
             // Delete file also removes the copy in the chosen folder.
