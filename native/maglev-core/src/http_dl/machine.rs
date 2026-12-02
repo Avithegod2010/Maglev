@@ -47,6 +47,9 @@ pub enum DlError {
     HttpStatus,
     Network,
     FileChanged,
+    /// A link with no ETag or date finished, and the bytes it serves now differ from the ones on disk: the file
+    /// changed on the server while it was downloading. The finished file is kept, never reported as done.
+    ChangedWhileDownloading,
     NotAFile,
     ChecksumMismatch,
     Permission,
@@ -76,6 +79,7 @@ impl DlError {
             DlError::HttpStatus => "HTTP_STATUS",
             DlError::Network => "NETWORK",
             DlError::FileChanged => "FILE_CHANGED",
+            DlError::ChangedWhileDownloading => "CHANGED_WHILE_DOWNLOADING",
             DlError::NotAFile => "NOT_A_FILE",
             DlError::ChecksumMismatch => "CHECKSUM_MISMATCH",
             DlError::Permission => "PERMISSION",
@@ -131,6 +135,8 @@ pub enum Event {
     Transient { attempts: u32 },
     Got200OnResume,
     ValidatorChanged,
+    /// The last look at a link with no ETag or date found other bytes than the ones on disk.
+    ChangedAtEnd,
     Got416 { held_equals_total: bool },
     /// 401/403 three times, or 410, while downloading.
     Auth,
@@ -317,6 +323,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             ],
         ),
         (S::Downloading, E::ValidatorChanged) => (S::Error(DlError::FileChanged), vec![Effect::KeepPart]),
+        (S::Downloading, E::ChangedAtEnd) => (S::Error(DlError::ChangedWhileDownloading), vec![Effect::KeepPart]),
         (S::Downloading, E::Got416 { held_equals_total: true }) => (S::Verifying, vec![]),
         (S::Downloading, E::Got416 { held_equals_total: false }) => {
             (S::Error(DlError::FileChanged), vec![Effect::KeepPart])
@@ -566,6 +573,14 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_file_at_the_end_keeps_the_part_and_is_not_finished() {
+        assert_eq!(
+            step(S::Downloading, E::ChangedAtEnd),
+            (S::Error(DlError::ChangedWhileDownloading), vec![F::KeepPart])
+        );
+    }
+
+    #[test]
     fn a_416_otherwise_is_file_changed() {
         assert_eq!(
             step(S::Downloading, E::Got416 { held_equals_total: false }),
@@ -677,6 +692,7 @@ mod tests {
             DlError::HttpStatus,
             DlError::Network,
             DlError::FileChanged,
+            DlError::ChangedWhileDownloading,
             DlError::NotAFile,
             DlError::ChecksumMismatch,
             DlError::Permission,

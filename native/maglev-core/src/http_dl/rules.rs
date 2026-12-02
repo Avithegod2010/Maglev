@@ -445,33 +445,49 @@ pub fn waiting_for_server(since_last_byte: Duration) -> bool {
 
 /// After this long without a byte the card shows no speed: a fading average of a connection that
 /// went quiet reads like a live speed ("15 KB/s, 50 min left") while nothing moves (AGENTS reality rule 2).
-/// How much of the part file one overlap slice reads from a new link, and how many slices at most (192 KiB in all).
+/// How much of the part file one overlap slice reads from a new link.
 pub const OVERLAP_SLICE: u64 = 64 * 1024;
 
-/// Where to compare a new link with the bytes already on disk: `(offset, length)` slices, each inside a range that
-/// is fully written (`ranges` are `(start, end exclusive)`, in file order). Up to three: the last bytes of the run
-/// that starts at 0 (just before the resume offset), the first bytes, and the middle of the widest run. A slice that
-/// would overlap an earlier one is left out, so a small file gets one slice and no bytes are fetched twice.
+/// How many slices one check reads at most (384 KiB in all).
+pub const OVERLAP_MAX_SLICES: usize = 6;
+
+/// Where to compare a link with the bytes already on disk: `(offset, length)` slices, each inside a range that is
+/// fully written (`ranges` are `(start, end exclusive)`, in file order). Up to six, spread over the written bytes:
+/// the last bytes of the run that starts at 0 (just before the resume offset), then six evenly spaced through all
+/// written bytes, the first of them at the start and the last at the tail again (left out as the same slice). One slice at a single spot would miss a change anywhere else, so
+/// the spread is what lets a link with no ETag or date vouch for the whole of what is held. A slice that would
+/// overlap an earlier one is left out, so a small file gets one slice and no bytes are fetched twice.
 pub fn overlap_slices(ranges: &[(u64, u64)]) -> Vec<(u64, u64)> {
     let runs: Vec<(u64, u64)> = ranges.iter().copied().filter(|r| r.1 > r.0).collect();
-    let (Some(&first), Some(&last)) = (runs.first(), runs.last()) else {
+    let Some(&last) = runs.last() else {
         return Vec::new();
     };
     let main = runs.iter().copied().find(|r| r.0 == 0).unwrap_or(last);
-    let widest = runs.iter().copied().max_by_key(|r| r.1 - r.0).unwrap_or(first);
+    let written: u64 = runs.iter().map(|r| r.1 - r.0).sum();
+    let usable = written.saturating_sub(OVERLAP_SLICE);
     let tail = main.1.saturating_sub(OVERLAP_SLICE).max(main.0);
-    let wide = widest.1 - widest.0;
-    let candidates = [
-        (tail, main.1 - tail),
-        (first.0, (first.1 - first.0).min(OVERLAP_SLICE)),
-        (widest.0 + wide.saturating_sub(OVERLAP_SLICE) / 2, wide.min(OVERLAP_SLICE)),
-    ];
+    let mut candidates = vec![(tail, main.1 - tail)];
+    let slots = OVERLAP_MAX_SLICES;
+    for k in 0..slots {
+        // The k-th position among the written bytes, counted as if the runs were laid end to end.
+        let virt = (u128::from(usable) * k as u128 / (slots as u128 - 1)) as u64;
+        let mut before = 0u64;
+        for &(lo, hi) in &runs {
+            if virt < before + (hi - lo) {
+                let off = lo + (virt - before);
+                candidates.push((off, (hi - off).min(OVERLAP_SLICE)));
+                break;
+            }
+            before += hi - lo;
+        }
+    }
     let mut picks: Vec<(u64, u64)> = Vec::new();
     for (off, len) in candidates {
         if !picks.iter().any(|&(o, l)| off < o + l && o < off + len) {
             picks.push((off, len));
         }
     }
+    picks.truncate(OVERLAP_MAX_SLICES);
     picks
 }
 
@@ -668,11 +684,32 @@ mod tests {
     }
 
     #[test]
-    fn overlap_slices_for_a_big_download_are_the_tail_the_head_and_the_middle() {
+    fn overlap_slices_for_a_big_download_are_the_tail_then_five_spread_over_the_bytes() {
         let ranges = [(0, 1_000_000)];
         let s = overlap_slices(&ranges);
-        assert_eq!(s, vec![(1_000_000 - OVERLAP_SLICE, OVERLAP_SLICE), (0, OVERLAP_SLICE), (467_232, OVERLAP_SLICE)]);
-        assert!(s.iter().map(|x| x.1).sum::<u64>() <= 192 * 1024);
+        // The tail, the head, and four evenly spaced after it; the sixth position is the tail again and is left out.
+        assert_eq!(
+            s,
+            vec![
+                (1_000_000 - OVERLAP_SLICE, OVERLAP_SLICE),
+                (0, OVERLAP_SLICE),
+                (186_892, OVERLAP_SLICE),
+                (373_785, OVERLAP_SLICE),
+                (560_678, OVERLAP_SLICE),
+                (747_571, OVERLAP_SLICE),
+            ]
+        );
+        assert!(s.iter().map(|x| x.1).sum::<u64>() <= 384 * 1024);
+    }
+
+    #[test]
+    fn overlap_slices_of_a_huge_download_are_six_spread_slices() {
+        let s = overlap_slices(&[(0, 800_000_000)]);
+        assert_eq!(s.len(), 6);
+        assert_eq!(s[0].0, 800_000_000 - OVERLAP_SLICE);
+        assert!(s.iter().all(|x| x.1 == OVERLAP_SLICE));
+        // They cover the whole file, not only its ends: some slice sits in the middle third.
+        assert!(s.iter().any(|x| x.0 > 266_000_000 && x.0 < 533_000_000));
     }
 
     #[test]
@@ -698,7 +735,7 @@ mod tests {
     fn overlap_slices_of_a_split_download_stay_inside_the_written_ranges() {
         let ranges = [(0, 70_000), (500_000, 900_000), (2_000_000, 2_010_000)];
         let s = overlap_slices(&ranges);
-        assert!(!s.is_empty() && s.len() <= 3);
+        assert!(!s.is_empty() && s.len() <= OVERLAP_MAX_SLICES);
         for x in &s {
             assert!(inside(*x, &ranges), "{x:?} reads bytes that are not written");
         }
