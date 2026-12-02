@@ -42,6 +42,7 @@ object DebridTokenStore {
     private const val GCM_TAG_BITS = 128
     private const val KEY_PREFIX = "key_"
     private const val BAD_PREFIX = "bad_"
+    private const val ACCOUNT_PREFIX = "acct_"
 
     private val lock = Any()
 
@@ -103,8 +104,16 @@ object DebridTokenStore {
     fun forget(c: Context, service: DebridService) = synchronized(lock) { forgetLocked(c, service) }
 
     private fun forgetLocked(c: Context, service: DebridService) {
-        prefs(c).edit().remove(KEY_PREFIX + service.wire).remove(BAD_PREFIX + service.wire).apply()
+        prefs(c).edit().remove(KEY_PREFIX + service.wire).remove(BAD_PREFIX + service.wire)
+            .remove(ACCOUNT_PREFIX + service.wire).apply()
     }
+
+    /** What the service last said about the account (name, plan, end date): never the key. JSON text. */
+    fun saveAccount(c: Context, service: DebridService, json: String) = synchronized(lock) {
+        prefs(c).edit().putString(ACCOUNT_PREFIX + service.wire, json).apply()
+    }
+
+    fun account(c: Context, service: DebridService): String? = prefs(c).getString(ACCOUNT_PREFIX + service.wire, null)
 
     fun hasKey(c: Context, service: DebridService): Boolean =
         prefs(c).getString(KEY_PREFIX + service.wire, null) != null

@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.maglev.engine.service.TileModel
+import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.storage.DownloadFileCheck
@@ -325,6 +326,8 @@ object EngineHost {
         val res = call { NativeCore.nativeInit(configJson, session, target.path) }
         if (!isOk(res)) return res
         networkOffApplied = networkOff
+        // Rust holds debrid keys in memory only: hand over the saved ones at every start, app or headless.
+        DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
@@ -726,6 +729,7 @@ object EngineHost {
         }
         lastPollAt = SystemClock.elapsedRealtime()
         ctx?.let { heartbeat(it) }
+        ctx?.let { DebridAccounts.syncBadMarks(it, res) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
         detectCompletions(torrents)
