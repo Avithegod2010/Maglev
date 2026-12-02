@@ -103,9 +103,9 @@ async function main() {
 
   // ---- the wordmark stays Silkscreen: only the header wordmark uses type.brand
   const brandUsers = walk('app').concat(walk('components')).filter((f) => /type\.brand|fontFamily\.brand|family\.brand/.test(read(f)));
-  // 0.15: the GitHub star ticket in About is a second approved user of the Silkscreen brand face (ticket stamp text).
+  // 0.15: the About ticket shell (star and support tickets) is a second approved user of the Silkscreen brand face (ticket stamp text).
   // 0.28: the NEW | version badge on the new-feature highlight is a third approved user (Silkscreen plate).
-  check('only HeaderBar and the star ticket use the brand (wordmark) font (components/HeaderBar.tsx, components/highlight/Station.tsx, components/settings/StarTicket.tsx)', brandUsers.sort().join() === 'components/HeaderBar.tsx,components/highlight/Station.tsx,components/settings/StarTicket.tsx', brandUsers.join(', '));
+  check('only HeaderBar and the ticket shell use the brand (wordmark) font (components/HeaderBar.tsx, components/highlight/Station.tsx, components/settings/TicketShell.tsx)', brandUsers.sort().join() === 'components/HeaderBar.tsx,components/highlight/Station.tsx,components/settings/TicketShell.tsx', brandUsers.join(', '));
   check('no file hardcodes the Silkscreen name outside constants and _layout', walk('app').concat(walk('components'), walk('context'), walk('utils')).every((f) => !/'Silkscreen'/.test(read(f))));
   check('screen titles use the heading slot', /type\.heading/.test(read('components/ui/Screen.tsx')));
 

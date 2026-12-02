@@ -35,10 +35,10 @@ Not used: the Uptodown, Aptoide, AppBrain and similar mirror pages that turned u
 - **Seal and YTDLnis, YouTube = Partial.** Their pages say "sites supported by yt-dlp" and "1000+ websites" without naming YouTube. Also, Seal and YTDLnis HLS = No, as not named on the pages.
 - **YTDLnis, built-in browser = Partial.** The browser is used for logging in to get cookies, not for general browsing.
 - **YTDLnis, RSS = Partial.** It watches playlists and channels for new uploads, which is not described as RSS.
-- **YTDLnis, background downloads = Partial.** Live notifications are listed; background runs are described only through intents.
+- **YTDLnis, background downloads = Yes (revised 2026-12-01).** See the Seal and YTDLnis recheck below.
 - **NewPipe, contains ads = No.** The page says "without annoying ads", not "ad free".
 - **NewPipe, minimum Android = 6.** From the F-Droid listing.
-- **Seal, minimum Android = 5.** From the F-Droid listing.
+- **Seal, minimum Android = 5.** From the F-Droid listing (stable 1.13.1). See the recheck below.
 - **1DM+, HLS = Partial.** The Play page says it "supports HTTP Live Streaming websites". DASH and AES-128 are not mentioned.
 - **1DM+, pause and resume = Partial.** The page says pause and resume work "with supported links".
 - **1DM+, price = Partial.** The Play page does not state a price.
@@ -77,7 +77,7 @@ Competitor sources: Play pages for Flud, 1DM+, ADM, FDM and BiglyBT (read throug
 - **No analytics or tracking:** Yes for F-Droid apps with no Tracking anti-feature and FDM ("No data collected" on Play). BiglyBT has the Tracking anti-feature. Flud, 1DM+ and ADM declare collection or sharing in Play data safety.
 - **No ads and No in-app purchases:** Yes where the page says ad free, or where the store listing has no Contains ads or In-app purchases label. This is a looser reading than "must be listed", because a label the store requires is absent. Check again if a store adds a label.
 - **Pauses on low battery:** ADM Yes (its page lists autostop on low battery). LibreTorrent Partial (lists "battery settings" without detail).
-- **Dark and light themes:** Seal and YTDLnis Partial (theming named, dark or light not).
+- **Dark and light themes:** Seal and YTDLnis were Partial (theming named, dark or light not). Both are Yes after the 2026-12-01 recheck.
 - **No account needed:** Yes for every app, as before (no page mentions a sign-in requirement). Maglev's value still comes from the brief and the app having no sign-in step.
 
 ## Alternative pages (added with the one-page-per-app pages)
@@ -126,3 +126,31 @@ Filter search results by size: only Maglev lists a size filter on search results
 Blocks crypto-mining scripts and upgrades to HTTPS: only 1DM+ and ADM have a general browser. Their full Play descriptions (URLs above) list an adblock browser, tabs, history, bookmarks and a media downloader, and mention neither mining scripts nor HTTPS. Seal and YTDLnis use a browser only to sign in for cookies (README) and FDM says it is not a browser (existing note), so all three are No. LibreTorrent, BiglyBT, NewPipe and Flud pages list no browser. This is "not listed", not a statement that the app does not do it.
 
 `checkedOn` at the top of compare.json is unchanged; only these rows were checked on 2026-11-18. A fourth candidate row, "says why a download is paused", was dropped by the owner and is not in the table.
+
+## Seal and YTDLnis recheck (2026-12-01, for the two alternative pages)
+
+The README of each app is silent on many settings, so this pass also read each app's in-repo source strings (res/values/strings.xml), the same way LibreTorrent's cells were checked. Sources: Seal README, strings and build file https://github.com/JunkFood02/Seal (main, and the v1.13.1 tag); YTDLnis README, strings and build file https://github.com/deniscerri/ytdlnis (main and v1.9.1.1); F-Droid listings https://f-droid.org/packages/com.junkfood.seal/ and https://f-droid.org/packages/com.deniscerri.ytdl/. Seal's in-app strings were confirmed at the v1.13.1 tag too, so they are in the stable build.
+
+Changed:
+- **Seal, background downloads No to Yes.** Strings: a download notification that shows progress, and "set battery usage ... to Unrestricted ... to download in the background".
+- **YTDLnis, background downloads Partial to Yes.** README: "Android 16 live notifications for every running download". Strings: a progress notification channel and an "Unrestricted battery use" prompt for long downloads.
+- **Seal, picks stream quality and audio language No to Partial.** It has "Format selection" before a download, quality limits and merging of audio and video streams. This is the same reading as YTDLnis (Partial): a format picker, not HLS or DASH browser streams with an audio language choice.
+- **Seal and YTDLnis, Wi-Fi only No to Yes.** Seal: "Download using cellular". YTDLnis: "Download over metered networks ... Otherwise waits for an unmetered network".
+- **Seal and YTDLnis, speed limits No to Yes.** Seal: "Rate limit". YTDLnis: "Limit rate".
+- **Seal, backup and restore No to Partial.** Export and import of download history and command templates only; its export text says files and preferences are not backed up.
+- **Seal and YTDLnis, dark and light themes Partial to Yes.** Seal: "Dark theme" with a System option. YTDLnis: Dark, Light and pure black options.
+- **Seal, built-in browser No to Partial.** It opens a web page in the app to generate cookies, the same reading as YTDLnis.
+- **YTDLnis, pause and resume for links No to Partial.** README: "Pause / resume, re-download failed or cancelled items". It lists no plain file links.
+
+Checked and unchanged:
+- **Seal, minimum Android = 5.** The F-Droid listing says Android 5.0 for 1.13.1, and the build file at that tag has minSdk 21. The main branch has minSdk 24 (Android 7) for a later release. The page says "current stable build".
+- **Seal and YTDLnis, open a download's folder = No.** Strings have "Open file" only.
+- **YTDLnis, RSS = Partial.** "Observe sources" watches playlists and channels; it is not described as RSS.
+- **YTDLnis, built-in browser = Partial.** README: "log in through the built-in browser".
+- **YTDLnis, minimum Android = 7.** F-Droid says Android 7.0; build file minSdk 24.
+
+Maglev numbers on those pages:
+- **Subtitle sources: 21** providers in `utils/subtitles/providers` (the registry joins five batch files: 5, 5, 1, 4 and 6). Only two (Gestdown and Subf2m) are on by default; the other 19 are regional or narrow and are switches. Each source is asked only for languages it covers, so a search asks fewer than 21. The pages and the home page now say "21 free sources", with the two on by default named, not "asks 21".
+- **Torrent sources: "40+".** The search registry has 46 built-in entries (some are book or file sources), so "40+" holds. The home page's "up to 40" wording was left as it was.
+- **Install channels:** GitHub Releases, Obtainium and the Orion Store, as in the README badges. F-Droid is not available.
+- **Android 7+:** README badge; the engine module has minSdkVersion 24.

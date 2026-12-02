@@ -5,6 +5,7 @@
 import { ProviderError } from '../search/http.ts';
 import { parseName, parseTyped } from './parseName.ts';
 import { rankCandidates, type RankedSubtitle } from './rank.ts';
+import { namedForOtherLanguage } from './languages.ts';
 import { archiveKind, base64ToBytes, bytesToBase64, decodeSubtitleText, hasSubtitleCues, pickZipMember, prepareText, SubtitleError, type SubtitleErrorCode, type ZipMember } from './payload.ts';
 import { subtitleFileName } from './naming.ts';
 import type { SubFormat, SubtitleCandidate, SubtitleProvider, SubtitleQuery } from './types.ts';
@@ -183,7 +184,9 @@ export async function searchSubtitles(file: SubtitleFile, opts: SearchSubtitlesO
     opts.providers.map(async (p) => {
       const started = Date.now();
       const r = await guarded(p, waitMs, opts.signal, (baseUrl, signal) => p.search(query, { baseUrl, signal }));
-      const list = r.state === 'ok' ? (r.value ?? []).map((c) => ({ ...c, providerId: p.id })) : [];
+      // A row whose own name ends in another language's tag ("…_[eng]" listed as Hindi) is left out: the source
+      // labelled it wrong, or it is a machine translation of that other language.
+      const list = r.state === 'ok' ? (r.value ?? []).map((c) => ({ ...c, providerId: p.id })).filter((c) => !namedForOtherLanguage(c.releaseName, c.language)) : [];
       rows.set(p.id, list);
       const state: SubtitleSourceState = r.state === 'ok' ? (list.length ? 'done' : 'empty') : r.state === 'cancelled' ? 'error' : r.state;
       statuses.set(p.id, { providerId: p.id, state, count: list.length, ms: Date.now() - started, message: r.message });

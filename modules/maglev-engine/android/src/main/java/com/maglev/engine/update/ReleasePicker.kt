@@ -4,10 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Which GitHub release to offer, for the background check. A line-by-line copy of `parseTag`, `parseVersion`,
- * `isNewer`, `abiForVersionCode`, `chooseAsset`, `parseRelease` and `pickRelease` in utils/update/check.ts, which stays
- * the one the tests run. Change both together: when the two disagree, the app's own check (the TypeScript one) wins
- * the next time Maglev opens, and the background job has at worst posted a notice or fetched a file early.
+ * 1.1.2's list reader: the 20 newest releases, read by tag, with GitHub's digests. [UpdatePicker] uses it only for
+ * the two unsigned paths (the crash backup and the manual check); the signed picker never reads tags.
+ *
+ * A line-by-line copy of `parseTag`, `parseVersion`, `isNewer`, `abiForVersionCode`, `chooseAsset`, `parseRelease` and
+ * `pickRelease` in utils/update/check.ts, which the app runs only where there is no native module (dev and web).
+ * Change both together.
  */
 object ReleasePicker {
     const val RELEASES_URL = "https://api.github.com/repos/Kaos599/Maglev/releases?per_page=20"
@@ -72,6 +74,13 @@ object ReleasePicker {
         if (t.major != i.major) return t.major > i.major
         if (t.minor != i.minor) return t.minor > i.minor
         return t.patch > i.patch
+    }
+
+    /** The base versionCode a plain tag stands for (major × 10,000 + minor × 100 + patch), as scripts/bump-version.js writes it. */
+    fun baseCode(tag: String): Long? {
+        val t = parsed(TAG_RE.matchEntire(tag)) ?: return null
+        if (t.minor > 99 || t.patch > 99) return null
+        return t.major * 10_000 + t.minor * 100 + t.patch
     }
 
     fun abiForVersionCode(versionCode: Long?): String? {
