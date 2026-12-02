@@ -790,9 +790,13 @@ class MaglevEngineModule : Module() {
 
         // The page's video files as trimmed yt-dlp JSON text: `{ ok: true, json }`. Errors: SITE_NOT_SUPPORTED,
         // SITE_NEEDS_LOGIN, SITE_FAILED, VIDEO_SITES_UNAVAILABLE. Starts the library on the first call, off the main thread.
-        // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel.
-        AsyncFunction("videoSitesResolve") { url: String, readId: String?, promise: Promise ->
-            videoSitesLookup(promise) { VideoSites.resolve(it, url, readId ?: VideoSites.newHolder()) }
+        // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
+        // registered here, on the caller's thread, so a cancel that arrives before the read starts still stops it.
+        // [fresh] skips the 10-minute read cache (a refresh of expired links, or Try again).
+        AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, promise: Promise ->
+            val holder = readId ?: VideoSites.newHolder()
+            VideoSites.reserve(holder)
+            videoSitesLookup(promise) { VideoSites.resolve(it, url, holder, fresh == true) }
         }
 
         AsyncFunction("videoSitesCancel") { readId: String ->
@@ -801,7 +805,9 @@ class MaglevEngineModule : Module() {
 
         // A playlist's entries, 100 at a time from [start] (1-based).
         AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, promise: Promise ->
-            videoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url, start ?: 1, readId ?: VideoSites.newHolder()) }
+            val holder = readId ?: VideoSites.newHolder()
+            VideoSites.reserve(holder)
+            videoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url, start ?: 1, holder) }
         }
 
         // The playlist queue and the Quick card's background jobs: kept on disk, run under the foreground service.

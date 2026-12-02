@@ -94,7 +94,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       setPhase('error');
       return;
     }
-    nextStart.current = 1 + PAGE;
+    nextStart.current = info.next ?? 1 + PAGE;
     setTitle(info.title);
     setEntries(info.entries);
     setTotal(info.total);
@@ -129,7 +129,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       setMoreFailed(true);
       return;
     }
-    nextStart.current += PAGE;
+    nextStart.current = info.next ?? nextStart.current + PAGE;
     const seen = new Set(entries.map((e) => e.url));
     const fresh = info.entries.filter((e) => !seen.has(e.url));
     setEntries((list) => [...list, ...fresh]);

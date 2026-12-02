@@ -21,7 +21,8 @@ export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownl
   if (!pageUrl) return false;
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
-    const res = await maglevEngine.videoSitesResolve(pageUrl);
+    // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
+    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
     if (!res.ok) return false;
     const option = pickSameOption(buildVideoSiteInfo(JSON.parse(res.json)), d.name);
     if (!option) return false;

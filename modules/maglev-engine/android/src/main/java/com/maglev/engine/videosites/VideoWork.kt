@@ -82,6 +82,41 @@ object VideoWork {
         return mapOf("ok" to true, "queues" to queues, "jobs" to emptyList<Any>())
     }
 
+    /**
+     * True when [saved], a download's `page_url`, is the page link [url]. The engine saves a page link with a
+     * secret-looking query (or a user name and password) cut down to scheme, host and path, so a plain comparison would
+     * miss it after a restart and the entry would be added twice. Mirrors the engine's `has_secret_query` and `safe_url`.
+     */
+    fun pageLinkMatches(saved: String?, url: String): Boolean {
+        if (saved.isNullOrEmpty()) return false
+        if (saved == url) return true
+        val u = try { java.net.URI(url) } catch (t: Throwable) { return false }
+        val host = u.host ?: return false
+        val login = !u.rawUserInfo.isNullOrEmpty()
+        if (!login && !hasSecretQuery(u.rawQuery)) return false
+        val port = if (u.port >= 0) ":${u.port}" else ""
+        return saved == "${u.scheme}://$host$port${u.rawPath ?: ""}"
+    }
+
+    private val SECRET_WORDS = setOf(
+        "token", "secret", "password", "passwd", "pwd", "signature", "sig", "credential", "credentials", "session",
+        "sessionid", "apikey", "key", "auth", "authorization", "jwt", "sas", "expires", "expire", "sign", "hm", "rlkey",
+    )
+    private val SECRET_PARTS = listOf("token", "apikey", "signature", "secret", "password")
+
+    private fun hasSecretQuery(rawQuery: String?): Boolean {
+        if (rawQuery.isNullOrEmpty()) return false
+        return rawQuery.split('&').any { pair ->
+            val k = try {
+                java.net.URLDecoder.decode(pair.substringBefore('='), "UTF-8").lowercase()
+            } catch (t: Throwable) {
+                pair.substringBefore('=').lowercase()
+            }
+            k.startsWith("x-amz-") || k.startsWith("x-goog-") || SECRET_PARTS.any { k.contains(it) } ||
+                k.split(Regex("[^a-z0-9]")).any { it in SECRET_WORDS }
+        }
+    }
+
     /** Forgets a finished queue or a failed job. A running queue or a waiting job is refused. */
     fun dismiss(c: Context, id: String): Map<String, Any?> = synchronized(lock) {
         val item = load(c, id) ?: return@synchronized mapOf("ok" to true)

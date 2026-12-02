@@ -233,6 +233,17 @@ export type EngineErrorCode =
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
   | 'VIDEO_SITES_UNAVAILABLE'
+  /** The page has video, but none Maglev can save (TS decides this one). */
+  | 'SITE_NO_FORMAT'
+  /** The read failed while the yt-dlp that came with the app still runs: Update now. */
+  | 'VIDEO_SITES_OUTDATED'
+  /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
+  | 'SITE_STREAM_ONLY'
+  | 'SITE_PROTECTED'
+  | 'SITE_UNAVAILABLE'
+  | 'SITE_UPCOMING'
+  | 'PLAYLIST_EMPTY'
+  | 'READ_TIMEOUT'
   /** App updates: checks, downloads and installs. */
   | 'RATE_LIMITED'
   | 'MANAGED'
@@ -985,9 +996,10 @@ export interface MaglevEngineApi {
   ): Promise<EngineResult<{ url: string; userAgent: string }>>;
   /**
    * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
-   * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused.
+   * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`
+   * skips the cache (a refresh of expired links, or Try again).
    */
-  videoSitesResolve(url: string, readId?: string): Promise<EngineResult<{ json: string }>>;
+  videoSitesResolve(url: string, readId?: string, fresh?: boolean): Promise<EngineResult<{ json: string }>>;
   /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
   videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
   /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */

@@ -123,6 +123,8 @@ object YtDlpInstall {
             }
             if (testRun(expectedVersion)) {
                 prev.delete()
+                // Reads cached by the old copy may hold what it got wrong: the next read uses the new one.
+                VideoSites.clearReadCache(context)
                 return Outcome.INSTALLED
             }
             return try {

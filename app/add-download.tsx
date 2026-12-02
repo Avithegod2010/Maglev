@@ -22,7 +22,7 @@ import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
-import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
+import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
@@ -31,8 +31,8 @@ import { buildAsk } from '../utils/addedTray';
 import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorOffersBrowser,
-  isNoVideoError, isVideoSiteUrl, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorEndsHere, errorOffersBrowser,
+  isNoVideoError, videoSiteErrorAction, isVideoSiteUrl, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteInfo,
 } from '../utils/videoSites';
 
@@ -68,6 +68,8 @@ export default function AddDownloadScreen() {
   const [noVideo, setNoVideo] = useState(false);
   // The read failed on the video support that came with the app: the error offers Update now.
   const [readerOld, setReaderOld] = useState(false);
+  // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
+  const [siteCode, setSiteCode] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   const [folderLabel, setFolderLabel] = useState<string | null>(null);
@@ -89,15 +91,28 @@ export default function AddDownloadScreen() {
   const subs = useSubtitlesAuto(!!probe && fileKind(fullName || probe.name) === 'video');
   const allowLanRef = useRef(false);
   const startingRef = useRef(false);
+  // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
+  const readIdRef = useRef<string | null>(null);
+
+  const cancelRead = useCallback(() => {
+    const id = readIdRef.current;
+    readIdRef.current = null;
+    if (id) void maglevEngine.videoSitesCancel(id);
+  }, []);
+
+  useEffect(() => cancelRead, [cancelRead]);
 
   const close = useCallback(() => {
+    cancelRead();
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
-  }, [router]);
+  }, [router, cancelRead]);
 
   // Back to a blank slate for a new link, so nothing from the last one (an error, a quality list, a picked name) shows through.
   const resetState = useCallback(() => {
     token.current++;
+    cancelRead();
+    setSiteCode(null);
     startingRef.current = false;
     setMessage(null);
     setErrorView(null);
@@ -114,13 +129,17 @@ export default function AddDownloadScreen() {
     setStreamItem(null);
     setPartsOverride(null);
     setPhase('input');
-  }, []);
+  }, [cancelRead]);
 
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean): Promise<boolean> => {
+  // `fresh` skips the 10-minute read cache: Try again must really read again.
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false): Promise<boolean> => {
     setPhase('reading');
-    const res = await maglevEngine.videoSitesResolve(input);
+    const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    readIdRef.current = readId;
+    const res = await maglevEngine.videoSitesResolve(input, readId, fresh);
+    if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return true;
     if (res.ok) {
       let raw: { formats?: unknown } | null = null;
@@ -141,6 +160,7 @@ export default function AddDownloadScreen() {
       }
       // A page that lists no format at all has no video. One that lists formats Maglev can't save may still play in the browser.
       const none = !Array.isArray(raw?.formats) || raw.formats.length === 0;
+      setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
       setNoVideo(none);
       setNotAFile(!none);
       setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT'), primary: 'retry' });
@@ -148,7 +168,8 @@ export default function AddDownloadScreen() {
       return true;
     }
     if (quiet && (res.code === 'SITE_NOT_SUPPORTED' || res.code === 'VIDEO_SITES_UNAVAILABLE')) return false;
-    setNoVideo(isNoVideoError(res.code));
+    setSiteCode(res.code ?? null);
+    setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
     setErrorView({ body: videoSiteErrorMessage(res.code, res.message), primary: 'retry' });
@@ -157,7 +178,7 @@ export default function AddDownloadScreen() {
   }, []);
 
   const submit = useCallback(
-    async (raw: string, allowLan = false) => {
+    async (raw: string, allowLan = false, fresh = false) => {
       const input = normalizeIncoming(raw);
       // A magnet or a .torrent link is a torrent: hand it to Add torrent instead of refusing it.
       if (isTorrentSource(input)) {
@@ -186,7 +207,7 @@ export default function AddDownloadScreen() {
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
       if (isVideoSiteUrl(input)) {
-        await readSite(input, mine, false);
+        await readSite(input, mine, false, fresh);
         return;
       }
       setPhase('probing');
@@ -432,7 +453,7 @@ export default function AddDownloadScreen() {
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
           <Text style={styles.heading}>Reading the video…</Text>
-          <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
+          <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
       </Screen>
     );
@@ -503,6 +524,11 @@ export default function AddDownloadScreen() {
           title={empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: 'Back', onPress: () => setPhase('input') }}
+          secondary={
+            videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
+              ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
+              : undefined
+          }
         />
       </Screen>
     );
@@ -520,12 +546,14 @@ export default function AddDownloadScreen() {
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
                 ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
-                : { label: 'Try again', onPress: () => void submit(urlRef.current) }
+                : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
           }
           secondary={
             notAFile
               ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
-              : { label: 'Back', onPress: () => setPhase('input') }
+              : siteCode && videoSiteErrorAction(siteCode).secondary === 'browser'
+                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
+                : { label: 'Back', onPress: () => setPhase('input') }
           }
         />
       </Screen>
@@ -535,6 +563,8 @@ export default function AddDownloadScreen() {
   // ---------- Ready: a video page ----------
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
+    // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
+    const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
@@ -551,6 +581,16 @@ export default function AddDownloadScreen() {
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {fullPlaylistUrl ? (
+          <View style={styles.actions}>
+            <Button
+              label="Open full playlist"
+              variant="secondary"
+              disabled={adding}
+              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl } })}
+            />
+          </View>
+        ) : null}
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
           <ExperimentalTag />

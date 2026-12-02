@@ -663,11 +663,11 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route('addDownload', url, options);
   }
   // Video sites (prototype). They do not need the engine, so they skip `route` and its restart rule.
-  public videoSitesResolve(url: string, readId?: string): Promise<EngineResult<{ json: string }>> {
-    if (NativeModule) return this.callNative('videoSitesResolve', url, readId ?? null);
+  public videoSitesResolve(url: string, readId?: string, fresh?: boolean): Promise<EngineResult<{ json: string }>> {
+    if (NativeModule) return this.callNative('videoSitesResolve', url, readId ?? null, fresh ?? null);
     const sim = simulatorIfAllowed();
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
-    return sim.videoSitesResolve(url, readId);
+    return sim.videoSitesResolve(url, readId, fresh);
   }
   public videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>> {
     if (NativeModule) return this.callNative('videoSitesCancel', readId);

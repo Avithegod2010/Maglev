@@ -88,12 +88,17 @@ object VideoHosts {
         return id?.takeIf { Regex("^[\\w-]{6,32}$").matches(it) }
     }
 
-    /** A YouTube playlist page (`/playlist?list=…`), not an automatic mix (`RD…`). Playlists are YouTube-only in 1.3. */
+    /**
+     * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
+     * (`RD…`). Playlists are YouTube-only in 1.3. Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
         val h = hostOf(u) ?: return false
         if (h != "youtube.com" && !h.endsWith(".youtube.com")) return false
-        if (!Regex("^/playlist/?$").matches(pathOf(u))) return false
+        val path = pathOf(u)
+        val watchWithoutVideo = Regex("^/watch/?$").matches(path) && Regex("[?&]v=[^&#]").find(u) == null
+        if (!Regex("^/playlist/?$").matches(path) && !watchWithoutVideo) return false
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }

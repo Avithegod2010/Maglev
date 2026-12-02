@@ -294,6 +294,12 @@ object VideoSites {
     private val readsByUrl = HashMap<String, Read>()
     /** Live reads by holder id. Guarded by [readsLock]. */
     private val readsByHolder = HashMap<String, Read>()
+    /**
+     * Holders [reserve]d by a bridge call whose read hasn't started yet (it starts on another thread). Guarded by
+     * [readsLock]. A [cancel] that arrives in that gap moves the holder to [cancelledEarly], and the read refuses to start.
+     */
+    private val reserved = HashSet<String>()
+    private val cancelledEarly = HashSet<String>()
 
     /** How long a read answer stays usable for a download: site links expire. */
     const val FRESH_MS = 10 * 60 * 1000L
@@ -314,6 +320,28 @@ object VideoSites {
 
     /** A fresh holder id for a caller that doesn't bring one (`maglev-hold-<n>`). */
     fun newHolder(): String = "maglev-hold-${readSeq.incrementAndGet()}"
+
+    /**
+     * Registers [holder] before its read starts on another thread, so a [cancel] in between isn't lost: call it on the
+     * caller's thread, before launching the read. The read then refuses to start ([CANCELLED]).
+     */
+    fun reserve(holder: String) {
+        synchronized(readsLock) { reserved += holder }
+    }
+
+    /** [validateUrl], letting go of [holder]'s reservation when the link is refused before any read. */
+    private fun validateFor(holder: String, url: String): String = try {
+        validateUrl(url)
+    } catch (e: VideoSitesException) {
+        synchronized(readsLock) { reserved -= holder; cancelledEarly -= holder }
+        throw e
+    }
+
+    /** Takes [holder] out of [reserved]. Throws [CANCELLED] when it was cancelled before its read started. Call under [readsLock]. */
+    private fun claimLocked(holder: String) {
+        reserved -= holder
+        if (cancelledEarly.remove(holder)) throw VideoSitesException(CANCELLED, "Stopped.")
+    }
 
     /** A link made safe to read: http(s), a host, no control characters or spaces, not on the local network. */
     private fun validateUrl(url: String): String {
@@ -336,14 +364,21 @@ object VideoSites {
      * Runs yt-dlp for [url] and returns the trimmed JSON text (see [trim]). Throws [VideoSitesException]; a read killed
      * by [cancel] throws [CANCELLED]. [holder] names this caller's hold on the read, for [cancel] and [handOver].
      * An answer read less than [FRESH_MS] ago is returned from the cache, and a read of the same link that is still
-     * running is joined, so the card, its background job and Download options never read one link twice.
+     * running is joined, so the card, its background job and Download options never read one link twice. [fresh] skips
+     * the cache (a refresh of expired links, or Try again): a running read is still joined, since it is fresh.
      */
-    fun resolve(context: Context, url: String, holder: String = newHolder()): String {
-        val clean = validateUrl(url)
-        cached(context, clean)?.let { return it }
+    fun resolve(context: Context, url: String, holder: String = newHolder(), fresh: Boolean = false): String {
+        val clean = validateFor(holder, url)
+        if (!fresh) {
+            cached(context, clean)?.let {
+                synchronized(readsLock) { claimLocked(holder) }
+                return it
+            }
+        }
         val read: Read
         val starts: Boolean
         synchronized(readsLock) {
+            claimLocked(holder)
             val running = readsByUrl[clean]?.takeIf { !it.killing && !it.finished }
             if (running != null) {
                 read = running
@@ -398,6 +433,8 @@ object VideoSites {
 
     /** `execute` under the read lock and this read's process id. Maps a kill to [CANCELLED] and every failure to a code. */
     private fun executeJson(context: Context, read: Read, request: YoutubeDLRequest): JSONObject {
+        // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
+        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val out = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs.
             YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null).out }
@@ -426,7 +463,14 @@ object VideoSites {
     fun cancel(holder: String): Boolean {
         val read: Read
         synchronized(readsLock) {
-            read = readsByHolder.remove(holder) ?: return false
+            val found = readsByHolder.remove(holder)
+            if (found == null) {
+                // Reserved but not started yet: mark it, and the read refuses to start.
+                if (!reserved.remove(holder)) return false
+                cancelledEarly += holder
+                return true
+            }
+            read = found
             read.holders -= holder
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
@@ -484,6 +528,18 @@ object VideoSites {
         null
     }
 
+    /**
+     * Forgets every cached read. Called after a new yt-dlp is installed: answers from the old one may hold links it
+     * read wrongly, and the new one should get its chance.
+     */
+    fun clearReadCache(context: Context) {
+        try {
+            cacheDir(context).listFiles()?.forEach { it.delete() }
+        } catch (t: Throwable) {
+            // A stale entry only lives 10 minutes anyway.
+        }
+    }
+
     private fun store(context: Context, url: String, json: String) {
         try {
             val f = cacheFile(context, url)
@@ -534,7 +590,9 @@ object VideoSites {
 
     private val UNAVAILABLE_HINTS = listOf(
         "video unavailable", "has been removed", "private video", "not available in your country", "video is private",
-        "this video is unavailable", "no longer available", "been terminated", "geo restrict", "is not available",
+        "this video is unavailable", "no longer available", "been terminated", "geo restrict",
+        // Not the bare "is not available": yt-dlp also says "Requested format is not available", which isn't this.
+        "video is not available", "is not available in your", "this video is not available",
     )
 
     private val UPCOMING_HINTS = listOf("premieres in", "this live event will begin", "is upcoming")
@@ -669,10 +727,11 @@ object VideoSites {
      * One more entry than a page is asked for, so `truncated` can say whether there are more.
      */
     fun resolvePlaylist(context: Context, url: String, start: Int = 1, holder: String = newHolder()): String {
-        val clean = validateUrl(url)
+        val clean = validateFor(holder, url)
         val first = start.coerceAtLeast(1)
         val read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}")
         synchronized(readsLock) {
+            claimLocked(holder)
             read.holders += holder
             readsByHolder[holder] = read
         }
@@ -687,10 +746,7 @@ object VideoSites {
             request.addOption("--playlist-items", "$first-${first + PLAYLIST_PAGE}")
             val raw = executeJson(context, read, request)
             val out = trimPlaylist(raw, first)
-            val entries = out.getJSONArray("entries")
-            var usable = 0
-            for (i in 0 until entries.length()) if (entries.getJSONObject(i).optString("availability") !in UNAVAILABLE_ENTRY) usable++
-            if (first == 1 && usable == 0) {
+            if (first == 1 && out.getJSONArray("entries").length() == 0) {
                 throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
             }
             return out.toString()
@@ -707,7 +763,15 @@ object VideoSites {
     /** Entry availabilities that can't be downloaded: shown, never ticked. */
     val UNAVAILABLE_ENTRY = setOf("private", "premium_only", "subscriber_only", "needs_auth", "removed")
 
-    /** Keeps playlist metadata and up to [PLAYLIST_PAGE] entries (`id`, `title`, `url`, `duration`, `availability`, `live_status`). */
+    /** Titles yt-dlp gives an entry it can't show when the entry has no availability. */
+    private val UNAVAILABLE_TITLES = setOf("[Private video]", "[Deleted video]", "[Unavailable video]")
+
+    /**
+     * Keeps playlist metadata and up to [PLAYLIST_PAGE] entries (`id`, `title`, `url`, `duration`, `availability`,
+     * `live_status`). Private, removed and other unavailable entries are left out before the page is counted, so a page
+     * holds up to 100 videos that can be downloaded. `next` is the 1-based position the next page starts at, and
+     * `truncated` says the playlist may go on after it.
+     */
     fun trimPlaylist(raw: JSONObject, start: Int = 1): JSONObject {
         val out = JSONObject()
         for (k in PLAYLIST_KEYS) {
@@ -717,34 +781,35 @@ object VideoSites {
         val list = raw.optJSONArray("entries")
         val kept = JSONArray()
         val total = list?.length() ?: 0
-        out.put("truncated", total > PLAYLIST_PAGE)
-        if (list != null) {
-            for (i in 0 until minOf(total, PLAYLIST_PAGE)) {
-                val e = list.optJSONObject(i) ?: continue
-                val id = if (e.isNull("id")) "" else e.optString("id", "").trim()
-                val title = if (e.isNull("title")) "" else e.optString("title", "").trim()
-                val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
-                // Playlists are YouTube-only in 1.3, so an entry with only an id gets a YouTube watch link.
-                val link = when {
-                    rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
-                    id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
-                    else -> ""
-                }
-                if (link.isEmpty()) continue
-                val row = JSONObject()
-                if (id.isNotEmpty()) row.put("id", id)
-                if (title.isNotEmpty()) row.put("title", title)
-                row.put("url", link)
-                if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
-                if (e.has("availability") && !e.isNull("availability")) row.put("availability", e.get("availability"))
-                if (e.has("live_status") && !e.isNull("live_status")) row.put("live_status", e.get("live_status"))
-                // yt-dlp marks a removed or private entry by its title when it has no availability.
-                if (!row.has("availability") && (title == "[Private video]" || title == "[Deleted video]")) {
-                    row.put("availability", if (title == "[Private video]") "private" else "removed")
-                }
-                kept.put(row)
+        var used = 0
+        while (used < total && kept.length() < PLAYLIST_PAGE) {
+            val e = list?.optJSONObject(used)
+            used++
+            if (e == null) continue
+            val id = if (e.isNull("id")) "" else e.optString("id", "").trim()
+            val title = if (e.isNull("title")) "" else e.optString("title", "").trim()
+            val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
+            val availability = if (e.isNull("availability")) "" else e.optString("availability", "")
+            if (availability in UNAVAILABLE_ENTRY || title in UNAVAILABLE_TITLES) continue
+            // Playlists are YouTube-only in 1.3, so an entry with only an id gets a YouTube watch link.
+            val link = when {
+                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
+                id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
+                else -> ""
             }
+            if (link.isEmpty()) continue
+            val row = JSONObject()
+            if (id.isNotEmpty()) row.put("id", id)
+            if (title.isNotEmpty()) row.put("title", title)
+            row.put("url", link)
+            if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
+            if (availability.isNotEmpty()) row.put("availability", availability)
+            if (e.has("live_status") && !e.isNull("live_status")) row.put("live_status", e.get("live_status"))
+            kept.put(row)
         }
+        // yt-dlp is asked for one entry more than a page: when it sent that many, the playlist may go on.
+        out.put("truncated", used < total || total > PLAYLIST_PAGE)
+        out.put("next", start + used)
         out.put("entries", kept)
         return out
     }
@@ -758,11 +823,15 @@ object VideoSites {
      * expire quickly). Returns the files written; an empty list when the site gave none. Throws [VideoSitesException].
      */
     fun fetchSubtitles(context: Context, url: String, languages: List<String>, dir: java.io.File, holder: String = newHolder()): List<java.io.File> {
-        if (languages.isEmpty()) return emptyList()
-        val clean = validateUrl(url)
+        val clean = validateFor(holder, url)
+        if (languages.isEmpty()) {
+            synchronized(readsLock) { claimLocked(holder) }
+            return emptyList()
+        }
         dir.mkdirs()
         val read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}")
         synchronized(readsLock) {
+            claimLocked(holder)
             read.holders += holder
             readsByHolder[holder] = read
         }
@@ -778,6 +847,7 @@ object VideoSites {
             request.addOption("--sub-format", "vtt/srt/best")
             request.addOption("--socket-timeout", 20)
             request.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             try {
                 YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null) }
             } catch (e: YoutubeDL.CanceledException) {

@@ -15,6 +15,8 @@ export function defaultPlaylistQuality(setting: string | undefined): PlaylistQua
 
 /** Entry availabilities that can't be downloaded. The same list Kotlin keeps (`VideoSites.UNAVAILABLE_ENTRY`). */
 const UNAVAILABLE = new Set(['private', 'needs_auth', 'subscriber_only', 'premium_only', 'removed']);
+/** Titles yt-dlp gives an entry it can't show. The same list Kotlin keeps (`VideoSites.UNAVAILABLE_TITLES`). */
+const UNAVAILABLE_TITLES = new Set(['[Private video]', '[Deleted video]', '[Unavailable video]']);
 
 export interface VideoPlaylistEntry {
   id: string;
@@ -31,6 +33,8 @@ export interface VideoPlaylistInfo {
   url: string;
   /** More entries exist after this page. */
   truncated: boolean;
+  /** The 1-based position the next page starts at, or null when Kotlin didn't say (then: this page's start + 100). */
+  next: number | null;
   /** The playlist's own count when yt-dlp knows it, else null. */
   total: number | null;
   entries: VideoPlaylistEntry[];
@@ -52,11 +56,16 @@ function usableListId(list: string | null): string | null {
   return clean;
 }
 
-/** True for a dedicated YouTube playlist link (`youtube.com/playlist?list=...`). */
+/**
+ * True for a link to a whole YouTube playlist: `youtube.com/playlist?list=...`, or `/watch?list=...` with no video
+ * (`v=`) in it. A `watch?v=...&list=...` link is one video: its screen offers Open full playlist instead.
+ */
 export function isYouTubePlaylistUrl(url: string): boolean {
   const parsed = parseYouTubeUrl(url);
-  if (!parsed) return false;
-  if (!/^\/playlist\/?$/i.test(parsed.path)) return false;
+  if (!parsed || parsed.host === 'youtu.be') return false;
+  const playlistPage = /^\/playlist\/?$/i.test(parsed.path);
+  const watchWithoutVideo = /^\/watch\/?$/i.test(parsed.path) && !parsed.params.get('v');
+  if (!playlistPage && !watchWithoutVideo) return false;
   return usableListId(parsed.params.get('list')) !== null;
 }
 
@@ -76,6 +85,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
   const title = cleanTitle(typeof r.title === 'string' ? r.title.trim() : '') || (id ? `Playlist ${id}` : 'Playlist');
   const url = typeof r.webpage_url === 'string' ? r.webpage_url.trim() : '';
   const truncated = r.truncated === true;
+  const next = typeof r.next === 'number' && Number.isInteger(r.next) && r.next > 0 ? r.next : null;
   const total = typeof r.playlist_count === 'number' && Number.isFinite(r.playlist_count) && r.playlist_count > 0 ? Math.round(r.playlist_count) : null;
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
   const seenUrls = new Set<string>();
@@ -89,18 +99,18 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
     seenUrls.add(entryUrl);
     const rawTitle = typeof e.title === 'string' ? e.title.trim() : '';
     const dur = typeof e.duration === 'number' && Number.isFinite(e.duration) && e.duration > 0 ? Math.round(e.duration) : null;
-    // The availability field decides. Kotlin turns the `[Private video]` and `[Deleted video]` titles into one too.
+    // Private, removed and other unavailable entries are left out (Kotlin already drops them before counting a page).
     const availability = typeof e.availability === 'string' ? e.availability : '';
-    const marked = !availability && (rawTitle === '[Private video]' || rawTitle === '[Deleted video]');
+    if (UNAVAILABLE.has(availability) || UNAVAILABLE_TITLES.has(rawTitle)) continue;
     entries.push({
       id: eid || `entry-${i}`,
       title: rawTitle || eid || `Video ${entries.length + 1}`,
       url: entryUrl,
       durationSec: dur,
-      unavailable: UNAVAILABLE.has(availability) || marked,
+      unavailable: false,
     });
   }
-  return { id, title, url, truncated, total, entries };
+  return { id, title, url, truncated, next, total, entries };
 }
 
 /** Plain duration (`3:45` or `1:02:03`), or an empty string when unknown. */

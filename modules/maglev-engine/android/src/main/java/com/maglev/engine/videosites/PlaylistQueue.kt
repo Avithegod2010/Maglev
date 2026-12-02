@@ -22,10 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `adding`, added, and given its result. Nothing else moves while it runs.
  * - Stop adding kills the read and gives every entry left `stopped`. The add itself checks the queue still runs under
  *   [VideoWork.lock], which Stop also takes, so nothing is added after the tap.
- * - A refusal for space, or the engine pausing a download for `storage_full`, stops the queue: every entry left is
- *   `no_space`.
- * - After Android closed Maglev, an entry left at `adding` is looked up in Transfers by its page link first: there it's
- *   `added`; otherwise it's read and added again. So nothing is added twice.
+ * - The engine never refuses an add for space (on a full disk it adds the download paused with `storage_full`), so the
+ *   queue checks first: a `storage_full` pause before each entry, and the free space before adding one whose size is
+ *   known. Either stops the queue: every entry left is `no_space`.
+ * - After Android closed Maglev, an entry left at `adding` is looked up in Transfers by its page link first (compared
+ *   the way the engine saves it, [VideoWork.pageLinkMatches]): there it's `added`; otherwise it's read and added again.
+ *   So nothing is added twice.
  */
 object PlaylistQueue {
     private const val TAG = "MaglevQueue"
@@ -202,7 +204,7 @@ object PlaylistQueue {
         val url = e.getString("url")
         // An entry left at "adding" when Android closed Maglev may have reached the engine just before: look first.
         if (e.optString("result") == "adding") {
-            val found = downloads().firstOrNull { (it["page_url"] as? String) == url }
+            val found = downloads().firstOrNull { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }
             if (found != null) {
                 update(c, qid, eid) { _, x -> x.put("result", "added"); (found["id"] as? String)?.let { x.put("downloadId", it) } }
                 return
@@ -210,6 +212,8 @@ object PlaylistQueue {
         }
         if (!update(c, qid, eid) { _, x -> x.put("result", "reading") }) return
         val holder = "queue-$qid-$eid"
+        // Registered before Stop can see it, so a Stop between here and the read's start still stops the read.
+        VideoSites.reserve(holder)
         currentHolder = holder
         currentQueue = qid
         val timedOut = AtomicBoolean(false)

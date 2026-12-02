@@ -186,9 +186,49 @@ export function offersReaderUpdate(code: string | undefined): boolean {
   return code === 'VIDEO_SITES_OUTDATED';
 }
 
-/** These two send the person to the browser instead of offering a retry. */
+/** What an error screen offers: open the page in Maglev's browser, read again, close, or update video support. */
+export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update';
+
+/**
+ * The main action and the second one for each read error. Try again only where a second read can work (a failed or
+ * timed-out read, being offline); a locked, upcoming or live video, or a local address, ends on Close; a page the
+ * browser can still save from (stream-only, unavailable here, sign-in, unsupported) opens Maglev's browser. Any code
+ * not listed is treated as a failed read.
+ */
+export function videoSiteErrorAction(code: string | undefined): { primary: VideoSiteErrorStep; secondary: VideoSiteErrorStep | null } {
+  switch (code) {
+    case 'SITE_NOT_SUPPORTED':
+    case 'SITE_NEEDS_LOGIN':
+    case 'SITE_NO_FORMAT':
+    case 'SITE_STREAM_ONLY':
+    case 'SITE_UNAVAILABLE':
+    case 'PLAYLIST_EMPTY':
+      return { primary: 'browser', secondary: 'close' };
+    case 'SITE_PROTECTED':
+    case 'SITE_UPCOMING':
+    case 'SITE_NO_VIDEO':
+    case 'LAN_ADDRESS':
+    case 'VIDEO_SITES_UNAVAILABLE':
+      return { primary: 'close', secondary: null };
+    case 'STREAM_LIVE':
+      return { primary: 'close', secondary: 'browser' };
+    case 'VIDEO_SITES_OUTDATED':
+      return { primary: 'update', secondary: 'close' };
+    case 'NETWORK':
+      return { primary: 'retry', secondary: 'close' };
+    default:
+      return { primary: 'retry', secondary: 'browser' };
+  }
+}
+
+/** The error's main action opens Maglev's browser instead of offering a retry. */
 export function errorOffersBrowser(code: string | undefined): boolean {
-  return code === 'SITE_NOT_SUPPORTED' || code === 'SITE_NEEDS_LOGIN' || code === 'SITE_NO_FORMAT';
+  return videoSiteErrorAction(code).primary === 'browser';
+}
+
+/** The error ends on Close: a second read can't help, and the browser can't save it either (a live stream offers it second). */
+export function errorEndsHere(code: string | undefined): boolean {
+  return videoSiteErrorAction(code).primary === 'close';
 }
 
 /** The page has no video. The screen shows the message with Back only. */
