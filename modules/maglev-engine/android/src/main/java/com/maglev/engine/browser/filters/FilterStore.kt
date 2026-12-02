@@ -424,8 +424,35 @@ object FilterStore {
         pool.execute { runCompile(e, kind, floor, base, staged, wantNow) }
     }
 
-    /** Returns `live`, `canary` (a downloaded text failed a canary), `failed` or `stale`. */
+    /**
+     * One compile job to its end. Returns `live`, `canary` (a downloaded text failed a canary), `failed` or `stale`.
+     * When a switch changed while it compiled, the engine that was ready can't go live as it is: the job goes round
+     * again in this same call with the switches as they are now, so its outcome is the last round's, and whoever
+     * started it (Update now, say) hears the truth. A job that fails deletes its staging folder before it says so:
+     * the next job of the same epoch starts in an empty one.
+     */
     private fun runCompile(e: Long, kind: String, floor: Boolean, base: Gen?, staged: Map<String, Staged>, wantIds: Set<String>): String {
+        val c = app ?: return "stale"
+        var b = base
+        var w = wantIds
+        try {
+            while (true) {
+                val r = compileRound(e, kind, floor, b, staged, w)
+                if (r != "behind") return r
+                synchronized(lock) {
+                    w = want
+                    b = active
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "the $kind compile threw: ${t.message}")
+            File(root(c), "staging-$e").deleteRecursively()
+            compileFailed(e, staged.isNotEmpty(), canary = false)
+            return "failed"
+        }
+    }
+
+    private fun compileRound(e: Long, kind: String, floor: Boolean, base: Gen?, staged: Map<String, Staged>, wantIds: Set<String>): String {
         val c = app ?: return "stale"
         val staging = File(root(c), "staging-$e")
         val lists = File(staging, "lists")
@@ -450,6 +477,7 @@ object FilterStore {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't stage the texts: ${t.message}")
+            staging.deleteRecursively()
             compileFailed(e, staged.isNotEmpty(), canary = false)
             return "failed"
         }
@@ -478,6 +506,7 @@ object FilterStore {
             return "failed"
         } catch (t: Throwable) {
             Log.w(TAG, "the $kind compile failed: ${t.message}")
+            staging.deleteRecursively()
             compileFailed(e, staged.isNotEmpty(), canary = false)
             return "failed"
         }
@@ -510,14 +539,11 @@ object FilterStore {
                 val behind = built != (enabled intersect have2)
                 val a = active
                 if (behind && a != null) {
-                    // A switch changed the lists while this compiled: compile the switches now. The staged texts stay in
-                    // the staging folder, which the next compile reuses.
+                    // A switch changed the lists while this compiled: compile the switches now, in the same job. The staged
+                    // texts stay in the staging folder, which the next round reuses.
                     job = "compile"
                     want = enabled intersect have2
-                    val w = want
-                    val k = jobKind
-                    pool.execute { runCompile(e, k, floor, a, staged, w) }
-                    return "live"
+                    return "behind"
                 }
                 val now = System.currentTimeMillis()
                 val finalMetas = metas.mapValues { (id, m) -> if (id in staged) m.copy(updatedAt = now) else m }
@@ -674,7 +700,13 @@ object FilterStore {
             epoch to enabled
         }
         emit()
-        val outcome = runFetch(e, todo, "update")
+        val outcome = try {
+            runFetch(e, todo, "update")
+        } catch (t: Throwable) {
+            abortFetch(e, t)
+            emit()
+            return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
+        }
         val result = resultOf(outcome)
         synchronized(lock) { if (!outcome.stale) lastUpdate = result }
         emit()
@@ -709,12 +741,27 @@ object FilterStore {
         want = emptySet()
         downloading = downloading + ids
         pool.execute {
-            val o = runFetch(e, ids, kind, user)
+            try {
+                runFetch(e, ids, kind, user)
+            } catch (t: Throwable) {
+                abortFetch(e, t)
+            }
             synchronized(lock) {
                 downloading = downloading - ids
                 lock.notifyAll()
             }
             emit()
+        }
+    }
+
+    /** A fetch job threw something unexpected: its files go and the store is idle again, so nothing waits on it for ever. */
+    private fun abortFetch(e: Long, t: Throwable) {
+        Log.w(TAG, "the fetch job threw: ${t.message}")
+        app?.let { File(root(it), "staging-$e").deleteRecursively() }
+        synchronized(lock) {
+            if (e == epoch && job != "idle") idleLocked()
+            jobStagedIds = null
+            lock.notifyAll()
         }
     }
 
