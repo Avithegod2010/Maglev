@@ -154,6 +154,22 @@ YouStop ==
   /\ UNCHANGED <<picker, picked, current, checked, hangs, engine, adds, disk, pausedFull, fullAdds, alive,
                  deaths>>
 
+\* Try these with my account (videoQueueRetryWithAccount, sign-in for video
+\* sites): on a queue that is done, the entries whose read failed because they
+\* need your account go back to waiting and the queue runs again. Which entries
+\* those are, and the account's grant, are modelled in
+\* specs/video-sites-cookies/QueueAccount.tla; here any failed read stands in.
+YouRetryWithAccount ==
+  /\ alive
+  /\ queue = "done"
+  /\ \E e \in Entries : result[e] = "readFailed"
+  /\ queue' = "running"
+  /\ result' = [e \in Entries |-> IF result[e] = "readFailed" THEN "waiting" ELSE result[e]]
+  /\ frozen' = engine
+  /\ checked' = FALSE
+  /\ UNCHANGED <<picker, picked, current, readProc, hangs, engine, adds, disk, pausedFull, fullAdds,
+                 alive, deaths>>
+
 \* ---- The queue ------------------------------------------------------------
 
 \* At the top of each round the runner asks the engine for a download paused
@@ -342,7 +358,7 @@ Done ==
 
 Next ==
   \/ YouOpenPicker \/ \E e \in Entries : YouToggle(e)
-  \/ YouTapDownload \/ YouStop
+  \/ YouTapDownload \/ YouStop \/ YouRetryWithAccount
   \/ QueueChecksPause
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)
   \/ \E ok \in BOOLEAN : EntryReadAnswers(ok)

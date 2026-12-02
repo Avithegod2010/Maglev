@@ -67,6 +67,7 @@ stateDiagram-v2
   Waiting --> Full: a download paused with storage_full (every entry left: "not added: storage full")
   Waiting --> Stopped: you tap Stop adding (the read is killed)
   Waiting --> Done: every picked entry has a result
+  Done --> Waiting: Try these with my account (the entries that need your account run again)
   Adding --> Adding: Android closes Maglev; on restart, look in Transfers first
 ```
 
@@ -136,8 +137,8 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `JobResumeBlind.cfg` | After a restart, a job left at "adding" adds again (the first draft had no step for this). | `JobAddedOnce` breaks in 7 steps: the add reached the engine just before Android closed Maglev. |
 | `StreamToPageRead.cfg` | Today's `pickFile`: a found stream on a video-site page goes back to a read of the page. | `NoBrowserLoop` breaks in 7 steps: stream-only error, browser, play, tap the stream, the same error. |
 | `UnknownCloses.cfg` | An unknown error code closes the card. | `ErrorMapping` breaks in 3 steps. |
-| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 3,696 states (three entries, one unavailable). |
-| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 3,696 states. |
+| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 3,976 states (three entries, one unavailable). |
+| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 3,976 states. |
 | `MemoryQueue.cfg` | #367's loop inside a screen. | `AllPickedAccountedFor` breaks in 3 steps: you start the queue and Android closes Maglev. |
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 9 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 15 steps: two entries are added onto a full disk. |
@@ -154,6 +155,7 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 |---|---|
 | `YouOpenPicker`, `YouToggle` | Choose videos (Select all, Clear and Pick a range are several toggles). |
 | `YouTapDownload` | `PlaylistQueue.start`: the queue saved under the lock. |
+| `YouRetryWithAccount` | `PlaylistQueue.retryWithAccount` (bridge `videoQueueRetryWithAccount`): under the lock, on a done queue, the entries that ended on `SITE_NEEDS_LOGIN` go back to waiting and the queue runs again. The account's grant is modelled in [`specs/video-sites-cookies/QueueAccount.tla`](../video-sites-cookies/QueueAccount.tla). |
 | `YouStop` | `PlaylistQueue.stop`: under the lock, every entry left `stopped`; then `VideoSites.cancel` on the read. |
 | `KillLands` | The read throws CANCELLED; `runEntry` returns. |
 | `QueueChecksPause` | `loop`: `diskFull()` (a download paused with `storage_full`), then `storageFull` under the lock. |
