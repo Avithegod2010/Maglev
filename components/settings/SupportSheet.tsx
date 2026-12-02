@@ -5,7 +5,7 @@ import { SvgXml } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
-import { SPONSORS_URL, UPI_ID, UPI_URL, aboutExtrasCopy } from '../../constants/aboutCopy';
+import { KOFI_URL, SPONSORS_URL, UPI_ID, UPI_URL, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { UPI_QR_TILE, UPI_QR_XML } from '../../constants/upiQr';
 import { Button, ListRow, PressableScale, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
@@ -48,6 +48,12 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
       showNotice({ message: (await copyText(SPONSORS_URL)) ? sp.linkCopied : sp.linkFailed(SPONSORS_URL) });
     });
   };
+  const openKofi = () => {
+    Linking.openURL(KOFI_URL).catch(async () => {
+      const k = copy.kofi;
+      showNotice({ message: (await copyText(KOFI_URL)) ? k.linkCopied : k.linkFailed(KOFI_URL) });
+    });
+  };
   const onCopy = async () => {
     showNotice({ message: (await copyText(UPI_ID)) ? upi.copied : upi.copyFailed });
   };
@@ -72,6 +78,14 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
               accessory={<PixelIcon name="external" size={16} color={colors.textFaint} />}
               onPress={openSponsors}
               accessibilityHint={copy.sponsors.hint}
+            />
+            <ListRow
+              title={copy.kofi.title}
+              subtitle={copy.kofi.subtitle}
+              icon="coffee"
+              accessory={<PixelIcon name="external" size={16} color={colors.textFaint} />}
+              onPress={openKofi}
+              accessibilityHint={copy.kofi.hint}
             />
             <ListRow
               title={upi.title}

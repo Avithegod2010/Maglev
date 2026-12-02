@@ -81,7 +81,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Support Maglev",
     "about",
     "About",
-    ["donate", "sponsor", "sponsors", "support", "tip", "upi", "pay", "money", "github", "free", "ad-free"],
+    ["donate", "sponsor", "sponsors", "support", "tip", "ko-fi", "kofi", "coffee", "upi", "pay", "money", "github", "free", "ad-free"],
   ),
   e(
     "about-crash-log",
