@@ -47,7 +47,7 @@ export function useFilterStatus(): FilterStatus | null {
 function onStatus(next: FilterStatus) {
   status = next;
   const prefs = getBrowserPrefs();
-  const failed = new Set(next.lists.filter((l) => l.failed === 'download').map((l) => l.id));
+  const failed = new Set(next.lists.filter((l) => l.failed === 'download' || l.failed === 'refused').map((l) => l.id));
   const newlyFailed = [...failed].filter((id) => !seenFailed.has(id));
   seenFailed = failed;
   const reverted = next.revertCount > seenRevert && next.reverted != null;

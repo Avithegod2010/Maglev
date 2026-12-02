@@ -34,7 +34,11 @@ export const filterListsCopy = {
     downloading: 'Downloading',
     couldntUpdate: "Couldn't update",
     waiting: 'Not on your phone yet. It comes with the next update.',
-    couldntDownload: "Couldn't download it. Check your connection and turn it on again.",
+    /** A first download that didn't work: the switch went back off (you tapped it) or stays on and tries again. */
+    couldntDownload: "Couldn't download it. Turn it on to try again.",
+    couldntDownloadRetry: "Couldn't download it yet. Maglev tries again with the next update.",
+    unusable: "Couldn't use the file it sent. Turn it on to try again.",
+    unusableRetry: "Couldn't use the file it sent. Maglev tries again with the next update.",
   },
   updateNow: 'Update now',
   updating: 'Updating',

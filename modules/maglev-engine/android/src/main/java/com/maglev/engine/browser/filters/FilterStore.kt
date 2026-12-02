@@ -103,7 +103,8 @@ object FilterStore {
     private var floorFailed = false
     private var want: Set<String> = emptySet()
     private var downloading: Set<String> = emptySet()
-    private var failedDownload: Set<String> = emptySet()
+    /** A first download that didn't work: `download` (a host didn't answer) or `refused` (its text failed a check). */
+    private var failedFirst: Map<String, String> = emptyMap()
     private var failedUpdate: Set<String> = emptySet()
     /** Lists switched on whose first download is held back by Wi-Fi only, VPN only or "Update lists automatically". */
     private var waiting: Set<String> = emptySet()
@@ -335,7 +336,7 @@ object FilterStore {
             val before = enabled
             enabled = next
             reverted = null
-            failedDownload = failedDownload - next
+            failedFirst = failedFirst.filterKeys { it in next }
             waiting = waiting intersect next
             val a = active
             if (a == null) {
@@ -536,7 +537,7 @@ object FilterStore {
                 writeTries(c, 0)
                 failedUpdate = failedUpdate - staged.keys
                 waiting = waiting - staged.keys
-                failedDownload = failedDownload - staged.keys
+                failedFirst = failedFirst - staged.keys
                 if (old != null && old.dir != promoted.dir) old.dir.deleteRecursively()
                 if (behind) {
                     // Switched during the first compile: that engine is live, now build the switches.
@@ -576,7 +577,7 @@ object FilterStore {
     private fun afterLiveLocked() {
         val a = active ?: return
         // A list that already failed to download waits for the daily update instead of being fetched at every start.
-        val missing = enabled - a.have - failedDownload
+        val missing = enabled - a.have - failedFirst.keys
         if (missing.isNotEmpty()) startFetchLocked("download", missing, user = false) else idleLocked()
     }
 
@@ -689,7 +690,7 @@ object FilterStore {
         want = emptySet()
         downloading = downloading + ids
         pool.execute {
-            val o = runFetch(e, ids, kind)
+            val o = runFetch(e, ids, kind, user)
             synchronized(lock) {
                 downloading = downloading - ids
                 lock.notifyAll()
@@ -702,7 +703,7 @@ object FilterStore {
      * Fetches [ids] into `staging-<e>`, checks each, and compiles them with the texts in use when any passed. Every
      * step first checks that [e] is still the current epoch: a switch gives the job up.
      */
-    private fun runFetch(e: Long, ids: Set<String>, kind: String): FetchOutcome {
+    private fun runFetch(e: Long, ids: Set<String>, kind: String, user: Boolean = false): FetchOutcome {
         val c = app ?: return FetchOutcome().also { it.stale = true }
         val o = FetchOutcome()
         val staging = File(root(c), "staging-$e")
@@ -757,13 +758,13 @@ object FilterStore {
             }
             if (kind == "update") failedUpdate = (failedUpdate - ids) + o.failed + o.refused
             if (kind == "download") {
-                // A failed first download turns its switch back off and says so on the row. Done here, before the
+                // A first download that failed says so on its row. Only a switch the user tapped goes back off; a list
+                // that came with the migration stays on and is tried again with the next update. Done here, before the
                 // compile, so the swap doesn't fetch the same list again straight away.
-                val gone = (o.failed + o.refused) intersect enabled
-                if (gone.isNotEmpty()) {
-                    enabled = enabled - gone
-                    failedDownload = failedDownload + gone
-                    app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
+                val bad = (o.failed + o.refused) intersect enabled
+                if (bad.isNotEmpty()) {
+                    failedFirst = failedFirst + bad.associateWith { if (it in o.refused) "refused" else "download" }
+                    if (user) switchOffLocked(bad)
                 }
             }
             if (staged.isEmpty()) {
@@ -795,16 +796,21 @@ object FilterStore {
         synchronized(lock) {
             jobStagedIds = null
             if (kind == "download" && !o.stale && !o.live && e == epoch) {
-                // A downloaded list whose engine failed its canary is still off the phone: its switch goes off too.
-                val gone = (staged.keys intersect enabled) - (active?.have ?: emptySet())
-                if (gone.isNotEmpty()) {
-                    enabled = enabled - gone
-                    failedDownload = failedDownload + gone
-                    app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
+                // A downloaded list whose engine failed its canary is still off the phone.
+                val bad = (staged.keys intersect enabled) - (active?.have ?: emptySet())
+                if (bad.isNotEmpty()) {
+                    failedFirst = failedFirst + bad.associateWith { "refused" }
+                    if (user) switchOffLocked(bad)
                 }
             }
         }
         return o
+    }
+
+    /** A tapped switch whose first download failed goes back off, and the saved switches follow. */
+    private fun switchOffLocked(ids: Set<String>) {
+        enabled = enabled - ids
+        app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString("enabled", JSONArray(enabled.toList()).toString())?.apply()
     }
 
     /**
@@ -931,7 +937,7 @@ object FilterStore {
                 "updatedAt" to a?.lists?.get(id)?.updatedAt?.toDouble(),
                 "downloading" to (id in downloading),
                 "failed" to when (id) {
-                    in failedDownload -> "download"
+                    in failedFirst -> failedFirst[id]
                     in waiting -> "waiting"
                     in failedUpdate -> "update"
                     else -> null

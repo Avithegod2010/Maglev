@@ -27,7 +27,8 @@ const listErrorText = (code: string): string =>
 function metaOf(id: string, on: boolean, st: FilterListState | undefined): FilterMetaPart[] {
   if (st?.downloading) return [{ text: c.row.downloading, tone: 'download' }];
   if (st?.failed === 'waiting') return [{ text: c.row.waiting }];
-  if (st?.failed === 'download' && !on) return [{ text: c.row.couldntDownload, tone: 'danger' }];
+  if (st?.failed === 'download') return [{ text: on ? c.row.couldntDownloadRetry : c.row.couldntDownload, tone: 'danger' }];
+  if (st?.failed === 'refused') return [{ text: on ? c.row.unusableRetry : c.row.unusable, tone: 'danger' }];
   const parts: FilterMetaPart[] = [];
   if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });
   if (st?.failed === 'update') parts.push({ text: c.row.couldntUpdate, tone: 'danger' });

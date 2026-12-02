@@ -433,7 +433,7 @@ No filter error is ever a dead end: blocking always keeps the engine and texts i
 | Wi-Fi only or VPN only (`BLOCKED`) | The rule's own message. | Open settings |
 | A rebuild after a switch failed or ran out of time | "Couldn't apply that change" with the list named; the switch moves back. | The switch |
 | A first download is held by Wi-Fi only, VPN only or "Update lists automatically" off | On its row: "Not on your phone yet. It comes with the next update." The switch stays on. | Update now |
-| A first download of a list failed | On its row: "Couldn't download it. Check your connection and turn it on again."; the switch moves back. | The switch |
+| A first download of a list failed | On its row: "Couldn't download it. Turn it on to try again." The switch moves back when you tapped it. A list that came with the migration stays on and says "Maglev tries again with the next update." A file that failed a check says "Couldn't use the file it sent." instead. | The switch |
 | The first engine didn't come (`onBlockedPage` `couldntStart`) | "Blocking couldn't start" in place of the page. | Try again, Go back |
 
 ### Engine start failure (`app/engine-error.tsx`)
