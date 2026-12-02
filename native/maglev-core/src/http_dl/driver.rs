@@ -145,6 +145,31 @@ pub struct DownloadOptions {
     pub parts: Option<PartsSpec>,
     /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
     pub extract_audio: bool,
+    /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
+    /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
+    pub audio_format: Option<String>,
+    /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
+    pub mp3_kbps: Option<u32>,
+    /// Written into the MP3 as its title and artist, when not empty.
+    pub audio_title: Option<String>,
+    pub audio_artist: Option<String>,
+    /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
+    pub audio_cover_path: Option<String>,
+}
+
+/// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioConvert {
+    pub format: String,
+    /// Constant bitrate in kbps; 0 is variable bit rate (about 190 kbps).
+    pub kbps: u32,
+    pub title: String,
+    pub artist: String,
+    pub cover_path: String,
+}
+
+fn clip_text(s: Option<&str>, max: usize) -> String {
+    s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -164,6 +189,17 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
             ErrorCode::Unsupported,
             "Checking a checksum isn't available yet",
         ));
+    }
+    match o.audio_format.as_deref() {
+        None | Some("m4a") => {}
+        Some("mp3") => {
+            if !crate::mp3::kbps_allowed(o.mp3_kbps.unwrap_or(0)) {
+                return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+            }
+            // The conversion reads the one downloaded file, exactly like extracting audio does.
+            o.extract_audio = true;
+        }
+        Some(_) => return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid")),
     }
     Ok(o)
 }
@@ -226,6 +262,11 @@ pub struct DlRecord {
     pub mux_needed: bool,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
+    /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
+    pub audio_convert: Option<AudioConvert>,
+    /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
+    #[serde(skip)]
+    pub mux_progress: Option<u16>,
     /// "Resume anyway": the exemptable rule tags do not pause this download.
     /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
     pub allowed_anyway: bool,
@@ -265,6 +306,8 @@ impl Default for DlRecord {
             stream: None,
             mux_needed: false,
             extract_audio: false,
+            audio_convert: None,
+            mux_progress: None,
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
@@ -1620,7 +1663,10 @@ impl Downloads {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
             if let Some(existing) = inner.records.values().find(|r| {
-                same_link(r, &url_str, &folder) && same_stream(r) && r.extract_audio == opts.extract_audio
+                same_link(r, &url_str, &folder)
+                    && same_stream(r)
+                    && r.extract_audio == opts.extract_audio
+                    && r.audio_convert.is_some() == (opts.audio_format.as_deref() == Some("mp3"))
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
                 e.message = "This link is already in your downloads".to_string();
@@ -1659,6 +1705,13 @@ impl Downloads {
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 extract_audio: opts.extract_audio,
+                audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
+                    format: "mp3".to_string(),
+                    kbps: opts.mp3_kbps.unwrap_or(0),
+                    title: clip_text(opts.audio_title.as_deref(), 200),
+                    artist: clip_text(opts.audio_artist.as_deref(), 200),
+                    cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                }),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {
                     kind: s.kind,
@@ -2019,6 +2072,8 @@ impl Downloads {
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
                     "extract_audio": r.extract_audio,
+                    "audio_convert": r.audio_convert,
+                    "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
                     "added_at": r.added_at,
                     "error": r.error,
