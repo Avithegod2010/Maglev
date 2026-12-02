@@ -11,9 +11,11 @@
 pub mod alldebrid;
 pub mod client;
 pub mod errors;
+pub mod host;
 pub mod http;
 pub mod jobs;
 pub mod machine;
+pub mod signin;
 pub mod store;
 pub mod time;
 pub mod tokens;

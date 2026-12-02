@@ -34,6 +34,10 @@ use tracing::warn;
 use crate::activity::{ActivitySnapshot, ResolveRegistry};
 use crate::config::{blocklist_status, count_plain_rules, BlocklistStatus, NativeConfig};
 use crate::error::{classify_add_error, classify_runtime_error, EngineError, ErrorCode};
+use crate::debrid::client::{Client as DebridClient, ReqwestTransport};
+use crate::debrid::host::EngineHost;
+use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settings as DebridSettings};
+use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
     classify_files, folder_scannable, health_change, refresh_mtimes, rollup, scan_owns, settle_recheck,
@@ -472,11 +476,22 @@ pub struct MaglevEngine {
     scanning: AtomicBool,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
     downloads: Arc<Downloads>,
+    /// Torrents sent to a debrid service, persisted in `maglev-debrid.json`.
+    pub(crate) debrid: Arc<DebridJobs>,
+    pub(crate) debrid_signin: SignIn,
+    debrid_task: Mutex<Option<JoinHandle<()>>>,
     /// The active network is metered (mobile data), as Kotlin last said. False when unknown.
     network_metered: AtomicBool,
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
+}
+
+fn debrid_settings(cfg: &NativeConfig) -> DebridSettings {
+    DebridSettings {
+        not_cached: NotCached::parse(&cfg.debrid_not_cached).unwrap_or(NotCached::Ask),
+        remove_done: cfg.debrid_remove_done,
+    }
 }
 
 /// Keeps a registry entry and its peer-counting task alive for one magnet resolve. Dropping it (any
@@ -726,6 +741,20 @@ impl MaglevEngine {
         );
         downloads.set_max_active(cfg.max_active_downloads);
 
+        let debrid_host = Arc::new(EngineHost::new(downloads.clone()));
+        let debrid_client = Arc::new(DebridClient::new(Arc::new(ReqwestTransport::new().map_err(|_| {
+            EngineError::new(ErrorCode::EngineUnavailable, "The download engine couldn't start")
+        })?)));
+        let debrid = DebridJobs::load(
+            &session_dir,
+            &default_dir,
+            debrid_host.clone(),
+            debrid_client.clone(),
+            &crate::debrid::tokens::TOKENS,
+            debrid_settings(&cfg),
+            now_secs(),
+        );
+
         let engine = Arc::new(MaglevEngine {
             runtime: Mutex::new(Some(runtime)),
             handle,
@@ -755,10 +784,15 @@ impl MaglevEngine {
             filehealth: Mutex::new(filehealth),
             scanning: AtomicBool::new(false),
             downloads,
+            debrid,
+            debrid_signin: SignIn::new(debrid_client),
+            debrid_task: Mutex::new(None),
             network_metered: AtomicBool::new(false),
             progress_seen: Mutex::new(HashMap::new()),
         });
 
+        let _ = debrid_host.engine.set(Arc::downgrade(&engine));
+        engine.start_debrid_loop();
         engine.restore_priorities();
         engine.restore_limits();
         engine.restore_trackers();
@@ -779,7 +813,7 @@ impl MaglevEngine {
 
     // ---- plumbing -------------------------------------------------------------------------------
 
-    fn run<T>(&self, limit: Duration, fut: impl Future<Output = T>) -> Result<T, EngineError> {
+    pub(crate) fn run<T>(&self, limit: Duration, fut: impl Future<Output = T>) -> Result<T, EngineError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(EngineError::not_initialized());
         }
@@ -1086,6 +1120,8 @@ impl MaglevEngine {
             "torrents": out,
             "streaming": stream_active(),
             "downloads": self.downloads.snapshots(),
+            "debrid_jobs": self.debrid.snapshots(debrid_now_ms()),
+            "debrid_accounts": self.debrid.account_states(),
         }))
     }
 
@@ -2918,6 +2954,7 @@ impl MaglevEngine {
         self.apply_limits(new.download_limit_bps, new.upload_limit_bps);
         self.downloads.set_proxy(new.proxy_url.clone());
         self.downloads.set_max_active(new.max_active_downloads);
+        self.debrid.set_settings(debrid_settings(&new));
         *self.config.lock() = new.clone();
         {
             let mut m = self.meta.lock();
@@ -3028,6 +3065,22 @@ impl MaglevEngine {
     }
 
     // ---- governance tick ------------------------------------------------------------------------
+
+    /// The debrid poller: every 5 seconds, one step for each job. A job waits for the network rules like a link probe.
+    fn start_debrid_loop(self: &Arc<Self>) {
+        let me = self.clone();
+        let jh = self.handle.spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_secs(5));
+            iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                iv.tick().await;
+                let e = me.clone();
+                // A panic in one round must not stop the poller.
+                let _ = tokio::spawn(async move { e.debrid.tick(debrid_now_ms()).await }).await;
+            }
+        });
+        *self.debrid_task.lock() = Some(jh);
+    }
 
     fn start_tick_loop(self: &Arc<Self>) {
         let me = self.clone();
@@ -4060,6 +4113,9 @@ impl MaglevEngine {
             return Ok(());
         }
         if let Some(t) = self.tick_task.lock().take() {
+            t.abort();
+        }
+        if let Some(t) = self.debrid_task.lock().take() {
             t.abort();
         }
         for (_, t) in self.pending_tasks.lock().drain() {

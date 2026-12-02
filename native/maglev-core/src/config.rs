@@ -76,6 +76,11 @@ pub struct NativeConfig {
     pub proxy_url: Option<String>,
     /// Absolute path to a PeerGuardian style text list (`name:1.2.3.4-1.2.3.255`), plain or gzip.
     pub ip_filter_path: Option<String>,
+    /// "If the service doesn't have it" for a debrid torrent: `ask`, `fetch` (wait on the service) or `maglev`
+    /// (download with Maglev's own engine). Live: a change needs no restart.
+    pub debrid_not_cached: String,
+    /// "Remove from the service after download". On by default. Live.
+    pub debrid_remove_done: bool,
 }
 
 impl Default for NativeConfig {
@@ -97,6 +102,8 @@ impl Default for NativeConfig {
             peer_timeout_secs: DEFAULT_PEER_TIMEOUT_SECS,
             proxy_url: None,
             ip_filter_path: None,
+            debrid_not_cached: "ask".to_string(),
+            debrid_remove_done: true,
         }
     }
 }
@@ -119,6 +126,9 @@ impl NativeConfig {
         }
         self.proxy_url = self.proxy_url.take().filter(|s| !s.trim().is_empty());
         self.ip_filter_path = self.ip_filter_path.take().filter(|s| !s.trim().is_empty());
+        if !matches!(self.debrid_not_cached.as_str(), "ask" | "fetch" | "maglev") {
+            self.debrid_not_cached = "ask".to_string();
+        }
     }
 
     pub fn validate(&self) -> Result<(), EngineError> {
@@ -238,6 +248,19 @@ pub fn count_plain_rules(bytes: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn debrid_settings_default_to_ask_and_remove_after_download() {
+        let c = NativeConfig::from_json("{}").unwrap();
+        assert_eq!((c.debrid_not_cached.as_str(), c.debrid_remove_done), ("ask", true));
+        let c = NativeConfig::from_json(r#"{"debrid_not_cached":"maglev","debrid_remove_done":false}"#).unwrap();
+        assert_eq!((c.debrid_not_cached.as_str(), c.debrid_remove_done), ("maglev", false));
+        // A value nobody offers falls back to the default, and neither key needs a restart.
+        let c2 = NativeConfig::from_json(r#"{"debrid_not_cached":"surprise"}"#).unwrap();
+        assert_eq!(c2.debrid_not_cached, "ask");
+        assert!(!NativeConfig::default().restart_required(&c));
+    }
     use super::*;
 
     #[test]

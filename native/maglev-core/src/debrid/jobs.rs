@@ -113,7 +113,7 @@ pub struct DebridJobs {
     dir: PathBuf,
     default_folder: PathBuf,
     inner: Mutex<Inner>,
-    client: Client,
+    client: Arc<Client>,
     host: Arc<dyn Host>,
     tokens: &'static Tokens,
     settings: Mutex<Settings>,
@@ -169,7 +169,7 @@ impl DebridJobs {
         dir: &Path,
         default_folder: &Path,
         host: Arc<dyn Host>,
-        client: Client,
+        client: Arc<Client>,
         tokens: &'static Tokens,
         settings: Settings,
         now_secs: i64,
@@ -179,6 +179,10 @@ impl DebridJobs {
         for mut j in store::load(dir, now_secs) {
             // MaglevStarts: a running file lost its link with the process and waits for a fresh one.
             j.apply(Event::Loaded, &pol);
+            // Kotlin handed this service's key before the engine started: a job that waited for sign-in goes on.
+            if tokens.has(j.service) {
+                j.apply(Event::Connected, &pol);
+            }
             jobs.insert(j.id.clone(), j);
         }
         let me = Arc::new(DebridJobs {
@@ -368,6 +372,20 @@ impl DebridJobs {
             self.host.remove_child(&c.download_id, true);
         }
         Ok(torrent)
+    }
+
+    /// "Get a fresh link": for a download that waits for one. The job moves to `ready` and fetches it at once.
+    pub async fn refresh_link(&self, id: &str, now_ms: i64) -> Result<(), EngineError> {
+        let job = self.get(id).ok_or_else(EngineError::not_found)?;
+        if !matches!(job.phase, Phase::Downloading | Phase::Ready) {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
+        }
+        for c in &job.children {
+            self.last_refresh.lock().remove(&c.download_id);
+        }
+        self.advance(id, now_ms).await;
+        self.advance(id, now_ms).await;
+        Ok(())
     }
 
     /// "Send again" on a job whose copy is gone from the service: the same as adding the torrent anew.
@@ -1003,7 +1021,7 @@ impl DebridJobs {
             .collect()
     }
 
-    pub fn client(&self) -> &Client {
+    pub fn client(&self) -> &Arc<Client> {
         &self.client
     }
 
@@ -1078,7 +1096,7 @@ mod tests {
         let net = Arc::new(Fake::default());
         let host = Arc::new(FakeHost::default());
         let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
-        let jobs = DebridJobs::load(&dir, &dir.join("dl"), host.clone(), Client::new(net.clone()), tokens, settings, 100);
+        let jobs = DebridJobs::load(&dir, &dir.join("dl"), host.clone(), Arc::new(Client::new(net.clone())), tokens, settings, 100);
         Rig { jobs, net, host, dir, tokens }
     }
 
