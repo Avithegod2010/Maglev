@@ -18,6 +18,7 @@ import {
   downloadProgress,
   downloadProgressLabel,
   downloadStatus,
+  isIndeterminate,
   isSizeUnknown,
   linkSituation,
   linkWhy,
@@ -249,6 +250,7 @@ export default function DownloadScreen() {
         badge={<ProgressBadge label={status.lead} tint={tint} />}
         percent={percent}
         progress={frac}
+        indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
         barLabel="Download progress"
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}
