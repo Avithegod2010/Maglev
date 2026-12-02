@@ -169,6 +169,22 @@ impl EngineError {
         }
     }
 
+    /// The torrent is already fetched through a debrid service.
+    pub fn duplicate_in_debrid(id: impl Into<String>) -> Self {
+        Self {
+            message: "This torrent is already downloading through a debrid service".to_string(),
+            ..Self::duplicate(id)
+        }
+    }
+
+    /// The torrent is already in Maglev's own engine, so a debrid job would fetch it twice.
+    pub fn duplicate_in_maglev(id: impl Into<String>) -> Self {
+        Self {
+            message: "This torrent is already in Maglev.".to_string(),
+            ..Self::duplicate(id)
+        }
+    }
+
     /// Same as `duplicate`, with the count of trackers merged into the existing torrent.
     pub fn duplicate_merged(id: impl Into<String>, merged: usize) -> Self {
         Self {

@@ -827,7 +827,7 @@ impl MaglevEngine {
             .with_torrents(|it| it.map(|(_, h)| h.clone()).collect())
     }
 
-    fn parse_id(id: &str) -> Result<(String, Id20), EngineError> {
+    pub(crate) fn parse_id(id: &str) -> Result<(String, Id20), EngineError> {
         let id = id.trim().to_ascii_lowercase();
         if id.len() != 40 {
             return Err(EngineError::not_found());
@@ -1572,11 +1572,24 @@ impl MaglevEngine {
         }
     }
 
-    fn is_known(&self, id: &str, hash: Id20) -> bool {
+    pub(crate) fn is_known(&self, id: &str, hash: Id20) -> bool {
         self.find(hash).is_some() || self.meta.lock().contains(id)
     }
 
+    /// Add from the app. A torrent a debrid job already fetches is refused: two copies of the same download would
+    /// fight for the same files.
     pub fn add_torrent(
+        self: &Arc<Self>,
+        source: &str,
+        options_json: &str,
+    ) -> Result<AddResult, EngineError> {
+        crate::debrid::host::refuse_if_debrid_owns(&self.debrid, source)?;
+        self.add_torrent_unchecked(source, options_json)
+    }
+
+    /// The add itself, without the debrid check: "Download with Maglev instead" hands a job's own torrent over while
+    /// that job still holds the hash.
+    pub(crate) fn add_torrent_unchecked(
         self: &Arc<Self>,
         source: &str,
         options_json: &str,

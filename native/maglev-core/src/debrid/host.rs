@@ -76,6 +76,10 @@ impl Host for EngineHost {
         let _ = self.downloads.retry(download_id);
     }
 
+    fn expire_child(&self, download_id: &str) -> bool {
+        self.downloads.expire_link(download_id)
+    }
+
     fn remove_child(&self, download_id: &str, delete_files: bool) {
         let _ = self.downloads.remove(download_id, delete_files);
     }
@@ -83,8 +87,29 @@ impl Host for EngineHost {
     fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError> {
         let engine = self.engine.get().and_then(Weak::upgrade).ok_or_else(EngineError::not_initialized)?;
         let opts = json!({ "output_folder": folder }).to_string();
-        engine.add_torrent(source, &opts).map(|r| r.id)
+        engine.add_torrent_unchecked(source, &opts).map(|r| r.id)
     }
+}
+
+/// `add_torrent` guard: a magnet whose hash a debrid job that is not over already fetches is a duplicate.
+pub(crate) fn refuse_if_debrid_owns(debrid: &DebridJobs, source: &str) -> Result<(), EngineError> {
+    if let Ok(crate::source::Source::Magnet(m)) = crate::source::parse_source(source) {
+        if debrid.has_hash(&m.info_hash) {
+            return Err(EngineError::duplicate_in_debrid(m.info_hash.to_ascii_lowercase()));
+        }
+    }
+    Ok(())
+}
+
+/// `debrid_add` guard: a magnet already in Maglev's own engine is not sent to a service as well.
+pub(crate) fn refuse_if_in_maglev(source: &str, is_known: impl Fn(&str) -> bool) -> Result<(), EngineError> {
+    if let Ok(crate::source::Source::Magnet(m)) = crate::source::parse_source(source) {
+        let id = m.info_hash.to_ascii_lowercase();
+        if is_known(&id) {
+            return Err(EngineError::duplicate_in_maglev(id));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Default)]
@@ -127,6 +152,7 @@ impl MaglevEngine {
     pub fn debrid_add(&self, source: &str, options_json: &str) -> Result<Value, EngineError> {
         let a: AddArgs = serde_json::from_str(options_json).map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those options aren't valid"))?;
         let svc = service_of(&a.service)?;
+        refuse_if_in_maglev(source, |id| Self::parse_id(id).map(|(_, h)| self.is_known(id, h)).unwrap_or(false))?;
         let id = self.debrid.add(
             source,
             svc,
