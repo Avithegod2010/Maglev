@@ -284,7 +284,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun setVisitExempt(on: Boolean) {
         if (destroyed) return
         val host = currentHost()
-        exemptSite = if (on && host != null) RegistrableHost.of(host) else null
+        exemptSite = if (on && host != null) RegistrableHost.siteOf(host) else null
         emitPage()
         reload()
     }
@@ -1023,7 +1023,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun blockingOn(host: String?): Boolean {
         if (!adBlock || hostAllowsAds(host)) return false
         val exempt = exemptSite
-        return exempt == null || !RegistrableHost.same(host, exempt)
+        return exempt == null || !RegistrableHost.sameSite(host, exempt)
     }
 
     private fun postBlockedPage(url: String, reason: String, list: String?) {
@@ -1576,7 +1576,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (destroyed) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
             // "Reload without blocking" lasts one visit: another site ends it.
-            exemptSite?.let { if (!RegistrableHost.same(pageHost, it)) exemptSite = null }
+            exemptSite?.let { if (!RegistrableHost.sameSite(pageHost, it)) exemptSite = null }
             docUrl = url
             // A new top-level load starts a new document; a server redirect hop continues the current load.
             if (!redirectInFlight) loadedOnce = false
