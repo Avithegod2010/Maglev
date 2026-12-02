@@ -80,6 +80,7 @@ const MAP = {
   power: 'battery-full',
   schedule: 'calendar',
   about: 'circle-info',
+  cloud: 'cloud',
   github: 'github',
   assistant: 'robot-face',
   'tab-assistant': 'robot-face',
