@@ -28,6 +28,9 @@ import com.maglev.engine.R
 enum class CardAction {
     DOWNLOAD, DOWNLOAD_ANYWAY, OPEN_IN_MAGLEV, FREE_UP_SPACE, FIND_VIDEOS, CLOSE, COPY_DETAILS, TRY_AGAIN,
     MORE_OPTIONS, OPEN_BROWSER, CHOOSE_VIDEOS, GET_PLAYLIST, READ_VIDEO, UPDATE,
+    // Sign-in for video sites: Sign in to {site}, Try again with my account, Open (Download options), Other ways to sign in
+    // and Open cookies file (the settings page), Open settings (Privacy and site data), and the next-time question's answers.
+    SIGN_IN, TRY_ACCOUNT, OPEN_OPTIONS, OTHER_WAYS, PRIVATE_SETTINGS, ASK_YES, ASK_NO,
 }
 
 enum class Glyph { MAGNET, FILE, PAGE, WARNING }
@@ -35,7 +38,17 @@ enum class Glyph { MAGNET, FILE, PAGE, WARNING }
 class CardButton(val action: CardAction, val label: String, val enabled: Boolean = true)
 
 /** A button on the video card: [primary] is the filled accent one. */
-class VButton(val action: CardAction, val label: String, val primary: Boolean, val enabled: Boolean = true)
+class VButton(
+    val action: CardAction,
+    val label: String,
+    val primary: Boolean,
+    val enabled: Boolean = true,
+    /** A muted line under the button ("Opens Maglev's browser. Come back here when you're done."). */
+    val caption: String? = null,
+)
+
+/** The next-time question under a read that worked with your account: [text], the YouTube [risk] line, and Yes and No. */
+class Question(val text: String, val risk: String?, val yes: VButton, val no: VButton)
 
 class VChip(val label: String, val checked: Boolean)
 
@@ -73,6 +86,8 @@ class VideoCardState(
     val hint: VButton?,
     /** The Video | Audio switch: two choices, one checked. Empty when the card has no choice to offer. */
     val segment: List<VChip> = emptyList(),
+    /** "Use your account on {site} automatically next time?", above Download after a read with your account worked. */
+    val question: Question? = null,
 )
 
 /** Everything the card shows. The activity builds one per state; [QuickShareCard.render] draws it. */
@@ -303,7 +318,20 @@ class QuickShareCard(
             }
             gap(row, dp(48), top = 16)
         }
-        v.stack.forEach { b -> gap(button(CardButton(b.action, b.label, b.enabled), b.primary), dp(48), top = 8) }
+        v.question?.let { q ->
+            gap(label(q.text, 14f, palette.text, bold = true), top = 16)
+            q.risk?.let { gap(label(it, 12f, palette.muted), top = 4) }
+            val answers = LinearLayout(context)
+            answers.orientation = LinearLayout.HORIZONTAL
+            listOf(q.yes, q.no).forEachIndexed { i, b ->
+                answers.addView(button(CardButton(b.action, b.label, b.enabled), b.primary), LinearLayout.LayoutParams(0, dp(48), 1f).apply { if (i > 0) leftMargin = dp(8) })
+            }
+            gap(answers, dp(48), top = 8)
+        }
+        v.stack.forEach { b ->
+            gap(button(CardButton(b.action, b.label, b.enabled), b.primary), dp(48), top = 8)
+            b.caption?.let { gap(label(it, 12f, palette.muted), top = 4) }
+        }
         v.hint?.let { h ->
             body.addView(View(context).apply { setBackgroundColor(palette.border) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(12) })
             val row = LinearLayout(context)
