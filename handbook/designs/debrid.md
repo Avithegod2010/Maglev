@@ -249,7 +249,7 @@ Connected:
 Disconnect asks first, in a `Sheet` with the `warn` haptic:
 
 - Title: "Disconnect TorBox?"
-- Body: "Maglev forgets your key. Torrents already on TorBox stay in your TorBox account." When jobs run, add: "2 transfers using TorBox will stop, and their unfinished files will be deleted."
+- Body: "Maglev forgets your key. Torrents already on TorBox stay in your TorBox account." When jobs run, add: "2 transfers using TorBox will stop. Their unfinished files stay in your downloads and nothing is deleted."
 - Buttons: Disconnect (`danger`), Cancel.
 
 Marked bad: the subtitle and a `Banner` on the page, "TorBox signed you out", body "Sign in again to keep your transfers going.", action "Sign in again". Signing in with a **different** account on the same service is allowed; jobs added with the old account stop with "This was sent with another TorBox account" (see [errors](#errors-and-edge-cases)).
