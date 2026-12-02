@@ -124,7 +124,7 @@ pub struct JobError {
 }
 
 /// One torrent sent to one service. Never holds a token, a direct link or a `requestdl` URL.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Job {
     pub id: String,
@@ -162,6 +162,11 @@ pub struct Job {
     pub still_on_service: bool,
     /// Link refusals in a row, per job. Three stop the job.
     pub link_refusals: u32,
+    /// The service's id for the account that was signed in when the job was sent. A different account can't use the
+    /// job's copy, so it ends as "sent with another account". `None` until the account is known.
+    pub account_id: Option<String>,
+    /// When the job ended (seconds). The list keeps an ended job for a week from this moment, not from when it was added.
+    pub finished_at: i64,
 }
 
 impl Default for Job {
@@ -193,6 +198,8 @@ impl Default for Job {
             total_size: None,
             still_on_service: false,
             link_refusals: 0,
+            account_id: None,
+            finished_at: 0,
         }
     }
 }
@@ -218,15 +225,20 @@ pub enum Event {
     BadToken(JobError),
     Loaded,
     Looked(Cached),
-    Added { service_id: String, ready: bool },
+    /// `ours`: the add's own answer says Maglev made this copy. False when the service said the torrent was already on
+    /// the account (TorBox `DUPLICATE_ITEM`, an AllDebrid id the list already held): such a copy is never taken off.
+    Added { service_id: String, ready: bool, ours: bool },
     /// The service refused the call for a reason the user can fix by waiting or freeing a slot: the job stops on a card
     /// with "Try again". Used for the add (the model's AddRefused) and for the same refusal at a lookup or a link.
     Refused(JobError),
     /// The service refused or gave up for good: the job stops with the reason and "Download with Maglev".
     Fail(JobError),
     AddNotCached,
-    /// `None`: not on the account. `existing`: it was there before Maglev added anything.
+    /// `None`: not on the account. A copy found after Maglev sent an add (`sent`) is Maglev's; one found with no add
+    /// sent was the user's and stays.
     CopyFound(Option<Found>),
+    /// The key now signed in belongs to another account than the one the job was sent with.
+    OtherAccount(JobError),
     Approve,
     TryAgain,
     CloudReady,
@@ -243,7 +255,6 @@ pub enum Event {
 pub struct Found {
     pub service_id: String,
     pub ready: bool,
-    pub existing: bool,
 }
 
 impl Job {
@@ -292,13 +303,23 @@ impl Job {
                 true
             }
             // YouDisconnect: the token is gone, so the job stops. The copy stays on the service.
+            // What is on the service stays there and is recorded, so the app can say so.
             Event::Disconnect if p.is_active() || p.is_stopped() || p.is_removing() => {
                 self.phase = Cancelled;
                 self.retry_at_ms = None;
+                self.still_on_service = self.service_id.is_some() || self.sent;
+                true
+            }
+            // OtherAccount: the copy lives on an account this key can't reach. The job ends and says so.
+            Event::OtherAccount(e) if p.is_active() || p.is_stopped() => {
+                self.phase = Failed;
+                self.error = Some(e);
+                self.retry_at_ms = None;
+                self.still_on_service = self.service_id.is_some() || self.sent;
                 true
             }
             // A "bad token" answer: the job waits for "Sign in again". One that is already taking its copy off just ends.
-            Event::BadToken(e) if matches!(p, Checking | Adding | Cloud | Ready | Dropping | Cancelling | Cleaning) => {
+            Event::BadToken(e) if matches!(p, Checking | Adding | Ask | Limit | Cloud | Ready | Dropping | Cancelling | Cleaning) => {
                 if matches!(p, Cancelling | Cleaning) {
                     self.phase = p.after_removing();
                     self.still_on_service = self.service_id.is_some() || self.sent;
@@ -322,10 +343,11 @@ impl Job {
                 true
             }
             // Add: the service made its copy and the answer came back with the id.
-            Event::Added { service_id, ready } if p == Adding && self.service_id.is_none() => {
+            Event::Added { service_id, ready, ours } if p == Adding && self.service_id.is_none() => {
                 self.service_id = Some(service_id);
                 self.sent = false;
-                self.added_by_maglev = true;
+                // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
+                self.added_by_maglev = self.added_by_maglev || ours;
                 if ready {
                     self.cached = Seen::Yes;
                 } else if self.cached == Seen::Unknown {
@@ -359,7 +381,9 @@ impl Job {
                 match found {
                     Some(f) => {
                         self.service_id = Some(f.service_id);
-                        self.added_by_maglev = !f.existing || self.sent || self.added_by_maglev;
+                        // After a sent add the copy is Maglev's (the lookup before the first add found none). A copy
+                        // met any other time was there already, or is the one this job already had.
+                        self.added_by_maglev = self.added_by_maglev || self.sent;
                         self.sent = false;
                         if f.ready {
                             self.cached = Seen::Yes;
@@ -511,7 +535,7 @@ mod tests {
     fn added_ready_goes_to_ready() {
         let mut j = job(Service::AllDebrid);
         j.sent = true;
-        assert!(j.apply(Event::Added { service_id: "7".into(), ready: true }, &POL));
+        assert!(j.apply(Event::Added { service_id: "7".into(), ready: true, ours: true }, &POL));
         assert_eq!(j.phase, Phase::Ready);
         assert!(!j.sent && j.added_by_maglev && j.service_id.as_deref() == Some("7"));
     }
@@ -520,7 +544,7 @@ mod tests {
     #[test]
     fn added_only_to_look_is_dropped_then_asks() {
         let mut j = job(Service::AllDebrid);
-        j.apply(Event::Added { service_id: "7".into(), ready: false }, &POL);
+        j.apply(Event::Added { service_id: "7".into(), ready: false, ours: true }, &POL);
         assert_eq!(j.phase, Phase::Dropping);
         assert!(j.apply(Event::Removed, &POL));
         assert_eq!(j.phase, Phase::Ask);
@@ -531,18 +555,18 @@ mod tests {
     #[test]
     fn cloud_only_with_a_tap_or_the_setting() {
         let mut j = job(Service::AllDebrid);
-        j.apply(Event::Added { service_id: "7".into(), ready: false }, &WAIT);
+        j.apply(Event::Added { service_id: "7".into(), ready: false, ours: true }, &WAIT);
         assert_eq!(j.phase, Phase::Cloud);
         let mut j = job(Service::AllDebrid);
         j.approved = true;
-        j.apply(Event::Added { service_id: "7".into(), ready: false }, &POL);
+        j.apply(Event::Added { service_id: "7".into(), ready: false, ours: true }, &POL);
         assert_eq!(j.phase, Phase::Cloud);
     }
 
     #[test]
     fn a_copy_that_was_already_there_waits_and_is_never_removed() {
         let mut j = job(Service::AllDebrid);
-        let found = Found { service_id: "9".into(), ready: false, existing: true };
+        let found = Found { service_id: "9".into(), ready: false };
         assert!(j.apply(Event::CopyFound(Some(found)), &POL));
         assert_eq!(j.phase, Phase::Cloud);
         assert!(!j.added_by_maglev);
@@ -559,8 +583,8 @@ mod tests {
         j.sent = true;
         assert!(j.apply(Event::CopyFound(None), &POL));
         assert!(!j.sent && j.service_id.is_none() && j.phase == Phase::Adding);
-        j.apply(Event::Added { service_id: "1".into(), ready: true }, &POL);
-        assert!(!j.apply(Event::Added { service_id: "2".into(), ready: true }, &POL));
+        j.apply(Event::Added { service_id: "1".into(), ready: true, ours: true }, &POL);
+        assert!(!j.apply(Event::Added { service_id: "2".into(), ready: true, ours: true }, &POL));
         assert_eq!(j.service_id.as_deref(), Some("1"));
     }
 
@@ -568,10 +592,54 @@ mod tests {
     fn lost_answer_then_found_continues_with_the_copy() {
         let mut j = job(Service::AllDebrid);
         j.sent = true;
-        let found = Found { service_id: "5".into(), ready: true, existing: false };
+        let found = Found { service_id: "5".into(), ready: true };
         j.apply(Event::CopyFound(Some(found)), &POL);
         assert_eq!(j.phase, Phase::Ready);
         assert!(j.added_by_maglev);
+    }
+
+    // H1: a copy the user already had is never claimed, however many times the job looks it up.
+    #[test]
+    fn a_copy_met_again_after_sign_in_is_still_not_ours() {
+        let mut j = job(Service::TorBox);
+        j.phase = Phase::Adding;
+        j.apply(Event::CopyFound(Some(Found { service_id: "9".into(), ready: true })), &POL);
+        assert!(!j.added_by_maglev);
+        j.apply(Event::BadToken(err("DEBRID_SIGN_IN")), &POL);
+        j.apply(Event::Connected, &POL);
+        assert_eq!(j.phase, Phase::Adding);
+        j.apply(Event::CopyFound(Some(Found { service_id: "9".into(), ready: true })), &POL);
+        assert!(!j.added_by_maglev);
+        j.apply(Event::LinkGot, &POL);
+        j.apply(Event::ChildrenFinished, &POL);
+        assert_eq!(j.phase, Phase::Done);
+    }
+
+    #[test]
+    fn an_add_the_service_called_a_duplicate_is_not_ours() {
+        let mut j = job(Service::TorBox);
+        j.phase = Phase::Adding;
+        j.apply(Event::Added { service_id: "9".into(), ready: true, ours: false }, &POL);
+        assert!(!j.added_by_maglev);
+        j.apply(Event::LinkGot, &POL);
+        j.apply(Event::ChildrenFinished, &POL);
+        assert_eq!(j.phase, Phase::Done);
+    }
+
+    #[test]
+    fn disconnect_records_the_copy_and_a_lost_key_reaches_a_waiting_question() {
+        let mut j = job(Service::TorBox);
+        j.phase = Phase::Cloud;
+        j.service_id = Some("9".into());
+        j.apply(Event::Disconnect, &POL);
+        assert_eq!(j.phase, Phase::Cancelled);
+        assert!(j.still_on_service);
+        for ph in [Phase::Ask, Phase::Limit] {
+            let mut k = job(Service::TorBox);
+            k.phase = ph;
+            assert!(k.apply(Event::BadToken(err("DEBRID_SIGN_IN")), &POL));
+            assert_eq!(k.phase, Phase::SignIn);
+        }
     }
 
     #[test]
