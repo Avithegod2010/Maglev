@@ -340,6 +340,7 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `UNSUPPORTED`, `INVALID_ARGUMENT`, `INVALID_STATE`, `NOT_READY`, `INTERNAL` | Rust, Kotlin | Programming or timing errors. `INTERNAL` also covers a Rust panic. |
 | `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and block lists | Link download failures. |
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
+| `COPY_FAILED` | Kotlin (`exportTorrent`) | Saving into the chosen folder didn't finish (a folder is in the way, the provider refused the write or the rename). The message says which; saving again is safe. A folder that can't be opened at all stays `PERMISSION`. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
 | `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |

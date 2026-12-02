@@ -218,6 +218,8 @@ export type EngineErrorCode =
   | 'STORAGE_UNAVAILABLE'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
+  /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
+  | 'COPY_FAILED'
   /** A redirect pointed at a device on the local network. */
   | 'LOCAL_REDIRECT'
   /** The link is blocked by the user's own rules. */
