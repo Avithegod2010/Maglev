@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.maglev.engine.NativeCore
 import com.maglev.engine.browser.BrowserGovernance
+import com.maglev.engine.lists.ListsUpdater
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -104,6 +105,8 @@ object FilterStore {
     private var downloading: Set<String> = emptySet()
     private var failedDownload: Set<String> = emptySet()
     private var failedUpdate: Set<String> = emptySet()
+    /** Lists switched on whose first download is held back by Wi-Fi only, VPN only or "Update lists automatically". */
+    private var waiting: Set<String> = emptySet()
     private var reverted: List<String>? = null
     private var revertCount = 0
     private var lastUpdate: Map<String, Any?>? = null
@@ -333,6 +336,7 @@ object FilterStore {
             enabled = next
             reverted = null
             failedDownload = failedDownload - next
+            waiting = waiting intersect next
             val a = active
             if (a == null) {
                 // No engine yet: the compile at start goes on and goes live; Swap applies the switches right after.
@@ -342,7 +346,7 @@ object FilterStore {
                 val otherChange = (before - next) + ((next - before) - newOff)
                 if (otherChange.isEmpty() && newOff.isNotEmpty() && job == "idle") {
                     // A list that isn't on the phone: download it first; pages keep the engine in use until it is in.
-                    startFetchLocked("download", newOff)
+                    startFetchLocked("download", newOff, user = true)
                 } else {
                     giveUpLocked()
                     startCompileLocked("rebuild", floor = false, base = a)
@@ -531,6 +535,8 @@ object FilterStore {
                 active = promoted
                 writeTries(c, 0)
                 failedUpdate = failedUpdate - staged.keys
+                waiting = waiting - staged.keys
+                failedDownload = failedDownload - staged.keys
                 if (old != null && old.dir != promoted.dir) old.dir.deleteRecursively()
                 if (behind) {
                     // Switched during the first compile: that engine is live, now build the switches.
@@ -569,8 +575,9 @@ object FilterStore {
     /** After an engine went live: a list switched on that isn't on the phone is fetched, else nothing runs. */
     private fun afterLiveLocked() {
         val a = active ?: return
-        val missing = enabled - a.have
-        if (missing.isNotEmpty()) startFetchLocked("download", missing) else idleLocked()
+        // A list that already failed to download waits for the daily update instead of being fetched at every start.
+        val missing = enabled - a.have - failedDownload
+        if (missing.isNotEmpty()) startFetchLocked("download", missing, user = false) else idleLocked()
     }
 
     /** A compile failed, was refused by a canary, or ran over its budget (RebuildFails, CanaryFails). */
@@ -663,7 +670,18 @@ object FilterStore {
     }
 
     /** A first download of lists switched on that aren't on the phone, on its own thread. */
-    private fun startFetchLocked(kind: String, ids: Set<String>) {
+    private fun startFetchLocked(kind: String, ids: Set<String>, user: Boolean) {
+        // A download obeys the network rules like an update does. One nobody tapped (a list that came with the
+        // migration, say) also waits for "Update lists automatically". The list stays switched on and is fetched by
+        // the next daily update or Update now.
+        val held = kind == "download" && app?.let { BrowserGovernance.blockedReason(it) != null || (!user && !ListsUpdater.autoOn(it)) } != false
+        if (held) {
+            Log.i(TAG, "download of $ids waits for the network rules")
+            waiting = waiting + ids
+            idleLocked()
+            return
+        }
+        waiting = waiting - ids
         val e = epoch
         job = "fetch"
         jobKind = kind
@@ -914,6 +932,7 @@ object FilterStore {
                 "downloading" to (id in downloading),
                 "failed" to when (id) {
                     in failedDownload -> "download"
+                    in waiting -> "waiting"
                     in failedUpdate -> "update"
                     else -> null
                 },

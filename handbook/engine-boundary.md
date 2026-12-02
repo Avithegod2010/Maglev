@@ -152,7 +152,7 @@ The browser's ad blocker: Brave's adblock-rust in Rust, the lists and the update
   "lists": [ { "id": "easylist", "on": true, "onPhone": true,
                "updatedAt": 1764633600000,   // epoch ms of the text in use, or null; moves only when an engine built from a new text goes live
                "downloading": false,          // a list switched on that is being fetched for the first time
-               "failed": "download" | "update" | null } ],   // the last first download, or the last update of this list, failed
+               "failed": "download" | "refused" | "update" | "waiting" | null } ],   // download: the last first download failed (a host didn't answer); refused: its text failed a check; update: the last update failed; waiting: switched on but its first download is held by Wi-Fi only, VPN only or "Update lists automatically" off, and comes with the next update
   "reverted": ["ubo-badware"] | null,   // a rebuild failed or ran out of time: these switches went back ("Couldn't apply that change")
   "lastUpdate": UpdateResult | null }   // the last Update now or daily run, not stored across restarts
 ```
@@ -432,6 +432,7 @@ No filter error is ever a dead end: blocking always keeps the engine and texts i
 | A list was refused (`LIST_*`, `FILTERS_CANARY`) | "Update refused for EasyList. Blocking still uses the copy on your phone." | Update now |
 | Wi-Fi only or VPN only (`BLOCKED`) | The rule's own message. | Open settings |
 | A rebuild after a switch failed or ran out of time | "Couldn't apply that change" with the list named; the switch moves back. | The switch |
+| A first download is held by Wi-Fi only, VPN only or "Update lists automatically" off | On its row: "Not on your phone yet. It comes with the next update." The switch stays on. | Update now |
 | A first download of a list failed | On its row: "Couldn't download it. Check your connection and turn it on again."; the switch moves back. | The switch |
 | The first engine didn't come (`onBlockedPage` `couldntStart`) | "Blocking couldn't start" in place of the page. | Try again, Go back |
 

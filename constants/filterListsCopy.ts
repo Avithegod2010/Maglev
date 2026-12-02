@@ -33,6 +33,7 @@ export const filterListsCopy = {
     updated: (when: string) => `Updated ${when}`,
     downloading: 'Downloading',
     couldntUpdate: "Couldn't update",
+    waiting: 'Not on your phone yet. It comes with the next update.',
     couldntDownload: "Couldn't download it. Check your connection and turn it on again.",
   },
   updateNow: 'Update now',

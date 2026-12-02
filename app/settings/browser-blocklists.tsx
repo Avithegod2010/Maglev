@@ -26,6 +26,7 @@ const listErrorText = (code: string): string =>
 /** The row's last line: what is happening to the list, else when its text in use was updated. */
 function metaOf(id: string, on: boolean, st: FilterListState | undefined): FilterMetaPart[] {
   if (st?.downloading) return [{ text: c.row.downloading, tone: 'download' }];
+  if (st?.failed === 'waiting') return [{ text: c.row.waiting }];
   if (st?.failed === 'download' && !on) return [{ text: c.row.couldntDownload, tone: 'danger' }];
   const parts: FilterMetaPart[] = [];
   if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });

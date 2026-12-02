@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 object ListsUpdater {
     const val UNIQUE = "maglev-lists-update"
     private const val PREFS = "maglev_lists_work"
+    private const val AUTO = "auto"
     private const val KILLS = "killedRuns"
     private const val KILLS_STAMP = "killedRunsInstall"
     private const val MAX_KILLED = 2
@@ -45,6 +46,7 @@ object ListsUpdater {
 
     /** Schedules the daily job, or cancels it. Safe to call often. Never throws. */
     fun apply(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(AUTO, enabled).apply()
         try {
             val wm = WorkManager.getInstance(context)
             if (!enabled) {
@@ -60,6 +62,9 @@ object ListsUpdater {
             Log.w("MaglevLists", "could not schedule the list update: ${t.message}")
         }
     }
+
+    /** "Update lists automatically": on until JS says otherwise. Lists that arrive without a tap follow it too. */
+    fun autoOn(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(AUTO, true)
 
     /** Update now was tapped: the daily job may run again. */
     fun clearKilled(context: Context) {
