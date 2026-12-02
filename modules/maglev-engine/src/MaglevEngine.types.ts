@@ -232,7 +232,20 @@ export type EngineErrorCode =
   | 'SITE_NEEDS_LOGIN'
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
-  | 'VIDEO_SITES_UNAVAILABLE';
+  | 'VIDEO_SITES_UNAVAILABLE'
+  /** App updates: checks, downloads and installs. */
+  | 'RATE_LIMITED'
+  | 'MANAGED'
+  | 'FOREIGN_BUILD'
+  | 'CANT_INSTALL_HERE'
+  | 'UPDATE_PULLED'
+  | 'UPDATE_SUPERSEDED'
+  | 'CHECK_FIRST'
+  | 'INSTALL_BLOCKED'
+  | 'UPDATE_INVALID'
+  | 'STORAGE_FULL'
+  | 'INSTALL_FAILED'
+  | 'INSTALL_CANCELLED';
 
 /** Progress of a magnet looking for its metadata. */
 export interface ResolveActivity {
@@ -252,6 +265,8 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
+      retryAt?: number;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
@@ -556,8 +571,14 @@ export interface DownloadSnapshot {
   stalled?: boolean;
   /** Set for a saved HLS or DASH stream. `size` is an estimate until it finishes. */
   stream?: DownloadStream | null;
-  /** True while the video and audio parts of a stream are being joined (state `verifying`). */
+  /** True while the video and audio parts of a stream are being joined, or audio is being extracted (state `verifying`). */
   muxNeeded?: boolean;
+  /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
+  extractAudio?: boolean;
+  /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
+  audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Finishing" with no number). */
+  muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -653,6 +674,24 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /**
+   * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
+   * when all bytes arrive. Not with `stream` or `parts`.
+   */
+  extractAudio?: boolean;
+  /**
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
+   * encoder, so the core decodes the sound and encodes it with LAME. It implies `extractAudio`, so it is not allowed
+   * with `stream` or `parts`. `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
+   */
+  audioFormat?: 'm4a' | 'mp3';
+  /** For MP3: a constant bitrate in kbps (`128` is "Small"), or `0` / absent for variable bit rate at about 190 kbps ("Normal"). One of 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256. */
+  mp3Bitrate?: number;
+  /** Written into the MP3 as its title and artist (the uploader), when not empty. */
+  audioTitle?: string;
+  audioArtist?: string;
+  /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
+  audioCoverPath?: string;
 }
 
 export interface UrlProbe {
@@ -902,7 +941,7 @@ export interface MaglevEngineApi {
   cancelUpdateDownload(): Promise<EngineResult>;
   /** Errors: UPDATE_INVALID, MANAGED, INSTALL_FAILED, STORAGE_FULL. */
   /** `sha256` is the release hash from `pending`; native verifies against it, not the file name. */
-  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user' }>>;
+  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user'; sessionId?: number }>>;
   /** Opens "Install unknown apps" for Maglev. */
   openInstallPermissionSettings(): Promise<EngineResult>;
   /** Deletes downloaded updates except the pending one. */
@@ -916,6 +955,22 @@ export interface MaglevEngineApi {
   fetchReleases(appVersion: string): Promise<EngineResult<{ body: string }>>;
   /** What the background check found since the last call (then forgotten). `path`: the downloaded, checked APK. */
   takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>>;
+  /**
+   * The picker: each release's signed manifest, 1.1.2's list reader only if that throws. Errors: NETWORK,
+   * HTTP_STATUS, RATE_LIMITED. `UNSUPPORTED` without the native module (dev, web).
+   */
+  checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /** "Check GitHub without the update signature": tags and GitHub's digests, after a warning. Writes nothing that sticks. */
+  checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /**
+   * For an install the app thinks is running: `live` while PackageInstaller holds the committed session, `result` an
+   * onUpdateResult body that arrived while JS wasn't listening, for this session; kept until asked again with its `resultId` (it names the result it forgets).
+   */
+  installStatus(consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
+  /** One line in the updater's audit trail (last 40 events, in the exported debug log). Codes and state names only. */
+  recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult>;
+  /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
+  updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>>;
   // Lists that update themselves
   /** True only when `sigB64` is a valid ECDSA P-256 signature of `body` under the key embedded in the app. Never throws. */
   verifyListSignature(body: string, sigB64: string): Promise<boolean>;
@@ -1010,6 +1065,23 @@ export interface BackgroundRelease {
   apkUrl: string;
   sha256: string;
   size: number;
+  /** The APK's versionCode. */
+  versionCode?: number;
+  /** 0 when unknown. */
+  minSdk?: number;
+  mode?: 'signed' | 'backup' | 'manual';
+}
+/** What `checkUpdate` answers. */
+export interface UpdateCheck {
+  info: BackgroundRelease | null;
+  /** `found`, `none`, `unverified` (the newest release's manifest doesn't check out) or `noKey` (no update key in this build). */
+  reason: 'found' | 'none' | 'unverified' | 'noKey';
+  /** The newest release this phone's Android is too old for, when it is newer than anything offered. */
+  newerAndroid: { version: string; minSdk: number } | null;
+  /** Base versionCodes of every release known to be pulled. */
+  pulled: number[];
+  /** `github` when the API couldn't answer and github.com's signed manifest did. */
+  source?: 'api' | 'github';
 }
 export interface UpdateNetwork {
   connected: boolean;
@@ -1023,8 +1095,8 @@ export interface UpdateProgressEvent {
 }
 /** From the install session. `ok: true` carries `status`; `ok: false` carries a code and a plain message. */
 export type UpdateResultEvent =
-  | { ok: true; status: 'needs_user' | 'installed' }
-  | { ok: false; code: string; message: string };
+  | { ok: true; status: 'needs_user' | 'installed'; sessionId?: number; resultId?: number }
+  | { ok: false; code: string; message: string; retryAt?: number; sessionId?: number; resultId?: number };
 
 export type CodecSupport = 'hardware' | 'software' | 'none' | 'unknown';
 

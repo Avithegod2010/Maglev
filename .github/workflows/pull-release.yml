@@ -1,0 +1,142 @@
+name: Pull a release
+
+# Stops offering a broken release, everywhere. Run it from Actions → "Pull a release" → Run workflow.
+#
+# A pull marks the release a prerelease: updaters from 1.1 on skip it right away, and a prerelease can never be the
+# latest release. From the next release on, its versionCode is in the signed manifest's `pulled` list, which phones
+# on the new updater keep for good. A pull is never undone; to bring a version back, release a new one.
+#
+# Refused: the rolling `beta` prerelease (not a version); unless a replacement is named, the stepping stone or the
+# newest release for some Android; and any pull that would leave no v<major>.<minor> release 0.23 to 1.0 can install
+# for the latest mark. Every refusal comes before anything changes. The self-hosted F-Droid repo rebuilds when this
+# run finishes (pages.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to pull, for example v1.2.1"
+        type: string
+        required: true
+      confirm:
+        description: "Type the tag again. A pull can't be undone"
+        type: string
+        required: true
+      replacement:
+        description: "Only when pulling the newest release for some Android or the stepping stone: the release phones should get instead"
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  pull:
+    name: Pull ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One run at a time changes releases, here and in the release workflow, so the guards see a settled list.
+    concurrency:
+      group: releases
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      CONFIRM: ${{ inputs.confirm }}
+      REPLACEMENT: ${{ inputs.replacement }}
+      UPDATER_STONE_TAG: ${{ vars.UPDATER_STONE_TAG }}
+    steps:
+      # The guards, the scripts and UpdateKeys.kt come from the checked-out ref, and only main holds reviewed ones.
+      # A failing step, not a skipped job, so a run from another branch can't look like it pulled something.
+      - name: Only main can pull a release
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::Run this workflow from main, not $GITHUB_REF"; exit 1; fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The guards read every earlier tag's app.json and download cap.
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: The tag was typed twice
+        run: |
+          if [ "$TAG" != "$CONFIRM" ]; then echo "::error::confirm ($CONFIRM) is not the tag ($TAG)"; exit 1; fi
+
+      - name: This pull is allowed (never beta; the stone or the newest release for an Android only with a replacement)
+        run: node scripts/check-updater-reach.js pull-check "$TAG" --replacement "$REPLACEMENT"
+
+      # Only drafting makes drafts a pull may publish again, so nothing is brought back while drafting is off.
+      # See "Draft superseded releases" in release-apk.yml. Planned with the pull applied, before anything changes.
+      - name: What the pull brings back from draft (only while drafting is on)
+        env:
+          DRAFTING: ${{ vars.UPDATER_DRAFT_SUPERSEDED }}
+        run: |
+          set -euo pipefail
+          if [ "$DRAFTING" = "true" ]; then
+            node scripts/check-updater-reach.js plan-undrafts --assume-pulled "$TAG" > undrafts.txt
+          else
+            : > undrafts.txt
+          fi
+          cat undrafts.txt
+
+      - name: 1.1.2's window still holds a release it can install after the pull
+        run: node scripts/check-updater-reach.js window --assume-pulled "$TAG" --undrafts undrafts.txt
+
+      # Pulling the release that holds the latest mark makes GitHub pick another, which may be a tag 0.23 to 1.0
+      # can't read. Find where the mark goes with the pull and the un-drafting applied, and refuse now, before
+      # anything changes, when there is no such release.
+      - name: The latest mark has a release to go to after the pull
+        id: intended
+        run: |
+          set -euo pipefail
+          read -r ID INTENDED < <(node scripts/check-updater-reach.js latest --print-intended --assume-pulled "$TAG" --undrafts undrafts.txt)
+          echo "Latest after the pull: $INTENDED"
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
+      # The calls below go in this order so a run that stops after any of them leaves nothing hidden that a phone
+      # needs: bring back first, then move the latest mark off the release, then pull it, so GitHub never has to
+      # pick a latest release of its own.
+      - name: Publish again what this release had superseded
+        run: |
+          set -euo pipefail
+          while read -r id tag; do
+            [ -n "$id" ] || continue
+            echo "Publishing $tag again: nothing supersedes it once $TAG is pulled"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=false --jq .tag_name
+          done < undrafts.txt
+
+      - name: Put the latest mark on the newest v<major>.<minor> 0.23 to 1.0 can install
+        env:
+          INTENDED_ID: ${{ steps.intended.outputs.id }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$INTENDED_ID" -f make_latest=true --jq '"Latest: " + .tag_name'
+
+      - name: Mark the release a prerelease
+        run: |
+          set -euo pipefail
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F prerelease=true -f make_latest=false --jq '"Pulled " + .tag_name'
+
+      - name: GET /releases/latest returns the newest v<major>.<minor> 0.23 to 1.0 can install
+        run: node scripts/check-updater-reach.js latest
+
+      - name: 1.1.2's window holds the newest release it can install
+        run: node scripts/check-updater-reach.js window
+
+      - name: The pulled list the next manifest will carry
+        run: |
+          {
+            echo "### Pulled $TAG"
+            echo
+            echo "The next release's signed manifest will list these as pulled:"
+            echo
+            echo '```'
+            node scripts/update-manifest.js pulled --tags
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -190,3 +190,31 @@ export function languageRank(candidate: string, wanted: readonly string[]): numb
   const loose = wanted.findIndex((w) => baseLanguage(w) === base);
   return loose >= 0 ? loose + 0.5 : Infinity;
 }
+
+// Bare three-letter tails that are also everyday words or common file-name parts, so they say nothing on their own.
+const AMBIGUOUS_TAILS = new Set(['may', 'per', 'ice', 'geo', 'bur', 'lat', 'cat', 'bel', 'est', 'fin', 'ind', 'mar', 'sin', 'pan', 'ben', 'kan', 'tel', 'mal', 'mon', 'dan', 'nor', 'lit', 'lao', 'arm', 'gle', 'wel']);
+
+/**
+ * The language a release name says it is in, read only from a tag at its very end: "[eng]", "(Hindi)", "_eng",
+ * ".eng" or ".en", after any subtitle extension and a "(machine translated)" note. Null when the end of the name
+ * says nothing clear. A word in the middle of a title ("The Italian Job") is never read.
+ */
+export function taggedLanguage(releaseName: string): string | null {
+  const name = releaseName
+    .trim()
+    .replace(/\s*\(machine translated\)$/i, '')
+    .replace(/\.(srt|ass|ssa|vtt|sub|zip)$/i, '');
+  const bracket = /[[(]([A-Za-z][A-Za-z -]{1,24})[\])]$/.exec(name);
+  if (bracket) return normalizeLanguage(bracket[1]);
+  const three = /[._]([A-Za-z]{3})$/.exec(name);
+  if (three && !AMBIGUOUS_TAILS.has(three[1].toLowerCase())) return normalizeLanguage(three[1]);
+  const two = /\.([a-z]{2})$/.exec(name);
+  if (two && two[1] !== 'in' && isLanguageCode(two[1])) return two[1];
+  return null;
+}
+
+/** True when a release name's own tag names another language than the one the source listed it under. */
+export function namedForOtherLanguage(releaseName: string, language: string): boolean {
+  const tag = taggedLanguage(releaseName);
+  return tag !== null && baseLanguage(tag) !== baseLanguage(language);
+}

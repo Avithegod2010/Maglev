@@ -1,7 +1,6 @@
 package com.maglev.engine.update
 
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -15,12 +14,11 @@ import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The app update check that runs while Maglev is closed. Once a day, with a network, it asks GitHub for a newer
- * version (the same list and rules as the app's own check), and then does what "When an update is found" says:
+ * The app update check that runs while Maglev is closed. Once a day, with a network, it runs the same picker as the
+ * app's own check ([UpdatePicker.check]), and then does what "When an update is found" says:
  *  - Tell me: posts "Maglev X is available".
  *  - Download on Wi-Fi / Install automatically: on an unmetered network it downloads and checks the APK, then posts
  *    "Maglev X is ready" with an Install button. On mobile data it saves what it found and asks for one more run
@@ -56,6 +54,9 @@ object UpdateSchedule {
     private const val KEY_NOTICE = "notice"
 
     enum class Outcome { DONE, TRY_AGAIN }
+
+    /** How long a file that failed its checks is left alone (the same day as REFUSE_MS in utils/update/rules.ts). */
+    private const val REFUSED_MS = 24L * 60 * 60 * 1000
 
     /** What the app's settings say, pushed by the app whenever they change. */
     class Config(
@@ -145,16 +146,11 @@ object UpdateSchedule {
     /** The same rule as autoDownloadAllowed in utils/update/rules.ts: allowed, and not metered. */
     private fun autoDownloadAllowed(net: Map<String, Any?>, cfg: Config): Boolean = networkAllows(net, cfg) && net["metered"] != true
 
-    private fun installedVersionName(c: Context): String? = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            c.packageManager.getPackageInfo(c.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0L)).versionName
-        } else {
-            @Suppress("DEPRECATION")
-            c.packageManager.getPackageInfo(c.packageName, 0).versionName
-        }
-    } catch (e: Exception) {
-        null
-    }
+    /**
+     * What "Skip this version" stores, the same as `skipKey` in utils/update/check.ts: the base versionCode when the
+     * offer knows it, else the version name.
+     */
+    fun skipKey(o: UpdatePicker.Offer): String = if (o.versionCode > 0) (o.versionCode / 10).toString() else o.version
 
     /** One background check. Blocking: WorkManager runs it off the main thread. */
     fun runOnce(c: Context): Outcome {
@@ -162,19 +158,21 @@ object UpdateSchedule {
         if (!cfg.autoCheck || !selfUpdating(c)) return Outcome.DONE
         val net = AppUpdater.network(c)
         if (!networkAllows(net, cfg)) return Outcome.DONE
-        val version = installedVersionName(c) ?: return Outcome.DONE
-        val feed = ReleaseFeed.fetch(c, version)
-        if (feed is ReleaseFeed.Result.Failed) {
+        val res = UpdatePicker.check(c)
+        UpdateAudit.record(
+            c, "worker", "check", "idle", if (res is UpdatePicker.Result.Found) (res.offer?.let { "found" } ?: "none") else "failed",
+            if (res is UpdatePicker.Result.Failed) res.code else if ((res as UpdatePicker.Result.Found).viaGithub) "github" else "api",
+        )
+        if (res is UpdatePicker.Result.Failed) {
             // A rate limit waits for GitHub's time; only a dropped connection is worth another try soon.
-            return if (feed.code == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
+            return if (res.code == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
         }
-        val list = try { JSONArray((feed as ReleaseFeed.Result.Ok).body) } catch (e: Exception) { return Outcome.DONE }
-        val release = ReleasePicker.pick(list, version, AppUpdater.installedVersionCode(c))
+        val release = (res as UpdatePicker.Result.Found).offer
         if (release == null) {
             clearFound(c)
             return Outcome.DONE
         }
-        if (release.version == cfg.skippedVersion) return Outcome.DONE
+        if (skipKey(release) == cfg.skippedVersion) return Outcome.DONE
         saveFound(c, release, null)
         if (cfg.mode == "ask") {
             noticeOnce(c, "available", release, null)
@@ -185,16 +183,21 @@ object UpdateSchedule {
             try { enqueueWifiRun(c) } catch (t: Throwable) { Log.w(TAG, "could not wait for Wi-Fi: ${t.message}") }
             return Outcome.DONE
         }
-        val res = AppUpdater.download(c, release.apkUrl, release.sha256, release.size, cfg.vpnOnly)
-        if (res["ok"] != true) return if (res["code"] == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
-        val path = res["path"] as? String ?: return Outcome.DONE
+        if (UpdateStore.isRefused(c, release.sha256, REFUSED_MS)) {
+            UpdateAudit.record(c, "worker", "download", "found", "skipped", "REFUSED")
+            return Outcome.DONE
+        }
+        val res2 = AppUpdater.download(c, release.apkUrl, release.sha256, release.size, cfg.vpnOnly)
+        UpdateAudit.record(c, "worker", "download", "found", if (res2["ok"] == true) "ready" else "failed", res2["code"] as? String)
+        if (res2["ok"] != true) return if (res2["code"] == "NETWORK") Outcome.TRY_AGAIN else Outcome.DONE
+        val path = res2["path"] as? String ?: return Outcome.DONE
         saveFound(c, release, path)
         noticeOnce(c, "ready", release, path)
         return Outcome.DONE
     }
 
     /** Posts each kind of notice once per version, so the daily run doesn't repeat it. */
-    private fun noticeOnce(c: Context, kind: String, r: ReleasePicker.Release, path: String?) {
+    private fun noticeOnce(c: Context, kind: String, r: UpdatePicker.Offer, path: String?) {
         if (claimNotice(c, kind, r.version)) UpdateNotices.show(c, kind, r.version, path, if (path != null) r.sha256 else null)
     }
 
@@ -212,11 +215,15 @@ object UpdateSchedule {
         return true
     }
 
-    private fun saveFound(c: Context, r: ReleasePicker.Release, path: String?) {
+    private fun saveFound(c: Context, r: UpdatePicker.Offer, path: String?) {
         prefs(c).edit().putString(KEY_FOUND, r.toJson().toString()).apply {
             if (path != null) putString(KEY_FOUND_PATH, path) else remove(KEY_FOUND_PATH)
         }.apply()
     }
+
+    /** The APK versionCode of what the job found and kept, or null. */
+    fun foundCode(c: Context): Long? =
+        prefs(c).getString(KEY_FOUND, null)?.let { try { UpdatePicker.Offer.fromJson(JSONObject(it))?.versionCode } catch (e: Exception) { null } }
 
     fun clearFound(c: Context) {
         prefs(c).edit().remove(KEY_FOUND).remove(KEY_FOUND_PATH).apply()
@@ -228,7 +235,7 @@ object UpdateSchedule {
      */
     fun takeFound(c: Context): Map<String, Any?> {
         val p = prefs(c)
-        val info = p.getString(KEY_FOUND, null)?.let { try { ReleasePicker.Release.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
+        val info = p.getString(KEY_FOUND, null)?.let { try { UpdatePicker.Offer.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
         val path = p.getString(KEY_FOUND_PATH, null)
         clearFound(c)
         return linkedMapOf("ok" to true, "info" to info?.toMap(), "path" to (if (info != null) path else null))

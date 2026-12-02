@@ -15,6 +15,11 @@ android {
     namespace "com.maglev.engine"
     compileSdkVersion safeExtGet("compileSdkVersion", 37)
 
+    testOptions {
+        // Media3's muxer logs through android.util.Log; the unit test that writes a tiny mp4 needs it to do nothing.
+        unitTests.returnDefaultValues = true
+    }
+
     defaultConfig {
         minSdkVersion safeExtGet("minSdkVersion", 24)
         targetSdkVersion safeExtGet("targetSdkVersion", 36)
@@ -65,6 +70,18 @@ dependencies {
     // extractNativeLibs=true, which expo.useLegacyPackaging=true (plugins/withSizeReduction.js) already gives.
     // https://github.com/yausername/youtubedl-android#installation
     implementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
+
+    // Joining video and audio into one mp4 (StreamMuxer): Media3's Mp4Muxer writes, its extractors read. Pure Java, no
+    // native code, Apache-2.0. 1.11.1 is the newest stable (1.12 is still a candidate); minSdk of every module is 23.
+    // https://developer.android.com/media/media3/muxer  https://github.com/androidx/media/releases/tag/1.11.1
+    // MediaExtractorCompat moved to media3-inspector in 1.11 and pulls in media3-exoplayer for its extractor plumbing.
+    def media3 = "1.11.1"
+    implementation "androidx.media3:media3-muxer:$media3"
+    implementation "androidx.media3:media3-container:$media3"
+    implementation "androidx.media3:media3-common:$media3"
+    implementation "androidx.media3:media3-datasource:$media3"
+    implementation "androidx.media3:media3-extractor:$media3"
+    implementation "androidx.media3:media3-inspector:$media3"
 
     // JVM unit tests: android.jar stubs org.json and org.xmlpull, so real implementations go on the test classpath.
     testImplementation "junit:junit:4.13.2"
