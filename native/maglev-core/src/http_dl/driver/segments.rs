@@ -344,7 +344,7 @@ impl Downloads {
                 r.name.clone(),
                 r.size,
                 r.validator.clone(),
-                r.final_url.clone().unwrap_or_else(|| r.url.clone()),
+                sidecar_url(r),
                 r.down_limit_bps,
             )
         }) else {

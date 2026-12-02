@@ -525,6 +525,8 @@ export const SHARE_FAILED_TEXT = "Couldn't share this file.";
 
 /** What the page says when a tap copies the link. */
 export const LINK_COPIED_TEXT = 'Link copied';
+/** A debrid link belongs to the user's account and expires, so Source has nothing to copy. */
+export const LINK_PRIVATE_TEXT = 'This link is private to your account';
 /** The one-line hint under the progress card while a download that can't resume is running. */
 export const CANT_RESUME_HINT = "This server can't resume. Pausing starts over.";
 
