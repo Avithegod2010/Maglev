@@ -15,7 +15,13 @@
      already written, compared byte for byte. It is part of the probe, so it reads
      the network outside the lock; the decision, the swap and the state change
      stay one step under one lock. A mirror on another host rarely repeats the
-     ETag, which is why bytes can vouch for the file where the ETag can't.
+     ETag, which is why bytes can vouch for the file where the ETag can't. The
+     new link may have no ETag or date at all: equal bytes still vouch for it, and
+     the download keeps its progress. With no ETag there is no If-Range to ask
+     "still the same file?" on a later resume, so each resume or reconnect of such
+     a record asks the link itself (ResumeWrite): the 206 total must equal the
+     saved size and one slice before the resume offset must equal the bytes on
+     disk, else FILE_CHANGED before a byte is written.
    - Another file, a server that can't continue, or a download whose size was
      never known while it holds bytes: nothing changes, and you choose
      "Keep the old link" or "Start over with this link".
@@ -53,9 +59,10 @@ VARIABLES
   named,        \* saved: the record has a file name (a transfer probes first when it has none)
   probed,       \* saved: the file's facts come from a probe of the current link
   known,        \* saved: the record has a size (it may or may not have an ETag or date)
+  bare,         \* saved: the record keeps bytes under a link with no ETag or date (only the bytes vouched for it)
   tasks,        \* memory: transfers writing the part file
   check,        \* memory: the link Maglev is checking, or "none"
-  probe,        \* memory: what the probe of that link found: "none", "validator" (ETag or date agree), "bytes" (overlap slices equal), "differ"
+  probe,        \* memory: what the probe of that link found: "none", "validator" (ETag or date agree), "bytes" (overlap slices equal, the link has its own ETag or date), "bytesBare" (slices equal, the link has no ETag or date), "differ"
   checkSecret,  \* memory: that link came from the browser, with its cookies
   restart,      \* memory: that check is "Start over with this link"
   half,         \* memory: the rejected "twoLocks" Start over did its first half
@@ -69,7 +76,7 @@ VARIABLES
   legacy,       \* ghost: needs_link took another file's link on a record with no size or ETag (as before)
   lastNeeds     \* ghost: what the last check of a needs_link download did
 
-vars == <<app, state, heldBy, rule, link, secret, progress, part, named, probed, known, tasks,
+vars == <<app, state, heldBy, rule, link, secret, progress, part, named, probed, known, bare, tasks,
           check, probe, checkSecret, restart, half, ask, askSecret, field, resumeAfter, browser,
           lost, okNoOp, legacy, lastNeeds>>
 
@@ -83,11 +90,11 @@ TypeOK ==
   /\ link \in Links
   /\ secret \in BOOLEAN
   /\ progress \in 0..1
-  /\ part \in {"none", "A", "B"}
-  /\ named \in BOOLEAN /\ probed \in BOOLEAN /\ known \in BOOLEAN
+  /\ part \in {"none", "A", "B", "mixed"}
+  /\ named \in BOOLEAN /\ probed \in BOOLEAN /\ known \in BOOLEAN /\ bare \in BOOLEAN
   /\ tasks \in 0..2
   /\ check \in Links \cup {"none"}
-  /\ probe \in {"none", "validator", "bytes", "differ"}
+  /\ probe \in {"none", "validator", "bytes", "bytesBare", "differ"}
   /\ checkSecret \in BOOLEAN /\ restart \in BOOLEAN /\ half \in BOOLEAN
   /\ ask \in Links \cup {"none"}
   /\ askSecret \in BOOLEAN
@@ -100,7 +107,7 @@ TypeOK ==
 Init ==
   /\ app = "front" /\ state = "running" /\ heldBy = "user" /\ rule = FALSE
   /\ link = "old" /\ secret = FALSE /\ progress = 0 /\ part = "none"
-  /\ named = TRUE /\ probed = TRUE /\ known \in BOOLEAN
+  /\ named = TRUE /\ probed = TRUE /\ known \in BOOLEAN /\ bare = FALSE
   /\ tasks = 1
   /\ check = "none" /\ probe = "none" /\ checkSecret = FALSE /\ restart = FALSE /\ half = FALSE
   /\ ask = "none" /\ askSecret = FALSE /\ field = "none"
@@ -108,7 +115,7 @@ Init ==
   /\ lost = FALSE /\ okNoOp = FALSE /\ legacy = FALSE /\ lastNeeds = NoNeeds
 
 Ui == <<check, probe, checkSecret, restart, half, ask, askSecret, field, resumeAfter, browser>>
-Rec == <<state, heldBy, link, secret, progress, part, named, probed, known>>
+Rec == <<state, heldBy, link, secret, progress, part, named, probed, known, bare>>
 Ghosts == <<lost, okNoOp, legacy, lastNeeds>>
 
 \* A rule that holds keeps the download paused for it; otherwise it runs.
@@ -121,19 +128,34 @@ RunOrHold == /\ state' = IF rule THEN "paused" ELSE "running"
 \* A transfer with no file name probes first: name, size, ETag or date, resume support.
 Probe ==
   /\ state = "running" /\ tasks >= 1 /\ ~named
-  /\ named' = TRUE /\ probed' = TRUE /\ known' \in BOOLEAN
+  /\ named' = TRUE /\ probed' = TRUE /\ known' \in BOOLEAN /\ bare' = FALSE
   /\ UNCHANGED <<app, state, heldBy, rule, link, secret, progress, part, tasks>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* The transfer writes bytes of the current link's file.
 Write ==
   /\ state = "running" /\ tasks >= 1 /\ named /\ progress < 1
   /\ progress' = 1 /\ part' = FileOf(link)
-  /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, tasks>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, bare, tasks>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+
+\* A record that keeps bytes under a link with no ETag or date has no If-Range to ask "still the same file?", so
+\* every resume or reconnect asks the link itself: the 206 total must equal the saved size and one slice just
+\* before the resume offset must equal the bytes on disk. What the link serves now may be the same file or not.
+\* Lean: a difference ends in FILE_CHANGED before a byte is written (KeepPart). The rejected "bareNoRecheck" resumes
+\* with a plain Range and writes whatever the link serves after the old bytes.
+ResumeWrite ==
+  /\ state = "running" /\ tasks >= 1 /\ named /\ progress = 1 /\ bare
+  /\ \E now \in {"A", "B"} :
+       IF now = part
+         THEN UNCHANGED <<state, tasks, part>>
+         ELSE IF DESIGN = "bareNoRecheck"
+                THEN part' = "mixed" /\ UNCHANGED <<state, tasks>>
+                ELSE state' = "changed" /\ tasks' = 0 /\ UNCHANGED part
+  /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, named, probed, known, bare>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 LinkExpires ==
   /\ state = "running" /\ tasks >= 1
   /\ state' = "needsLink" /\ tasks' = 0
-  /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known, bare>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* A rule starts to hold downloads: a running one pauses for it.
 RuleHolds ==
@@ -141,7 +163,7 @@ RuleHolds ==
   /\ IF state = "running"
        THEN state' = "paused" /\ heldBy' = "rule" /\ tasks' = 0
        ELSE UNCHANGED <<state, heldBy, tasks>>
-  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known, bare>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* The rule clears: what it held runs again, with no new probe unless it has no name.
 \* The choice belongs to a paused download, so it closes.
@@ -150,7 +172,7 @@ RuleClears ==
   /\ IF state = "paused" /\ heldBy = "rule"
        THEN state' = "running" /\ tasks' = 1 /\ ask' = "none" /\ UNCHANGED heldBy
        ELSE UNCHANGED <<state, heldBy, tasks, ask>>
-  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, half, askSecret, field, resumeAfter, browser>> /\ UNCHANGED Ghosts
 
 \* ---- you ----
@@ -158,7 +180,7 @@ RuleClears ==
 YouPause ==
   /\ app = "front" /\ state = "running"
   /\ state' = "paused" /\ heldBy' = "user" /\ tasks' = 0
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* Resume can come at any time, from the card or the notification, even while a link is checked.
 \* The choice belongs to a paused download, so it closes.
@@ -166,7 +188,7 @@ YouResume ==
   /\ app = "front" /\ state = "paused" /\ heldBy = "user"
   /\ RunOrHold
   /\ ask' = "none" /\ resumeAfter' = FALSE
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, half, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
 \* Update link on a running download pauses it first and remembers to run it again.
@@ -174,7 +196,7 @@ YouTapUpdateOnRunning ==
   /\ app = "front" /\ state = "running" /\ check = "none" /\ ask = "none"
   /\ DESIGN # "noPauseFirst"
   /\ state' = "paused" /\ heldBy' = "user" /\ tasks' = 0 /\ resumeAfter' = TRUE
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, half, ask, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
 CanTakeLink == IF DESIGN = "noPauseFirst" THEN {"running", "paused", "needsLink"} ELSE {"paused", "needsLink"}
@@ -182,7 +204,7 @@ CanTakeLink == IF DESIGN = "noPauseFirst" THEN {"running", "paused", "needsLink"
 \* What probing a link finds, reading the network outside the lock while nothing writes: for a link to the same
 \* file the ETag or date may agree, or may not (another host's mirror), and the overlap slices then equal the bytes
 \* on disk; or the check fails (no range answer, a short read). A link to another file never passes either test.
-ProbeOf(l) == IF FileOf(l) = FileOf(link) THEN {"validator", "bytes", "differ"} ELSE {"differ"}
+ProbeOf(l) == IF FileOf(l) = FileOf(link) THEN {"validator", "bytes", "bytesBare", "differ"} ELSE {"differ"}
 
 \* You paste a link on the download's page. Maglev starts checking it.
 YouGiveLink(l) ==
@@ -217,7 +239,7 @@ YouLeave ==
   /\ app = "front" /\ (resumeAfter \/ browser \/ ask # "none") /\ check = "none"
   /\ IF resumeAfter /\ state = "paused" /\ heldBy = "user" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
   /\ resumeAfter' = FALSE /\ browser' = FALSE /\ ask' = "none" /\ field' = "none"
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, half, askSecret>> /\ UNCHANGED Ghosts
 
 \* ---- the engine answers ----
@@ -225,7 +247,7 @@ YouLeave ==
 Same == FileOf(check) = FileOf(link)
 
 \* Keep the bytes only when the record knew its size and the probe vouched for the file (ETag or date agree, or
-\* the overlap slices equal the bytes on disk), or when there are none. It reads what the probe found, in the
+\* the overlap slices equal the bytes on disk, whether or not the new link has an ETag or date), or when there are none. It reads what the probe found, in the
 \* same step as the swap. The rejected "trustsUnknown" lets a record that knew no size take any link
 \* (link_matches(None, None)); the rejected "sizeOnly" keeps the bytes for any link of that size.
 KeepsProgress ==
@@ -242,7 +264,7 @@ NeedsLinkMatches == IF known THEN Same ELSE TRUE
 WipeAndBind(held) ==
   /\ link' = check /\ secret' = checkSecret
   /\ progress' = 0 /\ part' = "none"
-  /\ named' = (DESIGN = "keepsName" /\ held) /\ probed' = FALSE /\ known' = FALSE
+  /\ named' = (DESIGN = "keepsName" /\ held) /\ probed' = FALSE /\ known' = FALSE /\ bare' = FALSE
 
 CheckEnds ==
   /\ check # "none" /\ ~half
@@ -264,22 +286,23 @@ CheckEnds ==
             /\ state' = "running" /\ tasks' = 1
             /\ legacy' = (legacy \/ (~Same /\ progress > 0))
             /\ lastNeeds' = [matched |-> TRUE, to |-> "running", kept |-> TRUE]
-            /\ UNCHANGED <<app, heldBy, rule, progress, part, named, probed, known, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp>>
+            /\ UNCHANGED <<app, heldBy, rule, progress, part, named, probed, known, bare, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp>>
        [] ~restart /\ state = "needsLink" /\ ~NeedsLinkMatches ->
             /\ state' = "changed"
             /\ lastNeeds' = [matched |-> FALSE, to |-> "changed", kept |-> TRUE]
-            /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known, tasks, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp, legacy>>
+            /\ UNCHANGED <<app, heldBy, rule, link, secret, progress, part, named, probed, known, bare, tasks, half, ask, askSecret, field, resumeAfter, browser, lost, okNoOp, legacy>>
        [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ KeepsProgress ->
             \* The same file: new link, same bytes, back to what it was doing.
             /\ link' = check /\ secret' = checkSecret
             /\ IF (resumeAfter /\ heldBy = "user") \/ state = "running" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
             /\ resumeAfter' = FALSE
+            /\ bare' = (progress > 0 /\ probe = "bytesBare")
             /\ UNCHANGED <<app, rule, progress, part, named, probed, known, half, ask, askSecret, field, browser>> /\ UNCHANGED Ghosts
        [] ~restart /\ state = "paused" /\ ~KeepsProgress /\ DESIGN = "wipesOnMismatch" ->
             \* Rejected: drop the bytes before asking, as FILE_CHANGED does.
             /\ progress' = 0 /\ part' = "none" /\ lost' = (progress > 0)
             /\ ask' = check /\ askSecret' = checkSecret
-            /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, tasks, half, field, resumeAfter, browser, okNoOp, legacy, lastNeeds>>
+            /\ UNCHANGED <<app, state, heldBy, rule, link, secret, named, probed, known, bare, tasks, half, field, resumeAfter, browser, okNoOp, legacy, lastNeeds>>
        [] ~restart /\ (state = "paused" \/ (DESIGN = "noPauseFirst" /\ state = "running")) /\ ~KeepsProgress ->
             \* Another file, or one that can't continue: nothing changes; you choose.
             /\ ask' = check /\ askSecret' = checkSecret
@@ -299,7 +322,7 @@ StartOverMovesOn ==
             /\ UNCHANGED okNoOp
        ELSE /\ okNoOp' = TRUE
             /\ UNCHANGED <<state, heldBy, tasks>>
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, ask, askSecret, field, resumeAfter, browser, lost, legacy, lastNeeds>>
 
 YouKeepOld ==
@@ -307,7 +330,7 @@ YouKeepOld ==
   /\ ask' = "none"
   /\ IF resumeAfter /\ state = "paused" /\ heldBy = "user" THEN RunOrHold ELSE UNCHANGED <<state, heldBy, tasks>>
   /\ resumeAfter' = FALSE
-  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known>>
+  /\ UNCHANGED <<app, rule, link, secret, progress, part, named, probed, known, bare>>
   /\ UNCHANGED <<check, probe, checkSecret, restart, half, askSecret, field, browser>> /\ UNCHANGED Ghosts
 
 \* "Start over with this link": the link the choice names.
@@ -320,6 +343,7 @@ YouStartOver ==
 YouRestart ==
   /\ app = "front" /\ state = "changed"
   /\ state' = "running" /\ tasks' = 1 /\ progress' = 0 /\ part' = "none"
+  /\ bare' = FALSE
   /\ UNCHANGED <<app, heldBy, rule, link, secret, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 \* ---- Android ----
@@ -332,7 +356,7 @@ AndroidKillsMaglev ==
   /\ check' = "none" /\ probe' = "none" /\ checkSecret' = FALSE /\ restart' = FALSE /\ half' = FALSE
   /\ ask' = "none" /\ askSecret' = FALSE /\ field' = "none"
   /\ IF DESIGN = "savesPending" THEN UNCHANGED <<resumeAfter, browser>> ELSE resumeAfter' = FALSE /\ browser' = FALSE
-  /\ UNCHANGED <<state, heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<state, heldBy, rule, link, secret, progress, part, named, probed, known, bare>> /\ UNCHANGED Ghosts
 
 \* You open Maglev again. A link that needed a browser cookie lost it with the process (SecretsLost):
 \* the download waits for a new link with its bytes. Otherwise what ran runs and what was paused stays paused.
@@ -343,10 +367,10 @@ YouOpenMaglev ==
        THEN state' = "needsLink" /\ tasks' = 0
        ELSE /\ tasks' = IF state = "running" THEN 1 ELSE 0
             /\ UNCHANGED state
-  /\ UNCHANGED <<heldBy, rule, link, secret, progress, part, named, probed, known>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
+  /\ UNCHANGED <<heldBy, rule, link, secret, progress, part, named, probed, known, bare>> /\ UNCHANGED Ui /\ UNCHANGED Ghosts
 
 Next ==
-  \/ Probe \/ Write \/ LinkExpires \/ RuleHolds \/ RuleClears
+  \/ Probe \/ Write \/ ResumeWrite \/ LinkExpires \/ RuleHolds \/ RuleClears
   \/ YouPause \/ YouResume \/ YouTapUpdateOnRunning
   \/ \E l \in Links : YouGiveLink(l) \/ YouUseFoundLink(l) \/ YouEditField(l)
   \/ YouOpenPage \/ YouLeave \/ CheckEnds \/ StartOverMovesOn

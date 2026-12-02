@@ -4,8 +4,9 @@ A link download can take a new link to the same file: one you paste on its page,
 
 Maglev checks the new link against what it saved about the file:
 
-- **The same file**: the saved size is known and the new link has the same size, the new link can continue (it answers a range request and has an ETag or date of its own), and either the ETag or date agree or the bytes agree. The download keeps its progress and takes the new link, and the size, ETag and resume support are read again from it. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
+- **The same file**: the saved size is known and the new link has the same size, the new link can continue (it answers a range request, and has an ETag or date of its own unless the bytes vouch for it), and either the ETag or date agree or the bytes agree. The download keeps its progress and takes the new link, and the size, ETag and resume support are read again from it. It goes back to what it was doing: a paused download stays paused, and one that Update link paused runs again.
 - **The overlap check**: an ETag or date belongs to one server, so a mirror on another host rarely repeats it. When the size matches but the ETag or date don't (or the saved record had none), Maglev downloads a few small slices of the new link from the part you already have (up to three of 64 KiB: just before where the download stopped, the start, and the middle; fewer when less is on disk) and compares them byte for byte with the part file. A download split over several connections compares only bytes already written, never the gaps. If they all match it's the same file. If any differ, the server can't give a range or a read comes up short, it is treated as another file. The slices are fetched as part of probing the link, outside the lock, while nothing writes; the decision, the swap and the state change are still one step under one lock, which first checks that the record and the bytes on disk are as they were when the slices were read.
+- **A link with no ETag or date**: equal bytes are enough to keep the progress, as long as the link answers a range request with a 206 and the same total size. Such a record has no validator, so the transfer resumes with a plain `Range` and no `If-Range`. Nothing then proves "still the same file" except the link itself, so before every resume or reconnect the transfer asks it: the 206 `Content-Range` total must equal the saved size, and one 64 KiB slice just before the resume offset must equal the bytes on disk. Any difference ends in `FILE_CHANGED` before a byte is written (the part file is kept, you choose). A link like this is downloaded over one connection, never split.
 - **Another file, a server that can't continue from where it stopped, or a download that never knew its size but holds bytes**: nothing changes. You choose **Keep the old link** or **Start over with this link**.
 - A paused download with no bytes yet takes any link.
 
@@ -73,6 +74,7 @@ stateDiagram-v2
 | Design | What it did | Result |
 |---|---|---|
 | `LinkRefresh.cfg` | The design above. | All rules hold in all 136,516 reachable states. |
+| `BareNoRecheck.cfg` | A link with no ETag or date keeps its bytes after the overlap, then resumes with a plain Range and never looks at the file again. | `PartMatchesLink` breaks in 5 steps: some bytes, pause, a link to the same file with no ETag or date whose slices equal the bytes, resume, and the file on that link has changed: the new bytes are written after the old. |
 | `NoPauseFirst.cfg` | Update link on a running download without pausing it. | `OneWriter` breaks in 4 steps: you give another file's link, the choice opens, you tap Start over, and a new transfer starts while the old one still writes. |
 | `NoRecheck.cfg` | The engine applies a checked link without looking at the state again. | `OneWriter` breaks in 6 steps: you pause, give another file's link, tap Start over, resume while it is checked, and the restart starts a second transfer. |
 | `WipesOnMismatch.cfg` | Another file drops the bytes before asking, the way `FILE_CHANGED` does. | `ProgressKeptOnMismatch` breaks in 4 steps: some bytes, pause, another file's link, and the progress is gone before you chose. |
@@ -88,6 +90,7 @@ stateDiagram-v2
 | Action | Code |
 |---|---|
 | `Probe` | `native/maglev-core/src/http_dl/driver.rs` `do_probe`, from the `Probe` effect, or from `transfer` when the record has no name |
+| `ResumeWrite` | `driver.rs` `transfer`: `recheck_bare` before the first request and after every break or stall of a record with no validator, and the strict total in `judge_get` |
 | `Write`, `LinkExpires` | `driver.rs` `transfer` (bytes) and the `Auth` event (`needs_link`) |
 | `RuleHolds`, `RuleClears` | governance: `GovBlock` and `GovClear` in `http_dl/machine.rs` |
 | `YouPause`, `YouResume` | `driver.rs` `pause`, `resume` |
