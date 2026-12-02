@@ -160,6 +160,31 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 
 Kotlin sends a few fields the TS types don't include yet: `serviceBlocked` on `onTelemetry` (telemetry), and `mode`, `uri`, `displayName` and `copyError` on `onStorageStatus` (storage status). `MaglevEngine.types.ts` is the reference, so read the Kotlin when you need these.
 
+### Debrid services
+
+TorBox and AllDebrid, designed in [designs/debrid.md](designs/debrid.md) and modelled in [specs/debrid/](../specs/debrid/README.md). Rust (`native/maglev-core/src/debrid/`) makes every call to a service; Kotlin stores the keys (`debrid/DebridTokenStore.kt`, AES-GCM with an Android Keystore key) and hands them to Rust at every start; TS never holds a key except a pasted one on its way to Kotlin once. Nothing here is reachable from TS yet: the bridge methods arrive with the parts that build them, and this page lists them now so the shape is agreed first.
+
+| Method | Goes to | Returns | Built in |
+|---|---|---|---|
+| `debridAccounts()` | Kotlin | `[{service, connected, state: 'ok' \| 'sign_in', name, plan, premiumUntil \| null, isTrial}]` | part 2 |
+| `debridConnectStart(service)`, `debridConnectPoll(service)`, `debridConnectCancel(service)` | Kotlin, then Rust | Sign-in by device code (TorBox) or PIN (AllDebrid). `Start` answers `{userCode, verifyUrl, expiresInSec, intervalSec}`; `Poll` answers `{state: 'waiting' \| 'connected' \| 'expired' \| 'denied'}`. Kotlin saves the key and strips it before answering. | part 2 |
+| `debridSaveKey(service, key)`, `debridDisconnect(service)`, `debridRefreshAccount(service)` | Kotlin, then Rust | `{name}` or `DEBRID_SIGN_IN`; nothing; one entry of `debridAccounts`. | part 2 |
+| `debridCheck(service, source)` | Rust | `{cached: 'yes' \| 'no' \| 'unknown', files: [{path, size}] \| null}`. AllDebrid always answers `unknown` without a call. | part 2 |
+| `addDebridTorrent(source, {service, onlyFiles, folder, approved})`, `debridJobAction(jobId, action)`, `debridChooseFiles(jobId, files \| 'all')`, `debridToTorrent(jobId)`, `debridRefreshLink(jobId, downloadId)` | Rust | The job and its actions. `action` is `fetch`, `retry`, `cancel` or `resend`. | part 2 |
+
+JNI exports for debrid:
+
+| Export | Arguments | Built in |
+|---|---|---|
+| `nativeSetDebridToken` | `service` (`torbox` or `alldebrid`), `token`. An empty token forgets the key (a later part also cancels that service's jobs in the same call). Process-wide: it works before `nativeInit` and an engine restart keeps the keys. Answers `{ok:true}`, never the key. | part 1 |
+| `nativeDebridSignInStart`, `nativeDebridSignInPoll`, `nativeDebridSignInCancel`, `nativeDebridCheckKey`, `nativeDebridAccount`, and one export per Rust method above | | part 2 |
+
+`nativeDebridSignInPoll` is the only export whose answer holds a key; Kotlin saves it and never forwards it to JS.
+
+Snapshot: `listTorrents()` and `onTelemetry` gain `debridJobs: DebridJobSnapshot[]` (shape in the design), and `DownloadSnapshot` gains `debridJobId?`. Config: `NativeConfig` gains `debrid_not_cached` (`ask`, `fetch`, `maglev`) and `debrid_remove_done` (bool), both returned by `nativeGetEffectiveConfig`. These arrive with the job store (part 2) and the settings keys (part 3).
+
+What leaves the phone, and never does: a key goes only to its own service (in an `Authorization` header; for TorBox `requestdl`, in the URL query, as TorBox's API requires). Rust logs a call as service, endpoint label, HTTP status and error code, and nothing else. `DebugLogRedactor` also removes `token=`, `apikey=` and `check=` values and the exact text of any saved key. `plugins/withBackupRules.js` keeps `maglev_debrid.xml` out of Android backup.
+
 ## JNI exports
 
 All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` as `@JvmStatic external fun`. Symbols are `Java_com_maglev_engine_NativeCore_<name>`. Every one returns a JSON string except `nativeGetPieceBitfield` (`Int`, the count written).
@@ -195,8 +220,9 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file. |
+| `nativeSetDebridToken` | `service`, `token`. See [Debrid services](#debrid-services). |
 
-48 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+50 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
@@ -314,6 +340,7 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
+| `DEBRID_SIGN_IN`, `DEBRID_CONFIRM`, `DEBRID_ACCOUNT_CLOSED`, `DEBRID_PLAN`, `DEBRID_LIMIT`, `DEBRID_QUOTA`, `DEBRID_UNAVAILABLE`, `DEBRID_FAILED`, `DEBRID_REFUSED`, `DEBRID_NETWORK_REFUSED`, `DEBRID_GONE`, `DEBRID_OTHER_ACCOUNT`, `DEBRID_UNKNOWN` | Rust (`debrid/`) | A debrid service said no, or couldn't be reached. Each maps to a plain-English title and actions in the design's error table; `DEBRID_UNAVAILABLE` is retried by itself. A bad magnet from a service is the existing `INVALID_SOURCE`. They reach TS inside a debrid job's `error` object once jobs exist (part 2); the `debrid/errors.rs` module already names them. |
 | `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
 
 `TRACKER`, `LOCAL_REDIRECT`, `BLOCKED`, `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` reach TS but are missing from the `EngineErrorCode` union; the copy code matches them as strings. `TRACKER` is typed on `SnapshotError.code`, and `DownloadError.code` lists `LOCAL_REDIRECT` and `BLOCKED` in an `Extract` over the union, which drops them. `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` are typed nowhere. Add them to the union when you next touch it.
