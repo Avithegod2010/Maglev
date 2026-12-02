@@ -1517,6 +1517,7 @@ impl Downloads {
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
+            rec.mux_progress = None;
         }
         let live = inner.live.entry(id.to_string()).or_default();
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
@@ -1876,6 +1877,7 @@ impl Downloads {
             rec.resumable = false;
             rec.split_off = false;
             rec.mux_needed = false;
+            rec.mux_progress = None;
             rec.notice = None;
             rec.status = None;
             if let Some(s) = rec.stream.as_mut() {
@@ -3169,6 +3171,7 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
+        rec.mux_progress = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
