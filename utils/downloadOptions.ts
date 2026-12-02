@@ -10,6 +10,15 @@ export const OPTIONS_FRESH_MS = 10 * 60 * 1000;
 /** Download options never waits on a read longer than this (the same limit as the card's background job). */
 export const OPTIONS_HARD_LIMIT_MS = 3 * 60 * 1000;
 
+/**
+ * How long a read may still run: the 3-minute limit counted from [since], when the Quick card began it (a read handed
+ * over from the card has used part of it), or the whole limit when there is no usable start.
+ */
+export function msLeftOfReadLimit(since: number | null, now: number): number {
+  if (since === null || since > now || now - since >= OPTIONS_HARD_LIMIT_MS) return OPTIONS_HARD_LIMIT_MS;
+  return OPTIONS_HARD_LIMIT_MS - (now - since);
+}
+
 /** True while an answer read at [readAt] is less than 10 minutes old. */
 export function answerIsFresh(readAt: number, now: number): boolean {
   return now - readAt >= 0 && now - readAt < OPTIONS_FRESH_MS;
@@ -66,10 +75,11 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
   return { own: all.filter((s) => !s.auto), auto: all.filter((s) => s.auto) };
 }
 
-/** `maglev://download-options?url=&holder=` as the router path. The holder is the read the Quick card handed over. */
+/** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export interface OptionsParams {
   url?: string;
   holder?: string;
+  since?: string;
 }
 
 export const OPTIONS_COPY = {

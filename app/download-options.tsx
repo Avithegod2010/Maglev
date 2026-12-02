@@ -19,7 +19,7 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, OPTIONS_HARD_LIMIT_MS, answerIsFresh, modeChoices, msUntilStale, optionKey, splitSubtitles,
+  OPTIONS_COPY as C, answerIsFresh, modeChoices, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
   subtitleSummary, youllGet, type DownloadMode,
 } from '../utils/downloadOptions';
 import {
@@ -50,12 +50,19 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
+  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string }>();
+  const url = typeof params.url === 'string' ? params.url.trim() : '';
+  const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
+  const since = typeof params.since === 'string' && /^\d{1,15}$/.test(params.since) ? Number(params.since) : null;
+  // A second link opened while this screen is on top may only change the params: the key starts the screen over, so
+  // one video's answer is never used for another link.
+  return <DownloadOptions key={`${url}|${holder ?? ''}`} url={url} holder={holder} since={since} />;
+}
+
+function DownloadOptions({ url, holder, since }: { url: string; holder: string | null; since: number | null }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; holder?: string }>();
-  const url = typeof params.url === 'string' ? params.url.trim() : '';
-  const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
   const { defaultStoragePath, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
@@ -88,6 +95,12 @@ export default function DownloadOptionsScreen() {
   const readIdRef = useRef<string | null>(null);
   const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addingRef = useRef(false);
+  // Read when an answer lands: a re-read must not undo what you typed or ignore your subtitle languages, and the
+  // callbacks below are created once.
+  const nameTouchedRef = useRef(nameTouched);
+  nameTouchedRef.current = nameTouched;
+  const subtitleSettingsRef = useRef(settings.subtitles);
+  subtitleSettingsRef.current = settings.subtitles;
 
   const dropLimit = () => {
     if (limitTimer.current) clearTimeout(limitTimer.current);
@@ -96,6 +109,8 @@ export default function DownloadOptionsScreen() {
 
   /** Kills the read this screen holds (`YouLeaveOptions`, and the start of a newer read). */
   const cancelRead = useCallback(() => {
+    // An answer already on its way must not count after this (a playlist would still open its picker).
+    token.current++;
     dropLimit();
     const id = readIdRef.current;
     readIdRef.current = null;
@@ -131,14 +146,16 @@ export default function DownloadOptionsScreen() {
       let timedOut = false;
       setPhase('reading');
       setAddError(null);
+      // A read handed over by the card has used part of its 3 minutes already.
+      const limit = takeOver ? msLeftOfReadLimit(since, Date.now()) : msLeftOfReadLimit(null, Date.now());
       limitTimer.current = setTimeout(() => {
         if (mine !== token.current) return;
         timedOut = true;
         const id = readIdRef.current;
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
-      }, OPTIONS_HARD_LIMIT_MS);
-      const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh);
+      }, limit);
+      const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null);
       if (mine !== token.current) return;
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
@@ -148,7 +165,9 @@ export default function DownloadOptionsScreen() {
         setPhase('error');
       };
       if (!res.ok) {
-        fail(timedOut ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), timedOut ? null : res.message);
+        // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
+        const limitHit = timedOut || res.code === 'CANCELLED';
+        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.message);
         return;
       }
       let parsed: { _type?: string; formats?: unknown } | null = null;
@@ -176,13 +195,13 @@ export default function DownloadOptionsScreen() {
       setTrackKey((k) => (k && built.audioTracks.some((t) => t.key === k) ? k : phoneKey));
       const start = defaultVideoOption(built.options, videoPrefs.streamQuality) ?? built.options[0];
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
-      setBaseName((n) => (n && nameTouched ? n : suggestedBaseName(built, start)));
-      setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(settings.subtitles))));
+      setBaseName((n) => (n && nameTouchedRef.current ? n : suggestedBaseName(built, start)));
+      setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
       setPhase('open');
     },
-    // settings.subtitles and nameTouched are read when an answer lands; a changed value must not restart a read.
+    // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, router, cancelRead],
+    [url, since, router, cancelRead],
   );
 
   // Opening: a playlist link goes to its picker; a link the Quick card vouched for reads at once, taking over the
