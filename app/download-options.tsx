@@ -83,6 +83,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   // Audio only: keep the site's M4A sound, or make an MP3. For this download only, like every choice here.
   const [audioFormat, setAudioFormat] = useState<AudioFormat>('m4a');
   const [mp3Quality, setMp3Quality] = useState<Mp3Quality>('normal');
+  // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [baseName, setBaseName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [subsOn, setSubsOn] = useState(false);
@@ -430,13 +432,16 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = videoSiteName(url) ?? info.site;
+  const thumbUri = info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
-          {info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? <Image source={{ uri: info.thumbnail }} style={styles.thumb} accessibilityIgnoresInvertColors /> : <View style={styles.thumb} />}
+          {thumbUri && failedThumb !== thumbUri ? (
+            <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
+          ) : null}
           <View style={styles.headText}>
             <Text style={styles.title} numberOfLines={3}>{info.title || picked.label}</Text>
             {meta ? <Text style={styles.meta}>{meta}</Text> : null}
