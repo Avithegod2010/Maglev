@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 
 use crate::engine::MaglevEngine;
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
-use crate::mp3::{Mp3Encoder, Mp3Spec};
+use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::simd::MATRIX_SIZE;
 
 static ENGINE: Mutex<Option<Arc<MaglevEngine>>> = Mutex::new(None);
@@ -836,8 +836,21 @@ fn encoder(handle: i64) -> Option<EncoderSlot> {
     ENCODERS.lock().get(&handle).cloned()
 }
 
-/// Opens `path` (which must not exist) for an MP3 and returns a handle, or 0 when that failed (bad settings or an
-/// unwritable folder). `title`, `artist` and `cover` may be empty.
+/// The reply of `nativeMp3Encode` and `nativeMp3Finish`: 0 done, 1 the storage is full, 2 anything else.
+const MP3_OK: jint = 0;
+const MP3_NO_SPACE: jint = 1;
+const MP3_FAILED: jint = 2;
+
+fn mp3_reply(r: Result<(), Mp3Error>) -> jint {
+    match r {
+        Ok(()) => MP3_OK,
+        Err(Mp3Error::NoSpace) => MP3_NO_SPACE,
+        Err(_) => MP3_FAILED,
+    }
+}
+
+/// Opens `path` (which must not exist) for an MP3 and returns a handle: 0 when that failed (bad settings or an
+/// unwritable folder), -1 when the storage is full. `title`, `artist` and `cover` may be empty.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Open(
     mut env: JNIEnv,
@@ -866,13 +879,14 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Open(
             ENCODERS.lock().insert(handle, Arc::new(Mutex::new(enc)));
             handle
         }
+        Err(Mp3Error::NoSpace) => -1,
         Err(_) => 0,
     }))
     .unwrap_or(0)
 }
 
 /// Encodes the first `count` samples of `pcm` (16-bit, interleaved for stereo) and writes the result to the file.
-/// False means the encoder failed or the handle is unknown; the caller then aborts.
+/// Not 0 means the encoder failed (1 the storage is full) or the handle is unknown; the caller then aborts.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Encode(
     env: JNIEnv,
@@ -880,35 +894,34 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Encode(
     handle: jlong,
     pcm: JShortArray,
     count: jint,
-) -> jboolean {
-    let Some(slot) = encoder(handle) else { return 0 };
+) -> jint {
+    let Some(slot) = encoder(handle) else { return MP3_FAILED };
     let have = env.get_array_length(&pcm).unwrap_or(0);
     if count < 0 || count > have {
-        return 0;
+        return MP3_FAILED;
     }
     let mut samples = vec![0i16; count as usize];
     if env.get_short_array_region(&pcm, 0, &mut samples).is_err() {
-        return 0;
+        return MP3_FAILED;
     }
-    let ok = catch_unwind(AssertUnwindSafe(|| slot.lock().encode(&mut samples).is_ok())).unwrap_or(false);
-    jboolean::from(ok)
+    catch_unwind(AssertUnwindSafe(|| mp3_reply(slot.lock().encode(&mut samples)))).unwrap_or(MP3_FAILED)
 }
 
 /// Writes the last frames and the header and closes the file. The handle is gone afterwards, whatever the result.
+/// Replies like `nativeMp3Encode`.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Finish(
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
-) -> jboolean {
-    let Some(slot) = ENCODERS.lock().remove(&handle) else { return 0 };
-    let ok = catch_unwind(AssertUnwindSafe(|| match Arc::try_unwrap(slot) {
-        Ok(m) => m.into_inner().finish().is_ok(),
+) -> jint {
+    let Some(slot) = ENCODERS.lock().remove(&handle) else { return MP3_FAILED };
+    catch_unwind(AssertUnwindSafe(|| match Arc::try_unwrap(slot) {
+        Ok(m) => mp3_reply(m.into_inner().finish()),
         // Another call still holds it (a bug in the caller): refuse rather than wait.
-        Err(_) => false,
+        Err(_) => MP3_FAILED,
     }))
-    .unwrap_or(false);
-    jboolean::from(ok)
+    .unwrap_or(MP3_FAILED)
 }
 
 /// Drops the encoder without finishing it. Kotlin deletes the half-written file. Safe to call twice.

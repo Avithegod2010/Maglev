@@ -1,15 +1,18 @@
 package com.maglev.engine.storage
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.SystemClock
 import android.util.Log
 import com.maglev.engine.NativeCore
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteOrder
+import java.util.UUID
 
 /**
  * Turns the sound of a downloaded file (AAC, Opus, anything Android decodes) into an MP3 file.
@@ -26,12 +29,23 @@ internal object Mp3Converter {
 
     /** Plain words for the person. Class names and codec names stay in the log. */
     private const val FAILED = "Couldn't make the MP3. Try again."
+    const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
     private const val NO_SOUND = "This video has no sound track"
     private const val UNSUPPORTED = "This sound format can't be turned into an MP3"
 
     /** Shorts per call into the encoder: 32 KB of sound, a few tenths of a second. Even, so stereo frames never split. */
     private const val CHUNK_SHORTS = 16384
     private const val DEQUEUE_TIMEOUT_US = 10_000L
+
+    /** A decoder that hands out nothing for this long has stalled; the conversion fails instead of hanging for ever. */
+    private const val STALL_MS = 30_000L
+
+    /** Decode progress stops here; 1000 is reported by the caller once the file is durably in place and renamed. */
+    private const val DECODE_PERMILLE_CAP = 990
+
+    /** The replies of `nativeMp3Open` (negative) and of `nativeMp3Encode` / `nativeMp3Finish` (not 0). */
+    private const val NATIVE_NO_SPACE = 1
+    private const val NATIVE_OPEN_NO_SPACE = -1L
 
     /** LAME takes a picture of at most 128 KB; leave room for the tag around it. */
     private const val MAX_COVER_BYTES = 120 * 1024
@@ -65,7 +79,8 @@ internal object Mp3Converter {
             val inFormat = ex.getTrackFormat(track)
             val mime = inFormat.getString(MediaFormat.KEY_MIME) ?: throw StreamMuxer.MuxException(NO_SOUND)
             val durationUs = if (inFormat.containsKey(MediaFormat.KEY_DURATION)) inFormat.getLong(MediaFormat.KEY_DURATION) else -1L
-            // A surround track is mixed down by the decoder, so the encoder only ever sees mono or stereo.
+            // Hardware and AAC decoders can mix a surround track down themselves; software Opus and Vorbis decoders
+            // cannot, so more than two channels is also mixed down here ([downmixToStereo]).
             inFormat.setInteger("max-output-channel-count", 2)
             inFormat.setInteger("aac-max-output-channel_count", 2)
 
@@ -79,15 +94,25 @@ internal object Mp3Converter {
 
             var rate = if (inFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) inFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
             var channels = if (inFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) inFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 0
+            // What the encoder was opened with. A decoder that changes its format later cannot be followed.
+            var openRate = 0
+            var openChannels = 0
+            var openRawChannels = 0
             val pcm = ShortArray(CHUNK_SHORTS)
+            var raw = ShortArray(0)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
             var lastPermille = Int.MIN_VALUE
+            var lastActivity = SystemClock.elapsedRealtime()
             onProgress(-1)
 
             while (!outputDone) {
                 if (isCancelled()) throw Cancelled()
+                if (SystemClock.elapsedRealtime() - lastActivity > STALL_MS) {
+                    Log.w(TAG, "the decoder stopped producing sound")
+                    throw StreamMuxer.MuxException(FAILED)
+                }
                 if (!inputDone) {
                     val i = dec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (i >= 0) {
@@ -104,6 +129,7 @@ internal object Mp3Converter {
                 }
                 val o = dec.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
                 if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    lastActivity = SystemClock.elapsedRealtime()
                     val f = dec.outputFormat
                     rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -111,24 +137,46 @@ internal object Mp3Converter {
                     if (f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) != android.media.AudioFormat.ENCODING_PCM_16BIT) {
                         throw StreamMuxer.MuxException(UNSUPPORTED)
                     }
+                    // The encoder is already writing at the old rate and channel count; never feed it something else.
+                    if (handle != 0L && (rate != openRate || channels != openRawChannels)) {
+                        Log.w(TAG, "the sound format changed mid-stream")
+                        throw StreamMuxer.MuxException(UNSUPPORTED)
+                    }
                 } else if (o >= 0) {
+                    lastActivity = SystemClock.elapsedRealtime()
                     if (info.size > 0) {
                         if (handle == 0L) {
-                            if (channels !in 1..2 || rate <= 0) throw StreamMuxer.MuxException(UNSUPPORTED)
-                            handle = NativeCore.nativeMp3Open(dest.path, rate, channels, spec.kbps, spec.title, spec.artist, spec.cover)
-                            if (handle == 0L) throw StreamMuxer.MuxException(FAILED)
+                            if (rate <= 0 || !canDownmix(channels)) throw StreamMuxer.MuxException(UNSUPPORTED)
+                            openRate = rate
+                            openChannels = encoderChannels(channels)
+                            openRawChannels = channels
+                            handle = NativeCore.nativeMp3Open(dest.path, rate, openChannels, spec.kbps, spec.title, spec.artist, spec.cover)
+                            if (handle == NATIVE_OPEN_NO_SPACE) { handle = 0L; throw StreamMuxer.MuxException(STORAGE_FULL) }
+                            if (handle <= 0L) { handle = 0L; throw StreamMuxer.MuxException(FAILED) }
+                            // Whole frames per read, so a downmix never splits one.
+                            if (channels > 2) raw = ShortArray(channels * (CHUNK_SHORTS / 2))
                         }
                         val out = dec.getOutputBuffer(o)!!
                         out.position(info.offset)
                         out.limit(info.offset + info.size)
                         val shorts = out.order(ByteOrder.nativeOrder()).asShortBuffer()
                         while (shorts.hasRemaining()) {
-                            val n = minOf(shorts.remaining(), pcm.size)
-                            shorts.get(pcm, 0, n)
-                            if (!NativeCore.nativeMp3Encode(handle, pcm, n)) throw StreamMuxer.MuxException(FAILED)
+                            val count = if (channels > 2) {
+                                val n = minOf(shorts.remaining() - shorts.remaining() % channels, raw.size)
+                                if (n <= 0) break
+                                shorts.get(raw, 0, n)
+                                downmixToStereo(raw, n, channels, pcm)
+                            } else {
+                                val n = minOf(shorts.remaining(), pcm.size)
+                                shorts.get(pcm, 0, n)
+                                n
+                            }
+                            val r = NativeCore.nativeMp3Encode(handle, pcm, count)
+                            if (r == NATIVE_NO_SPACE) throw StreamMuxer.MuxException(STORAGE_FULL)
+                            if (r != 0) throw StreamMuxer.MuxException(FAILED)
                         }
                         if (durationUs > 0 && info.presentationTimeUs >= 0) {
-                            val p = (info.presentationTimeUs * 1000 / durationUs).toInt().coerceIn(0, 1000)
+                            val p = (info.presentationTimeUs * 1000 / durationUs).toInt().coerceIn(0, DECODE_PERMILLE_CAP)
                             if (p != lastPermille) {
                                 lastPermille = p
                                 onProgress(p)
@@ -142,14 +190,111 @@ internal object Mp3Converter {
             if (handle == 0L) throw StreamMuxer.MuxException(NO_SOUND)
             val h = handle
             handle = 0L
-            if (!NativeCore.nativeMp3Finish(h)) throw StreamMuxer.MuxException(FAILED)
-            onProgress(1000)
+            when (NativeCore.nativeMp3Finish(h)) {
+                0 -> {}
+                NATIVE_NO_SPACE -> throw StreamMuxer.MuxException(STORAGE_FULL)
+                else -> throw StreamMuxer.MuxException(FAILED)
+            }
         } finally {
             if (handle != 0L) NativeCore.nativeMp3Abort(handle)
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
             try { ex.release() } catch (_: Throwable) {}
         }
+    }
+
+    /** 1 channel stays mono; anything else is encoded as stereo. */
+    private fun encoderChannels(channels: Int) = if (channels == 1) 1 else 2
+
+    /** Mono and stereo pass straight through; 3 to 6 and 8 channels can be mixed down. */
+    private fun canDownmix(channels: Int) = channels in 1..6 || channels == 8
+
+    /**
+     * Mixes [n] interleaved samples of [channels] channels (order as Android lays them out: front left and right, then
+     * centre, low-frequency, side or back pairs) down to stereo in [out]. Centre and surrounds are added at about 0.7
+     * (-3 dB) and the low-frequency channel is dropped; the sum is divided so that a full-scale input cannot clip.
+     * Returns the number of samples written to [out].
+     */
+    internal fun downmixToStereo(src: ShortArray, n: Int, channels: Int, out: ShortArray): Int {
+        val frames = n / channels
+        // Weights of every channel for the left and the right output.
+        val left = FloatArray(channels)
+        val right = FloatArray(channels)
+        left[0] = 1f
+        right[1] = 1f
+        val c = 0.7071f
+        when (channels) {
+            3 -> { left[2] = c; right[2] = c }
+            4 -> { left[2] = c; right[3] = c }
+            5 -> { left[2] = c; right[2] = c; left[3] = c; right[4] = c }
+            6 -> { left[2] = c; right[2] = c; left[4] = c; right[5] = c }
+            8 -> { left[2] = c; right[2] = c; left[4] = c; right[5] = c; left[6] = c; right[7] = c }
+        }
+        val norm = 1f / (1f + left.drop(1).sum())
+        for (f in 0 until frames) {
+            var l = 0f
+            var r = 0f
+            for (ch in 0 until channels) {
+                val v = src[f * channels + ch].toFloat()
+                l += v * left[ch]
+                r += v * right[ch]
+            }
+            out[2 * f] = (l * norm).toInt().coerceIn(-32768, 32767).toShort()
+            out[2 * f + 1] = (r * norm).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return frames * 2
+    }
+
+    // ---- the cover picture ------------------------------------------------------------------------------------
+
+    /** Each download gets its own copy of the picture here, so nothing shared (the thumbnail cache) is ever deleted. */
+    private const val COVER_DIR = "covers"
+    private const val MAX_COVER_SOURCE_BYTES = 20L * 1024 * 1024
+
+    private fun coverDir(context: Context) = File(context.noBackupFilesDir, COVER_DIR)
+
+    private fun canonical(f: File): String = try { f.canonicalPath } catch (_: Throwable) { f.absolutePath }
+
+    /** True for a picture file this class made for a download (and so may read and delete). */
+    fun isOwnCover(context: Context, f: File): Boolean = canonical(f).startsWith(canonical(coverDir(context)) + File.separator)
+
+    /**
+     * Copies the picture at [path] to a new file of this download's own and returns its path. Null when there is no
+     * picture, it is outside the app's own storage, or it can't be copied: the MP3 is then made without a cover.
+     */
+    fun adoptCover(context: Context, path: String?): String? {
+        if (path.isNullOrEmpty()) return null
+        val src = File(path)
+        if (isOwnCover(context, src)) return src.path
+        if (!src.isFile || src.length() > MAX_COVER_SOURCE_BYTES || !Mp3Route.isAppStorage(context, src)) return null
+        return try {
+            val dir = coverDir(context).also { it.mkdirs() }
+            val dst = File(dir, UUID.randomUUID().toString() + ".img")
+            src.inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+            dst.path
+        } catch (t: Throwable) {
+            Log.w(TAG, "cover not copied (${t.javaClass.simpleName})")
+            null
+        }
+    }
+
+    /** Deletes [path] when it is one of this class's own pictures; anything else is left alone. */
+    fun deleteCover(context: Context, path: String?) {
+        if (path.isNullOrEmpty()) return
+        val f = File(path)
+        if (isOwnCover(context, f)) runCatching { f.delete() }
+    }
+
+    /** Deletes pictures no download refers to ([keep]) that are older than [minAgeMs] (a new add may not show yet). */
+    fun sweepCovers(context: Context, keep: Set<String>, minAgeMs: Long): Int {
+        val now = System.currentTimeMillis()
+        var n = 0
+        val kept = keep.map { canonical(File(it)) }.toSet()
+        for (f in coverDir(context).listFiles().orEmpty()) {
+            if (canonical(f) in kept || now - f.lastModified() < minAgeMs) continue
+            if (runCatching { f.delete() }.getOrDefault(false)) n++
+        }
+        return n
     }
 
     /**

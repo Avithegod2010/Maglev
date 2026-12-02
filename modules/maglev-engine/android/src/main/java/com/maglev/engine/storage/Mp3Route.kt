@@ -21,13 +21,19 @@ internal object Mp3Route {
     /** Plain words for the person. */
     const val FAILED = "Couldn't make the MP3. Try again."
 
-    private const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
+    private const val STORAGE_FULL = Mp3Converter.STORAGE_FULL
 
-    private fun diskNearlyFull(folder: File): Boolean = try {
-        StatFs(folder.path).availableBytes < 4L * 1024 * 1024
+    private fun nearlyFull(path: File?): Boolean = try {
+        path != null && StatFs(path.path).availableBytes < 4L * 1024 * 1024
     } catch (_: Throwable) {
         false
     }
+
+    /**
+     * True when the volume the half-written file lives on, or the save folder's volume, has almost no room. Read while
+     * the half file still exists: deleting it first would free the very space whose lack made the write fail.
+     */
+    private fun outOfRoom(folder: File, work: File?): Boolean = nearlyFull(folder) || nearlyFull(work?.parentFile)
 
     /** How one conversion went, for the log. Sizes and times only. */
     data class Report(val route: String, val bytes: Long)
@@ -35,7 +41,7 @@ internal object Mp3Route {
     private const val WORK_DIR = "join"
     private const val COPY_BUFFER = 1024 * 1024
 
-    private fun isAppStorage(context: Context, folder: File): Boolean {
+    internal fun isAppStorage(context: Context, folder: File): Boolean {
         val roots = ArrayList<File>()
         context.filesDir.parentFile?.let { roots.add(it) }
         for (d in context.getExternalFilesDirs(null)) d?.parentFile?.let { roots.add(it) }
@@ -72,24 +78,29 @@ internal object Mp3Route {
                 Mp3Converter.convert(source, tmp, spec, isCancelled, onProgress)
                 syncFile(tmp)
             } else {
-                // No sync here: the work file is thrown away after the copy, and a cut-short run starts over.
+                // No sync here: the work file is thrown away after the copy, and a cut-short run starts over. The copy can
+                // take a while on shared storage; the bar stays at the decode's last value until the rename.
                 Mp3Converter.convert(source, work, spec, isCancelled, onProgress)
                 copyDurably(work, tmp)
                 work.delete()
             }
             if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
+            // Only now is the file whole and in place; the conversion reported at most 990 until here.
+            onProgress(1000)
             return Report(if (work == null) "save folder" else "app storage", output.length())
         } catch (e: StreamMuxer.MuxException) {
+            // The encoder reports a full disk itself; this also catches a failure whose cause it could not see.
+            val full = e.message == STORAGE_FULL || (e.message == FAILED && outOfRoom(folder, work))
             work?.delete()
             tmp.delete()
-            // The encoder only says "failed" when a write fails; a full disk is the usual reason, so say so.
-            throw if (e.message == FAILED && diskNearlyFull(folder)) StreamMuxer.MuxException(STORAGE_FULL) else e
+            throw if (full) StreamMuxer.MuxException(STORAGE_FULL) else e
         } catch (t: Throwable) {
+            val full = StreamMuxer.isOutOfSpace(t) || outOfRoom(folder, work)
             work?.delete()
             tmp.delete()
             if (t is Mp3Converter.Cancelled) throw t
             android.util.Log.w("Mp3Route", "conversion failed (${t.javaClass.simpleName})")
-            throw StreamMuxer.MuxException(if (StreamMuxer.isOutOfSpace(t)) STORAGE_FULL else FAILED)
+            throw StreamMuxer.MuxException(if (full) STORAGE_FULL else FAILED)
         }
     }
 
