@@ -29,9 +29,13 @@ concurrency:
 jobs:
   models:
     name: Models
+    # On a push to main whose tree is exactly the pull request's, that pull request's CI already checked every model
+    # on this tree (a pull request into main runs them all), so they don't run twice: the job `reuse` found that run.
+    # Whenever main builds for itself instead (no such run), the models run here as everywhere else.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
-    # The first job: every other job in this file waits for it, directly or through another job, so a failing
-    # model stops the run here.
+    # Every other job in this file waits for it, directly or through another job, so a failing model stops the run here.
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -132,10 +136,11 @@ jobs:
 
   # On a push to main: if this merge commit has exactly the tree of the pull request it came from, and that
   # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs and app bundle
-  # instead of building them again. Otherwise main builds. This job only looks; it downloads nothing.
+  # instead of building them again, and Models is skipped (that run checked every model on this tree). Otherwise main
+  # builds and checks the models itself. This job only looks; it downloads nothing.
   reuse:
     name: Reuse pull request APKs
-    needs: models
+    # Runs before Models (it only looks, in seconds): when it finds the pull request's run, Models is skipped.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -181,8 +186,8 @@ jobs:
   rust-android:
     name: Rust Android
     needs: [models, reuse]
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), but never after a failed
-    # model: reuse is skipped then too, so the models result has to be checked here.
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), and then Models ran: never
+    # after a failed model.
     if: ${{ !cancelled() && needs.models.result == 'success' && needs.reuse.outputs.found != 'true' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
@@ -516,8 +521,9 @@ jobs:
   sign:
     name: Sign with the release key
     needs: [models, reuse, apk, apk-set]
-    # models is listed so a failing model blocks signing even if the other jobs' conditions change.
-    if: ${{ !cancelled() && needs.models.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    # models is listed so a failing model blocks signing even if the other jobs' conditions change. It is skipped only
+    # when reuse found the pull request's run, whose Models passed on this same tree.
+    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
