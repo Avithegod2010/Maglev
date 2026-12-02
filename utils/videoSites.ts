@@ -36,6 +36,34 @@ export function isVideoSiteUrl(url: string): boolean {
   return videoSiteHost(url) !== null;
 }
 
+/** Second-level names that sit under a country code ("bbc.co.uk"), so the brand is the label before them. */
+const SHARED_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+
+/** "https://www.snapchat.com/spotlight/x" is "Snapchat": the brand label of the host, capitalised. Empty when there is no host. */
+function brandOfHost(host: string): string {
+  const labels = host.replace(/^www\./, '').split('.').filter(Boolean);
+  if (labels.length === 0) return '';
+  if (labels.length === 1) return labels[0];
+  let i = labels.length - 2;
+  if (labels[labels.length - 1].length === 2 && SHARED_SECOND_LEVEL.has(labels[i]) && labels.length > 2) i -= 1;
+  const brand = labels[i];
+  return brand.charAt(0).toUpperCase() + brand.slice(1);
+}
+
+/**
+ * The site's name for a card or sheet. A listed site keeps its own name. Any other site is named from the page address
+ * yt-dlp settled on ("Snapchat"), or from the link when it gave none. The generic reader, which found a video on a page
+ * no site-specific reader knows, has no site to name, so the host stands in ("example.com").
+ */
+export function siteDisplayName(url: string, info?: { site: string; webpageUrl?: string | null } | null): string {
+  const listed = videoSiteName(url);
+  if (listed) return listed;
+  const plain = hostOf(url).replace(/^www\./, '');
+  if (!info || !info.site || /^generic/i.test(info.site)) return plain;
+  const host = hostOf(info.webpageUrl ?? '') || hostOf(url);
+  return brandOfHost(host) || plain || info.site;
+}
+
 function pathOf(url: string): string {
   const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec((url ?? '').trim());
   return m?.[1] || '/';
@@ -149,6 +177,8 @@ export interface VideoSiteInfo {
   subtitles: VideoSiteSubtitle[];
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
+  /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
+  webpageUrl: string | null;
 }
 
 export type VideoSiteErrorCode =
@@ -682,6 +712,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     subtitles: subtitlesOf(r),
     postVideos: count,
+    webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
   };
 }
 
