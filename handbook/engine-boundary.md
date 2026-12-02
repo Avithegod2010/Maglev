@@ -427,6 +427,8 @@ A 429 or 503 on the check says "The server is busy right now. Try again in a mom
 
 ### Video-site reads (`utils/videoSites.ts`)
 
+A link on a listed host (`constants/videoHosts.json`) goes straight to the read. Any other http(s) link is checked like a file link first (`probeUrl`; no boundary change). A file stays a file. When the check says the link is a web page (`NOT_A_FILE`) or refuses a plain request (HTTP 403), Maglev reads the page for a video, with "Looking for a video on this page…" and a Cancel, and gives up after 20 seconds. A 429 or 503 is never read. The read accepts any http(s) address that isn't on the phone's own network, and yt-dlp's generic reader finds a video on pages no site-specific reader knows. If it finds formats or a playlist, the usual card or Download options shows, named from the page address the read settled on ("Snapchat"), or the host when only the generic reader matched. Anything else (no video, unsupported, a failed read) ends where a page link always ended: Add a link shows "This link opens a web page, not a file" with Open in browser, and the quick card shows "No video Maglev can read here" with Open in Maglev's browser. Only sign-in, a locked video and an old reader keep their own message. A link opened from a web page (a BROWSABLE open) is never read on its own.
+
 Add a link shows these after a read. The message is `VIDEO_SITE_MESSAGES` (the same text Kotlin sends); the buttons come from `videoSiteErrorAction`. Try again reads with `fresh`, past the read cache.
 
 | Code | Message | Buttons |

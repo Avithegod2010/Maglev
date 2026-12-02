@@ -93,6 +93,7 @@ class QuickVideoFlow(
     private val stillTimer = Runnable { still = true; host.render() }
     private val slowTimer = Runnable { sixtySeconds() }
     private val hardTimer = Runnable { hardLimit() }
+    private val pageTimer = Runnable { pageGiveUp() }
 
     private val isPlaylistLink get() = VideoHosts.isYouTubePlaylist(url)
 
@@ -301,6 +302,8 @@ class QuickVideoFlow(
         val trimmed = JSONObject(json)
         if (trimmed.optString("_type") == "playlist") return Result.Failed(PLAYLIST)
         val info = VideoSiteInfo.build(trimmed, phoneLanguage)
+        // A page no site-specific reader knows: no formats at all is just a page, not a video Maglev can't save.
+        if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0) return Result.Failed(VideoSites.NOT_SUPPORTED)
         if (info.options.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
         fun low(row: VideoSiteInfo.Option?): QuickShareAdd.LowSpace? =
             row?.estBytes?.let { try { QuickShareAdd.lowSpace(it) } catch (t: Throwable) { null } }
@@ -333,9 +336,29 @@ class QuickVideoFlow(
             }
             is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
             is Result.Failed -> {
-                if (r.code == PLAYLIST) { phase = Phase.PLAYLIST; playlist = null } else { errCode = r.code; phase = Phase.ERROR }
+                if (r.code == PLAYLIST) { phase = Phase.PLAYLIST; playlist = null } else { errCode = codeShown(r.code); phase = Phase.ERROR }
             }
         }
+        host.render()
+    }
+
+    /**
+     * The code a failed read shows. On a page no site-specific reader knows (the server check called it a page), only a
+     * failure that proves a video is there keeps its own message; every other one is "no video here", which has a way
+     * out (Maglev's browser) and is where a page link always ended.
+     */
+    private fun codeShown(code: String): String =
+        if (via == "page" && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
+
+    /**
+     * `PageGiveUp`: a guess on an unlisted page takes about 20 s, not the 60 s a known site gets. The read is killed and
+     * the card says the site didn't answer, with Try again and Maglev's browser.
+     */
+    private fun pageGiveUp() {
+        if (phase != Phase.READING || readId == 0 || via != "page") return
+        kill()
+        errCode = VideoSites.READ_TIMEOUT
+        phase = Phase.ERROR
         host.render()
     }
 
@@ -359,8 +382,13 @@ class QuickVideoFlow(
         ui.removeCallbacks(stillTimer)
         ui.removeCallbacks(slowTimer)
         ui.removeCallbacks(hardTimer)
+        ui.removeCallbacks(pageTimer)
         if (!on) return
         ui.postDelayed(stillTimer, STILL_MS)
+        if (via == "page") {
+            ui.postDelayed(pageTimer, PAGE_MS)
+            return
+        }
         ui.postDelayed(slowTimer, SLOW_MS)
         ui.postDelayed(hardTimer, HARD_MS)
     }
@@ -462,7 +490,8 @@ class QuickVideoFlow(
                     if (slow) listOf(
                         VButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN, primary = false),
                         VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER, primary = false),
-                    ) else emptyList(),
+                    // A guess on an unlisted page can be called off: Close stops the read with the card.
+                    ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else emptyList(),
                     null,
                     if (list) emptyList() else segment(),
                 )
@@ -527,9 +556,12 @@ class QuickVideoFlow(
         ErrorStep.UPDATE -> VButton(CardAction.UPDATE, QuickShareText.UPDATE_NOW, primary)
     }
 
+    /** A listed site's own name; any other site is named from what the read found ("Snapchat"), else its host. */
     private fun siteName(): String {
         val list = VideoHosts.all(app)
-        return VideoHosts.siteOf(list, url)?.name ?: VideoHosts.hostOf(url)?.removePrefix("www.") ?: ""
+        VideoHosts.siteOf(list, url)?.name?.let { return it }
+        val t = video?.trimmed
+        return VideoHosts.displayName(url, t?.optString("webpage_url"), t?.optString("extractor_key"))
     }
 
     private fun chipLabel(o: VideoSiteInfo.Option): String {
@@ -544,8 +576,12 @@ class QuickVideoFlow(
         const val STILL_MS = 8_000L
         const val SLOW_MS = 60_000L
         const val HARD_MS = 3 * 60_000L
+        /** How long a read of an unlisted page, guessed from the server check, may take before the card gives up. */
+        const val PAGE_MS = 20_000L
         private const val MAX_PICTURE = 2 * 1024 * 1024
         private const val PLAYLIST = "PLAYLIST"
+        /** The failures of an unlisted page's read that prove a video is there, so they keep their own message. */
+        private val PAGE_KEEPS = setOf("SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED)
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */
