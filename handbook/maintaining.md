@@ -211,7 +211,7 @@ When Maglev was installed by F-Droid, Obtainium, Accrescent or another store, th
 ## After a release
 
 - Check that the release page has four APKs, `maglev-update.json`, `maglev-update.json.sig` and `SHA256SUMS`, and that it is not a draft.
-- Check the Maestro run (`.github/workflows/e2e.yml`). It runs on the tag push (`v*`) and by manual dispatch, not on a push to `main`, and it never blocks a release, so a failure there is easy to miss.
+- Maestro (`.github/workflows/e2e.yml`) runs only by manual dispatch for now, not on tags: its flows are out of date with the app and come back on tags once they are repaired. It never blocks a release.
 - Open the in-app updater on an older build and confirm it finds the new version.
 
 ## See also
