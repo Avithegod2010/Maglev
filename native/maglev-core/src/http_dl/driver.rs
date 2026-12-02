@@ -145,6 +145,46 @@ pub struct DownloadOptions {
     pub parts: Option<PartsSpec>,
     /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
     pub extract_audio: bool,
+    /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
+    /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
+    pub audio_format: Option<String>,
+    /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
+    pub mp3_kbps: Option<u32>,
+    /// Written into the MP3 as its title and artist, when not empty.
+    pub audio_title: Option<String>,
+    pub audio_artist: Option<String>,
+    /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
+    pub audio_cover_path: Option<String>,
+}
+
+/// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioConvert {
+    pub format: String,
+    /// Constant bitrate in kbps; 0 is variable bit rate (about 190 kbps).
+    pub kbps: u32,
+    pub title: String,
+    pub artist: String,
+    pub cover_path: String,
+}
+
+fn clip_text(s: Option<&str>, max: usize) -> String {
+    s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+/// `name` with its extension replaced by `.mp3` (added when there is none). The MP3 bytes go into `<name>`, and players
+/// and the media store pick the type from the extension, so a link ending in `.mp4` or an old `.m4a` default must not
+/// keep its own. Only a short letters-and-digits ending counts as an extension: `Live at 3.30pm` stays whole.
+fn mp3_file_name(name: &str) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    format!("{stem}.mp3")
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -152,7 +192,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     if t.is_empty() || t == "null" {
         return Ok(DownloadOptions::default());
     }
-    let o: DownloadOptions = serde_json::from_str(t)
+    let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
         if !(1..=8).contains(&s) {
@@ -164,6 +204,17 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
             ErrorCode::Unsupported,
             "Checking a checksum isn't available yet",
         ));
+    }
+    match o.audio_format.as_deref() {
+        None | Some("m4a") => {}
+        Some("mp3") => {
+            if !crate::mp3::kbps_allowed(o.mp3_kbps.unwrap_or(0)) {
+                return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+            }
+            // The conversion reads the one downloaded file, exactly like extracting audio does.
+            o.extract_audio = true;
+        }
+        Some(_) => return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid")),
     }
     Ok(o)
 }
@@ -226,6 +277,11 @@ pub struct DlRecord {
     pub mux_needed: bool,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
+    /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
+    pub audio_convert: Option<AudioConvert>,
+    /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
+    #[serde(skip)]
+    pub mux_progress: Option<u16>,
     /// "Resume anyway": the exemptable rule tags do not pause this download.
     /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
     pub allowed_anyway: bool,
@@ -265,6 +321,8 @@ impl Default for DlRecord {
             stream: None,
             mux_needed: false,
             extract_audio: false,
+            audio_convert: None,
+            mux_progress: None,
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
@@ -1593,6 +1651,7 @@ impl Downloads {
     /// Starts a download. Returns at once; the probe runs on the runtime.
     pub fn add(self: &Arc<Self>, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         let mut opts = parse_options(options_json)?;
+        let mp3 = opts.audio_format.as_deref() == Some("mp3");
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
         let two_files = opts.parts.take();
@@ -1620,7 +1679,10 @@ impl Downloads {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
             if let Some(existing) = inner.records.values().find(|r| {
-                same_link(r, &url_str, &folder) && same_stream(r) && r.extract_audio == opts.extract_audio
+                same_link(r, &url_str, &folder)
+                    && same_stream(r)
+                    && r.extract_audio == opts.extract_audio
+                    && r.audio_convert.is_some() == (opts.audio_format.as_deref() == Some("mp3"))
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
                 e.message = "This link is already in your downloads".to_string();
@@ -1651,7 +1713,7 @@ impl Downloads {
                 url: url_str,
                 state,
                 folder,
-                requested_name: opts.name.as_deref().map(sanitize_filename),
+                requested_name: opts.name.as_deref().map(sanitize_filename).map(|n| if mp3 { mp3_file_name(&n) } else { n }),
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
@@ -1659,6 +1721,13 @@ impl Downloads {
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 extract_audio: opts.extract_audio,
+                audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
+                    format: "mp3".to_string(),
+                    kbps: opts.mp3_kbps.unwrap_or(0),
+                    title: clip_text(opts.audio_title.as_deref(), 200),
+                    artist: clip_text(opts.audio_artist.as_deref(), 200),
+                    cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                }),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {
                     kind: s.kind,
@@ -1856,7 +1925,10 @@ impl Downloads {
         let hdrs = LinkHeaders::from_options(&h);
         match probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
             Ok(r) => Ok(ProbeResult {
-                name: opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name),
+                name: {
+                    let n = opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name);
+                    if opts.audio_format.as_deref() == Some("mp3") { mp3_file_name(&n) } else { n }
+                },
                 size: r.info.size,
                 resumable: r.info.resumable,
                 url_display: display_url(&r.final_url),
@@ -2019,6 +2091,8 @@ impl Downloads {
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
                     "extract_audio": r.extract_audio,
+                    "audio_convert": r.audio_convert,
+                    "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
                     "added_at": r.added_at,
                     "error": r.error,
@@ -2261,7 +2335,10 @@ impl Downloads {
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
             if rec.name.is_empty() {
-                let wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                if rec.audio_convert.is_some() {
+                    wanted = mp3_file_name(&wanted);
+                }
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
                 rec.name = unique_name(&wanted, |n| {
@@ -4466,6 +4543,29 @@ mod link_refused_tests {
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mp3_name_ends_in_mp3_whatever_the_link_or_caller_named_it() {
+        assert_eq!(mp3_file_name("video.mp4"), "video.mp3");
+        assert_eq!(mp3_file_name("clip.m4a"), "clip.mp3");
+        assert_eq!(mp3_file_name("Song.MP3"), "Song.mp3");
+        assert_eq!(mp3_file_name("Song"), "Song.mp3");
+        assert_eq!(mp3_file_name("a.b.webm"), "a.b.mp3");
+        assert_eq!(mp3_file_name("Live at 3.30 pm"), "Live at 3.30 pm.mp3");
+        assert_eq!(mp3_file_name(".hidden"), ".hidden.mp3");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mp3_download_is_named_mp3_even_from_an_mp4_link() {
+        let dir = tmpdir("mp3_name");
+        let port = serve().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let opts = r#"{"segments":1,"audio_format":"mp3","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap();
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["name"], "a.mp3");
+        assert!(dir.join("a.mp3.part").is_file());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

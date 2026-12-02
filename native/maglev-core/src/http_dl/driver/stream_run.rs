@@ -249,6 +249,17 @@ impl Downloads {
         Ok(())
     }
 
+    /// Kotlin reports how far the sound conversion has come, in thousandths. Negative means unknown. Ignored when the
+    /// download is not waiting for its conversion, so a late report can never mark a finished download as busy.
+    pub fn set_mux_progress(self: &Arc<Self>, id: &str, permille: i32) -> Result<(), EngineError> {
+        self.update(id, |r, _| {
+            if r.state == State::Verifying && r.mux_needed {
+                r.mux_progress = u16::try_from(permille).ok().map(|p| p.min(1000));
+            }
+        })
+        .ok_or_else(EngineError::not_found)
+    }
+
     /// A new playlist link for a download in `needs_link`. When the segment list has the same size the download
     /// goes on from the next missing segment; otherwise it starts over.
     pub(super) async fn refresh_stream_url(
