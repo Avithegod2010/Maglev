@@ -108,30 +108,29 @@ Each rule is an invariant in `Debrid.tla`. TLC checks it in every state it can r
 
 ## Actions and the code they stand for
 
-None of this code exists yet. The table is the plan; the PR that builds it fills in exact function names and keeps them in step. Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debrid/jobs.rs`) that takes the store's one mutex, applies `machine::step(job, event)` (a pure function like `http_dl/machine.rs`) and saves `maglev-debrid.json` before it returns. Network calls happen outside the lock; their answers come back as events.
+Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debrid/jobs.rs`). It takes the store's one mutex, applies one `machine::Event` to the job (`machine.rs`, a pure function like `http_dl/machine.rs`) and saves `maglev-debrid.json` before it returns. Network calls happen outside the lock; their answers come back as events. A late answer for a job that moved on does not fit the phase and is ignored.
 
-| Action | Planned code |
+| Action | Code |
 |---|---|
-| `YouConnect` | `app/settings/debrid.tsx` → `debridConnectStart` / `debridConnectPoll` or `debridSaveKey` → Kotlin `debrid/DebridAccounts.kt` → `NativeCore.nativeDebridSignIn*` (Rust makes the calls) → Kotlin saves the token in `DebridTokenStore.kt` and calls `nativeSetDebridToken`. Rust's `DebridJobs::set_token` moves a `signIn` job back to `checking` or `adding`. JS never receives the token. |
-| `YouDisconnect` | `DebridAccounts.disconnect`: deletes the stored token, then `nativeSetDebridToken(service, "")`; `DebridJobs::set_token` with an empty token cancels that service's jobs in the same locked call. |
-| `ServiceRevokes` | The service does this. No Maglev code runs. |
-| `AndroidKillsMaglev` | Android does this. No Maglev code runs. |
-| `MaglevStarts` | `EngineHost.headlessStart` or the app start → `nativeInit` → `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`) → Kotlin `DebridAccounts.handTokensToEngine()` calls `nativeSetDebridToken` for each saved token. A token marked bad stays marked. |
-| `YouAddViaDebrid` | `app/add-torrent.tsx` → `maglevEngine.addDebridTorrent(source, {service, onlyFiles, folder})` → `nativeAddDebridTorrent` → `DebridJobs::add`. |
+| `YouConnect` | Kotlin `DebridAccounts.connectPoll` or `saveKey` saves the key in `DebridTokenStore` and calls `nativeSetDebridToken`, which calls `DebridJobs::set_token`: a job on `signIn` goes back to `checking` or `adding` in the same locked call. JS never receives the key. |
+| `YouDisconnect` | `DebridAccounts.disconnect` deletes the stored key, then `nativeSetDebridToken(service, "")`; `DebridJobs::set_token` forgets the key and cancels that service's jobs in one locked call. Unfinished files stay as ordinary link downloads. |
+| `ServiceRevokes`, `AndroidKillsMaglev` | The service and Android do these. No Maglev code runs. |
+| the "bad token" branch of `Call` | `DebridJobs::on_error`: the key is forgotten, every job of the service moves to `signIn` (one that is removing its copy just ends), and `debrid_accounts` tells Kotlin to save the bad mark (`DebridAccounts.syncBadMarks`). |
+| `MaglevStarts` | `EngineHost.startEngine` (app and headless) calls `nativeInit`, which runs `DebridJobs::load` (a `downloading` job becomes `ready`; its child download is in `needs_link` from `SecretsLost`), then `DebridAccounts.handTokensToEngine`. A key marked bad is not handed over. |
+| `YouAddViaDebrid` | `nativeAddDebridTorrent` calls `DebridJobs::add`. |
 | `YouAddWithMaglev` | `maglevEngine.addTorrent`, as today. |
-| `LookupAnswers` | `DebridJobs::on_lookup` with TorBox `checkcached` (`debrid/torbox.rs`). |
-| `Add` | `DebridJobs::begin_add` saves `sent` and returns the request to send; `DebridJobs::on_added` saves the service's id. In the model they are one action: the request goes out between them, outside the lock. |
-| `AddRefused` | `DebridJobs::on_add_refused` (`ACTIVE_LIMIT`, `COOLDOWN_LIMIT`, `MONTHLY_LIMIT`, `MAGNET_TOO_MANY_ACTIVE`). |
-| `LookUpCopy` | `DebridJobs::on_found` after `ServiceClient::find_by_hash` (TorBox `mylist`, AllDebrid `magnet/status`). |
-| `YouApprove`, `YouTryAgain` | `maglevEngine.debridJobAction(jobId, "fetch" or "retry")` → `DebridJobs::approve`, `DebridJobs::retry`. |
-| `CloudFinishes`, `CloudFails` | `DebridJobs::on_status` from the poller (`debrid/poll.rs`). |
+| `LookupAnswers` | `DebridJobs::on_lookup` after `Client::look` (TorBox `checkcached`). |
+| `Add` | `DebridJobs::begin_add` saves `sent` and returns the job; the request goes out; `DebridJobs::on_added` saves the service's id. In the model they are one action: the request goes out between them, outside the lock. |
+| `AddRefused` | `DebridJobs::on_error` (`Refused`), `DebridJobs::on_add_not_cached` for TorBox's `DOWNLOAD_NOT_CACHED`. |
+| `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`). A first by-hash lookup also runs before the first add; a copy found that way is never removed by Maglev. |
+| `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
+| `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
+| `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. |
+| `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
+| `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), finding the id by hash first when only `sent` is saved. A copy Maglev did not add is never removed. |
 | `TimePasses` | Only in the rejected design. |
-| `GetLink` | `DebridJobs::on_link`: starts a child link download marked secret (`DownloadManager::add`), or calls `DownloadManager::refresh_url` on the one it has. |
-| `BytesArrive`, `Finishes` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::on_child_finished` moves the job on when every chosen file is finished. |
-| `LinkStops` | `http_dl` reports `needs_link` (`LINK_EXPIRED`, `LINK_REFUSED`, `AUTH_REQUIRED`). `DebridJobs::on_child_needs_link` moves the job to `ready`. |
-| `RemoveCopy` | `DebridJobs::on_removed` after `ServiceClient::delete` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), finding the id by hash first when only `sent` is saved. |
-| `YouUseMaglevInstead` | `maglevEngine.debridToTorrent(jobId)` → `DebridJobs::hand_to_torrent`: in one locked call, the job goes to `cancelling` and `Engine::add_torrent` starts with the same source and file choice. |
-| `YouCancel` | `maglevEngine.debridJobAction(jobId, "cancel")` → `DebridJobs::cancel`. |
+| `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`: in one locked call, `Engine::add_torrent` starts and the job goes to `cancelling`. |
+| `YouCancel` | `nativeDebridJobAction` with `cancel` calls `DebridJobs::cancel`. |
 | `Over` | No code. |
 
 ## What the model leaves out
