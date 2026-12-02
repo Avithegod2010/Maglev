@@ -18,11 +18,11 @@ node scripts/check-models.js specs/video-sites-cookies
 
 Everything else in this page (what the screens say, the bridge, the cookie conversion) is layout, copy and pure functions, which need no model.
 
-**Gate before any code: phone check 3.** Using your YouTube account through Maglev's browser rests on Google accepting a sign-in inside Maglev's WebView. Run check 3 on Android 16 with a debug build that uses the real `MaglevBrowserView` user agent before PR A starts, and write the result here. If Google refuses, **Sign in to youtube.com** is cut from 1.3, the cookies file becomes the main path for YouTube, and its screens are designed again as the main path (owner review) before PR A.
+**Gate before any code: phone check 3. Passed (2026-12-02).** Using your YouTube account through Maglev's browser rests on Google accepting a sign-in inside Maglev's WebView. Run check 3 on Android 16 with a debug build that uses the real `MaglevBrowserView` user agent before PR A starts, and write the result here. The owner signed in to Google and YouTube inside Maglev's browser on Android 16, and Google neither refused nor warned, so **Sign in to youtube.com** stays in 1.3 and PR A goes ahead. Had Google refused, it would have been cut, the cookies file would have become the main path for YouTube, and its screens would have been designed again (owner review) before PR A.
 
 | Check 3 result | Date | Build |
 |---|---|---|
-| Not run yet | | |
+| Passed: signed in to Google and YouTube in Maglev's browser on Android 16; Google did not refuse or warn | 2026-12-02 | Debug build, real `MaglevBrowserView` user agent |
 
 ## Decisions
 
@@ -756,7 +756,7 @@ The owner's v2 review already cut the source choice, the Every time mode, Remove
 
 ## Implementation, in three pull requests
 
-Each has one owner and its own files; no file is in two of them. **A, B and C land together**: the codes and copy are mirrored between Kotlin (A) and `VIDEO_SITE_MESSAGES` / `signInCopy` plus `test-video-sites` (B), so one without the other fails CI's mirror checks; and B's **Other ways to sign in**, **Open cookies file** and **Open settings** buttons, and A's card, open `app/settings/video-sites-sign-in.tsx?other=1`, which is C's, so B without C has buttons that go nowhere. C is built on B's branch (it needs `signInCopy` and the types); the three merge into `feature/video-sites-quick` back to back, or as one merge of a shared branch. The models (`QueueAccount.tla`, the `ListStopsItself` and retry steps in `PlaylistQueue.tla`) are already in this spec PR. Every screen follows the owner-approved v2 mockups, plus the queue card's **Stop using my account**. Phone check 3 runs before A starts.
+Each has one owner and its own files; no file is in two of them. **A, B and C land together**: the codes and copy are mirrored between Kotlin (A) and `VIDEO_SITE_MESSAGES` / `signInCopy` plus `test-video-sites` (B), so one without the other fails CI's mirror checks; and B's **Other ways to sign in**, **Open cookies file** and **Open settings** buttons, and A's card, open `app/settings/video-sites-sign-in.tsx?other=1`, which is C's, so B without C has buttons that go nowhere. C is built on B's branch (it needs `signInCopy` and the types); the three merge into `feature/video-sites-quick` back to back, or as one merge of a shared branch. The models (`QueueAccount.tla`, the `ListStopsItself` and retry steps in `PlaylistQueue.tla`) are already in this spec PR. Every screen follows the owner-approved v2 mockups, plus the queue card's **Stop using my account**. Phone check 3 has passed (see the top of this page), so A can start.
 
 **A. Kotlin engine** (`feature/video-sites-sign-in-engine`)
 
@@ -817,7 +817,7 @@ On Android 16, with a release-signed build unless said. **Owner** marks a check 
 
 1. Share a YouTube age-restricted video while signed out. The card says "Needs your account" with **Sign in to youtube.com** (caption "Opens Maglev's browser. Come back here when you're done.") and **Try again with my account**, and no switch.
 2. On Add a link, the same link: frame 1 with **Paste another link** under the two buttons. **Sign in to youtube.com** opens a normal tab at Google's YouTube sign-in page, with "Signed in? Back to the video" fixed at the bottom; it stays while you move between pages.
-3. **Gate, before PR A. Owner.** In a debug build with the real `MaglevBrowserView` user agent, open `https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F` and sign in. Expected: Google accepts the sign-in and youtube.com shows the account. If Google refuses, write its exact words in the table at the top of this page; the cookies file becomes the main path.
+3. **Gate, before PR A. Owner. Passed 2026-12-02 on Android 16: Google accepted the sign-in with no refusal or warning.** In a debug build with the real `MaglevBrowserView` user agent, open `https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F` and sign in. Expected: Google accepts the sign-in and youtube.com shows the account. If Google refuses, write its exact words in the table at the top of this page; the cookies file becomes the main path.
 4. **Owner.** Sign in in that tab and tap **Signed in? Back to the video**: Add a link shows frame 3 ("Signed in to youtube.com", **Try again with my account** filled, **Sign in with another account**). Try again: the video reads, and "Use your account on youtube.com automatically next time?" shows with the YouTube risk line. Tap **No**. Settings → Video sites → Sites that use your account still says None yet. Force-stop Maglev, read another age-restricted video with Try again: the question doesn't come back. If it ends on "YouTube blocked it", copy the yt-dlp line from a debug build's log into the PR (the PO-token case).
 5. **Owner.** After clearing Maglev's data, repeat check 4 and tap **Yes**: `youtube.com` appears with "Signed in". Sign in again through the tab and repeat: still one `youtube.com` row.
 6. **Owner.** Share another age-restricted video: the card reads it with no tap, and Download finishes. Share a normal video: it reads without your account, and Download options' Your account row shows Don't use.
