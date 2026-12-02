@@ -66,7 +66,11 @@ class StreamMuxerTest {
                 val nal = byteArrayOf(0x65, 1, 2, 3, 4, 5)
                 val sample = java.nio.ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1) + nal)
                 muxer.writeSampleData(track, sample, androidx.media3.muxer.BufferInfo(0, sample.remaining(), 1))
-                muxer.close()
+                try {
+                    muxer.close()
+                } catch (e: RuntimeException) {
+                    throw AssertionError("close failed: $e at ${e.stackTrace.take(6).joinToString(" | ")} cause=${e.cause}", e)
+                }
             }
             val bytes = file.readBytes()
             assertTrue("no mdat box", indexOf(bytes, "mdat".toByteArray()) > 0)

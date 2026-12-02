@@ -15,6 +15,11 @@ android {
     namespace "com.maglev.engine"
     compileSdkVersion safeExtGet("compileSdkVersion", 37)
 
+    testOptions {
+        // Media3's muxer logs through android.util.Log; the unit test that writes a tiny mp4 needs it to do nothing.
+        unitTests.returnDefaultValues = true
+    }
+
     defaultConfig {
         minSdkVersion safeExtGet("minSdkVersion", 24)
         targetSdkVersion safeExtGet("targetSdkVersion", 36)
