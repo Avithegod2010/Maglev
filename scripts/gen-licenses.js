@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes the two bundled data files the About pages read, so nothing is hand-written or fetched:
- *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit, with licences
+ *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + LAME, with licences
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
  * Other Rust crates are left out: their licences cannot be read offline, and we do not guess.
@@ -37,6 +37,10 @@ const toml = fs.readFileSync(path.join(root, 'native/maglev-core/vendor/librqbit
 const field = (k) => (toml.match(new RegExp(`^${k}\\s*=\\s*"([^"]+)"`, 'm')) || [])[1];
 if (!field('license')) throw new Error('librqbit license not found in vendored Cargo.toml');
 rows.push({ name: field('name'), version: field('version'), license: field('license'), url: field('repository') || '' });
+
+// LAME is compiled into the native library through the `mp3lame-sys` crate (pinned in native/maglev-core/Cargo.toml, which
+// carries LAME 4.0). LAME's licence terms ask for an acknowledgement with a link to its site.
+rows.push({ name: 'LAME', version: '4.0', license: 'LGPL-2.0-or-later', url: 'https://lame.sourceforge.io/' });
 
 rows.sort((a, b) => a.name.localeCompare(b.name));
 const q = (s) => JSON.stringify(s);

@@ -145,6 +145,10 @@ Kotlin only: `subtitleHash(pathOrUri)`, `saveSubtitle(video, fileName, base64, r
 | `MaglevQuickShare` | `open` | Quick share card |
 | `MaglevBrowserView` (view inside `MaglevEngine`) | Commands `goBack`, `goForward`, `reload`, `stop`, `loadUrl`, `scan`, `findInPage`, … Events `onPage`, `onFound`, `onDownloadRequest`, `onMagnet`, `onPopupRequest`, `onPopupBlocked`, `onMediaHit`, … | `modules/maglev-engine/src/MaglevBrowser.tsx` |
 
+### Saving sound as MP3 (`Mp3Converter.kt`, `Mp3Route.kt`, `native/maglev-core/src/mp3.rs`)
+
+`addDownload` takes `audioFormat: 'mp3'` (with `mp3Bitrate`, `audioTitle`, `audioArtist`, `audioCoverPath`). Rust treats it as `extractAudio` with a conversion recorded in the download (`audioConvert`, saved), so the one downloaded file waits in `verifying` with `muxNeeded` like any extraction. Kotlin then decodes the sound with `MediaCodec` (AAC, Opus, whatever Android decodes) in chunks and passes each chunk to `nativeMp3Encode`; Rust encodes with LAME (static, LGPL-2.0-or-later) and writes it at once. Memory is one chunk, not the track. The ID3v2 tag (title, artist, cover) goes first in the file and LAME's length header replaces the first frame at the end. The file is written to a temp file (`<name>.mux.tmp` in the save folder, or a work file in app storage that is then copied) and renamed, the same route as a join, so a kill mid-conversion leaves no `<name>.mp3`; the next start converts again from the kept source. A removed download cancels the conversion (the poll stops listing it). Failure copy: "Couldn't make the MP3. Try again." Tiers: Normal is `mp3Bitrate: 0` (about 190 kbps variable), Small is `128`.
+
 ### Joining video and audio (`StreamMuxer.kt`, behind `nativeFinishMux`)
 
 Kotlin joins a download's video part and audio part into one mp4, or copies a video's sound into an `.m4a`, without re-encoding. It reads the parts with Media3's extractors (`MediaExtractorCompat`, so MPEG-TS, MP4, fragmented MP4 and WebM all open) and writes with Media3's `Mp4Muxer`, pinned at `androidx.media3` 1.11.1. The platform `MediaMuxer` is no longer used. Nothing changes across the boundary: the same `muxNeeded` wait, the same `nativeFinishMux` report, the same temp-file-then-rename rule.
@@ -214,8 +218,13 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
+| `nativeMuxProgress` | `id`, `permille` (0 to 1000, negative = unknown). Kotlin reports how far a sound conversion has come; the snapshot shows it as `muxProgress` while the download waits in `verifying`. Not saved: a restart converts again from the start. |
+| `nativeMp3Open` | `path` (must not exist), `sampleRate`, `channels` (1 or 2), `kbps` (0 = variable), `title`, `artist` (may be empty), `cover` (picture bytes, may be empty, at most 128 KB). Returns a handle, 0 when it failed. Not JSON. |
+| `nativeMp3Encode` | `handle`, `pcm` (16-bit samples, interleaved), `count`. Encodes and writes at once; false on failure. |
+| `nativeMp3Finish` | `handle`. Writes the last frames and the length header, closes the file. False on failure. The handle is gone either way. |
+| `nativeMp3Abort` | `handle`. Drops the encoder; Kotlin deletes the half file. Safe to call twice. |
 
-48 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+53 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
