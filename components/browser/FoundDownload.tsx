@@ -163,7 +163,7 @@ export function FoundDownloadSheet({
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
       haptic('commit');
-      // Start over runs it already; the same file goes back to what it was doing before Update link paused it.
+      // Start over runs it already; the same file goes back to what it was doing before Change link paused it.
       if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
       onClose();
       onRelinkDone?.(true);
@@ -176,7 +176,7 @@ export function FoundDownloadSheet({
   };
 
   // Keep the old link, or cancel while this download is offered: the hand-off ends without a link, and the
-  // browser screen puts back what Update link paused.
+  // browser screen puts back what Change link paused.
   const keepOld = () => {
     setChoice(null);
     onClose();
@@ -217,6 +217,26 @@ export function FoundDownloadSheet({
     setPhase('ready');
   };
 
+  // A file that matches the download waiting for a link: the file's name, host and size, and one button. No Start, no
+  // name field, no folder chooser, because nothing new is being added.
+  if (relink && (offerRelink || choice != null)) {
+    return (
+      <FloatingSheet visible={target != null} onClose={dismiss} title={probe?.name || t.name} subtitle={`${hostOf(t.url)}${size != null ? ` · ${formatBytes(size)}` : ''}`}>
+        <View style={styles.body}>
+          {message ? <Banner tone="danger" title={message} /> : null}
+          {choice != null ? (
+            <RelinkChoice message={choice} link={t.url} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} />
+          ) : (
+            <>
+              <Button label={RELINK.useForThis} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
+              <Button label="Cancel" variant="ghost" fullWidth disabled={relinking} onPress={dismiss} />
+            </>
+          )}
+        </View>
+      </FloatingSheet>
+    );
+  }
+
   return (
     <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.url)}>
       <View style={styles.body}>
@@ -238,10 +258,6 @@ export function FoundDownloadSheet({
         {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
         {message ? <Banner tone="danger" title={message} /> : null}
-        {offerRelink && relink && choice == null ? (
-          <Button label={RELINK.useFor(relink.download.name)} icon="link" fullWidth loading={relinking} disabled={adding} onPress={() => void applyFoundLink(false)} />
-        ) : null}
-        {relink && choice != null ? <RelinkChoice message={choice} link={t.url} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} /> : null}
         <View style={styles.actions}>
           <Button label="Cancel" variant="ghost" onPress={dismiss} disabled={adding || relinking} />
           {phase === 'error' ? (
@@ -249,7 +265,6 @@ export function FoundDownloadSheet({
           ) : (
             <Button
               label="Start"
-              variant={offerRelink ? 'secondary' : 'primary'}
               loading={adding}
               disabled={phase !== 'ready' || doesntFit || folderMissing || relinking}
               onPress={() => void start()}

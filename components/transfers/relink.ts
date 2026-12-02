@@ -6,26 +6,15 @@
  * whether the browser offers "Use this link for …" instead of a new download.
  */
 import type { DownloadSnapshot } from 'maglev-engine';
+import { RELINK } from '../../constants/copy';
 
-export const RELINK = {
-  update: 'Update link',
-  fromPage: 'Get a new link from the page',
-  fieldLabel: 'Paste a new link to the same file',
-  updated: 'Link updated.',
-  keepOld: 'Keep the old link',
-  startOver: 'Start over with this link',
-  choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
-  differentFile: 'That link is a different file.',
-  failed: "Couldn't use that link.",
-  blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
-  useFor: (name: string) => `Use this link for ${name}`,
-} as const;
+export { RELINK };
 
 /** Rules that pause a download for storage want a folder or space, not a link. */
 const STORAGE_PAUSES = new Set(['storage_full', 'storage_unavailable']);
 
 /**
- * True when the download page offers Update link: a plain file (a stream takes a new link only when it needs one)
+ * True when the download page offers Change link: a plain file (a stream takes a new link only when it needs one)
  * that is downloading or paused. A downloading one is paused first.
  */
 export function canUpdateLink(d: Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream'>): boolean {
@@ -77,4 +66,41 @@ export function relinkOutcome(res: { ok: boolean; code?: string; message?: strin
 
 function withStop(s: string): string {
   return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+/** Why Change is off while a Wi-Fi-only or VPN-only rule holds the download (the engine can't check a link then), or null. */
+export function changeHeldReason(d: Pick<DownloadSnapshot, 'state' | 'pausedBy'>): string | null {
+  if (d.state !== 'paused') return null;
+  if (d.pausedBy === 'wifi_only') return RELINK.heldWifi;
+  if (d.pausedBy === 'vpn_required') return RELINK.heldVpn;
+  return null;
+}
+
+/** A download this slow, for this long, is worth a "Try another link". */
+export const SLOW_BPS = 64 * 1024;
+export const SLOW_MS = 30_000;
+
+/**
+ * Next "slow since" timestamp for one tick of telemetry: null while the download is not running slowly, the first tick
+ * of the current slow run otherwise. A stalled download counts as slow. Pure: the time is passed in.
+ */
+export function advanceSlow(since: number | null, d: Pick<DownloadSnapshot, 'state' | 'downBps' | 'stalled'>, now: number): number | null {
+  const slow = d.state === 'downloading' && (d.stalled || d.downBps < SLOW_BPS);
+  if (!slow) return null;
+  return since ?? now;
+}
+
+/** The host and file name of a link, for showing the new link without its query string or path. */
+export function linkReadout(url: string): { host: string; file: string } {
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#\s]+)([^?#]*)/i.exec(url.trim());
+  if (!m) return { host: url.trim(), file: '' };
+  const host = m[1].replace(/^[^@]*@/, '');
+  const last = m[2].split('/').filter(Boolean).pop() ?? '';
+  let file = last;
+  try {
+    file = decodeURIComponent(last);
+  } catch {
+    file = last;
+  }
+  return { host, file };
 }

@@ -5,7 +5,7 @@ import type { RelinkTarget } from './FoundDownload';
 
 interface HandOff {
   id: string;
-  /** Update link paused this download: run it again when the hand-off ends without a new link. */
+  /** Change link paused this download: run it again when the hand-off ends without a new link. */
   resume: boolean;
   /** The tabs open when it started; the first new one is the tab the page opened in. */
   before: string[];
@@ -19,7 +19,7 @@ interface HandOff {
  *
  * It ends when the link is used (`end(true)`), and without a link (`end(false)`) when the offer is cancelled, the
  * browser loses focus, the page's tab closes, or another open replaces it. Ending without a link puts back what
- * Update link paused: the download runs again, unless something else paused or moved it meanwhile. It also ends,
+ * Change link paused: the download runs again, unless something else paused or moved it meanwhile. It also ends,
  * silently, as soon as the download no longer waits for a link (resumed, removed, finished).
  */
 export function useRelinkHandOff(args: {
