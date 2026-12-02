@@ -805,10 +805,12 @@ class MaglevEngineModule : Module() {
         // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the
         // Quick card handed its running read to: the hold moves to [readId] in one step, so the read never has no holder.
         // The answer carries [readAt], when it was read, so the screen knows when it goes stale (10 minutes).
-        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, promise: Promise ->
+        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, since: Double?, promise: Promise ->
             VideoSites.reserve(readId)
-            if (takeOver != null) VideoSites.handOver(takeOver, readId)
-            videoSitesLookup(promise, readAtOf = url) { VideoSites.resolve(it, url, readId, fresh == true) }
+            // The 3-minute limit counts from [since], when the Quick card began the read, so a hand-over doesn't restart it.
+            VideoSites.limitRead(readId, since?.toLong())
+            // The hand-over, the claim and the cache read are one step under one lock inside resolve.
+            videoSitesLookup(promise, readAtOf = url) { VideoSites.resolve(it, url, readId, fresh == true, takeOver) }
         }
 
         // The site's subtitles for a download just added, saved next to the video when it finishes. Returns at once;

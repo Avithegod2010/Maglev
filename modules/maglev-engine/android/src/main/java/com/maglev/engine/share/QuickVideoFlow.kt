@@ -74,6 +74,8 @@ class QuickVideoFlow(
     /** The read the card waits for; 0 for none. */
     private var readId = 0
     private var holder: String? = null
+    /** When the current read began (epoch ms); handed to Download options so the 3-minute limit isn't restarted. */
+    private var readStartedAt = 0L
     private var preparing = false
     private var still = false
     private var errCode: String? = null
@@ -220,12 +222,13 @@ class QuickVideoFlow(
             val options = "options-" + VideoSites.newHolder()
             if (VideoSites.handOver(h, options)) {
                 held = options
-                OPTIONS_TIMER.schedule({ VideoSites.cancel(options) }, VideoJobs.READ_LIMIT_MS, TimeUnit.MILLISECONDS)
+                val left = (readStartedAt + VideoJobs.READ_LIMIT_MS - System.currentTimeMillis()).coerceAtLeast(0)
+                OPTIONS_TIMER.schedule({ VideoSites.cancel(options) }, left, TimeUnit.MILLISECONDS)
             }
         }
         holder = null
         readId = 0
-        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) } ?: ""), url)
+        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) + "&since=" + readStartedAt } ?: ""), url)
     }
 
     /** `YouChooseVideos`: a playlist always opens the picker. */
@@ -265,6 +268,7 @@ class QuickVideoFlow(
         VideoSites.reserve(h)
         readId = id
         holder = h
+        readStartedAt = System.currentTimeMillis()
         phase = Phase.READING
         errCode = null
         still = false

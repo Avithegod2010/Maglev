@@ -1007,9 +1007,10 @@ export interface MaglevEngineApi {
   /**
    * Download options' read. Like `videoSitesResolve`, plus `takeOver`: the holder the Quick card handed its running read
    * to, moved to `readId` in one step. `readAt` is when the answer was read (epoch ms), so the screen can tell when it is
-   * 10 minutes old and read again.
+   * 10 minutes old and read again. `since` is when the Quick card began the read (epoch ms): the 3-minute limit counts
+   * from it, and the native side kills the read at that limit (it then resolves `CANCELLED`).
    */
-  videoSitesOptions(url: string, readId: string, takeOver?: string | null, fresh?: boolean): Promise<EngineResult<{ json: string; readAt: number }>>;
+  videoSitesOptions(url: string, readId: string, takeOver?: string | null, fresh?: boolean, since?: number | null): Promise<EngineResult<{ json: string; readAt: number }>>;
   /**
    * Fetches the site's subtitles for a download just added and saves them next to the video when it finishes. Returns at
    * once; a failure shows on the finished notice and never touches the video. `languages` are the site's own codes.

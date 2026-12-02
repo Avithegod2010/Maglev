@@ -373,30 +373,43 @@ object VideoSites {
      * running is joined, so the card, its background job and Download options never read one link twice. [fresh] skips
      * the cache (a refresh of expired links, or Try again): a running read is still joined, since it is fresh.
      */
-    fun resolve(context: Context, url: String, holder: String = newHolder(), fresh: Boolean = false): String {
+    fun resolve(context: Context, url: String, holder: String = newHolder(), fresh: Boolean = false, takeOver: String? = null): String {
         val clean = validateFor(holder, url)
-        if (!fresh) {
-            cached(context, clean)?.let {
-                synchronized(readsLock) { claimLocked(holder) }
-                return it
-            }
-        }
         val read: Read
         val starts: Boolean
-        synchronized(readsLock) {
-            claimLocked(holder)
-            val running = readsByUrl[clean]?.takeIf { !it.killing && !it.finished }
-            if (running != null) {
-                read = running
-                starts = false
-            } else {
-                read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}")
-                readsByUrl[clean] = read
-                starts = true
+        val hit: String?
+        // One lock for the whole take-over (`YouTapMoreOptions`): claim the reservation, move [takeOver]'s hold here, read
+        // the cache and join or start a read. A cancel can only land before this block (the read then refuses to start) or
+        // after it (the holder then owns a live read), never in between.
+        try {
+            synchronized(readsLock) {
+                claimLocked(holder)
+                val handed = takeOver != null && handOverLocked(takeOver, holder)
+                // A read taken over is joined as it is; otherwise a fresh cache entry answers before any running read.
+                hit = if (!handed && !fresh) cached(context, clean) else null
+                val running = if (handed) readsByHolder[holder] else readsByUrl[clean]?.takeIf { !it.killing && !it.finished }
+                if (hit != null) {
+                    read = Read(clean, "maglev-read-cache")
+                    starts = false
+                } else if (running != null) {
+                    read = running
+                    starts = false
+                } else {
+                    read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}")
+                    readsByUrl[clean] = read
+                    starts = true
+                }
+                if (hit == null) {
+                    read.holders += holder
+                    readsByHolder[holder] = read
+                }
             }
-            read.holders += holder
-            readsByHolder[holder] = read
+        } catch (e: VideoSitesException) {
+            // Cancelled before the take-over: the card's read has no screen to wait for it, so it is let go too.
+            if (takeOver != null) cancel(takeOver)
+            throw e
         }
+        if (hit != null) return hit
         try {
             if (starts) run(context, read) else read.done.await()
             read.error?.let { throw it }
@@ -478,6 +491,8 @@ object VideoSites {
             }
             read = found
             read.holders -= holder
+            // A hold handed over before its read was claimed: the claim must refuse (see [handOver] and [resolve]).
+            if (reserved.remove(holder)) cancelledEarly += holder
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
             if (readsByUrl[read.url] === read) readsByUrl.remove(read.url)
@@ -496,13 +511,30 @@ object VideoSites {
     }
 
     /** Moves [from]'s hold on a read to [to] in one step, so the read never has no holder in between. */
-    fun handOver(from: String, to: String): Boolean = synchronized(readsLock) {
-        val read = readsByHolder.remove(from) ?: return@synchronized false
+    fun handOver(from: String, to: String): Boolean = synchronized(readsLock) { handOverLocked(from, to) }
+
+    /** [handOver] under [readsLock]. */
+    private fun handOverLocked(from: String, to: String): Boolean {
+        val read = readsByHolder.remove(from) ?: return false
         read.holders -= from
-        if (read.finished || read.killing) return@synchronized false
+        if (read.finished || read.killing) return false
         read.holders += to
         readsByHolder[to] = read
-        true
+        return true
+    }
+
+    private val limitTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-read-limit").apply { isDaemon = true } }
+
+    /**
+     * Kills [holder]'s read at the 3-minute limit ([VideoJobs.READ_LIMIT_MS]) counted from [since] (epoch ms; now when
+     * missing or not in the past 3 minutes). A read taken over from the Quick card has already used part of it. A read
+     * that has ended by then makes this a no-op, and the caller sees [CANCELLED] when the limit hits.
+     */
+    fun limitRead(holder: String, since: Long?) {
+        val now = System.currentTimeMillis()
+        val start = if (since != null && since in (now - VideoJobs.READ_LIMIT_MS)..now) since else now
+        val wait = (start + VideoJobs.READ_LIMIT_MS - now).coerceAtLeast(0)
+        limitTimer.schedule({ cancel(holder) }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** True while [url] has a read running that isn't being killed. */
@@ -849,6 +881,8 @@ object VideoSites {
             read.holders += holder
             readsByHolder[holder] = read
         }
+        // A second short call: it never takes more than the read limit, or the staged subtitles end as failed.
+        limitRead(holder, null)
         try {
             ensureInit(context)
             val request = YoutubeDLRequest(clean)
