@@ -143,7 +143,7 @@ Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev
 <div align="center">
 
 <p>
-  <a href="https://github.com/sponsors/Kaos599"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-Kaos599-CCFF00?style=for-the-badge&logo=githubsponsors&logoColor=05070A&labelColor=0D1117" alt="Sponsor Kaos599 on GitHub"></a>
+  <a href="https://github.com/sponsors/Kaos599"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-Kaos599-CCFF00?style=for-the-badge&logo=githubsponsors&logoColor=CCFF00&labelColor=0D1117" alt="Sponsor Kaos599 on GitHub"></a>
 </p>
 <p>Monthly or one-time sponsorship</p>
 
@@ -154,7 +154,7 @@ Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev
         <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-kofi.svg" alt="Support Maglev on Ko-fi: scan the QR or open ko-fi.com/kaos599" width="230"></a>
       </p>
       <p>
-        <a href="https://ko-fi.com/kaos599"><img src="https://img.shields.io/badge/Support_me_on-Ko--fi-CCFF00?style=for-the-badge&logo=kofi&logoColor=05070A&labelColor=0D1117" alt="Support me on Ko-fi"></a>
+        <a href="https://ko-fi.com/kaos599"><img src="https://img.shields.io/badge/Support_me_on-Ko--fi-CCFF00?style=for-the-badge&logo=kofi&logoColor=CCFF00&labelColor=0D1117" alt="Support me on Ko-fi"></a>
       </p>
       <p>One-time tips, no account needed</p>
     </td>
