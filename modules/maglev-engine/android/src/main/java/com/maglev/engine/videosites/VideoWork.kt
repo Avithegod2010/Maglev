@@ -79,7 +79,16 @@ object VideoWork {
     /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. */
     fun list(c: Context): Map<String, Any?> {
         val items = synchronized(lock) { all(c) }
-        val queues = items.filter { it.optString("kind") == "queue" }.map { PlaylistQueue.toMap(it) }
+        // `usesAccount`: the queue has a grant to use your account, so its card on Transfers offers Stop using my account.
+        val queues = items.filter { it.optString("kind") == "queue" }.map {
+            val row = LinkedHashMap(PlaylistQueue.toMap(it))
+            row["usesAccount"] = it.optString("state") == "running" && try {
+                com.maglev.engine.videosites.signin.SignInGrants.sitesOf(c, it.optString("id")).isNotEmpty()
+            } catch (_: Throwable) {
+                false
+            }
+            row
+        }
         val jobs = items.filter { it.optString("kind") == "job" }.map { VideoJobs.toMap(it) }
         return mapOf("ok" to true, "queues" to queues, "jobs" to jobs)
     }
