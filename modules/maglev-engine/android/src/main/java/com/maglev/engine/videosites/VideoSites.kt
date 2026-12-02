@@ -265,11 +265,11 @@ object VideoSites {
                 }
             }
         } catch (e: YtDlpRelease.ReleaseException) {
-            Log.w(TAG, "yt-dlp check failed: ${e.code} ${e.message}")
+            Log.w(TAG, "yt-dlp check failed: ${e.code}")
             note(context, RESULT_FAILED, e.message, checked = false)
             UpdateResult(UPDATE_FAILED, versionLabel(context))
         } catch (t: Throwable) {
-            Log.w(TAG, "yt-dlp update failed: ${t.message}")
+            Log.w(TAG, "yt-dlp update failed: ${t.javaClass.simpleName}")
             note(context, RESULT_FAILED, t.message?.take(200), checked = false)
             UpdateResult(UPDATE_FAILED, versionLabel(context))
         }

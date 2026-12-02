@@ -24,7 +24,7 @@ object VideoHosts {
         val list = try {
             context.assets.open(ASSET).use { parse(it.readBytes().toString(Charsets.UTF_8)) }
         } catch (t: Throwable) {
-            Log.w(TAG, "couldn't read $ASSET: ${t.message}")
+            Log.w(TAG, "couldn't read $ASSET: ${t.javaClass.simpleName}")
             emptyList()
         }
         cached = list

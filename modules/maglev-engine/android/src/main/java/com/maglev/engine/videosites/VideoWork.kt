@@ -43,7 +43,7 @@ object VideoWork {
     fun load(c: Context, id: String): JSONObject? = try {
         File(dir(c), "$id.json").takeIf { it.isFile }?.let { JSONObject(it.readText()) }
     } catch (t: Throwable) {
-        Log.w(TAG, "unreadable $id: ${t.message}")
+        Log.w(TAG, "unreadable $id: ${t.javaClass.simpleName}")
         null
     }
 
