@@ -569,9 +569,11 @@ object VideoSites {
         try {
             return plain()
         } catch (e: VideoSitesException) {
-            if (read.mode != SIGN_IN_AUTO || e.code != NEEDS_LOGIN) throw e
+            if (e.code != NEEDS_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
+            // Whatever the mode, Try again with my account then asks for the site this error named.
             remember(read.url, site)
+            if (read.mode != SIGN_IN_AUTO) throw e
             val need: Need = if (read.queueId != null) Need.Grant(read.queueId) else Need.Listed
             if (!SignInGrants.allows(context, site, need)) throw e
             return account(site, need)

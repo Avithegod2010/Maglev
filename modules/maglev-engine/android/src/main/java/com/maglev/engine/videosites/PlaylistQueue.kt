@@ -51,6 +51,11 @@ object PlaylistQueue {
     @Volatile private var currentHolder: String? = null
     @Volatile private var currentQueue: String? = null
 
+    private const val SIGN_PRIVATE = "SIGN_IN_PRIVATE"
+    private const val SIGN_MISSING = "SIGN_IN_MISSING"
+    private const val SIGN_FILE_UNREADABLE = "SIGN_IN_FILE_UNREADABLE"
+    private const val SIGN_BROWSER_UNSUPPORTED = "SIGN_IN_BROWSER_UNSUPPORTED"
+
     private val FINAL = setOf("added", "duplicate", "failed", "timeout", "no_space", "stopped", "listStopped")
     private val IN_FLIGHT = setOf("waiting", "reading", "adding")
 
@@ -60,10 +65,6 @@ object PlaylistQueue {
     )
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
     private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
-    private const val SIGN_PRIVATE = "SIGN_IN_PRIVATE"
-    private const val SIGN_MISSING = "SIGN_IN_MISSING"
-    private const val SIGN_FILE_UNREADABLE = "SIGN_IN_FILE_UNREADABLE"
-    private const val SIGN_BROWSER_UNSUPPORTED = "SIGN_IN_BROWSER_UNSUPPORTED"
     private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio")
 
     /**
