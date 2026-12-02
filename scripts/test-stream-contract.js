@@ -45,8 +45,8 @@ const CALLS = [
   { jni: 'nativeFinishMux', kotlin: /external fun nativeFinishMux\(id: String, ok: Boolean, errorMessage: String\): String/ },
   { jni: 'nativeMuxProgress', kotlin: /external fun nativeMuxProgress\(id: String, permille: Int\): String/ },
   { jni: 'nativeMp3Open', kotlin: /external fun nativeMp3Open\(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray\): Long/ },
-  { jni: 'nativeMp3Encode', kotlin: /external fun nativeMp3Encode\(handle: Long, pcm: ShortArray, count: Int\): Boolean/ },
-  { jni: 'nativeMp3Finish', kotlin: /external fun nativeMp3Finish\(handle: Long\): Boolean/ },
+  { jni: 'nativeMp3Encode', kotlin: /external fun nativeMp3Encode\(handle: Long, pcm: ShortArray, count: Int\): Int/ },
+  { jni: 'nativeMp3Finish', kotlin: /external fun nativeMp3Finish\(handle: Long\): Int/ },
   { jni: 'nativeMp3Abort', kotlin: /external fun nativeMp3Abort\(handle: Long\)/ },
 ];
 
