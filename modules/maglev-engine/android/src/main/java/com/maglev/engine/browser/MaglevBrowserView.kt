@@ -327,21 +327,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         privateFallbackHosts.clear()
         if (destroyed) return
         if (value) {
-            if (restoreTried || webView.url != null) {
-                rebuildForPrivacy()
-            } else {
-                applyPrivate(webView)
-                webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            }
+            if (restoreTried || webView.url != null) rebuildForPrivacy() else applyPrivate(webView)
         } else {
             val hadProfile = profileName != null
             releasePrivacy()
-            if (hadProfile) {
-                rebuildForPrivacy()
-            } else {
-                webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
-            }
+            if (hadProfile) rebuildForPrivacy()
         }
+        webView.settings.cacheMode = if (value) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
     }
 
     /**
@@ -406,24 +398,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
     private fun rebuildForPrivacy() {
         val address = webView.url ?: curUrl
-        val old = webView
-        exitFullscreen()
-        tearDown(old)
-        resetPageState()
-        webView = createWebView()
-        refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        endReload()
-        loadedOnce = false
-        redirectInFlight = false
-        history.clear()
-        pendingUserNav = false
-        upgrade = null
-        mainHandler.removeCallbacks(upgradeTimeout)
-        failedHttpsPending.clear()
-        fallbackHttpPending = null
-        if (!active) webView.onPause()
-        loading = false
-        progress = 0
+        swapWebView(webView)
         emitPage()
         if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
     }
@@ -1009,6 +984,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** The renderer died: build a fresh WebView. It stays blank until the screen asks for a reload. */
     private fun recreateAfterCrash(dead: WebView) {
         if (destroyed || dead !== webView) return
+        swapWebView(dead)
+        onCrashed(emptyMap())
+        emitPage()
+    }
+
+    /**
+     * Tears [dead] down and builds a fresh WebView in the profile [privateMode] now calls for (the crash path and the
+     * private-mode change share it). The new one stays blank until something loads it.
+     */
+    private fun swapWebView(dead: WebView) {
         exitFullscreen()
         tearDown(dead)
         resetPageState()
@@ -1026,8 +1011,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!active) webView.onPause()
         loading = false
         progress = 0
-        onCrashed(emptyMap())
-        emitPage()
     }
 
     // endregion

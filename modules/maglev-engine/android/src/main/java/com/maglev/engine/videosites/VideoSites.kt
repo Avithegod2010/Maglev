@@ -695,18 +695,18 @@ object VideoSites {
      * keeps `--no-warnings`; one with it leaves it out so the rotation warning reaches stderr. Maps a kill to [CANCELLED]
      * and every failure to a code ([classify] scrubs yt-dlp's text first). [build] adds the request's own options.
      */
-    private fun <T> request(
+    private fun <T> runRequest(
         context: Context, read: Read, acct: Account?, build: (YoutubeDLRequest) -> Unit, finish: (YoutubeDLResponse, Account?) -> T,
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-        val r = YoutubeDLRequest(read.url)
-        build(r)
-        if (acct == null) r.addOption("--no-warnings") else r.addOption("--cookies", acct.path)
-        r.addOption("--socket-timeout", 20)
+        val request = YoutubeDLRequest(read.url)
+        build(request)
+        if (acct == null) request.addOption("--no-warnings") else request.addOption("--cookies", acct.path)
+        request.addOption("--socket-timeout", 20)
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs.
-            YtDlpInstall.reading { YoutubeDL.execute(r, read.processId, null) }
+            YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null) }
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
@@ -721,7 +721,7 @@ object VideoSites {
     }
 
     /** One video read, without your account ([acct] null) or with it. */
-    private fun videoOnce(context: Context, read: Read, acct: Account?): Answer = request(
+    private fun videoOnce(context: Context, read: Read, acct: Account?): Answer = runRequest(
         context, read, acct,
         build = {
             it.addOption("--dump-single-json")
@@ -1182,7 +1182,7 @@ object VideoSites {
         try {
             ensureInit(context)
             val once = { acct: Account? ->
-                request(
+                runRequest(
                     context, read, acct,
                     build = {
                         it.addOption("--dump-single-json")
@@ -1305,7 +1305,7 @@ object VideoSites {
         try {
             ensureInit(context)
             val once = { acct: Account? ->
-                request(
+                runRequest(
                     context, read, acct,
                     build = {
                         it.addOption("--skip-download")
