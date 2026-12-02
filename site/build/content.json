@@ -48,9 +48,12 @@
     {
       "id": "video-sites",
       "title": "Video links from YouTube, Instagram, X and more",
-      "text": "Paste or share a link from YouTube, YouTube Shorts, Instagram, X, Reddit, Vimeo or TikTok, or select a link in any app and tap Download with Maglev. Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities plus Audio only.",
+      "text": "Paste or share a video page from YouTube, Instagram, X, TikTok and many more sites, or select a link in any app and tap Download with Maglev. Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities plus Audio only. A playlist link lets you tick the videos you want.",
       "specs": [
-        "Pick a video quality up to 4K, or save Audio only",
+        "Pick a video quality up to 4K, or save Audio only as M4A or MP3 (Normal, about 190 kbps, or Small, 128 kbps)",
+        "Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones",
+        "An MP3 gets title, uploader and cover art. Video files are saved without embedded metadata",
+        "A link from any site yt-dlp can read is tried, not only the big ones",
         "Keeps the original audio track instead of dubbed tracks, and uses a smaller audio track for 144p and 240p on YouTube",
         "Joins separate video and sound files automatically on your phone",
         "Long-press a video in Maglev's browser and tap Download this video",
@@ -215,7 +218,7 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Paste or share the link, pick from up to 6 qualities or Audio only, and Maglev saves the video. Maglev reads it with yt-dlp on your phone, keeps the original audio track instead of dubbed tracks, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved, and a video behind a sign-in may fail with a prompt to open in the browser. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Paste or share the link, pick from up to 6 qualities or Audio only (as M4A or MP3), and Maglev saves the video. Maglev reads it with yt-dlp on your phone, keeps the original audio track instead of dubbed tracks, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved, and a video behind a sign-in may fail with a prompt to open in the browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
@@ -372,7 +375,7 @@
         "body": [
           "A search sends your search words to the sources you have turned on in Settings → Search sources. Feeds fetch the addresses you added. A link downloads from its own server, and the browser loads pages like any other browser. Each of those sites sees your IP address and follows its own privacy policy.",
           "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.",
-          "A video link (YouTube, X, Instagram, Reddit, Vimeo, TikTok and others) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Updates → Video sites, where you can turn it off). GitHub sees your IP address.",
+          "A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Updates → Video sites, where you can turn it off). GitHub sees your IP address.",
           "Ad blocking downloads a public blocklist from GitHub (raw.githubusercontent.com). GitHub sees an ordinary download request. If that download fails, Maglev tries once more through jsDelivr (cdn.jsdelivr.net), a public CDN that serves the same GitHub file. jsDelivr sees the same kind of request."
         ]
       },
