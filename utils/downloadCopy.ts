@@ -267,8 +267,14 @@ export function downloadStatus(
       if (d.pausedBy === 'storage_unavailable') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
       return held(reasonFor(d.pausedBy, ctx)?.short ?? 'Paused', 'muted');
     }
-    case 'verifying':
+    case 'verifying': {
+      // An MP3 conversion reports how far it is (thousandths). The engine holds at 990 until the file is copied and
+      // renamed, and an unknown value is not a number, so both of those say Finishing.
+      if (d.audioConvert && typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < 990) {
+        return mk('Making MP3…', 'muted', Math.floor(d.muxProgress / 10), d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+      }
       return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+    }
     case 'finished':
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
