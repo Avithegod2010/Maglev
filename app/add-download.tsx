@@ -565,15 +565,12 @@ export default function AddDownloadScreen() {
             />
           ))}
         </View>
-        {site.audioOptions.length > 1 ? (
+        {site.audioOptions.length > 1 && !!picked && (picked.audio !== null || picked.audioOnly) ? (
           <ChipGroup
             label="Sound"
             options={site.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
             value={activeSoundTier}
-            onChange={(tier) => {
-              haptic('select');
-              setSoundOverride(tier);
-            }}
+            onChange={(tier) => setSoundOverride(tier)}
           />
         ) : null}
         <View style={styles.captionRow}>

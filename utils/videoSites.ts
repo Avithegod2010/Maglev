@@ -298,8 +298,16 @@ function canExtractM4a(f: RawFormat): boolean {
   return /^(?:mp4a|aac)/.test(ac);
 }
 
-function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
-  let picked: VideoSiteOption | null = null;
+type ExtractableSingle = {
+  id: string;
+  height: number | null;
+  estBytes: number | null;
+  tbr: number | null;
+  video: VideoSitePart;
+};
+
+function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null {
+  let picked: ExtractableSingle | null = null;
   for (const o of list) {
     if (!picked) {
       picked = o;
@@ -309,8 +317,14 @@ function pickSmallestSingle(list: VideoSiteOption[]): VideoSiteOption | null {
       picked = o;
       continue;
     }
-    if (o.estBytes === picked.estBytes && o.height !== null && (picked.height === null || o.height < picked.height)) {
-      picked = o;
+    if (o.estBytes === picked.estBytes) {
+      if (o.height !== null && (picked.height === null || o.height < picked.height)) {
+        picked = o;
+        continue;
+      }
+      if (o.height === picked.height && o.tbr !== null && (picked.tbr === null || o.tbr < picked.tbr)) {
+        picked = o;
+      }
     }
   }
   return picked;
@@ -321,9 +335,12 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
   const rawFormats: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
   const isX = r.extractor_key === 'Twitter';
-  const all: Cand[] = (Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [])
+  const duration = num(r.duration);
+  const all: Cand[] = rawFormats
     .map((fmt, index) => ({ fmt, index }))
     .filter((c) => c.fmt && isFile(c.fmt));
+  const singleEstimate = (fmt: RawFormat): number | null =>
+    (isX ? xSizeOf(fmt, rawFormats, duration) : sizeOf(fmt)) ?? sizeOrRate(fmt, duration);
 
   const audioCands = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
   // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
@@ -346,15 +363,13 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const ordered = [...heights].sort((a, b) => (b ?? -1) - (a ?? -1)).slice(0, MAX_QUALITIES);
 
   const options: VideoSiteOption[] = [];
-  const extractableSingles: VideoSiteOption[] = [];
   for (const h of ordered) {
     const single = best(singles.filter((c) => shortEdge(c.fmt) === h));
     const video = single ? null : best(videos.filter((c) => shortEdge(c.fmt) === h));
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
-      const duration = num(r.duration);
-      const est = (isX ? xSizeOf(single.fmt, rawFormats, duration) : sizeOf(single.fmt)) ?? sizeOrRate(single.fmt, duration);
-      const opt: VideoSiteOption = {
+      const est = singleEstimate(single.fmt);
+      options.push({
         id: String(single.fmt.format_id ?? `single-${single.index}`),
         label: labelFor(prefix, est),
         height: h,
@@ -363,9 +378,7 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
         estBytes: est,
         video: part(single.fmt),
         audio: null,
-      };
-      options.push(opt);
-      if (canExtractM4a(single.fmt)) extractableSingles.push(opt);
+      });
     } else if (video && audio) {
       const sound = h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
       const v = sizeOf(video.fmt);
@@ -416,7 +429,17 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
       video: part(audio.fmt),
       audio: null,
     });
-  } else if (extractableSingles.length > 0) {
+  } else {
+    // Pick Audio only from every extractable AAC-in-MP4 single, independent of per-height winners and MAX_QUALITIES.
+    const extractableSingles: ExtractableSingle[] = singles
+      .filter((c) => canExtractM4a(c.fmt))
+      .map((c) => ({
+        id: String(c.fmt.format_id ?? `single-${c.index}`),
+        height: shortEdge(c.fmt),
+        estBytes: singleEstimate(c.fmt),
+        tbr: num(c.fmt.tbr),
+        video: part(c.fmt),
+      }));
     const smallestSingle = pickSmallestSingle(extractableSingles);
     if (smallestSingle) {
       options.push({

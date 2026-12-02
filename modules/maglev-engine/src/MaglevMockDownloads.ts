@@ -133,6 +133,7 @@ export class MockDownloads {
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
+        ...(i.extractAudio ? { extractAudio: true } : {}),
         size: i.size,
         downloaded: i.downloaded,
         downBps: i.state === 'downloading' ? i.downBps : 0,

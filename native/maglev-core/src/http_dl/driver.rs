@@ -1434,10 +1434,20 @@ impl Downloads {
 
     /// Runs the machine for one download and executes the effects that need the whole list.
     fn dispatch(self: &Arc<Self>, id: &str, ev: Event) -> (State, Vec<Effect>) {
-        self.dispatch_tagged(id, ev, None)
+        self.dispatch_inner(id, ev, None, None)
     }
 
     fn dispatch_tagged(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>) -> (State, Vec<Effect>) {
+        self.dispatch_inner(id, ev, tag, None)
+    }
+
+    fn dispatch_inner(
+        self: &Arc<Self>,
+        id: &str,
+        ev: Event,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+    ) -> (State, Vec<Effect>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let Some(rec) = inner.records.get_mut(id) else {
@@ -1471,9 +1481,18 @@ impl Downloads {
         }
         match next {
             State::Error(e) => {
+                let message = if e == DlError::MuxFailed && rec.extract_audio {
+                    err_msg
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| "Couldn't take the sound from this video. Try again.".to_string())
+                } else {
+                    error_message(e, rec.status)
+                };
                 rec.error = Some(DlErrInfo {
                     code: e.as_str().to_string(),
-                    message: error_message(e, rec.status),
+                    message,
                     http_status: if e == DlError::HttpStatus { rec.status } else { None },
                 });
             }
@@ -4482,10 +4501,17 @@ mod link_refused_tests {
         assert!(dir.join("clip.m4a.part").is_file());
         assert!(!dir.join("clip.m4a").exists());
 
-        // Failure keeps the downloaded .part and Retry brings it back to verifying with mux_needed.
+        // Failure keeps the downloaded .part, surfaces the extraction reason, and Retry brings it back to verifying.
         d.finish_mux(&id, false, Some("This video has no sound track")).unwrap();
         assert_eq!(d.state_of(&id), Some(State::Error(DlError::MuxFailed)));
+        let err_snap = d.snapshots();
+        assert_eq!(err_snap[0]["error"]["code"], "MUX_FAILED");
+        assert_eq!(err_snap[0]["error"]["message"], "This video has no sound track");
         assert!(dir.join("clip.m4a.part").is_file());
+        d.retry(&id).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Verifying));
+        d.finish_mux(&id, false, None).unwrap();
+        assert_eq!(d.snapshots()[0]["error"]["message"], "Couldn't take the sound from this video. Try again.");
         d.retry(&id).unwrap();
         assert_eq!(d.state_of(&id), Some(State::Verifying));
         let snap2 = d.snapshots();

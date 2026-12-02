@@ -95,6 +95,26 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     formats: [{ format_id: 'w', url: 'https://v.test/w.webm', ext: 'webm', vcodec: 'vp9', acodec: 'opus', height: 360, filesize: 900_000, protocol: 'https' }],
   });
   check('WebM-only site offers no incompatible .m4a extraction option', !webmOnly.options.some((o) => o.extractAudio));
+  // Higher-bitrate Opus-in-MP4 wins the height row, but Audio only still finds the AAC single at the same height.
+  const sameHeightOpusVsAac = V.buildVideoSiteInfo({
+    title: 'Opus vs AAC same height',
+    formats: [
+      { format_id: '360_aac', url: 'https://v.test/360_aac.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, tbr: 500, filesize: 1_000_000, protocol: 'https' },
+      { format_id: '360_opus', url: 'https://v.test/360_opus.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'opus', height: 360, tbr: 700, filesize: 1_400_000, protocol: 'https' },
+    ],
+  });
+  check('extractAudio still finds AAC single hidden behind a higher-bitrate Opus-in-MP4 at the same height',
+    sameHeightOpusVsAac.options.find((o) => o.audioOnly)?.id === 'audio-extract-360_aac');
+  // Heights below MAX_QUALITIES are trimmed from the video picker, but Audio only still picks the smallest overall.
+  const manyHeights = V.buildVideoSiteInfo({
+    title: 'Many Heights',
+    formats: [2160, 1440, 1080, 720, 480, 360, 240, 144].map((h) => ({
+      format_id: `h${h}`, url: `https://v.test/${h}.mp4`, ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: h, filesize: h * 1000, protocol: 'https',
+    })),
+  });
+  check('extractAudio picks the smallest AAC single even when that height is cut past MAX_QUALITIES',
+    manyHeights.options.filter((o) => !o.audioOnly).length === V.MAX_QUALITIES
+      && manyHeights.options.find((o) => o.audioOnly)?.id === 'audio-extract-h144');
 
   // ---- Instagram: formats 0/1/2 are plain files; the dash-*v video-only ones have no audio partner and are skipped
   const ig = V.buildVideoSiteInfo(fixture('instagram'));
