@@ -1,4 +1,4 @@
-import { formatBytes } from './format.ts';
+import { sizeLabel } from './format.ts';
 
 /**
  * One voice for notices, banners and empty states. Every string a notice, banner or empty state
@@ -524,11 +524,11 @@ export const addMenu = {
  * or on mobile data with Wi-Fi only off and no known size. With Wi-Fi only on the download waits, so the
  * size doesn't matter.
  */
-export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes: number | null): string | null {
+export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes: number | null, exact = true): string | null {
   if (!onMetered) return null;
   if (wifiOnly) return 'This waits for Wi-Fi.';
   if (sizeBytes == null || !(sizeBytes > 0)) return null;
-  return `You're on mobile data. This is ${formatBytes(sizeBytes)}.`;
+  return `You're on mobile data. This is ${sizeLabel(sizeBytes, exact)}.`;
 }
 /**
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a

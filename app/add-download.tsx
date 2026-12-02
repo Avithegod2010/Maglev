@@ -565,7 +565,7 @@ export default function AddDownloadScreen() {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
-    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
         {alreadyNote}

@@ -50,7 +50,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('youtube: never picks the dynamic-range-compressed audio', !yt.options.some((o) => (o.audio?.url ?? '').includes('140-drc')));
   const aud = yt.options[yt.options.length - 1];
   check('youtube: last option is Audio only (m4a)', aud.id === 'audio-140' && aud.ext === 'm4a' && aud.audio === null && aud.height === null);
-  check('youtube: Audio only label', aud.label === 'Audio only · 9.8 MB', aud.label);
+  check('youtube: Audio only (the m4a itself, an exact length) reads plainly', aud.label === 'Audio only · 9.8 MB' && aud.sizeExact === true, aud.label);
   check('youtube: playlists and storyboards are never offered', yt.options.every((o) => /^https:\/\//.test(o.video.url) && !/sb\d|233|234|m3u8/.test(o.id)));
   check('youtube: at most eight qualities plus audio', yt.options.length === 9);
 
@@ -77,7 +77,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
   check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
   const xAud = x.options[x.options.length - 1];
-  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · ~'));
+  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label === 'Audio only · downloads ~1.7 MB' && xAud.sizeExact === false, xAud.label);
   check('x: label', x.options[0].label === '360p · ~4.6 MB' && x.options[0].sizeExact === false, x.options[0].label);
 
   // ---- WebM / non-M4A single sources are never picked for .m4a extraction
@@ -139,6 +139,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       && small1080?.audio?.url === ytSmallAud?.part.url
       && small1080?.estBytes === top.video.size + ytSmallAud.estBytes
       && small1080?.label !== top.label
+      && small1080?.sizeExact === true && !small1080?.label.includes('~')
+      && smallAudioOnly?.sizeExact === true && !smallAudioOnly?.label.includes('~')
       && smallAudioOnly?.id === aud.id
       && smallAudioOnly?.video.url === ytSmallAud?.part.url
       && smallAudioOnly?.estBytes === ytSmallAud?.estBytes
@@ -147,6 +149,40 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const withNormSound = V.applySoundQuality(yt, 'normal');
   const norm240 = withNormSound.find((o) => o.height === 240);
   check('applySoundQuality normal upgrades 240p audio and updates its size', norm240?.audio?.url === ytNormAud?.part.url && norm240?.estBytes > yt240?.estBytes);
+  // ---- an exact single file that is taken out as audio: the download is that size, the m4a is smaller, so never plain
+  const exactSingle = V.buildVideoSiteInfo({
+    title: 'Clip', id: 'c', duration: 60, extractor_key: 'Youtube',
+    formats: [{ format_id: 's1', url: 'https://a.test/s1.mp4', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 360, width: 640, tbr: 500, filesize: 5000000, protocol: 'https' }],
+  });
+  check('exact single: the picture row is plain and exact', exactSingle.options[0].label === '360p · 4.8 MB' && exactSingle.options[0].sizeExact === true, exactSingle.options[0].label);
+  check('exact single: Audio only taken out of it says "downloads ~" and is never exact', exactSingle.options[1].extractAudio === true && exactSingle.options[1].sizeExact === false && exactSingle.options[1].label === 'Audio only · downloads ~4.8 MB', exactSingle.options[1].label);
+  const unknownExtract = V.buildVideoSiteInfo({
+    title: 'Clip', id: 'c', extractor_key: 'Youtube',
+    formats: [{ format_id: 's1', url: 'https://a.test/s1.mp4', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 360, width: 640, protocol: 'https' }],
+  });
+  check('exact single: Audio only with no size is a dash', unknownExtract.options[1].label === 'Audio only · —', unknownExtract.options[1].label);
+
+  // ---- a size from a page off the list (the generic reader) is a guess: every label gets "~", nothing is ranged on it
+  const generic = V.buildVideoSiteInfo({ ...fixture('youtube'), extractor_key: 'Generic', webpage_url: 'https://blog.example.net/post' });
+  check('generic page: no size is exact, so every row reads "~" or a dash', generic.options.every((o) => o.sizeExact === false && !/· \d/.test(o.label)) && generic.audioOptions.every((o) => o.sizeExact === false && !/\(\d/.test(o.label)), generic.options.map((o) => o.label));
+  check('generic page: the guess is not handed to the engine as a size', generic.options.every((o) => o.video.size === null && (o.audio?.size ?? null) === null));
+  const offList = V.buildVideoSiteInfo({ ...fixture('youtube'), webpage_url: 'https://blog.example.net/post' });
+  check('a page address off the list is never exact either', offList.options.every((o) => o.sizeExact === false));
+  const onList = V.buildVideoSiteInfo({ ...fixture('youtube'), webpage_url: 'https://www.youtube.com/watch?v=x' });
+  check('a listed page address keeps exact sizes', onList.options.find((o) => o.audioOnly).sizeExact === true);
+
+  // ---- You'll get and the mobile-data line follow the same rule, and MP3 is always an estimate
+  const DO = await import('../utils/downloadOptions.ts');
+  const CP = await import('../constants/copy.ts');
+  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, extractAudio: o.extractAudio });
+  check('youllGet: exact single video is plain', DO.youllGet({ mode: 'video', picked: pickOf(exactSingle.options[0]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === '360p video · 4.8 MB');
+  check('youllGet: a joined video of two exact parts is plain', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('· 255 MB'));
+  check('youllGet: M4A taken out of a video says downloads ~', DO.youllGet({ mode: 'audio', picked: pickOf(exactSingle.options[1]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === 'M4A audio · downloads ~4.8 MB');
+  check('youllGet: the m4a stream itself is plain', DO.youllGet({ mode: 'audio', picked: pickOf(aud), soundLanguage: null, soundQuality: 'normal', subtitleCount: 0 }) === 'M4A audio, Normal quality · 9.8 MB');
+  const mp3Est = DO.mp3EstBytes('small', 600);
+  check('youllGet: MP3 is an estimate with "~", and a dash row when the length is unknown', DO.youllGet({ mode: 'audio', picked: { height: null, estBytes: mp3Est, sizeExact: false }, soundLanguage: null, soundQuality: null, subtitleCount: 0, mp3: 'small' }) === 'MP3 audio, Small quality · ~9.2 MB' && DO.mp3RowLabel(mp3Est) === 'Audio only · ~9.2 MB' && DO.mp3RowLabel(null) === 'Audio only · —');
+  check('mobileDataLine: an estimate has "~", an exact size does not', CP.mobileDataLine(true, false, 5000000, false) === "You're on mobile data. This is ~4.8 MB." && CP.mobileDataLine(true, false, 5000000) === "You're on mobile data. This is 4.8 MB.");
+  check('download options: MP3 mode shows the MP3 estimate on the card and no size on the sound chips', /mp3Mode \? mp3RowLabel\(mp3Est\)/.test(read('app/download-options.tsx')) && /mp3Mode \? \(a\.tier === 'small'/.test(read('app/download-options.tsx')));
   check('combined-site audioOptions is empty', x.audioOptions.length === 0 && ig.audioOptions.length === 0);
 
   // ---- dubbed video: every language kept, original first, sound quality follows the language

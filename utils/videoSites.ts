@@ -112,7 +112,7 @@ export interface SoundPick {
 
 export interface VideoSiteOption {
   id: string;
-  /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "Audio only · —" (unknown). */
+  /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate or joined), "Audio only · downloads ~4.8 MB" (taken out of a video), "Audio only · —" (unknown). */
   label: string;
   /** The short edge of the picture, which is what the label shows (a 720x1280 phone video is 720p). Null for audio and unknown sizes. */
   height: number | null;
@@ -126,7 +126,7 @@ export interface VideoSiteOption {
   videoSizeExact?: boolean;
   ext: string;
   estBytes: number | null;
-  /** True only when every part's size is the real length. A joined row is exact only when both parts are. */
+  /** True only when the file Maglev writes is exactly this size: every part has the site's real length (a joined row is the sum of its parts). Never true for Audio only taken out of a video, nor for any size from a site off the list. */
   sizeExact: boolean;
   video: VideoSitePart;
   /** Set when the video file has no sound: the engine fetches both and joins them. */
@@ -418,6 +418,23 @@ function labelFor(prefix: string, est: number | null, exact: boolean): string {
   return est ? `${prefix} · ${sizeLabel(est, exact)}` : `${prefix} · —`;
 }
 
+/** Audio only taken out of a video: the number is what is downloaded, the m4a that comes out is smaller. Always an estimate. */
+function extractLabel(est: number | null): string {
+  return est ? `Audio only · downloads ${sizeLabel(est, false)}` : 'Audio only · —';
+}
+
+/**
+ * Whether a read's `filesize` can be trusted as the file's real length. A site on the video list states it; a page
+ * read by the generic reader (any site, from the any-site fallback) can carry a guess in that field, so every size
+ * there is an estimate. The address yt-dlp settled on (`webpage_url`) must be on the list; a read that has none (the
+ * listed-site reads before the fallback) is judged by its extractor.
+ */
+function sizesTrusted(r: Record<string, unknown>): boolean {
+  if (typeof r.extractor_key === 'string' && /^generic/i.test(r.extractor_key)) return false;
+  const page = typeof r.webpage_url === 'string' ? r.webpage_url : '';
+  return page ? isVideoSiteUrl(page) : true;
+}
+
 /** #352's chip label: "Small (4 MB)", or the word alone when the size is unknown. */
 function audioChipLabel(word: string, est: number | null, exact: boolean): string {
   return est ? `${word} (${sizeLabel(est, exact)})` : word;
@@ -508,7 +525,11 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
  */
 export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const rawFormats: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  const listed: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
+  const rawFormats: RawFormat[] = sizesTrusted(r)
+    ? listed
+    : listed.map((f) => (f && num(f.filesize) !== null ? { ...f, filesize: null, filesize_approx: num(f.filesize_approx) ?? num(f.filesize) } : f));
   const isX = r.extractor_key === 'Twitter';
   const duration = num(r.duration);
   const all: Cand[] = rawFormats
@@ -676,13 +697,13 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     if (smallestSingle) {
       options.push({
         id: `audio-extract-${smallestSingle.id}`,
-        label: labelFor('Audio only', smallestSingle.estBytes, smallestSingle.sizeExact),
+        label: extractLabel(smallestSingle.estBytes),
         height: null,
         audioOnly: true,
         extractAudio: true,
         ext: 'm4a',
         estBytes: smallestSingle.estBytes,
-        sizeExact: smallestSingle.sizeExact,
+        sizeExact: false,
         video: smallestSingle.video,
         audio: null,
       });
