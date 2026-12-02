@@ -157,6 +157,10 @@ function specFor(cfg, lines) {
  * Runs TLC and reads its result. A model expected to fail runs on one worker: TLC then explores states breadth-first
  * in a fixed order, so it reports the shortest path, and when two rules break, the same one on every run. A model
  * expected to pass explores every state either way, so it uses every core.
+ *
+ * Every model gets its own Java process. TLC keeps its state in static fields that nothing resets between models
+ * (TLCGlobals, and the UniqueString table that also holds each variable's slot), and TLC.main always ends with
+ * System.exit, so two models can't safely share one JVM.
  */
 function runTlc(cfg, spec, workers, rules, heapMb) {
   const meta = path.join(CACHE, 'states', `${path.basename(path.dirname(cfg))}-${path.basename(cfg, '.cfg')}-${process.pid}-${workers}`);
