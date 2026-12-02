@@ -149,19 +149,26 @@ export default function AddDownloadScreen() {
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     readIdRef.current = readId;
-    // A guess on an unlisted page gets a short time: past it the read is killed and the page's own ending shows.
+    // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
+    // The cancel only lets go of this screen's hold on the read. When another caller (a background job) is reading
+    // the same link the read joins that one and keeps running for it, so the wait must end here, not on the answer.
     let timedOut = false;
-    const timer = quiet
-      ? setTimeout(() => {
-          timedOut = true;
-          if (readIdRef.current === readId) void maglevEngine.videoSitesCancel(readId);
-        }, PAGE_READ_MS)
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const deadline = quiet
+      ? new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (readIdRef.current === readId) void maglevEngine.videoSitesCancel(readId);
+            resolve(null);
+          }, PAGE_READ_MS);
+        })
       : null;
-    const res = await maglevEngine.videoSitesResolve(input, readId, fresh);
+    const answer = maglevEngine.videoSitesResolve(input, readId, fresh);
+    const res = deadline ? await Promise.race([answer, deadline]) : await answer;
     if (timer) clearTimeout(timer);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return true;
-    if (quiet && timedOut) return false;
+    if (!res || (quiet && timedOut)) return false;
     if (res.ok) {
       let raw: { formats?: unknown } | null = null;
       let info: VideoSiteInfo | null = null;
