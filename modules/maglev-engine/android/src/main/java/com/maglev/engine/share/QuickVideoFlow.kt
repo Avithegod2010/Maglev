@@ -179,21 +179,26 @@ class QuickVideoFlow(
     }
 
     /**
-     * `YouTapMoreOptions`: the full add screen in Maglev. A read still running goes with it: its hold moves to a holder
-     * the screen's own read joins (a read of the same link joins the running one). If the screen never joins, the
-     * 3-minute limit lets the read go.
+     * `YouTapMoreOptions`: Download options in Maglev. A read still running goes with it: its hold moves to a holder id
+     * the screen takes over (`maglev://download-options?url=&holder=`), so the read is never read twice and never
+     * left running. If the screen never takes it, the 3-minute limit lets the read go. A finished read waits in the
+     * read cache with its time, which the screen checks for age.
      */
     fun moreOptions() {
         if (leaving || phase !in ACTION_PHASES) return
         leaving = true
         clocks(false)
+        var held: String? = null
         holder?.let { h ->
             val options = "options-" + VideoSites.newHolder()
-            if (VideoSites.handOver(h, options)) OPTIONS_TIMER.schedule({ VideoSites.cancel(options) }, VideoJobs.READ_LIMIT_MS, TimeUnit.MILLISECONDS)
+            if (VideoSites.handOver(h, options)) {
+                held = options
+                OPTIONS_TIMER.schedule({ VideoSites.cancel(options) }, VideoJobs.READ_LIMIT_MS, TimeUnit.MILLISECONDS)
+            }
         }
         holder = null
         readId = 0
-        host.launch("maglev://add-download?url=" + Uri.encode(url), url)
+        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) } ?: ""), url)
     }
 
     /** `YouChooseVideos`: a playlist always opens the picker. */

@@ -1,0 +1,519 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { consumeTrustedShare, maglevEngine, sanitizeFileName } from 'maglev-engine';
+import { useTheme } from '../context/ThemeContext';
+import { useMaglevEngine } from '../context/EngineContext';
+import { useSettings } from '../context/SettingsContext';
+import { ThemeColors, radius, spacing, type } from '../constants/theme';
+import { haptic } from '../constants/haptics';
+import { banners, empty, mobileDataLine, notices } from '../constants/copy';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, Sheet, TextField, Toggle } from '../components/ui';
+import { Checkbox } from '../components/detail/Checkbox';
+import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
+import { pickFolderForThisDownload } from '../utils/downloadFolder';
+import { useDownloadAdmission } from '../utils/useDownloadAdmission';
+import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+import { effectiveLanguages } from '../utils/subtitles/prefs';
+import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
+import { openBrowser } from '../utils/browser/openBrowser';
+import {
+  OPTIONS_COPY as C, OPTIONS_HARD_LIMIT_MS, answerIsFresh, footerSize, msUntilStale, optionKey, splitSubtitles, subtitleSummary,
+} from '../utils/downloadOptions';
+import {
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultSubtitlePicks, engineHeaders, errorEndsHere,
+  languageName, partsOption, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
+  videoSiteErrorAction, videoSiteErrorMessage, videoSiteName, type SoundQuality, type VideoSiteOption,
+} from '../utils/videoSites';
+
+/** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
+type Phase = 'ask' | 'reading' | 'open' | 'error';
+
+/** The text of a duration in seconds, "4:12" or "1:02:03". */
+function clock(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/** The extension of a file name with its dot, or "". */
+const dotExt = (ext: string) => (ext ? `.${ext}` : '');
+
+/**
+ * Download options: every choice for one video link (picture quality, sound language and quality, subtitles, file
+ * name, folder). Opened by the Quick card's More options (`?url=&holder=`, which takes over the card's running read) or
+ * from a link. The read is killed when the screen is left, and it never waits more than 3 minutes. Choices apply to
+ * this download only.
+ */
+export default function DownloadOptionsScreen() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const router = useRouter();
+  const params = useLocalSearchParams<{ url?: string; holder?: string }>();
+  const url = typeof params.url === 'string' ? params.url.trim() : '';
+  const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
+  const { defaultStoragePath, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { settings } = useSettings();
+
+  const [phase, setPhase] = useState<Phase>(url ? 'ask' : 'error');
+  const [errorCode, setErrorCode] = useState<string | null>(url ? null : 'SITE_FAILED');
+  const [errorText, setErrorText] = useState<string | null>(null);
+  // The trimmed read and when it was read. The info is rebuilt from it when the sound language changes.
+  const [raw, setRaw] = useState<unknown>(null);
+  const [readAt, setReadAt] = useState(0);
+  const [trackKey, setTrackKey] = useState<string | null>(null);
+  const [tier, setTier] = useState<SoundQuality | null>(null);
+  const [pickKey, setPickKey] = useState<string | null>(null);
+  const [baseName, setBaseName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [subsOn, setSubsOn] = useState(false);
+  const [subLangs, setSubLangs] = useState<string[]>([]);
+  const [langOpen, setLangOpen] = useState(false);
+  const [subsOpen, setSubsOpen] = useState(false);
+  const [folderLabel, setFolderLabel] = useState<string | null>(null);
+  const [folderPath, setFolderPath] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addStopped, setAddStopped] = useState(false);
+
+  // One read at a time: a new start kills the old read and makes its late answer count for nothing.
+  const token = useRef(0);
+  const readIdRef = useRef<string | null>(null);
+  const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const addingRef = useRef(false);
+
+  const dropLimit = () => {
+    if (limitTimer.current) clearTimeout(limitTimer.current);
+    limitTimer.current = null;
+  };
+
+  /** Kills the read this screen holds (`YouLeaveOptions`, and the start of a newer read). */
+  const cancelRead = useCallback(() => {
+    dropLimit();
+    const id = readIdRef.current;
+    readIdRef.current = null;
+    if (id) void maglevEngine.videoSitesCancel(id);
+  }, []);
+
+  useEffect(() => cancelRead, [cancelRead]);
+
+  const info = useMemo(() => (raw ? buildVideoSiteInfo(raw, { track: trackKey }) : null), [raw, trackKey]);
+  const displayed = useMemo(() => (info ? (tier ? applySoundQuality(info, tier) : info.options) : []), [info, tier]);
+  const picked: VideoSiteOption | null = displayed.find((o) => optionKey(o) === pickKey) ?? displayed[0] ?? null;
+  const activeTier: SoundQuality = tier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
+  const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
+  const { doesntFit, noSpace } = useDownloadAdmission(picked?.estBytes ?? null, phase === 'open');
+
+  /**
+   * Starts the read (`YouTapMoreOptions` with a [takeOver] holder, `OptionsReadsAgain` when the answer went stale,
+   * `YouRetryOptions` after an error). Only one runs: a newer start kills the older one. A 3-minute timer kills a read
+   * that never answers (`OptionsHardLimit`).
+   */
+  const startRead = useCallback(
+    async (fresh: boolean, takeOver: string | null) => {
+      cancelRead();
+      const mine = ++token.current;
+      const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      readIdRef.current = readId;
+      let timedOut = false;
+      setPhase('reading');
+      setAddError(null);
+      limitTimer.current = setTimeout(() => {
+        if (mine !== token.current) return;
+        timedOut = true;
+        const id = readIdRef.current;
+        readIdRef.current = null;
+        if (id) void maglevEngine.videoSitesCancel(id);
+      }, OPTIONS_HARD_LIMIT_MS);
+      const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh);
+      if (mine !== token.current) return;
+      dropLimit();
+      if (readIdRef.current === readId) readIdRef.current = null;
+      const fail = (code: string, message?: string | null) => {
+        setErrorCode(code);
+        setErrorText(videoSiteErrorMessage(code, message));
+        setPhase('error');
+      };
+      if (!res.ok) {
+        fail(timedOut ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), timedOut ? null : res.message);
+        return;
+      }
+      let parsed: { _type?: string; formats?: unknown } | null = null;
+      try {
+        parsed = JSON.parse(res.json);
+      } catch {
+        parsed = null;
+      }
+      // A playlist goes to Choose videos: its picker has its own quality row.
+      if (parsed?._type === 'playlist') {
+        router.replace({ pathname: '/choose-videos', params: { url } });
+        return;
+      }
+      const built = parsed ? buildVideoSiteInfo(parsed) : null;
+      if (!parsed || !built || built.options.length === 0) {
+        const none = !Array.isArray(parsed?.formats) || parsed.formats.length === 0;
+        fail(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
+        return;
+      }
+      setRaw(parsed);
+      setReadAt(res.readAt);
+      // A read again after the answer went stale keeps what you chose, where the new read still offers it.
+      setTrackKey((k) => (k && built.audioTracks.some((t) => t.key === k) ? k : null));
+      setPickKey((k) => (k && built.options.some((o) => optionKey(o) === k) ? k : optionKey(built.options[0])));
+      setBaseName((n) => (n && nameTouched ? n : suggestedBaseName(built, built.options[0])));
+      setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(settings.subtitles))));
+      setPhase('open');
+    },
+    // settings.subtitles and nameTouched are read when an answer lands; a changed value must not restart a read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [url, router, cancelRead],
+  );
+
+  // Opening: a playlist link goes to its picker; a link the Quick card vouched for reads at once, taking over the
+  // card's read; any other link waits for a tap, so a web page can't make the phone fetch a link by opening this route.
+  useEffect(() => {
+    if (!url) return;
+    if (isYouTubePlaylistUrl(url)) {
+      router.replace({ pathname: '/choose-videos', params: { url } });
+      return;
+    }
+    let alive = true;
+    void consumeTrustedShare(url).then((trusted) => {
+      if (alive && trusted) void startRead(false, holder);
+    });
+    return () => {
+      alive = false;
+    };
+    // Opens once per link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
+
+  // An answer 10 minutes old is no longer used for a download: read again before Download is on (`HandoffGoesStale`).
+  useEffect(() => {
+    if (phase !== 'open' || !readAt) return;
+    const t = setTimeout(() => void startRead(true, null), msUntilStale(readAt, Date.now()));
+    return () => clearTimeout(t);
+  }, [phase, readAt, startRead]);
+
+  const close = useCallback(() => {
+    cancelRead();
+    if (router.canGoBack()) router.back();
+    else router.dismissTo('/');
+  }, [router, cancelRead]);
+
+  const pickOption = (o: VideoSiteOption) => {
+    haptic('select');
+    setPickKey(optionKey(o));
+    if (info && !nameTouched) setBaseName(suggestedBaseName(info, o));
+  };
+
+  const pickLanguage = (key: string) => {
+    haptic('select');
+    const next = info?.audioTracks.find((t) => t.key === key) ?? null;
+    setTrackKey(key);
+    setTier(soundAfterLanguageChange(next, activeTier));
+    setLangOpen(false);
+  };
+
+  const toggleSubtitle = (language: string, on: boolean) =>
+    setSubLangs((l) => (on ? (l.includes(language) ? l : [...l, language]) : l.filter((x) => x !== language)));
+
+  const changeFolder = async () => {
+    haptic('tap');
+    try {
+      const res = await pickFolderForThisDownload(() => maglevEngine.pickFolder());
+      if (res.kind === 'cancelled') return;
+      if (res.kind === 'unsupported') {
+        setAddError(notices.inline.folderNotDirect);
+        return;
+      }
+      setFolderPath(res.path);
+      setFolderLabel(res.label);
+    } catch {
+      setAddError(notices.inline.folderPickerFailed);
+    }
+  };
+
+  const nameProblem = baseNameProblem(baseName);
+  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
+
+  /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
+  const download = async () => {
+    if (!info || !picked || addingRef.current) return;
+    if (!answerIsFresh(readAt, Date.now())) {
+      void startRead(true, null);
+      return;
+    }
+    addingRef.current = true;
+    try {
+      setAdding(true);
+      setAddError(null);
+      setAddStopped(false);
+      const joined = partsOption(picked);
+      const res = await startDownload(picked.video.url, {
+        headers: engineHeaders(picked.video),
+        pageUrl: url,
+        name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
+        ...(folderPath ? { folder: folderPath } : {}),
+        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true } : {}),
+      });
+      if (res.ok) {
+        haptic('commit');
+        // The subtitles are fetched in the background and saved next to the video when it finishes.
+        if (subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id);
+        router.dismissTo('/');
+        return;
+      }
+      if (res.code === 'DUPLICATE') {
+        showNotice({ message: notices.addDownload.duplicate });
+        router.dismissTo('/');
+        return;
+      }
+      haptic('fail');
+      const stopped = isEngineStopped(res);
+      setAddStopped(stopped);
+      setAddError((stopped ? engineStoppedBody(res) : res.message) || notices.inline.startDownloadFailed);
+    } finally {
+      addingRef.current = false;
+      setAdding(false);
+    }
+  };
+
+  // ---------- Waiting for a tap ----------
+  if (phase === 'ask') {
+    return (
+      <Screen title={C.title} onBack={close}>
+        <EmptyBlock icon="file-video" title={C.readThis} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
+      </Screen>
+    );
+  }
+
+  // ---------- Reading ----------
+  if (phase === 'reading') {
+    return (
+      <Screen title={C.title} onBack={close}>
+        <View style={styles.centered}>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <Button label="Cancel" variant="ghost" onPress={close} />
+        </View>
+      </Screen>
+    );
+  }
+
+  // ---------- Error ----------
+  if (phase === 'error' || !info || !picked) {
+    const action = videoSiteErrorAction(errorCode ?? undefined);
+    const canRetry = action.primary === 'retry' || action.secondary === 'retry';
+    const toBrowser = action.primary === 'browser' || action.secondary === 'browser';
+    return (
+      <Screen title={C.title} onBack={close}>
+        <EmptyBlock
+          icon="warning"
+          error
+          title={empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined)}
+          primary={
+            canRetry
+              ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
+              : toBrowser
+                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                : { label: C.close, onPress: close }
+          }
+          secondary={canRetry && toBrowser ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') } : undefined}
+        />
+      </Screen>
+    );
+  }
+
+  // ---------- The choices ----------
+  const { own, auto } = splitSubtitles(info.subtitles);
+  const showSoundLanguage = info.audioTracks.length > 1;
+  const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
+  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+  const size = footerSize(picked.estBytes, subsOn && subLangs.length > 0);
+  const siteName = videoSiteName(url) ?? info.site;
+  const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
+  const blocked = adding || doesntFit || nameProblem !== null;
+  return (
+    <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
+      <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.head}>
+          {info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? <Image source={{ uri: info.thumbnail }} style={styles.thumb} accessibilityIgnoresInvertColors /> : <View style={styles.thumb} />}
+          <View style={styles.headText}>
+            <Text style={styles.title} numberOfLines={3}>{info.title || picked.label}</Text>
+            {meta ? <Text style={styles.meta}>{meta}</Text> : null}
+          </View>
+        </View>
+
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>{C.video}</Text>
+          <ExperimentalTag />
+        </View>
+        <View style={styles.cards} accessibilityRole="radiogroup">
+          {displayed.map((o) => (
+            <RadioCard
+              key={optionKey(o)}
+              title={o.label}
+              description=""
+              icon={o.audioOnly ? 'file-audio' : 'file-video'}
+              selected={optionKey(o) === optionKey(picked)}
+              onPress={() => pickOption(o)}
+            />
+          ))}
+        </View>
+
+        {showSoundLanguage || showSoundQuality ? <Text style={styles.label}>{C.sound}</Text> : null}
+        {showSoundLanguage && track ? (
+          <ListRow title={C.soundLanguage} value={soundLanguageLabel(track)} onPress={() => setLangOpen(true)} />
+        ) : null}
+        {showSoundQuality ? (
+          <ChipGroup
+            label={C.soundQuality}
+            options={info.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
+            value={activeTier}
+            onChange={(next) => {
+              haptic('select');
+              setTier(next);
+            }}
+          />
+        ) : null}
+
+        {info.subtitles.length > 0 ? (
+          <>
+            <Text style={styles.label}>{C.subtitles}</Text>
+            <ListRow
+              title={C.saveSubtitles}
+              subtitle={C.saveSubtitlesBody}
+              accessory={<Toggle value={subsOn} onValueChange={setSubsOn} accessibilityLabel={C.saveSubtitles} disabled={adding} />}
+            />
+            {subsOn ? <ListRow title={C.languages} value={subtitleSummary(subLangs)} onPress={() => setSubsOpen(true)} /> : null}
+          </>
+        ) : null}
+
+        <TextField
+          label="File name"
+          value={baseName}
+          onChangeText={(t) => {
+            setNameTouched(true);
+            setBaseName(t);
+          }}
+          editable={!adding}
+          mono
+          multiline
+          minLines={1}
+          trailing={<Text style={styles.ext}>{dotExt(picked.ext)}</Text>}
+          error={nameError ?? undefined}
+          accessibilityLabel="File name"
+        />
+        <View style={styles.destRow}>
+          <View style={styles.destText}>
+            <Text style={styles.meta}>{C.saveTo}</Text>
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${C.saveTo} ${friendlyPath(folderLabel ?? defaultStoragePath)}`}>
+              {friendlyPath(folderLabel ?? defaultStoragePath)}
+            </Text>
+          </View>
+          <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
+        </View>
+
+        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        {addError ? (
+          addStopped ? (
+            <Banner
+              tone="danger"
+              title={empty.engineStopped.title}
+              body={addError}
+              actionLabel={START_ENGINE_LABEL}
+              onAction={() => void restartEngine().then((ok) => { if (ok) void download(); })}
+            />
+          ) : (
+            <Banner tone="danger" title={addError} />
+          )
+        ) : null}
+      </ScrollView>
+
+      <View style={styles.footer}>
+        {size ? <Text style={styles.footerSize}>{size}</Text> : null}
+        <Button label={C.download} size="lg" fullWidth loading={adding} disabled={blocked} onPress={() => void download()} />
+      </View>
+
+      <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>
+        {info.audioTracks.map((t) => (
+          <ListRow
+            key={t.key}
+            title={soundLanguageName(t)}
+            subtitle={soundLanguageTag(t) ?? undefined}
+            selected={t.key === info.trackKey}
+            onPress={() => pickLanguage(t.key)}
+          />
+        ))}
+      </Sheet>
+
+      <Sheet visible={subsOpen} onClose={() => setSubsOpen(false)} title={C.subtitleLanguages} subtitle={C.subtitleLanguagesBody}>
+        {own.map((s) => (
+          <SubtitleRow key={s.language} language={s.language} checked={subLangs.includes(s.language)} onChange={toggleSubtitle} styles={styles} />
+        ))}
+        {auto.length > 0 ? <Text style={styles.label}>{C.madeAutomatically}</Text> : null}
+        {auto.map((s) => (
+          <SubtitleRow key={s.language} language={s.language} note={C.madeAutomaticallyBody} checked={subLangs.includes(s.language)} onChange={toggleSubtitle} styles={styles} />
+        ))}
+        <Button label={C.done} size="lg" fullWidth onPress={() => setSubsOpen(false)} />
+      </Sheet>
+    </Screen>
+  );
+}
+
+function SubtitleRow({ language, note, checked, onChange, styles }: {
+  language: string;
+  note?: string;
+  checked: boolean;
+  onChange: (language: string, on: boolean) => void;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const name = languageName(language) || language;
+  return (
+    <View style={styles.subRow}>
+      <Checkbox checked={checked} onChange={(on) => onChange(language, on)} accessibilityLabel={name} />
+      <View style={styles.subText}>
+        <Text style={styles.subName}>{name}</Text>
+        {note ? <Text style={styles.meta}>{note}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    fill: { flex: 1 },
+    content: { padding: spacing.lg, gap: spacing.md },
+    centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
+    heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+    thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    headText: { flex: 1, gap: 2 },
+    title: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
+    meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
+    labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    label: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
+    cards: { gap: spacing.sm },
+    ext: { ...type.mono, fontSize: type.size.lg, color: c.textMuted },
+    destRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.md,
+      padding: spacing.md,
+    },
+    destText: { flex: 1 },
+    dest: { ...type.mono, fontSize: type.size.md, color: c.text, marginTop: 2 },
+    footer: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
+    footerSize: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
+    subRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 56 },
+    subText: { flex: 1 },
+    subName: { ...type.body, fontSize: type.size.md, color: c.text },
+  });

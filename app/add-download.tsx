@@ -32,7 +32,7 @@ import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorEndsHere, errorOffersBrowser,
-  isNoVideoError, videoSiteErrorAction, isVideoSiteUrl, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteInfo,
 } from '../utils/videoSites';
 
@@ -206,7 +206,7 @@ export default function AddDownloadScreen() {
       urlRef.current = input;
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
-      if (isVideoSiteUrl(input)) {
+      if (isVideoLink(input)) {
         await readSite(input, mine, false, fresh);
         return;
       }
