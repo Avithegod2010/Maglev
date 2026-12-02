@@ -35,7 +35,8 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
-    # Every other job in this file waits for it, directly or through another job, so a failing model stops the run here.
+    # Nothing waits for it except the job `sign`, so the builds start at once. A failing model still fails the run
+    # and blocks the merge (CI / Models is a required check), and no build is signed with the release key after it.
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -66,7 +67,6 @@ jobs:
 
   rust-test:
     name: Rust tests (no JNI feature)
-    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -97,7 +97,6 @@ jobs:
 
   js:
     name: JS checks (typecheck, tests, assistant eval)
-    needs: models
     runs-on: ubuntu-latest
     # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
     steps:
@@ -185,10 +184,9 @@ jobs:
 
   rust-android:
     name: Rust Android
-    needs: [models, reuse]
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), and then Models ran: never
-    # after a failed model.
-    if: ${{ !cancelled() && needs.models.result == 'success' && needs.reuse.outputs.found != 'true' }}
+    needs: reuse
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
       # Release builds (main, and pull requests into main) build all three ABIs; everything else builds arm64 only.
@@ -742,7 +740,6 @@ jobs:
     name: Legacy updaters still reach the next release
     # Every updater from 0.23 to 1.1.2 is installed somewhere and can't be changed. On a pull request that touches
     # versioning, the ABI split, the updater or the release scripts, simulate the next releases against all of them.
-    needs: models
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -793,7 +790,6 @@ jobs:
 
   contracts:
     name: Contract tests
-    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
