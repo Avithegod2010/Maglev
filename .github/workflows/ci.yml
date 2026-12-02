@@ -4,10 +4,10 @@ name: CI
 # main requires these checks on the pull request itself; a run started by hand on the same commit does not count.
 on:
   # Flow: feature branches → PR into dev → dev (the main CI run, where features converge) → PR dev → main
-  # (the release build: all three ABIs and the app bundle) → main re-signs that PR's build (jobs `reuse`, `sign`),
+  # (the release build: all three ABIs) → main re-signs that PR's build (jobs `reuse`, `sign`),
   # and release-apk.yml publishes it. Main only builds if the merge changed anything the PR didn't build.
   #
-  # Signing. No build job ever sees the release key: every APK and bundle is built and signed with the public test
+  # Signing. No build job ever sees the release key: every APK (and app bundle) is built and signed with the public test
   # key in android-test-key/. Only the job `sign` holds the release key, through the `release-signing` environment,
   # which GitHub opens only to the main and dev branches (and v* tags in release-apk.yml). It runs on pushes to main
   # and dev and re-signs the test-signed build with apksigner, without running any of the repository's build code.
@@ -18,24 +18,45 @@ on:
     paths-ignore: ['**/*.md', 'docs/**', 'screens/**', 'LICENSE']
   pull_request:
   workflow_dispatch:
+    inputs:
+      accrescent:
+        description: 'Also build the app bundle and try the Accrescent APK set with the test key'
+        type: boolean
+        default: false
+  # Nightly, on dev's tree: every model (no skipping) and every build. GitHub runs scheduled workflows only on the
+  # default branch (main), so the jobs check out dev themselves (SOURCE_REF below).
+  schedule:
+    - cron: '17 2 * * *'
 
 permissions:
   contents: read
 
+env:
+  # What the jobs check out: dev for the nightly run, else the commit that triggered the run.
+  SOURCE_REF: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+
 concurrency:
-  group: ci-${{ github.ref }}
+  # The nightly run has its own group, so it never cancels a push to main (the ref it runs on) or is cancelled by one.
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 jobs:
   models:
     name: Models
+    # On a push to main whose tree is exactly the pull request's, that pull request's CI already checked every model
+    # on this tree (a pull request into main runs them all), so they don't run twice: the job `reuse` found that run.
+    # Whenever main builds for itself instead (no such run), the models run here as everywhere else.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
-    # The first job: every other job in this file waits for it, directly or through another job, so a failing
-    # model stops the run here.
+    # Nothing waits for it except the job `sign`, so the builds start at once. A failing model still fails the run
+    # and blocks the merge (CI / Models is a required check), and no build is signed with the release key after it.
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -57,16 +78,33 @@ jobs:
           path: .cache/tla
           key: tla-1.7.4
 
-      - name: Check every model
-        run: node scripts/check-models.js
+      # Which model folders passed, by a hash of their files (and how long each model took, to start the slowest
+      # first). Restored from the newest run this branch can read, saved by every run that passes. A pull request
+      # can't change what dev or main read: its saves stay in its own scope.
+      - name: Remember which model folders passed
+        uses: actions/cache@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-
+
+      - name: Check the models
+        # Every model on a pull request into main (the release), on main itself, by hand and nightly. Everywhere else
+        # (pull requests into dev, pushes to dev) the must-pass models plus every folder that changed since its models
+        # last all passed: check-models.js --skip-unchanged.
+        env:
+          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+        run: |
+          if [ "$FULL" = true ]; then node scripts/check-models.js; else node scripts/check-models.js --skip-unchanged; fi
 
   rust-test:
     name: Rust tests (no JNI feature)
-    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -93,19 +131,27 @@ jobs:
 
   js:
     name: JS checks (typecheck, tests, assistant eval)
-    needs: models
     runs-on: ubuntu-latest
     # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           # Tests import .ts files directly with type stripping, which needs Node 22.18 or newer.
           node-version: '22.18'
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       # A tree retargeted at a rehearsal fork (scripts/rehearsal-retarget.js) must never land here. The release
       # workflow refuses one too; this catches it on the pull request. It keys on GITHUB_REPOSITORY, which is
@@ -116,6 +162,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Save npm cache
+        # Pull requests only read: their save would sit in a scope nothing else can read. One job saves it (every job
+        # shares the key), and only when the restore above wasn't an exact hit.
+        if: steps.npm-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Typecheck
         run: npm run typecheck
@@ -131,11 +186,12 @@ jobs:
         run: node scripts/eval-assistant/run.js --fake
 
   # On a push to main: if this merge commit has exactly the tree of the pull request it came from, and that
-  # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs and app bundle
-  # instead of building them again. Otherwise main builds. This job only looks; it downloads nothing.
+  # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs
+  # instead of building them again, and Models is skipped (that run checked every model on this tree). Otherwise main
+  # builds and checks the models itself. This job only looks; it downloads nothing.
   reuse:
     name: Reuse pull request APKs
-    needs: models
+    # Runs before Models (it only looks, in seconds): when it finds the pull request's run, Models is skipped.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -172,22 +228,23 @@ jobs:
           # A pull request into main builds com.maglev with the test key and uploads these two for main to re-sign.
           # Runs from before that change uploaded release-signed `apks` instead; they are not reused.
           LIVE=$(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --paginate \
-            --jq '.artifacts[] | select((.name == "apks-to-sign" or .name == "aab-to-sign") and (.expired | not)) | .name' | sort -u | wc -l)
-          if [ "$LIVE" -lt 2 ]; then echo "Not reusing: run $RUN has no live apks-to-sign and aab-to-sign artifacts"; exit 0; fi
+            --jq '.artifacts[] | select(.name == "apks-to-sign" and (.expired | not)) | .name' | sort -u | wc -l)
+          if [ "$LIVE" -lt 1 ]; then echo "Not reusing: run $RUN has no live apks-to-sign artifact"; exit 0; fi
           echo "run_id=$RUN" >> "$GITHUB_OUTPUT"
           echo "found=true" >> "$GITHUB_OUTPUT"
           echo "Reusing the build from pull request CI run $RUN"
 
   rust-android:
     name: Rust Android
-    needs: [models, reuse]
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), but never after a failed
-    # model: reuse is skipped then too, so the models result has to be checked here.
-    if: ${{ !cancelled() && needs.models.result == 'success' && needs.reuse.outputs.found != 'true' }}
+    needs: reuse
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
-      # Release builds (main, and pull requests into main) build all three ABIs; everything else builds arm64 only.
-      abis: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      # Pushes to dev and main, pull requests into main and the nightly run build all three ABIs; com.maglev.pr builds
+      # (pull requests into dev and other branches, runs by hand) build arm64 only. Same rule as MAGLEV_ABIS in `apk`.
+      abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
 
   apk:
     name: Build APK
@@ -198,9 +255,11 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
-      # Everyday CI builds arm64 only (plugins/withAbiSplits.js). main and pull requests into main build all three;
-      # main reuses a pull request's set when nothing changed (job reuse), and release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
-      MAGLEV_ABIS: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      # com.maglev.pr builds (pull requests into dev and other branches, runs by hand) build arm64 only, with no
+      # universal APK (plugins/withAbiSplits.js). Pushes to dev and main, pull requests into main and the nightly run
+      # build all three plus the universal APK: main reuses a pull request's set when nothing changed (job reuse), and
+      # release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
+      MAGLEV_ABIS: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
       # "release" (com.maglev) for pushes to main and dev, which the job `sign` re-signs, and for pull requests into
       # main, which main re-signs. "pr" (com.maglev.pr) for everything else.
       MAGLEV_APP_VARIANT: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'pull_request' && github.base_ref == 'main')) && 'release' || 'pr' }}
@@ -224,6 +283,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -235,14 +296,24 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Only pushes to dev and main write it. A pull request or feature branch saves 1 to 2.5 GB that nothing
-          # else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap and got
-          # the useful entries evicted within hours.
+          # Only pushes to dev and main write it. A pull request, feature branch or the nightly run saves 1 to 2.5 GB
+          # that nothing else needs (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap
+          # and got the useful entries evicted within hours. A pull request reads its base branch's entries and main's
+          # (the default branch).
+          # When no entry matches this job and commit, setup-gradle falls back to this job's newest entry, then to
+          # any job's on this OS (https://github.com/gradle/actions/blob/main/docs/setup-gradle.md#caching).
           cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
 
       - name: Accept Android SDK licenses
@@ -262,13 +333,16 @@ jobs:
       - name: Restore C++ compile cache (ccache)
         uses: hendrikmuhs/ccache-action@v1.2.25
         with:
-          # One cache per ABI set: arm64-only branch builds and three-ABI release builds don't evict each other.
-          key: android-${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'all-abis' || 'arm64' }}
+          # One cache for every build: dev now builds all three ABIs, and an arm64-only build finds its objects in it.
+          key: android-all-abis
+          # Until dev has written an all-abis entry, the arm64 entries it wrote before every push built all three
+          # ABIs still hold the arm64 objects.
+          restore-keys: android-arm64
           max-size: 2G
-          # GitHub scopes caches by ref, and a pull request can read only its base branch's. So the arm64 cache is
-          # written by pushes to dev (what pull requests into dev read). The all-abis cache is written by main and by
-          # pull requests into main, because main reuses that pull request's APKs and rarely builds itself.
-          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
+          # GitHub scopes caches by ref, and a pull request can read only its base branch's (and the default branch's,
+          # main). Only pushes to dev and main write it: a pull request's save sits in a scope nothing else can read,
+          # and the nightly run only needs to read. `save` is the action's input (hendrikmuhs/ccache-action action.yml).
+          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Download jniLibs
         uses: actions/download-artifact@v8
@@ -299,7 +373,8 @@ jobs:
           # --profile writes per-task timings to android/build/reports/profile (uploaded below).
           # bundleRelease stays a separate run: plugins/withAbiSplits.js turns ABI splits off whenever a
           # bundle task is in the same invocation (AGP refuses splits with a bundle), which would leave one APK.
-          ./gradlew assembleRelease --stacktrace --profile
+          # gradle-retry.sh runs Gradle again when a dependency download failed, not when the build did.
+          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace --profile
           ccache --show-stats || true
 
       - name: Upload Gradle profile (per-task build times)
@@ -337,6 +412,12 @@ jobs:
       - name: Verify versionCodes (base*10 + ABI digit; universal is base*10)
         shell: bash
         run: |
+          # Exactly the APKs this build should make: one per ABI in MAGLEV_ABIS, plus the universal one when there are
+          # several.
+          WANT=$(for abi in ${MAGLEV_ABIS//,/ }; do echo "app-$abi-release.apk"; done; [[ "$MAGLEV_ABIS" == *,* ]] && echo app-universal-release.apk || true)
+          GOT_SET=$(cd android/app/build/outputs/apk/release && ls *.apk)
+          [ "$(echo "$WANT" | sort)" = "$(echo "$GOT_SET" | sort)" ] \
+            || { echo "::error::Expected $(echo $WANT), built $(echo $GOT_SET)"; exit 1; }
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
@@ -385,22 +466,22 @@ jobs:
       - name: Kotlin unit tests (schedule, feed rules, restart policy)
         run: |
           cd android
-          ./gradlew :maglev-engine:testDebugUnitTest --stacktrace
+          bash ../scripts/ci/gradle-retry.sh :maglev-engine:testDebugUnitTest --stacktrace
 
-  # The app bundle for the Accrescent APK set is its own job so its second R8 run (about 4 minutes) overlaps the APK
-  # build instead of following it. It must stay a separate Gradle run: bundleRelease in the same invocation as
-  # assembleRelease makes plugins/withAbiSplits.js drop the ABI splits. It uploads the bundle (`aab-to-sign`); the job
-  # `sign` on main turns it into the APK set with the release key (bundletool build-apks), and release-apk.yml
-  # publishes that `accrescent-apks` artifact.
+  # The Accrescent APK set is off: Accrescent isn't accepting new developers, and its rules forbid an app that updates
+  # itself. This job runs only when CI is started by hand with `accrescent: true`. It builds the app bundle (a separate
+  # Gradle run: bundleRelease in the same invocation as assembleRelease makes plugins/withAbiSplits.js drop the ABI
+  # splits), checks its versionCode and package, and tries bundletool build-apks with the test key. The release
+  # workflow builds the real set, with the release key, when it is started by hand with `accrescent: true`.
   apk-set:
     name: Build app bundle (Accrescent APK set)
     needs: rust-android
-    if: ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.accrescent }}
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
-      # Always all three ABIs and com.maglev: this job only runs for main and pull requests into main.
+      # Always all three ABIs and com.maglev, as a release would build them.
       MAGLEV_ABIS: arm64-v8a,armeabi-v7a,x86_64
       MAGLEV_APP_VARIANT: release
       # The public test key, as in the job `apk`. bundletool ignores the bundle's own signature.
@@ -420,6 +501,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -431,7 +514,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
@@ -478,7 +568,7 @@ jobs:
       - name: Build the app bundle and try the APK set with the test key
         run: |
           set -euo pipefail
-          (cd android && ./gradlew bundleRelease --stacktrace)
+          (cd android && bash ../scripts/ci/gradle-retry.sh bundleRelease --stacktrace)
           ccache --show-stats || true
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -f "$AAB"
@@ -492,17 +582,17 @@ jobs:
           [ "$GOT" = "$WANT" ] || { echo "::error::AAB versionCode $GOT, expected $WANT"; exit 1; }
           PKG=$(java -jar "$JAR" dump manifest --bundle="$AAB" --xpath /manifest/@package)
           [ "$PKG" = com.maglev ] || { echo "::error::AAB package $PKG, expected com.maglev"; exit 1; }
-          # The same build-apks the job `sign` runs with the release key, here with the test key and thrown away, so a
-          # bundle bundletool refuses fails this pull request instead of main.
+          # The same build-apks release-apk.yml runs with the release key, here with the test key and thrown away, so a
+          # bundle bundletool refuses fails here instead of in a release.
           java -jar "$JAR" build-apks --bundle="$AAB" --output="$RUNNER_TEMP/test.apks" \
             --ks="$MAGLEV_KEYSTORE_PATH" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
             --ks-pass="pass:$MAGLEV_KEYSTORE_PASSWORD" --key-pass="pass:$MAGLEV_KEY_PASSWORD"
           ls -lh "$AAB" "$RUNNER_TEMP/test.apks"
 
-      - name: Upload app bundle for the release key
+      - name: Upload the test-signed app bundle
         uses: actions/upload-artifact@v7
         with:
-          name: aab-to-sign
+          name: app-bundle-test-key
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 7
@@ -510,14 +600,15 @@ jobs:
   # The only job in this workflow that holds the release key. It runs on pushes to main and dev, in the
   # `release-signing` environment (whose secrets GitHub releases only to main, dev and v* tags), and re-signs the
   # test-signed com.maglev build: this run's own, or on main the pull request's (job reuse). It runs no npm, Gradle or
-  # other repository build code; it only checks out two files, runs apksigner and bundletool, and checks the result.
+  # other repository build code; it only checks out three files, runs apksigner, and checks the result.
   # Re-signing leaves every file inside the APK as it was (the step below compares them); apksigner replaces the v2
   # and v3 signatures and keeps native libraries 16 KB aligned, exactly as Gradle signs them.
   sign:
     name: Sign with the release key
-    needs: [models, reuse, apk, apk-set]
-    # models is listed so a failing model blocks signing even if the other jobs' conditions change.
-    if: ${{ !cancelled() && needs.models.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    needs: [models, reuse, apk]
+    # models is listed so a failing model blocks signing even if the other jobs' conditions change. It is skipped only
+    # when reuse found the pull request's run, whose Models passed on this same tree.
+    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -526,9 +617,6 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       REUSED: ${{ needs.reuse.outputs.found == 'true' }}
-      IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
-      BUNDLETOOL_VERSION: '1.18.3'
-      BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
     steps:
       - name: Checkout the files the checks read
         uses: actions/checkout@v7
@@ -545,8 +633,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Each artifact is downloaded by name into its own folder. A `pattern` that matches only one artifact (dev has no
-      # app bundle) unpacks it straight into `path` with no folder of its own, so the paths below would not exist.
+      # Each artifact is downloaded by name into its own folder, so the paths below exist whichever run it came from.
       - name: Download the APKs from this run
         if: env.REUSED != 'true'
         uses: actions/download-artifact@v8
@@ -554,28 +641,12 @@ jobs:
           name: apks-to-sign
           path: to-sign/apks-to-sign
 
-      - name: Download the app bundle from this run
-        if: env.REUSED != 'true' && env.IS_MAIN == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: aab-to-sign
-          path: to-sign/aab-to-sign
-
       - name: Download the APKs from the pull request's run
         if: env.REUSED == 'true'
         uses: actions/download-artifact@v8
         with:
           name: apks-to-sign
           path: to-sign/apks-to-sign
-          run-id: ${{ needs.reuse.outputs.run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Download the app bundle from the pull request's run
-        if: env.REUSED == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: aab-to-sign
-          path: to-sign/aab-to-sign
           run-id: ${{ needs.reuse.outputs.run_id }}
           github-token: ${{ github.token }}
 
@@ -588,9 +659,8 @@ jobs:
           TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
           BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
-          WANT_ABIS="universal arm64-v8a"
-          [ "$IS_MAIN" = true ] && WANT_ABIS="universal arm64-v8a armeabi-v7a x86_64"
-          for abi in $WANT_ABIS; do
+          # dev and main both build every ABI and the universal APK.
+          for abi in universal arm64-v8a armeabi-v7a x86_64; do
             test -f "to-sign/apks-to-sign/app-${abi}-release.apk" || { echo "::error::app-${abi}-release.apk missing"; ls -R to-sign; exit 1; }
           done
           # Only bytes CI built with the test key, as com.maglev with this commit's versionCodes, get the release key.
@@ -604,7 +674,6 @@ jobs:
             [ "$PKG" = com.maglev ] || { echo "::error::$NAME is $PKG, expected com.maglev"; exit 1; }
             [ "$CODE" = "$((BASE * 10 + ${DIGIT[$ABI]}))" ] || { echo "::error::$NAME has versionCode $CODE"; exit 1; }
           done
-          if [ "$IS_MAIN" = true ]; then test -f to-sign/aab-to-sign/app-release.aab || { echo "::error::app bundle missing"; exit 1; }; fi
 
       - name: Decode release keystore
         env:
@@ -679,64 +748,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Build the APK set with the release key (main)
-        if: env.IS_MAIN == 'true'
-        env:
-          MAGLEV_KEYSTORE_PASSWORD: ${{ secrets.MAGLEV_KEYSTORE_PASSWORD }}
-          MAGLEV_KEY_ALIAS: ${{ secrets.MAGLEV_KEY_ALIAS }}
-          MAGLEV_KEY_PASSWORD: ${{ secrets.MAGLEV_KEY_PASSWORD }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          JAR="$RUNNER_TEMP/bundletool.jar"
-          curl -fsSL -o "$JAR" "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
-          echo "$BUNDLETOOL_SHA256  $JAR" | sha256sum -c -
-          # bundletool takes passwords as pass: or file: only (no env:), so use 0600 files and remove them after.
-          (umask 077
-           printf '%s' "$MAGLEV_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/ks.pass"
-           printf '%s' "$MAGLEV_KEY_PASSWORD" > "$RUNNER_TEMP/key.pass")
-          trap 'rm -f "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"' EXIT
-          mkdir -p apkset
-          java -jar "$JAR" build-apks --bundle=to-sign/aab-to-sign/app-release.aab --output=apkset/maglev.apks \
-            --ks="$RUNNER_TEMP/maglev-release.jks" --ks-key-alias="$MAGLEV_KEY_ALIAS" \
-            --ks-pass="file:$RUNNER_TEMP/ks.pass" --key-pass="file:$RUNNER_TEMP/key.pass"
-          ls -lh apkset/maglev.apks
-
-      - name: Verify the APK set's signature (main)
-        if: env.IS_MAIN == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
-          RELEASE_CERTS=$(grep -oE '"[0-9a-f]{64}"' modules/maglev-engine/android/src/main/java/com/maglev/engine/update/ReleaseSigner.kt | tr -d '"')
-          mkdir -p "$RUNNER_TEMP/set" && unzip -q -o apkset/maglev.apks -d "$RUNNER_TEMP/set"
-          N=0
-          while IFS= read -r apk; do
-            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
-            echo "$RELEASE_CERTS" | grep -qx "$CERT" || { echo "::error::$apk in the APK set is not signed with the pinned release certificate"; exit 1; }
-            N=$((N + 1))
-          done < <(find "$RUNNER_TEMP/set" -name '*.apk')
-          [ "$N" -gt 0 ] || { echo "::error::The APK set holds no APKs"; exit 1; }
-          echo "All $N APKs in the set carry the release certificate"
-
-      - name: Upload APK set
-        if: env.IS_MAIN == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: accrescent-apks
-          path: apkset/maglev.apks
-          if-no-files-found: error
-          retention-days: 7
-
       - name: Remove the release keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/maglev-release.jks" "$RUNNER_TEMP/ks.pass" "$RUNNER_TEMP/key.pass"
+        run: rm -f "$RUNNER_TEMP/maglev-release.jks"
 
   updater-reach:
     name: Legacy updaters still reach the next release
     # Every updater from 0.23 to 1.1.2 is installed somewhere and can't be changed. On a pull request that touches
     # versioning, the ABI split, the updater or the release scripts, simulate the next releases against all of them.
-    needs: models
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -787,17 +806,25 @@ jobs:
 
   contracts:
     name: Contract tests
-    needs: models
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
@@ -820,3 +847,39 @@ jobs:
 
       - name: Version scheme (major.minor[.patch])
         run: node scripts/test-version.js
+
+  # Keeps one cache per kind on the ref that just saved. Each save leaves the older copy behind (a new Gradle, Cargo,
+  # npm or ccache key every time the inputs change), and the repository's caches share GitHub's 10 GB cap. Never
+  # fails the run: a cache that stays is only wasted space.
+  cache-prune:
+    name: Prune old caches
+    needs: [models, rust-test, js, rust-android, apk]
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REF: ${{ github.ref }}
+    steps:
+      - name: Delete all but the newest cache of each kind
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          # A kind is the key without its trailing hash, timestamp or run number (-<hex 16+>, -<8 hex>-<8 hex>,
+          # -YYYY-MM-DDTHH:MM:SS.sssZ, models-<run>-<attempt>), and without the [hash] in Gradle's job keys.
+          gh cache list --ref "$REF" --limit 1000 --json id,key,createdAt | jq -r '
+            def kind: sub("-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"; "")
+              | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; "")
+              | sub("-[0-9a-f]{16,}$"; "")
+              | sub("\\[[0-9a-f]+\\]"; "")
+              | sub("^models-[0-9]+-[0-9]+$"; "models");
+            group_by(.key | kind)[] | sort_by(.createdAt) | reverse | .[1:][] | "\(.id)\t\(.key)"' |
+          while IFS=$'\t' read -r id key; do
+            echo "Deleting $key"
+            gh cache delete "$id" || true
+          done
