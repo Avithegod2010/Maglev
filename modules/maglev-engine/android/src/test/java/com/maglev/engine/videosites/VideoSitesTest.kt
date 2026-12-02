@@ -1,5 +1,7 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.videosites.signin.Cookie
+import com.maglev.engine.videosites.signin.SignInSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,5 +73,93 @@ class VideoSitesTest {
         assertEquals(VideoSites.UPCOMING, VideoSites.checkReadable(JSONObject().put("live_status", "is_upcoming"))?.code)
         // A private video is unavailable, not a sign-in.
         assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.classify("ERROR: Private video. Sign in if you've been granted access").code)
+    }
+
+    // The classify table of specs/video-sites-cookies: what a read with or without your account says on stderr.
+
+    private val ytAuth = listOf(
+        Cookie(".youtube.com", "/", "LOGIN_INFO", "login-info-value", 0L, true, true),
+        Cookie(".youtube.com", "/", "SAPISID", "sapisid-value-1234", 0L, true, false),
+    )
+    private val withYoutube = VideoSites.AccountUse("youtube.com", SignInSource.BROWSER, ytAuth)
+    private val ageGate = "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users. " +
+        "Use --cookies-from-browser or --cookies for the authentication."
+    private val rotatedWarning = "WARNING: [youtube] The provided YouTube account cookies are no longer valid. " +
+        "They have likely been rotated in the browser as a security measure."
+
+    @Test fun ageGateWithoutAccountNeedsLogin() {
+        val e = VideoSites.classify(ageGate, null, "youtube.com")
+        assertEquals(VideoSites.NEEDS_LOGIN, e.code)
+        assertEquals("youtube.com", e.site)
+    }
+
+    @Test fun ageGateWithGoodAccountIsBlocked() {
+        val e = VideoSites.classify(ageGate, withYoutube, "youtube.com")
+        assertEquals(VideoSites.BLOCKED_WITH_SIGN_IN, e.code)
+        assertFalse(e.stale)
+    }
+
+    @Test fun rotatedCookiesAreRefusedAndStale() {
+        val e = VideoSites.classify("$rotatedWarning\n$ageGate", withYoutube, "youtube.com")
+        assertEquals(VideoSites.SIGN_IN_REFUSED, e.code)
+        assertTrue(e.stale)
+    }
+
+    @Test fun rotatedWarningWithUnrelatedErrorIsNotASignIn() {
+        val e = VideoSites.classify("$rotatedWarning\nERROR: [youtube] x: Requested format is not available", withYoutube, "youtube.com")
+        assertEquals(VideoSites.FAILED, e.code)
+        assertTrue(e.stale)
+    }
+
+    @Test fun warningsNeverMakeASignIn() {
+        val a = VideoSites.classify(
+            "WARNING: [youtube] x: sign in may help\nERROR: unable to download video data: HTTP Error 403: Forbidden", withYoutube, "youtube.com",
+        )
+        assertEquals(VideoSites.FAILED, a.code)
+        val b = VideoSites.classify("WARNING: some cookies were dropped\nERROR: Unable to connect to host", null, "example.com")
+        assertEquals(VideoSites.FAILED, b.code)
+    }
+
+    @Test fun privateVideoWithCookiesHintOffersSignIn() {
+        val e = VideoSites.classify(
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video. Use --cookies for the authentication.",
+            null, "youtube.com",
+        )
+        assertEquals(VideoSites.NEEDS_LOGIN, e.code)
+    }
+
+    @Test fun removedVideoStaysUnavailable() {
+        val e = VideoSites.classify("ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader", null, "youtube.com")
+        assertEquals(VideoSites.VIDEO_UNAVAILABLE, e.code)
+    }
+
+    @Test fun embeddedVideoAsksForTheEmbeddedSite() {
+        val e = VideoSites.classify("ERROR: [generic] Unable to download webpage\n$ageGate", null, "blog.example")
+        assertEquals(VideoSites.NEEDS_LOGIN, e.code)
+        assertEquals("youtube.com", e.site)
+    }
+
+    @Test fun otherSiteNamesItsOwnSite() {
+        val e = VideoSites.classify("ERROR: [instagram] x: This content requires login. Use --cookies for the authentication.", null, "instagram.com")
+        assertEquals(VideoSites.NEEDS_LOGIN, e.code)
+        assertEquals("instagram.com", e.site)
+    }
+
+    @Test fun membersOnlyWithAccountIsRefused() {
+        val e = VideoSites.classify(
+            "ERROR: [youtube] x: This video is only available to members. Join this channel to get access.", withYoutube, "youtube.com",
+        )
+        assertEquals(VideoSites.SIGN_IN_REFUSED, e.code)
+    }
+
+    @Test fun rateLimitIsItsOwnCode() {
+        val msg = "ERROR: [youtube] x: This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour."
+        assertEquals(VideoSites.RATE_LIMITED, VideoSites.classify(msg, null, "youtube.com").code)
+        assertEquals(VideoSites.RATE_LIMITED, VideoSites.classify(msg, withYoutube, "youtube.com").code)
+    }
+
+    @Test fun cookieValuesNeverSurviveTheScrub() {
+        val e = VideoSites.classify("ERROR: Unable to connect: sapisid-value-1234", withYoutube, "youtube.com")
+        assertFalse((e.message ?: "").contains("sapisid-value-1234"))
     }
 }
