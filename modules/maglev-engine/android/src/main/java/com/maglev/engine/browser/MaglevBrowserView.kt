@@ -42,12 +42,15 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.util.Log
 import android.widget.FrameLayout
+import com.maglev.engine.videosites.signin.PrivateMarker
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
@@ -116,6 +119,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var httpsFirst = true
     // Private browsing: the page cache is bypassed (LOAD_NO_CACHE). Cookies are wiped from JS when the browser is left.
     private var privateMode = false
+    // The private profile this view's WebView uses (WebViewCompat.setProfile), or null for the Default profile. Its cookies
+    // never enter the Default jar a read with your account looks at. Main thread only.
+    private var profileName: String? = null
+    // True while this view holds one count of the fallback private marker (phones with no profiles, or a setProfile that
+    // threw). Main thread only.
+    private var markedFallback = false
+    // The marker couldn't be written: this view loads nothing until private mode changes, because a page loaded now would
+    // set cookies the marker doesn't know about.
+    private var privateRefused = false
     // Hosts whose https try failed in this view while private. Never shared with normal tabs; forgotten when private mode changes or the view is destroyed.
     private val privateFallbackHosts: MutableSet<String> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
@@ -300,12 +312,120 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         httpsFirst = value
     }
 
-    /** Private browsing: stop reading the page cache while on. */
+    /**
+     * Private browsing: stop reading the page cache, and keep this view's cookies out of the Default profile.
+     *
+     * On a WebView with profiles the view's WebView gets its own `private-<n>` profile before anything touches it
+     * (`WebViewCompat.setProfile` throws after a navigation or `evaluateJavascript`, and can't be undone), so a view that has
+     * already shown a page is rebuilt in the right profile and loads its current address again. Without profiles, or when
+     * `setProfile` threw, the view counts on the on-disk marker instead (`PrivateMarker`), set before any page loads.
+     * https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)
+     */
     fun setPrivateMode(value: Boolean) {
         if (value == privateMode) return
         privateMode = value
         privateFallbackHosts.clear()
-        if (!destroyed) webView.settings.cacheMode = if (value) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        if (destroyed) return
+        if (value) {
+            if (restoreTried || webView.url != null) {
+                rebuildForPrivacy()
+            } else {
+                applyPrivate(webView)
+                webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+        } else {
+            val hadProfile = profileName != null
+            releasePrivacy()
+            if (hadProfile) {
+                rebuildForPrivacy()
+            } else {
+                webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+            }
+        }
+    }
+
+    /**
+     * Gives [w] (a WebView nothing has touched yet) its private profile, or counts this view on the marker. The view's
+     * profile name is kept across a rebuild (a crash), so its private cookies survive it.
+     */
+    private fun applyPrivate(w: WebView) {
+        val kept = profileName
+        if (kept != null) {
+            try {
+                WebViewCompat.setProfile(w, kept)
+                return
+            } catch (t: Throwable) {
+                Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
+                PrivateProfiles.viewClosed()
+                profileName = null
+            }
+        } else if (PrivateProfiles.supported()) {
+            val name = PrivateProfiles.viewOpened()
+            try {
+                WebViewCompat.setProfile(w, name)
+                profileName = name
+                return
+            } catch (t: Throwable) {
+                // Not private through a profile: the marker keeps the Default jar's reads honest instead.
+                Log.w(PRIVACY_TAG, "setProfile failed: ${t.javaClass.simpleName}")
+                PrivateProfiles.viewClosed()
+            }
+        }
+        if (!markedFallback) {
+            try {
+                PrivateMarker.mark(context)
+                markedFallback = true
+                privateRefused = false
+            } catch (t: Throwable) {
+                Log.w(PRIVACY_TAG, "private marker not written: ${t.javaClass.simpleName}")
+                privateRefused = true
+            }
+        }
+    }
+
+    /** This view stops being private: gives back its profile count and its count on the marker (the last one cleans up). */
+    private fun releasePrivacy() {
+        if (profileName != null) {
+            PrivateProfiles.viewClosed()
+            profileName = null
+        }
+        privateRefused = false
+        if (markedFallback) {
+            markedFallback = false
+            try {
+                if (PrivateMarker.unmark(context)) {
+                    // The last private view is gone: every cookie goes, then the marker clears (`PrivateMarker.runCleanup`).
+                    PrivateMarker.runCleanup(context) { done -> BrowserData.clear(context, null, true, false) { done() } }
+                }
+            } catch (t: Throwable) {
+                Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
+    private fun rebuildForPrivacy() {
+        val address = webView.url ?: curUrl
+        val old = webView
+        exitFullscreen()
+        tearDown(old)
+        resetPageState()
+        webView = createWebView()
+        refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        endReload()
+        loadedOnce = false
+        redirectInFlight = false
+        history.clear()
+        pendingUserNav = false
+        upgrade = null
+        mainHandler.removeCallbacks(upgradeTimeout)
+        failedHttpsPending.clear()
+        fallbackHttpPending = null
+        if (!active) webView.onPause()
+        loading = false
+        progress = 0
+        emitPage()
+        if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
     }
 
     /** Pull to reload on or off. */
@@ -600,6 +720,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** The load itself, shared by typed and link loads. The caller has already checked the URL. */
     private fun startLoad(url: String) {
+        // A private view whose marker couldn't be written loads nothing: its cookies would go unnoticed.
+        if (privateRefused) return
         // Once the view has loaded something, a saved state may no longer be restored.
         restoreTried = true
         // A new load: its own script redirects are part of the page until it has finished once.
@@ -764,6 +886,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         for (c in captures.toList()) destroyCapture(c)
         exitFullscreen()
         tearDown(webView)
+        // After the WebView is gone: the profile's folder is deleted at the next start, and the last private view on a
+        // phone without profiles starts the cleanup that signs the browser out.
+        releasePrivacy()
     }
 
     /** Stops and destroys one pop-up capture view. Safe to call twice. Main thread. */
@@ -805,6 +930,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 }
             }
         }
+        // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
+        if (privateMode) applyPrivate(w)
         w.setBackgroundColor(Color.BLACK)
         val s = w.settings
         s.javaScriptEnabled = true
@@ -1238,8 +1365,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onPopupBlocked(mapOf("url" to url, "kind" to kind, "sourceUrl" to sourceUrl()))
     }
 
-    private fun emitRequest(url: String, kind: String) {
-        onPopupRequest(mapOf("url" to url, "kind" to kind, "sourceUrl" to sourceUrl()))
+    /**
+     * [gesture] is the page's own flag for a window (`isUserGesture` of `onCreateWindow`), sent only for a window so the
+     * screen can tell a tapped one from a script's; [openerTabId] names this view's tab for the child it may open.
+     */
+    private fun emitRequest(url: String, kind: String, gesture: Boolean = false) {
+        val m = linkedMapOf<String, Any?>("url" to url, "kind" to kind, "sourceUrl" to sourceUrl())
+        if (kind == "window") {
+            m["gesture"] = gesture
+            m["openerTabId"] = tabId
+        }
+        onPopupRequest(m)
     }
 
     /** True for a scheme that hands the URL to another app, as opposed to web, magnet and the always-refused ones. */
@@ -1276,12 +1412,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A tap only opens a window freely when it was on a link to that site (or the site is the page's own), and only
         // the first window of a tap. Overlay taps and a burst of windows from one tap follow the pop-up setting instead.
         if (trustTap(gesture, Uri.parse(url).host)) {
-            onNewWindow(mapOf("url" to url, "gesture" to true))
+            onNewWindow(mapOf("url" to url, "gesture" to true, "openerTabId" to tabId))
             return
         }
         when (decide(false, "window")) {
-            PopupRules.OPEN -> onNewWindow(mapOf("url" to url, "gesture" to false))
-            PopupRules.ASK -> emitRequest(url, "window")
+            PopupRules.OPEN -> onNewWindow(mapOf("url" to url, "gesture" to false, "openerTabId" to tabId))
+            PopupRules.ASK -> emitRequest(url, "window", gesture)
             else -> emitBlocked(url, "window")
         }
     }
@@ -1786,6 +1922,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     companion object {
         /** Found items and the blocked count go out at most this often. */
         const val FLUSH_MS = 250L
+
+        private const val PRIVACY_TAG = "MaglevBrowserView"
 
         /** Never handed to another app by openApp; web pages and about: are not "apps" either. */
         private val DANGEROUS_SCHEMES = setOf("file", "content", "javascript", "data", "blob")

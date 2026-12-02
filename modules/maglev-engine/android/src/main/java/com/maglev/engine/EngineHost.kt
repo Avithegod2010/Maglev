@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
 import android.net.Uri
 import android.os.SystemClock
@@ -317,6 +319,8 @@ object EngineHost {
         if (!NativeCore.loaded) {
             return Json.failure("ENGINE_UNAVAILABLE", NativeCore.loadError ?: "Engine library is not loaded")
         }
+        // Sign-in housekeeping first: before any bridge call or queue can use the account files, and before any WebView exists.
+        signInStart(c)
         val target = StorageManager.activeTarget(c)
         val session = StorageManager.sessionDir(c).absolutePath
         // The network watcher runs before the session exists, so the VPN rule is judged on a real
@@ -351,6 +355,40 @@ object EngineHost {
         // A playlist queue or a background video job left on disk carries on now that the engine runs.
         com.maglev.engine.videosites.VideoWork.resume(c)
         return LinkedHashMap(res).apply { put("storage", storageStatus()) }
+    }
+
+    /**
+     * What sign-in for video sites needs at every start (specs/video-sites-cookies):
+     * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
+     * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
+     * - on the main thread, before any WebView exists in this process: the private profiles of earlier sessions are deleted,
+     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView;
+     * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
+     * Each step is its own try: one failing never keeps the engine from starting.
+     */
+    private fun signInStart(c: Context) {
+        try {
+            com.maglev.engine.videosites.signin.SignInFiles.sweep(c)
+            com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
+        } catch (t: Throwable) {
+            Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
+        }
+        val warm = Runnable {
+            try {
+                com.maglev.engine.browser.PrivateProfiles.sweep()
+                android.webkit.CookieManager.getInstance()
+            } catch (t: Throwable) {
+                Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) warm.run() else Handler(Looper.getMainLooper()).post(warm)
+        try {
+            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c) { done ->
+                com.maglev.engine.browser.BrowserData.clear(c, null, true, false) { done() }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "private cleanup skipped: ${t.javaClass.simpleName}")
+        }
     }
 
     /**
