@@ -20,7 +20,7 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
+  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
   subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
 } from '../utils/downloadOptions';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
@@ -423,10 +423,12 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
-  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+  const mp3Mode = audioMode && audioFormat === 'mp3';
+  const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
+  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
     mode: activeMode,
-    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec) } : picked,
+    picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
     mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
@@ -463,7 +465,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           {(audioMode ? [picked] : videoRows).map((o) => (
             <RadioCard
               key={optionKey(o)}
-              title={o.label}
+              title={mp3Mode ? mp3RowLabel(mp3Est) : o.label}
               description=""
               icon={o.audioOnly ? 'file-audio' : 'file-video'}
               selected={optionKey(o) === optionKey(picked)}
@@ -506,7 +508,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         {showSoundQuality ? (
           <ChipGroup
             label={C.soundQuality}
-            options={info.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
+            options={info.audioOptions.map((a) => ({ value: a.tier, label: mp3Mode ? (a.tier === 'small' ? 'Small' : 'Normal') : a.label }))}
             value={activeTier}
             onChange={(next) => {
               haptic('select');

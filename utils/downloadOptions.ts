@@ -1,5 +1,5 @@
-import { formatBytes } from '../constants/format';
-import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites';
+import { sizeLabel } from '../constants/format.ts';
+import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
 /** What one download is: the picture and sound, or the sound alone. */
 export type DownloadMode = 'video' | 'audio';
@@ -59,12 +59,12 @@ export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: bo
 
 /**
  * The "You'll get" line under the choices, from what is picked and nothing else: "1080p video, English sound, 2
- * subtitles · about 252 MB", "M4A audio, Small quality · about 4 MB". The sound language shows only when the video
- * has more than one; the sound quality only when there is a choice. The size is "size unknown" when the site gave none.
+ * subtitles · 252 MB", "M4A audio, Small quality · ~4 MB". The sound language shows only when the video
+ * has more than one; the sound quality only when there is a choice. The size is plain when the site gave the real length, "~" when it is an estimate, and "size unknown" when there is none.
  */
 export function youllGet(p: {
   mode: DownloadMode;
-  picked: Pick<VideoSiteOption, 'height' | 'estBytes'>;
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact'> & { extractAudio?: boolean };
   soundLanguage: string | null;
   soundQuality: 'small' | 'normal' | null;
   subtitleCount: number;
@@ -82,8 +82,16 @@ export function youllGet(p: {
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
   }
-  const size = p.picked.estBytes ? `about ${formatBytes(p.picked.estBytes)}` : 'size unknown';
+  const est = p.picked.estBytes;
+  // M4A taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
+  const takenOut = p.mode === 'audio' && !p.mp3 && p.picked.extractAudio === true;
+  const size = !est ? 'size unknown' : takenOut ? `downloads ${sizeLabel(est, false)}` : sizeLabel(est, p.picked.sizeExact);
   return `${parts.join(', ')} · ${size}`;
+}
+
+/** The Audio card's title when the sound is saved as MP3: the MP3's estimate with "~", or "—" when the length is unknown. */
+export function mp3RowLabel(estBytes: number | null): string {
+  return estBytes ? `Audio only · ${sizeLabel(estBytes, false)}` : 'Audio only · —';
 }
 
 /** The Languages row's value: the picked names, or "None". */

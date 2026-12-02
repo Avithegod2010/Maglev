@@ -234,7 +234,7 @@ object PlaylistQueue {
             currentQueue = null
         }
         if (json == null) return
-        val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) } catch (t: Throwable) { null }
+        val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, q.optString("quality", "720p")) }
         if (info == null || option == null) {
             update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", "SITE_NO_FORMAT") }

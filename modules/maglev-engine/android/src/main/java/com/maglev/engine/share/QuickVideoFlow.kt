@@ -301,7 +301,7 @@ class QuickVideoFlow(
     private fun videoResult(json: String, q: String): Result {
         val trimmed = JSONObject(json)
         if (trimmed.optString("_type") == "playlist") return Result.Failed(PLAYLIST)
-        val info = VideoSiteInfo.build(trimmed, phoneLanguage)
+        val info = VideoSiteInfo.build(trimmed, phoneLanguage) { VideoHosts.siteOf(VideoHosts.all(app), it) != null }
         // A page no site-specific reader knows: no formats at all is just a page, not a video Maglev can't save.
         if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0) return Result.Failed(VideoSites.NOT_SUPPORTED)
         if (info.options.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
@@ -530,7 +530,7 @@ class QuickVideoFlow(
                 VideoCardState(
                     site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: VideoSiteInfo.fileName(info, info.options[0]).substringBeforeLast('.'),
                     null, false, null,
-                    if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else it.height?.let { h -> "${h}p video" } ?: "video", it.estBytes?.let { b -> VideoSiteInfo.bytes(b) }) }, lines,
+                    if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else it.height?.let { h -> "${h}p video" } ?: "video", it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) info.options.mapIndexed { i, o -> VChip(chipLabel(o), picked == i) } else emptyList(),
                     warning, folder, row,
                     if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
@@ -564,10 +564,7 @@ class QuickVideoFlow(
         return VideoHosts.displayName(url, t?.optString("webpage_url"), t?.optString("extractor_key"))
     }
 
-    private fun chipLabel(o: VideoSiteInfo.Option): String {
-        val prefix = if (o.audioOnly) "Audio only" else o.height?.let { "${it}p" } ?: "Video"
-        return if (o.estBytes != null) "$prefix · ${VideoSiteInfo.bytes(o.estBytes)}" else prefix
-    }
+    private fun chipLabel(o: VideoSiteInfo.Option): String = VideoSiteInfo.line(o)
 
     // endregion
 
