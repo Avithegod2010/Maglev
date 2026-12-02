@@ -62,7 +62,7 @@ object VideoWork {
     fun busy(c: Context): Boolean = busyCache ?: synchronized(lock) {
         // Under the lock every write takes, so a write can't land between reading the files and caching the answer.
         val now = try {
-            all(c).any { (it.optString("kind") == "queue" && it.optString("state") == "running") || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading")) }
+            all(c).any { (it.optString("kind") == "queue" && it.optString("state") == "running") || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding")) }
         } catch (t: Throwable) {
             false
         }
@@ -73,13 +73,15 @@ object VideoWork {
     /** Starts the runners for whatever is on disk. Safe to call any number of times. */
     fun resume(c: Context) {
         PlaylistQueue.kick(c.applicationContext)
+        VideoJobs.resume(c.applicationContext)
     }
 
     /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. */
     fun list(c: Context): Map<String, Any?> {
         val items = synchronized(lock) { all(c) }
         val queues = items.filter { it.optString("kind") == "queue" }.map { PlaylistQueue.toMap(it) }
-        return mapOf("ok" to true, "queues" to queues, "jobs" to emptyList<Any>())
+        val jobs = items.filter { it.optString("kind") == "job" }.map { VideoJobs.toMap(it) }
+        return mapOf("ok" to true, "queues" to queues, "jobs" to jobs)
     }
 
     /**

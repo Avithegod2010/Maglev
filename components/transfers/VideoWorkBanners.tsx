@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
-import { PLAYLIST_COPY as C } from '../../constants/copy';
+import { PLAYLIST_COPY as C, quickShareCopy } from '../../constants/copy';
 import { Banner } from '../ui';
 import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
 import { videoSiteErrorMessage } from '../../utils/videoSites';
@@ -61,7 +61,7 @@ export function VideoWorkBanners() {
   const jobAction = (j: VideoJob): { label: string; onPress: () => void } | null => {
     switch (j.action) {
       case 'open_browser':
-        return { label: 'Open in browser', onPress: () => openBrowser(router, { url: j.url }) };
+        return { label: quickShareCopy.video.openInBrowser, onPress: () => openBrowser(router, { url: j.url }) };
       case 'try_again':
         return { label: C.tryAgain, onPress: () => router.push({ pathname: '/add-download', params: { url: j.url } }) };
       case 'free_space':
@@ -113,14 +113,14 @@ export function VideoWorkBanners() {
       {jobs.map((j) => {
         const action = j.state === 'failed' ? jobAction(j) : null;
         if (j.state !== 'failed') {
-          return <Banner key={j.id} tone="info" title={j.state === 'reading' ? C.jobReading : C.jobWaiting} body={j.title || j.url} />;
+          return <Banner key={j.id} tone="info" title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting} body={j.title || j.url} />;
         }
         return (
           <Banner
             key={j.id}
             tone="danger"
             title={j.title || C.jobFailedTitle}
-            body={videoSiteErrorMessage(j.code, j.message)}
+            body={videoSiteErrorMessage(j.code ?? undefined, j.message)}
             actionLabel={action?.label}
             onAction={action?.onPress}
             onDismiss={() => void dismiss(j.id)}

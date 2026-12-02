@@ -1190,8 +1190,9 @@ export interface VideoJob {
   id: string;
   url: string;
   title: string;
-  state: 'waiting' | 'reading' | 'failed';
-  code: string;
-  message: string;
+  state: 'waiting' | 'reading' | 'adding' | 'failed';
+  /** Null until the job failed. */
+  code: string | null;
+  message: string | null;
   action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
 }

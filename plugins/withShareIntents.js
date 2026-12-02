@@ -181,7 +181,10 @@ function applyQuickShareManifest(manifest) {
       'android:excludeFromRecents': 'true',
       'android:autoRemoveFromRecents': 'true',
       'android:taskAffinity': '',
-      'android:configChanges': 'orientation|screenSize|keyboardHidden|uiMode',
+      // A second share replaces the card in place (onNewIntent), and a font, language or display size change doesn't
+      // rebuild it, so neither starts a second read of the same link.
+      'android:launchMode': 'singleTop',
+      'android:configChanges': 'orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|density|smallestScreenSize|screenLayout',
     },
     'intent-filter': quickShareFilters(),
   };

@@ -36,6 +36,8 @@ class QuickShareActivity : Activity() {
     private lateinit var original: Intent
     private lateinit var cls: ShareClass
     private var card: QuickShareCard? = null
+    /** The Quick card for a video link, when this share is one. Main thread only. */
+    private var video: QuickVideoFlow? = null
 
     /** A `.torrent` copied to a path the core can read (content:// shares), or the path of a file:// share. */
     @Volatile private var localTorrent: String? = null
@@ -85,6 +87,8 @@ class QuickShareActivity : Activity() {
             rejectRoute()
             return
         }
+        // One card at a time: an older card (another task's instance) kills its read and closes.
+        CurrentCard.claim(this)
         // Some browsers (Soul Browser, issue #309) send a download to the card by name with no action: the link as data and
         // a mime type. That is the VIEW it means, so treat it as one: the link is read from data, a file name extra applies,
         // and a BROWSABLE one still counts as coming from a web page. Copy details keeps the shape as it was sent.
@@ -104,13 +108,11 @@ class QuickShareActivity : Activity() {
         if (original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
         // A web page can start a BROWSABLE VIEW, so that one always shows the card and never earns the trusted mark below.
         val fromBrowser = original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE)
-        // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) goes straight to
-        // the add sheet, which reads the video and lists qualities. A channel or a feed on the same site doesn't match
-        // its path rule and takes the server check below.
-        if (!fromBrowser && cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
-            // The stored entry carries this exact link as trusted, so the add screen reads it at once. A maglev:// link
-            // from a web page or another app never gets a mark and still waits for a tap.
-            launchApp("maglev://add-download?url=" + Uri.encode(cls.source ?: ""), cls.source)
+        // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) gets the Quick
+        // card at once, reading in the background. A channel or a feed on the same site doesn't match its path rule and
+        // takes the server check below. A link from a web page is not read until you tap.
+        if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
+            startVideo(cls.source ?: "", viaPage = false, fromPage = fromBrowser)
             return
         }
         val addable = cls.kind == ShareKind.MAGNET || cls.kind == ShareKind.TORRENT_FILE || cls.kind == ShareKind.FILE_LINK
@@ -129,7 +131,26 @@ class QuickShareActivity : Activity() {
         if (addable) inspect() else if (checking) askServer()
     }
 
+    /**
+     * A second share while this card is on top (`singleTop`): the new link replaces the card. The card is built again
+     * for it, and this card's read is killed on the way ([onDestroy]); the configuration stays as it is.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
+    /** A newer card took over ([CurrentCard]): this one's read is killed and it closes. */
+    fun replaced() {
+        video?.kill()
+        finish()
+    }
+
     override fun onDestroy() {
+        // The card's read dies with it: closing, Back, a tap outside and a second share all end here.
+        video?.kill()
+        CurrentCard.release(this)
         // Stop waiting for the server. The request itself can't be interrupted, so it ends on its own timeout and its
         // answer is dropped: a closed card never changes and never starts a download.
         checking = false
@@ -308,7 +329,46 @@ class QuickShareActivity : Activity() {
     }
 
     private fun render() {
-        card?.render(stateNow())
+        val v = video
+        if (v != null) {
+            card?.setPicture(v.picture)
+            card?.renderVideo(v.state())
+        } else {
+            card?.render(stateNow())
+        }
+    }
+
+    /**
+     * Starts the Quick card for [url]: a known video host ([viaPage] false), or a page or 403 the server check answered
+     * (the quiet read, of the shared link itself: the probe gives no final URL for those).
+     */
+    private fun startVideo(url: String, viaPage: Boolean, fromPage: Boolean) {
+        val app = applicationContext
+        val host = object : QuickVideoFlow.Host {
+            override fun render() = this@QuickShareActivity.render()
+            override fun finishCard() = finish()
+            override fun launch(link: String, trustedUrl: String?) = launchApp(link, trustedUrl)
+            override fun toast(text: String) = this@QuickShareActivity.toast(text)
+            override fun folderName(): String = this@QuickShareActivity.folderName()
+            override fun gone(): Boolean = isDestroyed || isFinishing
+        }
+        val flow = QuickVideoFlow(app, ui, worker, host)
+        video = flow
+        if (card == null) {
+            val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(app)), ::onAction, ::finish, flow::pickQuality)
+            card = c
+            setContentView(c.view)
+        } else {
+            card?.onChip = flow::pickQuality
+        }
+        flow.share(url, sharedTitle(original), viaPage, fromPage)
+    }
+
+    /** The title the sending app put with the link (the YouTube app does), shown until the read brings the real one. */
+    private fun sharedTitle(i: Intent): String? = try {
+        (i.getCharSequenceExtra(Intent.EXTRA_TITLE) ?: i.getCharSequenceExtra(Intent.EXTRA_SUBJECT))?.toString()
+    } catch (e: Exception) {
+        null
     }
 
     private fun stateNow(): CardState {
@@ -456,7 +516,9 @@ class QuickShareActivity : Activity() {
                     ui.post { if (!isDestroyed) render() }
                 }
             }
-            QuickShareAdd.Answer.Page -> Log.i(TAG, "the server says the link is a page")
+            // A page, or a 403 on a link with no file extension, gets a quiet read of the shared link.
+            QuickShareAdd.Answer.Page -> { Log.i(TAG, "the server says the link is a page"); startVideo(url, viaPage = true, fromPage = false); return }
+            QuickShareAdd.Answer.Forbidden -> { Log.i(TAG, "the server refused the check (403)"); startVideo(url, viaPage = true, fromPage = false); return }
             QuickShareAdd.Answer.Busy -> { Log.i(TAG, "the server is busy"); unsure = Unsure.BUSY }
             QuickShareAdd.Answer.Failed -> { Log.i(TAG, "the server could not be asked"); unsure = Unsure.FAILED }
         }
@@ -464,6 +526,22 @@ class QuickShareActivity : Activity() {
     }
 
     private fun onAction(a: CardAction) {
+        val v = video
+        if (v != null) {
+            when (a) {
+                CardAction.CLOSE -> finish()
+                CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> v.download()
+                CardAction.MORE_OPTIONS -> v.moreOptions()
+                CardAction.TRY_AGAIN, CardAction.READ_VIDEO -> v.tryAgain()
+                CardAction.OPEN_BROWSER, CardAction.FIND_VIDEOS -> v.openBrowser()
+                CardAction.CHOOSE_VIDEOS -> v.chooseVideos()
+                CardAction.GET_PLAYLIST -> v.getPlaylist()
+                CardAction.UPDATE -> v.update()
+                CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
+                CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS -> Unit
+            }
+            return
+        }
         when (a) {
             CardAction.CLOSE -> finish()
             CardAction.OPEN_IN_MAGLEV -> openMaglev(null)
@@ -472,6 +550,8 @@ class QuickShareActivity : Activity() {
             CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.COPY_DETAILS -> copyDetails()
+            CardAction.MORE_OPTIONS, CardAction.OPEN_BROWSER, CardAction.CHOOSE_VIDEOS, CardAction.GET_PLAYLIST,
+            CardAction.READ_VIDEO, CardAction.UPDATE -> Unit
         }
     }
 
@@ -549,6 +629,21 @@ class QuickShareActivity : Activity() {
     }
 
     // endregion
+
+    /** The one card on screen, process-wide. A share from another app can make a new instance in another task. Main thread. */
+    private object CurrentCard {
+        private var ref: java.lang.ref.WeakReference<QuickShareActivity>? = null
+
+        fun claim(a: QuickShareActivity) {
+            val old = ref?.get()
+            ref = java.lang.ref.WeakReference(a)
+            if (old != null && old !== a && !old.isFinishing) old.replaced()
+        }
+
+        fun release(a: QuickShareActivity) {
+            if (ref?.get() === a) ref = null
+        }
+    }
 
     /** Why a link could not be placed: the server said it is busy (429, 503), or it could not be asked or did not answer. */
     private enum class Unsure { BUSY, FAILED }

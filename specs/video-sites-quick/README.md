@@ -168,18 +168,18 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 | `DiskFills` | Not Maglev: the disk fills, and a download that was running may pause with `storage_full`. |
 | `AndroidKillsMaglev`, `MaglevRestarts` | Android does these. The restart is `RestartPolicy` starting the service, then `VideoWork.resume`. |
 
-The card isn't written yet; these are the places it goes, with the same rule of one function per action:
+The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`) and its job is `KT/videosites/VideoJobs.kt`, with the same rule of one function per action:
 
 | Action | Code |
 |---|---|
 | `YouShare` | `KT/share/QuickShareActivity.onCreate` and `onNewIntent` (`launchMode="singleTop"` from `plugins/withShareIntents.js`), with a `CurrentCard` holder that finishes the older card and kills its read. The host and path list comes from `constants/videoHosts.json`. |
-| `YouClose`, `YouTryAgain` | `QuickShareActivity` `finish()` / `onDestroy` and the Try again action: both call the read's kill. |
+| `YouClose`, `YouTryAgain` | `QuickShareActivity.onDestroy` calls `QuickVideoFlow.kill`; `QuickVideoFlow.tryAgain` kills the old read and starts a fresh one. |
 | `ProcessStarts`, `KillerTries` | `KT/videosites/VideoSites.resolve`: `YoutubeDL.execute(request, processId, null)`; the kill calls `YoutubeDL.destroyProcessById(processId)` and repeats every 200 ms until `execute` returns. |
 | `ReadAnswers` | `execute` returning, or throwing `YoutubeDL.CanceledException` after a kill (no card for that). The built info comes from `KT/videosites/VideoSiteInfo.kt`. |
-| `SixtySecondsPass`, `HardLimit`, `OptionsHardLimit` | Timers on the card and on Download options, started after `ensureInit` finishes. |
+| `SixtySecondsPass`, `HardLimit`, `OptionsHardLimit` | `QuickVideoFlow.sixtySeconds` and `hardLimit`, timers started after `VideoSites.prepare` (yt-dlp's init) returns; Download options' timer comes with that screen. |
 | `ServerAnswers` | `QuickShareAdd.askServer` (`EngineHost.probeUrl`). A page or a 403 comes back as an error with no final URL, so the quiet read reads the shared link; busy shows the busy card. |
-| `YouPickQuality`, `YouTapDownload` | The card's chips and Download. Download writes the job to `VideoJobs` (fsync) before the card closes; a card answer 10 minutes old is written as a job with no answer, so the job reads again. |
-| `JobStartsRead`, `JobHardLimit`, `JobAdds`, `JobLooksUp` | `VideoJobs`, run by the foreground service. `JobAdds` is the add and the result written under `VideoWork.lock`; endings post on the "Problems" channel and keep a line on Transfers. `JobLooksUp` looks up the page link the way `ResumeAdding` does. |
+| `YouPickQuality`, `YouTapDownload` | `QuickVideoFlow.pickQuality` and `download`. Download calls `VideoJobs.create` (fsync, then `VideoSites.handOver` of a running read) before the card closes; a card answer 10 minutes old is written as a job with no answer (`waiting`), so the job reads again. |
+| `JobStartsRead`, `JobHardLimit`, `JobAdds`, `JobLooksUp` | `VideoJobs.startRead`, `read` (its 3-minute timer), `add` and `lookUp`, one runner thread per job under the foreground service. `add` is the add and the result written under `VideoWork.lock`; endings post on the "Problems" channel and keep a line on Transfers. `lookUp` runs for a job saved at `adding` by an earlier process, and compares page links the way `ResumeAdding` does. |
 | `YouTapMoreOptions`, `OptionsReadsAgain`, `YouDownloadFromOptions`, `YouRetryOptions`, `YouLeaveOptions` | The Download options screen: it joins the card's running read, or takes the card's answer with its age and reads again (with `fresh`, past the 10-minute read cache) when it's stale. |
 | `YouChooseVideos` | The playlist card's Choose videos. |
 | `YouOpenBrowser`, `YouTapFoundStream` | The error's Open in Maglev's browser; `app/browser.tsx` `pickFile` and `utils/browser/mediaHit.ts` send `item.stream` to `StreamSheet`. |

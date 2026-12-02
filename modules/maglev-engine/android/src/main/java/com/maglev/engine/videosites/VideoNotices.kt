@@ -100,24 +100,37 @@ object VideoNotices {
         )
     }
 
+    /** A background job's Try again: the service puts the job back to read again. Not exported, so only Maglev sends it. */
+    private fun retryJob(c: Context, jobId: String): PendingIntent {
+        val i = Intent(c, MaglevTorrentService::class.java)
+            .setAction(MaglevTorrentService.ACTION_RETRY_JOB)
+            .setData(Uri.parse("maglev-job:$jobId"))
+            .putExtra(MaglevTorrentService.EXTRA_JOB_ID, jobId)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(c, idFor(jobId) + 2, i, flags)
+        } else {
+            PendingIntent.getService(c, idFor(jobId) + 2, i, flags)
+        }
+    }
+
     /**
-     * A background job that ended without adding its video: [title] and [body] are the error card's, [actionLabel] and
-     * [route] its one way out.
+     * A background job that ended without adding its video: [title] and [body] are the error card's. Its one way out is
+     * [actionLabel] opening [route], or Try again when [retry] is set. A tap on the notice opens Transfers, which keeps
+     * the job's line until it's dismissed.
      */
-    fun jobFailed(c: Context, jobId: String, title: String, body: String, actionLabel: String, route: String) {
-        post(
-            c, idFor(jobId),
-            NotificationCompat.Builder(c, CH_PROBLEMS)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
-                .setCategory(NotificationCompat.CATEGORY_ERROR)
-                .setContentIntent(open(c, route, idFor(jobId)))
-                .addAction(0, actionLabel, open(c, route, idFor(jobId) + 1))
-                .build(),
-        )
+    fun jobFailed(c: Context, jobId: String, title: String, body: String, actionLabel: String?, route: String?, retry: Boolean) {
+        val b = NotificationCompat.Builder(c, CH_PROBLEMS)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setContentIntent(open(c, "from/notification", idFor(jobId)))
+        if (retry && actionLabel != null) b.addAction(0, actionLabel, retryJob(c, jobId))
+        else if (actionLabel != null && route != null) b.addAction(0, actionLabel, open(c, route, idFor(jobId) + 1))
+        post(c, idFor(jobId), b.build())
     }
 
     fun cancel(c: Context, workId: String) {

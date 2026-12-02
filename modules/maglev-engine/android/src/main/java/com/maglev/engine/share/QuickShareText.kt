@@ -34,4 +34,105 @@ object QuickShareText {
 
     /** Some files of a share were skipped. [total] is how many the user shared. Mirrors `quickShareCopy.someKept`. */
     fun someKept(kept: Int, total: Int) = "Added $kept of $total files. The rest couldn't be read."
+
+    // The Quick card for a video link. Mirrors `quickShareCopy.video`.
+    const val EXPERIMENTAL = "Experimental"
+    const val READING_VIDEO = "Reading the video…"
+    const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
+    const val READING_PLAYLIST = "Reading the playlist…"
+    const val STILL_READING = "Still reading. Some sites take a while."
+    const val GETTING_READY = "Getting video support ready…"
+    const val MORE_OPTIONS = "More options"
+    const val PICK_QUALITY = "Pick a quality"
+    const val READ_THIS_VIDEO = "Read this video"
+    const val PAGE_LINK_TITLE = "A link to a video page"
+    const val PART_OF_PLAYLIST = "Part of a playlist"
+    const val GET_PLAYLIST = "Get the playlist"
+    const val CHOOSE_VIDEOS = "Choose videos"
+    const val OPEN_IN_BROWSER = "Open in Maglev's browser"
+    const val UPDATE_NOW = "Update now"
+    const val ADDING_TO_MAGLEV = "Adding to Maglev"
+    const val SLOW_TITLE = "This site is taking too long"
+    const val SLOW_BODY = "Maglev keeps trying for a little longer. You can also open it in Maglev's browser."
+    const val PLAYLIST_TITLE = "This link is a playlist"
+    const val PLAYLIST_BODY = "Choose which videos to download."
+    const val TOO_LONG_BODY = "Try again, or open it in Maglev's browser."
+    const val NO_SPACE_TITLE = "Not enough space for this video"
+    const val ALREADY_BODY = "It's in Transfers."
+    const val SHOW = "Show"
+
+    /** The quality line before the read: the setting, never a claim about the video. */
+    fun upTo(quality: String) = "Up to ${if (quality == "720p") "720p" else "1080p"}"
+    fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
+    fun playlistMeta(n: Int) = if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
+    fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"
+    fun unavailableLine(n: Int) =
+        if (n == 1) "1 video can't be downloaded. It's private or removed." else "$n videos can't be downloaded. They're private or removed."
+    fun tooLong(host: String) = "$host took too long to answer"
+    fun freeUp(size: String) = "Free up $size to download it."
+
+    /** Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". */
+    fun errorTitle(code: String?): String = when (code) {
+        "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
+        "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
+        "SITE_NO_FORMAT" -> "Maglev can't save this video"
+        "SITE_PROTECTED" -> "This video is locked"
+        "SITE_UNAVAILABLE" -> "This video isn't available"
+        "SITE_NEEDS_LOGIN" -> "Sign-in needed"
+        "SITE_NO_VIDEO" -> "No video in this post"
+        "STREAM_LIVE" -> "This is a live stream"
+        "SITE_UPCOMING" -> "This video hasn't started yet"
+        "NETWORK" -> "You're offline"
+        "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
+        "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
+        "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
+        "LAN_ADDRESS" -> "This address is on your own network"
+        else -> "Couldn't read this video"
+    }
+
+    /** The error's body. An unknown code gets the failed read's. */
+    fun errorBody(code: String?): String = when (code) {
+        "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to find the video."
+        "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos."
+        "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
+        "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."
+        "SITE_UNAVAILABLE" -> "It may be private, removed or blocked where you are."
+        "SITE_NEEDS_LOGIN" -> "This site only shows the video to signed-in people. Open it in Maglev's browser, sign in and play it."
+        "SITE_NO_VIDEO" -> "There's nothing here to download."
+        "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
+        "SITE_UPCOMING" -> "Try again once it's out."
+        "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
+        "NETWORK" -> "Connect to the internet, then try again."
+        "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
+        "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
+        "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
+        "LAN_ADDRESS" -> "Maglev doesn't read video from addresses on your own network."
+        else -> "Something went wrong on the site's side. Try again."
+    }
+}
+
+/** What a read error offers: Maglev's browser, a new read, Close, or the video support update. */
+enum class ErrorStep { BROWSER, RETRY, CLOSE, UPDATE }
+
+/**
+ * The main and second action for each read error. Mirrors `videoSiteErrorAction` in utils/videoSites.ts: Try again
+ * only where a second read can work, Maglev's browser where it can still save the video, Close where neither helps.
+ * Any code not listed is a failed read.
+ */
+object VideoErrorSteps {
+    fun of(code: String?): Pair<ErrorStep, ErrorStep?> = when (code) {
+        "SITE_NOT_SUPPORTED", "SITE_NEEDS_LOGIN", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "PLAYLIST_EMPTY" ->
+            ErrorStep.BROWSER to ErrorStep.CLOSE
+        "SITE_PROTECTED", "SITE_UPCOMING", "SITE_NO_VIDEO", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
+        "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER
+        "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
+        "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
+        else -> ErrorStep.RETRY to ErrorStep.BROWSER
+    }
+
+    /** The one action a background job's notification offers: the main one, or the second when the main is Close. */
+    fun jobAction(code: String?): ErrorStep? {
+        val (main, second) = of(code)
+        return if (main != ErrorStep.CLOSE) main else second?.takeIf { it != ErrorStep.CLOSE }
+    }
 }

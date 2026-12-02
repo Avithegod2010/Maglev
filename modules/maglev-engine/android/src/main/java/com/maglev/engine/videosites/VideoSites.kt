@@ -256,6 +256,12 @@ object VideoSites {
      * replacement never finished its test run ([YtDlpInstall.recover]); the library's init then copies its built-in
      * copy in only if the path is still empty.
      */
+    /** True once the library is up in this process: the first read after an install unpacks Python first. */
+    fun isReady(): Boolean = ready
+
+    /** Starts the library now, on the caller's thread, so a card can start its clocks only once reads can run. */
+    fun prepare(context: Context) = ensureInit(context)
+
     private fun ensureInit(context: Context) {
         if (ready) return
         synchronized(this) {

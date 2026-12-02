@@ -39,8 +39,12 @@ object ShareHandoff {
     private const val COPY_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000L
     private val TORRENT_TYPES = setOf("application/x-bittorrent", "application/x-torrent")
 
-    /** The routes Maglev's own taps may open through the card. The card is exported, so nothing else is accepted. */
-    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/updates|torrent/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options)\\?\\S*)$")
+    /**
+     * The routes Maglev's own taps may open through the card. The card is exported, so nothing else is accepted.
+     * `browser?url=` is a video job's "Open in Maglev's browser"; any app can already open that route in the app itself
+     * (the maglev:// scheme), and the app sends it through the same refusals a tapped link gets.
+     */
+    private val ROUTES = Regex("^maglev://(from/(tile|notification)|free-space|settings/updates|torrent/[^/?#\\s]+|(add-torrent|search|choose-videos|download-options|browser)\\?\\S*)$")
 
     private val lock = Any()
 
