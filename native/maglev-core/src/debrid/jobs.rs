@@ -1,0 +1,1349 @@
+//! The job store: every debrid job, one lock, saved before a locked function returns.
+//!
+//! Each public function that changes a job is one step of the model (`specs/debrid/Debrid.tla`): it takes the store's
+//! lock, applies one `machine::Event`, saves `maglev-debrid.json` and releases the lock. A network call is made
+//! outside the lock; its answer comes back through one of the `on_*` functions below. A late answer for a job that has
+//! moved on is ignored by the machine's phase guards.
+//!
+//! The poller (`tick`) is the only caller of the service. It never holds the lock across a call, never calls with a
+//! key Rust does not hold, and stops calling a service for good after one "bad token" answer (the key is forgotten
+//! and the job waits for "Sign in again").
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+
+use super::client::{AddOutcome, BoxFut, Client, Link, Source, Status};
+use super::errors::{DebridCode, DebridError};
+use super::http::retry_delay;
+use super::machine::{starts_with_lookup, Child, Event, Found, Job, JobError, JobFile, Phase, Policy};
+use super::tokens::{Token, Tokens};
+use super::{store, Cached, Service, ServiceFile};
+use crate::error::{EngineError, ErrorCode};
+use crate::source::{parse_source, Source as Parsed};
+
+/// What a link download is doing, as the job needs to know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildState {
+    Running,
+    Finished,
+    /// Waiting for a fresh link (`needs_link`).
+    NeedsLink,
+    /// The user removed it from Transfers.
+    Gone,
+}
+
+/// What the job store needs from the engine. The engine implements it over `Downloads` and the torrent session; the
+/// tests implement it with a fake.
+pub trait Host: Send + Sync {
+    /// Start a link download for one file, marked secret. Returns the download's id.
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str) -> Result<String, EngineError>;
+    fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>>;
+    fn child_state(&self, download_id: &str) -> ChildState;
+    fn remove_child(&self, download_id: &str, delete_files: bool);
+    /// Start the torrent engine on the same source. Returns the torrent's id.
+    fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError>;
+    /// Wi-Fi only, VPN only, offline or an unvalidated network holds service calls, like link probes.
+    fn blocked(&self) -> bool;
+}
+
+/// "If the service doesn't have it".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCached {
+    Ask,
+    Fetch,
+    Maglev,
+}
+
+impl NotCached {
+    pub fn parse(s: &str) -> Option<NotCached> {
+        match s {
+            "ask" => Some(NotCached::Ask),
+            "fetch" => Some(NotCached::Fetch),
+            "maglev" => Some(NotCached::Maglev),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            NotCached::Ask => "ask",
+            NotCached::Fetch => "fetch",
+            NotCached::Maglev => "maglev",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub not_cached: NotCached,
+    pub remove_done: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { not_cached: NotCached::Ask, remove_done: true }
+    }
+}
+
+impl Settings {
+    fn policy(&self) -> Policy {
+        Policy { always_wait: self.not_cached == NotCached::Fetch, remove_done: self.remove_done }
+    }
+}
+
+/// The options of `addDebridTorrent`.
+#[derive(Debug, Clone, Default)]
+pub struct AddOptions {
+    pub only_files: Option<Vec<String>>,
+    pub folder: Option<String>,
+    pub approved: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    jobs: BTreeMap<String, Job>,
+}
+
+pub struct DebridJobs {
+    dir: PathBuf,
+    default_folder: PathBuf,
+    inner: Mutex<Inner>,
+    client: Client,
+    host: Arc<dyn Host>,
+    tokens: &'static Tokens,
+    settings: Mutex<Settings>,
+    /// The key a service rejected, kept only to ignore the same key handed over again.
+    bad: Mutex<HashMap<Service, Token>>,
+    /// Services whose first `AUTH_BLOCKED` was shown. A repeat means the network itself is refused.
+    confirmed: Mutex<HashSet<Service>>,
+    next_poll: Mutex<HashMap<String, i64>>,
+    last_refresh: Mutex<HashMap<String, i64>>,
+    delayed: Mutex<HashMap<String, String>>,
+    viewed_ms: AtomicI64,
+    counter: AtomicU64,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn job_error(e: &DebridError) -> JobError {
+    JobError {
+        code: e.code.as_str().unwrap_or("DEBRID_UNKNOWN").to_string(),
+        message: e.message.clone(),
+        http_status: e.http_status,
+        service_code: e.service_code.clone(),
+    }
+}
+
+/// The error a bridge call answers with.
+pub fn engine_error(e: &DebridError) -> EngineError {
+    let code = match e.code {
+        DebridCode::InvalidSource => ErrorCode::InvalidSource,
+        c => ErrorCode::Debrid(c),
+    };
+    let mut out = EngineError::new(code, e.message.clone());
+    out.http_status = e.http_status;
+    out
+}
+
+fn sign_in_error(service: Service) -> EngineError {
+    engine_error(&DebridError::new(service, DebridCode::SignIn, None, None))
+}
+
+/// File path segments safe to use as folders: no `..`, no empty parts, no leading slash.
+fn safe_segments(path: &str) -> Vec<String> {
+    path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..").map(str::to_string).collect()
+}
+
+impl DebridJobs {
+    pub fn load(
+        dir: &Path,
+        default_folder: &Path,
+        host: Arc<dyn Host>,
+        client: Client,
+        tokens: &'static Tokens,
+        settings: Settings,
+        now_secs: i64,
+    ) -> Arc<DebridJobs> {
+        let pol = settings.policy();
+        let mut jobs = BTreeMap::new();
+        for mut j in store::load(dir, now_secs) {
+            // MaglevStarts: a running file lost its link with the process and waits for a fresh one.
+            j.apply(Event::Loaded, &pol);
+            jobs.insert(j.id.clone(), j);
+        }
+        let me = Arc::new(DebridJobs {
+            dir: dir.to_path_buf(),
+            default_folder: default_folder.to_path_buf(),
+            inner: Mutex::new(Inner { jobs }),
+            client,
+            host,
+            tokens,
+            settings: Mutex::new(settings),
+            bad: Mutex::new(HashMap::new()),
+            confirmed: Mutex::new(HashSet::new()),
+            next_poll: Mutex::new(HashMap::new()),
+            last_refresh: Mutex::new(HashMap::new()),
+            delayed: Mutex::new(HashMap::new()),
+            viewed_ms: AtomicI64::new(0),
+            counter: AtomicU64::new(0),
+        });
+        let inner = me.inner.lock();
+        me.save_locked(&inner);
+        drop(inner);
+        me
+    }
+
+    pub fn set_settings(&self, s: Settings) {
+        *self.settings.lock() = s;
+    }
+
+    fn policy(&self) -> Policy {
+        self.settings.lock().policy()
+    }
+
+    fn save_locked(&self, inner: &Inner) {
+        let jobs: Vec<&Job> = inner.jobs.values().collect();
+        if let Err(e) = store::save(&self.dir, &jobs) {
+            tracing::warn!("could not save the debrid jobs: {e}");
+        }
+    }
+
+    /// Change one job under the lock and save before returning.
+    fn with<R>(&self, id: &str, f: impl FnOnce(&mut Job, &Policy) -> R) -> Option<R> {
+        let pol = self.policy();
+        let mut inner = self.inner.lock();
+        let job = inner.jobs.get_mut(id)?;
+        let r = f(job, &pol);
+        self.save_locked(&inner);
+        Some(r)
+    }
+
+    fn apply(&self, id: &str, ev: Event) -> bool {
+        self.with(id, |j, pol| j.apply(ev, pol)).unwrap_or(false)
+    }
+
+    fn get(&self, id: &str) -> Option<Job> {
+        self.inner.lock().jobs.get(id).cloned()
+    }
+
+    fn token(&self, svc: Service) -> Option<Token> {
+        self.tokens.get(svc)
+    }
+
+    pub fn has_token(&self, svc: Service) -> bool {
+        self.tokens.has(svc)
+    }
+
+    /// Services whose key a call rejected. Kotlin saves the mark, so a restart does not hand the key back.
+    pub fn bad_services(&self) -> Vec<Service> {
+        self.bad.lock().keys().copied().collect()
+    }
+
+    fn new_id(&self) -> String {
+        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        format!("dj_{:x}{:x}", now_ms(), n)
+    }
+
+    // ---- YouConnect, YouDisconnect ---------------------------------------------------------------------------
+
+    /// Kotlin hands over a key (at every start, or after sign-in), or an empty one to forget it. One locked call:
+    /// a new key moves the service's jobs stopped on "Sign in again" back to the start; an empty key cancels the
+    /// service's jobs, and what is already on the service stays there (the key to remove it is gone).
+    pub fn set_token(&self, svc: Service, key: &str) {
+        let key = key.trim();
+        let pol = self.policy();
+        let mut inner = self.inner.lock();
+        if key.is_empty() {
+            self.tokens.set(svc, "");
+            self.bad.lock().remove(&svc);
+            self.confirmed.lock().remove(&svc);
+            for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
+                j.apply(Event::Disconnect, &pol);
+            }
+        } else {
+            // The same key that was just rejected is not a new sign-in.
+            if self.bad.lock().get(&svc).map(|t| t.expose() == key).unwrap_or(false) {
+                return;
+            }
+            self.bad.lock().remove(&svc);
+            self.confirmed.lock().remove(&svc);
+            self.tokens.set(svc, key);
+            for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
+                j.apply(Event::Connected, &pol);
+            }
+        }
+        self.save_locked(&inner);
+    }
+
+    // ---- YouAddViaDebrid ------------------------------------------------------------------------------------
+
+    /// Offered only while a key is held. One torrent is one job: the same hash twice answers `DUPLICATE`.
+    pub fn add(&self, source: &str, svc: Service, opts: AddOptions, now_secs: i64) -> Result<String, EngineError> {
+        if !self.tokens.has(svc) {
+            return Err(sign_in_error(svc));
+        }
+        let hash = match parse_source(source)? {
+            Parsed::Magnet(m) => m.info_hash,
+            // A web address or a .torrent file's hash needs the torrent engine; a later part reads it. Until then
+            // only magnets go through a service.
+            _ => return Err(EngineError::new(ErrorCode::Unsupported, "Send a magnet link to a debrid service")),
+        };
+        let pol = self.policy();
+        let mut inner = self.inner.lock();
+        if let Some(existing) = inner.jobs.values().find(|j| j.infohash == hash && !j.phase.is_over()) {
+            return Err(EngineError::duplicate(existing.id.clone()));
+        }
+        let id = self.new_id();
+        let mut job = Job::new(id.clone(), svc, source.trim().to_string(), hash, now_secs);
+        job.approved = opts.approved;
+        job.only_files = opts.only_files;
+        job.folder = opts
+            .folder
+            .filter(|f| !f.trim().is_empty())
+            .unwrap_or_else(|| self.default_folder.to_string_lossy().into_owned());
+        let _ = pol;
+        inner.jobs.insert(id.clone(), job);
+        self.save_locked(&inner);
+        Ok(id)
+    }
+
+    // ---- the user's taps --------------------------------------------------------------------------------------
+
+    fn user_event(&self, id: &str, ev: Event) -> Result<(), EngineError> {
+        let me = self.get(id).ok_or_else(EngineError::not_found)?;
+        let _ = me;
+        if self.apply(id, ev) {
+            Ok(())
+        } else {
+            Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
+        }
+    }
+
+    pub fn approve(&self, id: &str) -> Result<(), EngineError> {
+        self.user_event(id, Event::Approve)
+    }
+
+    pub fn retry(&self, id: &str) -> Result<(), EngineError> {
+        self.user_event(id, Event::TryAgain)
+    }
+
+    /// YouCancel. Removes the link downloads that are not finished; the copy comes off the service in the poller.
+    pub fn cancel(&self, id: &str) -> Result<(), EngineError> {
+        let before = self.get(id).ok_or_else(EngineError::not_found)?;
+        self.user_event(id, Event::Cancel)?;
+        for c in &before.children {
+            if self.host.child_state(&c.download_id) != ChildState::Finished {
+                self.host.remove_child(&c.download_id, true);
+            }
+        }
+        self.with(id, |j, _| j.children.retain(|c| self.host.child_state(&c.download_id) == ChildState::Finished));
+        Ok(())
+    }
+
+    /// YouUseMaglevInstead: in one locked call the job goes to `cancelling` and the torrent engine starts on the same
+    /// source. If the engine refuses, nothing changes.
+    pub fn hand_to_torrent(&self, id: &str) -> Result<String, EngineError> {
+        let pol = self.policy();
+        let mut inner = self.inner.lock();
+        let job = inner.jobs.get_mut(id).ok_or_else(EngineError::not_found)?;
+        if !(job.phase.is_stopped() || job.phase == Phase::Cloud) {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
+        }
+        let torrent = self.host.add_torrent(&job.source, &job.folder)?;
+        job.apply(Event::UseMaglev, &pol);
+        let children: Vec<Child> = std::mem::take(&mut job.children);
+        self.save_locked(&inner);
+        drop(inner);
+        for c in children {
+            self.host.remove_child(&c.download_id, true);
+        }
+        Ok(torrent)
+    }
+
+    /// "Send again" on a job whose copy is gone from the service: the same as adding the torrent anew.
+    pub fn resend(&self, id: &str) -> Result<(), EngineError> {
+        let ok = self
+            .with(id, |j, _| {
+                let gone = j.phase == Phase::Failed
+                    && j.error.as_ref().map(|e| e.code == "DEBRID_GONE" || e.code == "DEBRID_OTHER_ACCOUNT").unwrap_or(false);
+                if gone {
+                    let (id, service, source, hash, at) = (j.id.clone(), j.service, j.source.clone(), j.infohash.clone(), j.added_at);
+                    let (folder, only) = (j.folder.clone(), j.only_files.clone());
+                    *j = Job::new(id, service, source, hash, at);
+                    j.folder = folder;
+                    j.only_files = only;
+                }
+                gone
+            })
+            .ok_or_else(EngineError::not_found)?;
+        if ok {
+            Ok(())
+        } else {
+            Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
+        }
+    }
+
+    /// "Choose files": by key, or `None` for all of them. A guard on `GetLink`; it changes no rule.
+    pub fn choose_files(&self, id: &str, keys: Option<Vec<String>>) -> Result<(), EngineError> {
+        self.with(id, |j, _| {
+            let all: Vec<String> = j.files.iter().map(|f| f.key.clone()).collect();
+            let chosen = match keys {
+                Some(k) => k.into_iter().filter(|k| all.contains(k)).collect::<Vec<_>>(),
+                None => all,
+            };
+            if chosen.is_empty() {
+                return Err(EngineError::new(ErrorCode::InvalidArgument, "Pick at least one file"));
+            }
+            j.chosen = Some(chosen);
+            Ok(())
+        })
+        .ok_or_else(EngineError::not_found)?
+    }
+
+    // ---- answers (one step each) -----------------------------------------------------------------------------
+
+    /// LookupAnswers.
+    pub fn on_lookup(&self, id: &str, cached: Cached) -> bool {
+        self.apply(id, Event::Looked(cached))
+    }
+
+    /// Add, step one: save `sent` before the request leaves, so a lost answer is looked up before another add.
+    pub fn begin_add(&self, id: &str) -> Option<Job> {
+        self.with(id, |j, _| {
+            if j.phase == Phase::Adding && j.service_id.is_none() && !j.sent {
+                j.sent = true;
+                Some(j.clone())
+            } else {
+                None
+            }
+        })
+        .flatten()
+    }
+
+    /// Add, step two: the answer came back with the service's id.
+    pub fn on_added(&self, id: &str, copy: super::client::Copy) -> bool {
+        let name = copy.name.clone();
+        let size = copy.size;
+        let ready = copy.ready;
+        self.with(id, |j, pol| {
+            if j.name.is_empty() && !name.is_empty() {
+                j.name = name;
+            }
+            if size > 0 && j.total_size.is_none() {
+                j.total_size = Some(size);
+            }
+            j.apply(Event::Added { service_id: copy.id, ready }, pol)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn on_add_not_cached(&self, id: &str) -> bool {
+        self.apply(id, Event::AddNotCached)
+    }
+
+    /// LookUpCopy.
+    pub fn on_found(&self, id: &str, found: Option<Found>) -> bool {
+        self.apply(id, Event::CopyFound(found))
+    }
+
+    /// CloudFinishes: the service has the files. Saves them with the job; one file is chosen by itself.
+    pub fn on_cloud_ready(&self, id: &str, files: Vec<ServiceFile>, name: &str, size: u64) -> bool {
+        self.with(id, |j, pol| {
+            Self::set_files(j, files, name, size);
+            j.apply(Event::CloudReady, pol)
+        })
+        .unwrap_or(false)
+    }
+
+    fn set_files(j: &mut Job, files: Vec<ServiceFile>, name: &str, size: u64) {
+        if j.name.is_empty() && !name.is_empty() {
+            j.name = name.to_string();
+        }
+        let total: u64 = files.iter().map(|f| f.size).sum();
+        j.total_size = Some(if size > 0 { size } else { total });
+        j.files = files
+            .into_iter()
+            .map(|f| JobFile { key: f.path.clone(), path: f.path, size: f.size, service_id: f.id })
+            .collect();
+        if let Some(only) = &j.only_files {
+            let keys: Vec<String> = j.files.iter().filter(|f| only.contains(&f.path)).map(|f| f.key.clone()).collect();
+            if !keys.is_empty() {
+                j.chosen = Some(keys);
+            }
+        }
+    }
+
+    /// Any failed call. A "bad token" answer stops every job of the service and forgets the key; a busy service waits;
+    /// a full account or a refused network is a question; everything else is the job's reason to stop.
+    pub fn on_error(&self, id: &str, e: DebridError, now_ms: i64) {
+        let svc = e.service;
+        let pol = self.policy();
+        let mut je = job_error(&e);
+        match e.code {
+            DebridCode::SignIn => {
+                if let Some(t) = self.tokens.get(svc) {
+                    self.bad.lock().insert(svc, t);
+                }
+                self.tokens.set(svc, "");
+                let mut inner = self.inner.lock();
+                for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
+                    j.apply(Event::BadToken(je.clone()), &pol);
+                }
+                self.save_locked(&inner);
+            }
+            DebridCode::Unavailable => self.transient(id, &e, now_ms),
+            DebridCode::Confirm | DebridCode::NetworkRefused | DebridCode::Limit | DebridCode::Quota => {
+                if e.code == DebridCode::Confirm && self.confirmed.lock().insert(svc) {
+                    // First time: confirm the new place by email.
+                } else if e.code == DebridCode::Confirm {
+                    // A repeat: the network itself is refused.
+                    let n = DebridError::new(svc, DebridCode::NetworkRefused, e.http_status, e.service_code.clone());
+                    je = job_error(&n);
+                }
+                self.with(id, |j, pol| {
+                    if j.phase == Phase::Adding {
+                        // A refused add means nothing was added.
+                        j.sent = false;
+                    }
+                    if !j.apply(Event::Refused(je.clone()), pol) {
+                        // A job with a copy (polling) just tries again later.
+                        j.failures += 1;
+                        j.retry_at_ms = Some(now_ms + 60_000);
+                    }
+                });
+            }
+            _ => {
+                self.with(id, |j, pol| {
+                    if j.phase == Phase::Adding {
+                        j.sent = false;
+                    }
+                    j.apply(Event::Fail(je), pol);
+                });
+            }
+        }
+    }
+
+    /// The service did not answer, or said it is busy: keep the phase and try again after a growing wait.
+    fn transient(&self, id: &str, e: &DebridError, now_ms: i64) {
+        self.with(id, |j, _| {
+            j.failures += 1;
+            let jitter = (now_ms % 1000) as f64 / 1000.0;
+            let d = retry_delay(j.failures - 1, e.retry_after, jitter);
+            j.retry_at_ms = Some(now_ms + d.as_millis() as i64);
+            if j.failures >= 2 {
+                j.error = Some(job_error(e));
+            }
+        });
+    }
+
+    fn ok_call(&self, id: &str) {
+        self.with(id, |j, _| {
+            j.failures = 0;
+            j.retry_at_ms = None;
+            if j.error.as_ref().map(|e| e.code == "DEBRID_UNAVAILABLE").unwrap_or(false) {
+                j.error = None;
+            }
+        });
+    }
+
+    // ---- the poller --------------------------------------------------------------------------------------------
+
+    /// One round: advance every job one step. Calls to a service wait while the network rules block them.
+    pub async fn tick(&self, now_ms: i64) {
+        if self.host.blocked() {
+            return;
+        }
+        let ids: Vec<String> = self.inner.lock().jobs.keys().cloned().collect();
+        for id in ids {
+            self.advance(&id, now_ms).await;
+        }
+        self.prune(now_ms / 1000);
+    }
+
+    /// True while some job waits on the service. The wait worker runs only then.
+    pub fn is_waiting(&self) -> bool {
+        self.inner.lock().jobs.values().any(|j| j.phase == Phase::Cloud)
+    }
+
+    /// True while any job still needs the poller.
+    pub fn has_work(&self) -> bool {
+        self.inner.lock().jobs.values().any(|j| j.phase.is_active() || j.phase.is_removing())
+    }
+
+    fn prune(&self, now_secs: i64) {
+        let mut inner = self.inner.lock();
+        let before = inner.jobs.len();
+        inner.jobs.retain(|_, j| !(j.phase.is_over() && !j.still_on_service && now_secs - j.added_at > 7 * 86_400));
+        if inner.jobs.len() != before {
+            self.save_locked(&inner);
+        }
+    }
+
+    pub async fn advance(&self, id: &str, now_ms: i64) {
+        let Some(job) = self.get(id) else { return };
+        if job.retry_at_ms.map(|t| t > now_ms).unwrap_or(false) {
+            return;
+        }
+        match job.phase {
+            Phase::Ask if self.settings.lock().not_cached == NotCached::Maglev => {
+                let _ = self.hand_to_torrent(id);
+            }
+            Phase::Checking => self.step_check(&job, now_ms).await,
+            Phase::Adding => self.step_add(&job, now_ms).await,
+            Phase::Cloud => self.step_cloud(&job, now_ms).await,
+            Phase::Ready => self.step_links(&job, now_ms).await,
+            Phase::Downloading => self.step_children(&job),
+            Phase::Dropping | Phase::Cancelling | Phase::Cleaning => self.step_remove(&job, now_ms).await,
+            _ => {}
+        }
+    }
+
+    async fn step_check(&self, job: &Job, now: i64) {
+        let Some(tok) = self.token(job.service) else { return };
+        match self.client.look(job.service, &tok, &job.infohash).await {
+            Ok((c, _files)) => {
+                self.ok_call(&job.id);
+                self.on_lookup(&job.id, c);
+            }
+            Err(e) => self.on_error(&job.id, e, now),
+        }
+    }
+
+    async fn step_add(&self, job: &Job, now: i64) {
+        let Some(tok) = self.token(job.service) else { return };
+        let svc = job.service;
+        // A job that sent an add without saving the answer, one that comes back from "Sign in again" with an id, and
+        // a job that has not looked yet: look the copy up by hash first.
+        if job.sent || job.service_id.is_some() || !job.looked_up {
+            match self.client.find_copy(svc, &tok, &job.infohash).await {
+                Ok(found) => {
+                    self.ok_call(&job.id);
+                    let f = found.map(|c| Found { service_id: c.id, ready: c.ready, existing: !job.sent && job.service_id.is_none() });
+                    self.on_found(&job.id, f);
+                }
+                Err(e) => self.on_error(&job.id, e, now),
+            }
+            return;
+        }
+        let Some(j) = self.begin_add(&job.id) else { return };
+        let source = match self.read_source(&j) {
+            Ok(s) => s,
+            Err(e) => return self.on_error(&job.id, e, now),
+        };
+        let only_if_cached = starts_with_lookup(svc) && !(j.approved || self.policy().always_wait);
+        match self.client.add(svc, &tok, &source, &j.infohash, only_if_cached).await {
+            Ok(AddOutcome::Added(c)) => {
+                self.ok_call(&job.id);
+                self.on_added(&job.id, c);
+            }
+            Ok(AddOutcome::NotCached) => {
+                self.ok_call(&job.id);
+                self.with(&job.id, |j, _| j.sent = false);
+                self.on_add_not_cached(&job.id);
+            }
+            // The answer may be lost with the add already made: `sent` stays, and the next step looks it up.
+            Err(e) => self.on_error(&job.id, e, now),
+        }
+    }
+
+    fn read_source(&self, j: &Job) -> Result<Source, DebridError> {
+        if j.source.to_ascii_lowercase().starts_with("magnet:") || !j.source.starts_with('/') {
+            return Ok(Source::Magnet(j.source.clone()));
+        }
+        let bytes = std::fs::read(&j.source).map_err(|_| DebridError::new(j.service, DebridCode::InvalidSource, None, None))?;
+        let name = Path::new(&j.source).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "a.torrent".into());
+        Ok(Source::File { name, bytes })
+    }
+
+    fn poll_every(&self, job: &Job, now_ms: i64) -> i64 {
+        let viewed = now_ms - self.viewed_ms.load(Ordering::Relaxed) < 30_000;
+        if viewed {
+            15_000
+        } else if now_ms / 1000 - job.added_at > 3600 {
+            300_000
+        } else {
+            60_000
+        }
+    }
+
+    async fn step_cloud(&self, job: &Job, now: i64) {
+        if self.next_poll.lock().get(&job.id).map(|t| *t > now).unwrap_or(false) {
+            return;
+        }
+        let (Some(tok), Some(sid)) = (self.token(job.service), job.service_id.clone()) else { return };
+        self.next_poll.lock().insert(job.id.clone(), now + self.poll_every(job, now));
+        match self.client.status(job.service, &tok, &sid).await {
+            Ok(Status::Ready { files, name, size, .. }) => {
+                self.ok_call(&job.id);
+                self.on_cloud_ready(&job.id, files, &name, size);
+            }
+            Ok(Status::Working { progress, no_peers, name, size }) => {
+                self.ok_call(&job.id);
+                self.with(&job.id, |j, _| {
+                    j.cloud_progress = progress;
+                    j.no_peers = no_peers;
+                    if j.name.is_empty() && !name.is_empty() {
+                        j.name = name;
+                    }
+                    if size > 0 {
+                        j.total_size = Some(size);
+                    }
+                });
+            }
+            Ok(Status::Failed(code)) => {
+                self.ok_call(&job.id);
+                self.on_error(&job.id, DebridError::new(job.service, code, None, None), now);
+            }
+            Err(e) => self.on_error(&job.id, e, now),
+        }
+    }
+
+    /// Drops children the user removed from Transfers. A job with none left is cancelled.
+    fn reap_gone(&self, job: &Job) -> Job {
+        let gone: Vec<String> = job
+            .children
+            .iter()
+            .filter(|c| self.host.child_state(&c.download_id) == ChildState::Gone)
+            .map(|c| c.file_key.clone())
+            .collect();
+        if gone.is_empty() {
+            return job.clone();
+        }
+        self.with(&job.id, |j, _| {
+            j.children.retain(|c| !gone.contains(&c.file_key));
+            if let Some(ch) = j.chosen.as_mut() {
+                ch.retain(|k| !gone.contains(k));
+            }
+        });
+        let now = self.get(&job.id).unwrap_or_else(|| job.clone());
+        if now.children.is_empty() && now.chosen.as_ref().map(|c| c.is_empty()).unwrap_or(false) {
+            let _ = self.cancel(&job.id);
+        }
+        self.get(&job.id).unwrap_or(now)
+    }
+
+    /// GetLink: one file at a time, a fresh link for a child that needs one, a new link download for a file that has
+    /// none. Every chosen file running or finished moves the job to `downloading`.
+    async fn step_links(&self, job: &Job, now: i64) {
+        let job = self.reap_gone(job);
+        if job.phase != Phase::Ready {
+            return;
+        }
+        let (Some(tok), Some(copy_id)) = (self.token(job.service), job.service_id.clone()) else { return };
+        if job.files.is_empty() {
+            match self.client.status(job.service, &tok, &copy_id).await {
+                Ok(Status::Ready { files, name, size, .. }) => {
+                    self.ok_call(&job.id);
+                    self.with(&job.id, |j, _| Self::set_files(j, files, &name, size));
+                }
+                Ok(Status::Working { .. }) => {}
+                Ok(Status::Failed(code)) => self.on_error(&job.id, DebridError::new(job.service, code, None, None), now),
+                Err(e) => self.on_error(&job.id, e, now),
+            }
+            return;
+        }
+        if job.needs_choice() {
+            return;
+        }
+        for f in job.wanted_files() {
+            let child = job.children.iter().find(|c| c.file_key == f.key);
+            let state = child.map(|c| self.host.child_state(&c.download_id));
+            match state {
+                Some(ChildState::Running) | Some(ChildState::Finished) => continue,
+                Some(ChildState::NeedsLink) => {
+                    let did = child.map(|c| c.download_id.clone()).unwrap_or_default();
+                    if self.last_refresh.lock().get(&did).map(|t| now - *t < 600_000).unwrap_or(false) {
+                        continue;
+                    }
+                    self.get_link(&job, f, Some(did), &tok, &copy_id, now).await;
+                    return self.finish_links(&job.id);
+                }
+                _ => {
+                    self.get_link(&job, f, None, &tok, &copy_id, now).await;
+                    return self.finish_links(&job.id);
+                }
+            }
+        }
+        self.apply(&job.id, Event::LinkGot);
+    }
+
+    /// After one link was got: when every chosen file now runs or is finished, the job moves on at once.
+    fn finish_links(&self, id: &str) {
+        let Some(job) = self.get(id) else { return };
+        if job.phase != Phase::Ready || job.needs_choice() {
+            return;
+        }
+        let linked = job.wanted_files().iter().all(|f| {
+            job.children
+                .iter()
+                .find(|c| c.file_key == f.key)
+                .map(|c| matches!(self.host.child_state(&c.download_id), ChildState::Running | ChildState::Finished))
+                .unwrap_or(false)
+        });
+        if linked {
+            self.apply(id, Event::LinkGot);
+        }
+    }
+
+    async fn get_link(&self, job: &Job, f: &JobFile, child: Option<String>, tok: &Token, copy_id: &str, now: i64) {
+        let sf = ServiceFile { id: f.service_id.clone(), path: f.path.clone(), size: f.size };
+        let key = format!("{}\0{}", job.id, f.key);
+        let delayed = self.delayed.lock().get(&key).cloned();
+        let link = match delayed {
+            Some(d) => match self.client.link_delayed(tok, &d).await {
+                Ok(Some(u)) => {
+                    self.delayed.lock().remove(&key);
+                    Ok(Link::Url(u))
+                }
+                Ok(None) => return,
+                Err(e) => {
+                    self.delayed.lock().remove(&key);
+                    Err(e)
+                }
+            },
+            None => self.client.link(job.service, tok, copy_id, &sf).await,
+        };
+        let url = match link {
+            Ok(Link::Url(u)) => u,
+            Ok(Link::Delayed(d)) => {
+                self.delayed.lock().insert(key, d);
+                return;
+            }
+            Err(e) => return self.on_error(&job.id, e, now),
+        };
+        self.ok_call(&job.id);
+        match child {
+            Some(did) => {
+                self.last_refresh.lock().insert(did.clone(), now);
+                match self.host.refresh_child(&did, &url).await {
+                    Ok(()) => {
+                        self.with(&job.id, |j, _| j.link_refusals = 0);
+                    }
+                    Err(e) if e.code == ErrorCode::FileChanged => {
+                        let je = JobError {
+                            code: "FILE_CHANGED".into(),
+                            message: format!("{}'s copy of this file changed", job.service.display()),
+                            http_status: None,
+                            service_code: None,
+                        };
+                        self.apply(&job.id, Event::Fail(je));
+                    }
+                    Err(_) => {
+                        let n = self.with(&job.id, |j, _| {
+                            j.link_refusals += 1;
+                            j.link_refusals
+                        });
+                        if n.unwrap_or(0) >= 3 {
+                            let e = DebridError::new(job.service, DebridCode::Refused, None, None);
+                            self.apply(&job.id, Event::Fail(job_error(&e)));
+                        }
+                    }
+                }
+            }
+            None => {
+                let parts = safe_segments(&f.path);
+                let name = parts.last().cloned().unwrap_or_else(|| "download".to_string());
+                let mut folder = PathBuf::from(&job.folder);
+                if job.files.len() > 1 {
+                    for s in safe_segments(&job.name) {
+                        folder.push(s);
+                    }
+                }
+                for s in parts.iter().take(parts.len().saturating_sub(1)) {
+                    folder.push(s);
+                }
+                match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy()) {
+                    Ok(did) => {
+                        self.with(&job.id, |j, _| {
+                            j.children.retain(|c| c.file_key != f.key);
+                            j.children.push(Child { file_key: f.key.clone(), download_id: did });
+                        });
+                    }
+                    Err(e) => {
+                        let je = JobError { code: e.code.as_str().to_string(), message: e.message, http_status: e.http_status, service_code: None };
+                        self.apply(&job.id, Event::Fail(je));
+                    }
+                }
+            }
+        }
+    }
+
+    /// BytesArrive and Finishes happen in the link downloader. Here the job learns that every chosen file is in, or
+    /// that a link stopped.
+    fn step_children(&self, job: &Job) {
+        let job = self.reap_gone(job);
+        if job.phase != Phase::Downloading {
+            return;
+        }
+        let wanted: Vec<&JobFile> = job.wanted_files();
+        let states: Vec<ChildState> = wanted
+            .iter()
+            .map(|f| {
+                job.children
+                    .iter()
+                    .find(|c| c.file_key == f.key)
+                    .map(|c| self.host.child_state(&c.download_id))
+                    .unwrap_or(ChildState::Gone)
+            })
+            .collect();
+        if states.iter().any(|s| matches!(s, ChildState::NeedsLink | ChildState::Gone)) {
+            self.apply(&job.id, Event::LinkStopped);
+        } else if !states.is_empty() && states.iter().all(|s| *s == ChildState::Finished) {
+            self.apply(&job.id, Event::ChildrenFinished);
+        }
+    }
+
+    /// RemoveCopy. A copy Maglev did not add stays. Without a usable key nothing is sent.
+    async fn step_remove(&self, job: &Job, now: i64) {
+        if job.phase == Phase::Cancelling {
+            for c in &job.children {
+                if self.host.child_state(&c.download_id) != ChildState::Finished {
+                    self.host.remove_child(&c.download_id, true);
+                }
+            }
+        }
+        let Some(tok) = self.token(job.service) else {
+            self.apply(&job.id, Event::RemoveSkipped);
+            return;
+        };
+        let svc = job.service;
+        let mut copy = job.service_id.clone();
+        if copy.is_none() && job.sent {
+            // An add went out without its answer saved: find the copy by hash first.
+            match self.client.find_copy(svc, &tok, &job.infohash).await {
+                Ok(Some(c)) => copy = Some(c.id),
+                Ok(None) => {}
+                Err(e) => return self.on_remove_error(job, e, now),
+            }
+        }
+        let Some(copy_id) = copy.filter(|_| job.added_by_maglev || job.sent) else {
+            self.apply(&job.id, Event::Removed);
+            return;
+        };
+        match self.client.remove(svc, &tok, &copy_id).await {
+            Ok(()) => {
+                self.ok_call(&job.id);
+                self.apply(&job.id, Event::Removed);
+            }
+            Err(e) => self.on_remove_error(job, e, now),
+        }
+    }
+
+    fn on_remove_error(&self, job: &Job, e: DebridError, now: i64) {
+        match e.code {
+            DebridCode::SignIn | DebridCode::Unavailable => self.on_error(&job.id, e, now),
+            // Another reason: the job ends and says the copy is still on the service.
+            _ => {
+                self.with(&job.id, |j, pol| {
+                    j.apply(Event::Removed, pol);
+                    j.still_on_service = true;
+                });
+            }
+        }
+    }
+
+    // ---- what the app sees -----------------------------------------------------------------------------------
+
+    /// `debridJobs` of the snapshot. Reading it marks the screen as watched, so the poller speeds up for a while.
+    pub fn snapshots(&self, now_ms: i64) -> Vec<Value> {
+        self.viewed_ms.store(now_ms, Ordering::Relaxed);
+        let inner = self.inner.lock();
+        let mut jobs: Vec<&Job> = inner.jobs.values().collect();
+        jobs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        jobs.into_iter()
+            .map(|j| {
+                let phase = if j.phase == Phase::Cancelled { "cancelled" } else { j.phase_name() };
+                let files: Vec<Value> = j
+                    .files
+                    .iter()
+                    .map(|f| {
+                        let chosen = match &j.chosen {
+                            Some(k) => k.contains(&f.key),
+                            None => j.files.len() == 1,
+                        };
+                        let download_id = j.children.iter().find(|c| c.file_key == f.key).map(|c| c.download_id.clone());
+                        json!({ "key": f.key, "path": f.path, "size": f.size, "chosen": chosen, "download_id": download_id })
+                    })
+                    .collect();
+                json!({
+                    "id": j.id,
+                    "service": j.service.as_str(),
+                    "name": j.name,
+                    "phase": phase,
+                    "cloud_progress": j.cloud_progress,
+                    "no_peers": j.no_peers,
+                    "files": files,
+                    "total_size": j.total_size,
+                    "error": j.error.as_ref().map(|e| json!({ "code": e.code, "message": e.message })),
+                    "retry_at_ms": j.retry_at_ms,
+                    "still_on_service": j.still_on_service,
+                    "added_at": j.added_at,
+                })
+            })
+            .collect()
+    }
+
+    /// `debridAccounts` of the snapshot: Kotlin learns about a bad key here and saves the mark.
+    pub fn account_states(&self) -> Vec<Value> {
+        let bad = self.bad.lock();
+        [Service::TorBox, Service::AllDebrid]
+            .into_iter()
+            .filter(|s| self.tokens.has(*s) || bad.contains_key(s))
+            .map(|s| json!({ "service": s.as_str(), "state": if bad.contains_key(&s) { "sign_in" } else { "ok" } }))
+            .collect()
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub fn retry_wait(attempt: u32) -> Duration {
+        retry_delay(attempt, None, 0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::client::fake::Fake;
+    use super::*;
+
+    const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+    const MAGNET: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    const KEY: &str = "fixture-key-not-real";
+    const LINK: &str = "https://cdn.example.test/dl/secret-link-123";
+
+    #[derive(Default)]
+    struct FakeHost {
+        children: Mutex<HashMap<String, ChildState>>,
+        started: Mutex<Vec<(String, String, String)>>,
+        refreshed: Mutex<Vec<String>>,
+        removed: Mutex<Vec<String>>,
+        torrents: Mutex<Vec<String>>,
+    }
+
+    impl Host for FakeHost {
+        fn start_child(&self, url: &str, job_id: &str, file_key: &str, _name: &str, _folder: &str) -> Result<String, EngineError> {
+            let id = format!("dl_{}", self.children.lock().len() + 1);
+            self.children.lock().insert(id.clone(), ChildState::Running);
+            self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string()));
+            Ok(id)
+        }
+        fn refresh_child<'a>(&'a self, download_id: &'a str, _url: &'a str) -> BoxFut<'a, Result<(), EngineError>> {
+            self.refreshed.lock().push(download_id.to_string());
+            self.children.lock().insert(download_id.to_string(), ChildState::Running);
+            Box::pin(async { Ok(()) })
+        }
+        fn child_state(&self, id: &str) -> ChildState {
+            self.children.lock().get(id).copied().unwrap_or(ChildState::Gone)
+        }
+        fn remove_child(&self, id: &str, _delete: bool) {
+            self.children.lock().remove(id);
+            self.removed.lock().push(id.to_string());
+        }
+        fn add_torrent(&self, source: &str, _folder: &str) -> Result<String, EngineError> {
+            self.torrents.lock().push(source.to_string());
+            Ok("t1".into())
+        }
+        fn blocked(&self) -> bool {
+            false
+        }
+    }
+
+    struct Rig {
+        jobs: Arc<DebridJobs>,
+        net: Arc<Fake>,
+        host: Arc<FakeHost>,
+        dir: PathBuf,
+        tokens: &'static Tokens,
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-debrid-jobs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rig_in(dir: PathBuf, settings: Settings) -> Rig {
+        let net = Arc::new(Fake::default());
+        let host = Arc::new(FakeHost::default());
+        let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
+        let jobs = DebridJobs::load(&dir, &dir.join("dl"), host.clone(), Client::new(net.clone()), tokens, settings, 100);
+        Rig { jobs, net, host, dir, tokens }
+    }
+
+    fn rig(name: &str) -> Rig {
+        rig_in(tmp(name), Settings::default())
+    }
+
+    fn only_job(r: &Rig) -> Job {
+        r.jobs.inner.lock().jobs.values().next().cloned().unwrap()
+    }
+
+    const TB_NOT_FOUND_LIST: &str = r#"{"success":true,"detail":"x","data":[]}"#;
+    const TB_CACHED: &str = r#"{"success":true,"detail":"x","data":[{"hash":"0123456789abcdef0123456789abcdef01234567","name":"n","size":10}]}"#;
+    const TB_CREATED: &str = r#"{"success":true,"detail":"Added","data":{"hash":"x","torrent_id":42,"name":"n"}}"#;
+    const TB_READY_ONE: &str = r#"{"success":true,"detail":"x","data":{"id":42,"hash":"0123456789abcdef0123456789abcdef01234567","name":"movie","size":10,"progress":1,"download_state":"cached","download_present":true,"files":[{"id":0,"name":"movie/a.mkv","size":10}]}}"#;
+    const TB_LINK: &str = r#"{"success":true,"detail":"x","data":"https://cdn.example.test/dl/secret-link-123"}"#;
+    const TB_OK: &str = r#"{"success":true,"detail":"x","data":null}"#;
+    const BAD_TOKEN: &str = r#"{"success":false,"error":"BAD_TOKEN","detail":"x","data":null}"#;
+    const AD_EMPTY: &str = r#"{"status":"success","data":{"magnets":[]}}"#;
+    const AD_UP_NOT_READY: &str = r#"{"status":"success","data":{"magnets":[{"hash":"0123456789abcdef0123456789abcdef01234567","name":"n","size":5,"ready":false,"id":77}]}}"#;
+    const AD_UP_READY: &str = r#"{"status":"success","data":{"magnets":[{"hash":"0123456789abcdef0123456789abcdef01234567","name":"n","size":5,"ready":true,"id":77}]}}"#;
+    const AD_OK: &str = r#"{"status":"success","data":{"message":"Magnet was successfully deleted"}}"#;
+
+    async fn ticks(r: &Rig, n: usize) {
+        static CLOCK: AtomicI64 = AtomicI64::new(1_000_000);
+        for _ in 0..n {
+            r.jobs.tick(CLOCK.fetch_add(700_000, Ordering::SeqCst)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn torbox_cached_torrent_goes_all_the_way_and_removes_its_copy() {
+        let r = rig("torbox-happy");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", TB_CACHED);
+        r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+        r.net.on("torbox.createtorrent", TB_CREATED);
+        r.net.on("torbox.mylist", TB_READY_ONE);
+        r.net.on("torbox.requestdl", TB_LINK);
+        r.net.on("torbox.controltorrent", TB_OK);
+        // checking, find copy, add, status, link, then the file arrives, then cleaning.
+        ticks(&r, 5).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
+        assert_eq!(r.host.started.lock()[0].0, LINK);
+        // The link is in memory and the child only; the job file never holds it.
+        let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
+        assert!(!saved.contains("secret-link") && !saved.contains(KEY));
+        // KeepUntilDone: nothing was removed while the file downloads.
+        assert_eq!(r.net.count("torbox.controltorrent"), 0);
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert_eq!(r.net.count("torbox.controltorrent"), 1);
+        assert_eq!(r.jobs.snapshots(1)[0]["id"], id);
+    }
+
+    #[tokio::test]
+    async fn torbox_not_cached_asks_without_adding_anything() {
+        let r = rig("torbox-ask");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", r#"{"success":true,"detail":"x","data":[]}"#);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Ask);
+        assert_eq!(r.net.count("torbox.createtorrent"), 0);
+        // NoSlotWithoutTap: the setting "Fetch it there" is the other way past the question.
+        r.jobs.approve(&only_job(&r).id).unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Adding);
+    }
+
+    // AskLeavesNothing: AllDebrid adds to look, and the copy is deleted before the question.
+    #[tokio::test]
+    async fn alldebrid_look_only_copy_is_deleted_before_asking() {
+        let r = rig("ad-ask");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("alldebrid.magnet_status", AD_EMPTY);
+        r.net.on("alldebrid.magnet_upload", AD_UP_NOT_READY);
+        r.net.on("alldebrid.magnet_delete", AD_OK);
+        ticks(&r, 4).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Ask);
+        assert!(j.service_id.is_none());
+        assert_eq!(r.net.count("alldebrid.magnet_delete"), 1);
+    }
+
+    // OneCopy: a lost answer is looked up by hash and never added a second time.
+    #[tokio::test]
+    async fn a_lost_add_answer_never_adds_twice() {
+        let r = rig("ad-lost");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        r.net.on("alldebrid.magnet_status", AD_EMPTY);
+        r.net.fail("alldebrid.magnet_upload", DebridError::unreachable(Service::AllDebrid));
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert!(j.sent, "sent is saved before the request goes out");
+        // The restart: the job comes back from disk with `sent` still set.
+        let saved = store::load(&r.dir, 1);
+        assert!(saved[0].sent);
+        // The service did make its copy. The next step finds it by hash (the list holds it now).
+        r.net.on(
+            "alldebrid.magnet_status",
+            r#"{"status":"success","data":{"magnets":[{"id":77,"statusCode":4,"hash":"0123456789abcdef0123456789abcdef01234567"}]}}"#,
+        );
+        ticks(&r, 2).await;
+        assert_eq!(r.net.count("alldebrid.magnet_upload"), 1);
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("77"));
+        assert!(!only_job(&r).sent);
+    }
+
+    // RevokedNeverLoops: one "bad token" answer, no more calls, and the same key handed over again changes nothing.
+    #[tokio::test]
+    async fn a_bad_token_answers_once_then_the_job_waits_for_sign_in() {
+        let r = rig("bad-token");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", BAD_TOKEN);
+        ticks(&r, 3).await;
+        assert_eq!(only_job(&r).phase, Phase::SignIn);
+        assert_eq!(r.net.log.lock().len(), 1);
+        assert!(!r.tokens.has(Service::TorBox));
+        assert_eq!(r.jobs.account_states()[0]["state"], "sign_in");
+        // A restart hands the same key back: still signed out.
+        r.jobs.set_token(Service::TorBox, KEY);
+        assert_eq!(only_job(&r).phase, Phase::SignIn);
+        // A new key starts the job again from the beginning.
+        r.jobs.set_token(Service::TorBox, "another-fixture-key");
+        assert_eq!(only_job(&r).phase, Phase::Checking);
+    }
+
+    // DisconnectForgets: no key is left and no job runs on the account.
+    #[tokio::test]
+    async fn disconnect_cancels_jobs_and_forgets_the_key() {
+        let r = rig("disconnect");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.set_token(Service::TorBox, "");
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert!(!r.tokens.has(Service::TorBox));
+        ticks(&r, 2).await;
+        assert!(r.net.log.lock().is_empty());
+        // OnlyConnectedService: with no key, adding answers "sign in".
+        let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
+        assert_eq!(e.code.as_str(), "DEBRID_SIGN_IN");
+    }
+
+    // MaglevStarts: a file that was downloading waits for a fresh link, and its job record is read from disk.
+    #[tokio::test]
+    async fn restart_turns_downloading_into_ready_and_refreshes_the_link() {
+        let r = rig("restart");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        let id = only_job(&r).id;
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Downloading;
+            j.service_id = Some("42".into());
+            j.added_by_maglev = true;
+            j.files = vec![JobFile { key: "movie/a.mkv".into(), path: "movie/a.mkv".into(), size: 10, service_id: "0".into() }];
+            j.children = vec![Child { file_key: "movie/a.mkv".into(), download_id: "dl_9".into() }];
+        });
+        let dir = r.dir.clone();
+        let r2 = rig_in(dir, Settings::default());
+        assert_eq!(only_job(&r2).phase, Phase::Ready);
+        r2.jobs.set_token(Service::TorBox, KEY);
+        // The child lost its link with the process (it waits in needs_link).
+        r2.host.children.lock().insert("dl_9".into(), ChildState::NeedsLink);
+        r2.net.on("torbox.requestdl", TB_LINK);
+        ticks(&r2, 2).await;
+        assert_eq!(r2.host.refreshed.lock().as_slice(), ["dl_9"]);
+        assert_eq!(only_job(&r2).phase, Phase::Downloading);
+        // ResumeNotRestart: a fresh link never made a new download.
+        assert!(r2.host.started.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_repeat_alldebrid_confirm_becomes_network_refused() {
+        let r = rig("confirm");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        let blocked = r#"{"status":"error","error":{"code":"AUTH_BLOCKED","message":"m"}}"#;
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("alldebrid.magnet_status", blocked);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Limit);
+        assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_CONFIRM");
+        r.jobs.retry(&only_job(&r).id).unwrap();
+        r.net.on("alldebrid.magnet_status", blocked);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_NETWORK_REFUSED");
+    }
+
+    #[tokio::test]
+    async fn a_busy_service_backs_off_and_keeps_the_phase() {
+        let r = rig("busy");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.fail("torbox.checkcached", DebridError::unreachable(Service::TorBox));
+        r.jobs.tick(1_000_000).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Checking);
+        assert!(j.retry_at_ms.unwrap() >= 1_005_000);
+        // Not yet: the job waits.
+        r.jobs.tick(1_001_000).await;
+        assert_eq!(r.net.log.lock().len(), 1);
+    }
+
+    // NoDoubleDownload: handing a stopped job to the torrent engine removes the copy and the job ends.
+    #[tokio::test]
+    async fn use_maglev_instead_starts_the_torrent_and_removes_the_copy() {
+        let r = rig("use-maglev");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("alldebrid.magnet_status", AD_EMPTY);
+        r.net.on("alldebrid.magnet_upload", AD_UP_NOT_READY);
+        r.net.on("alldebrid.magnet_delete", AD_OK);
+        ticks(&r, 4).await;
+        assert_eq!(only_job(&r).phase, Phase::Ask);
+        let t = r.jobs.hand_to_torrent(&only_job(&r).id).unwrap();
+        assert_eq!(t, "t1");
+        assert_eq!(only_job(&r).phase, Phase::Cancelling);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert_eq!(r.host.torrents.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_not_cached_setting_maglev_hands_over_by_itself() {
+        let r = rig_in(tmp("auto-maglev"), Settings { not_cached: NotCached::Maglev, remove_done: true });
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", r#"{"success":true,"detail":"x","data":[]}"#);
+        ticks(&r, 4).await;
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert_eq!(r.host.torrents.lock().len(), 1);
+        assert_eq!(r.net.count("torbox.createtorrent"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_copy_already_on_the_account_is_used_and_never_removed() {
+        let r = rig("existing");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on(
+            "alldebrid.magnet_status",
+            r#"{"status":"success","data":{"magnets":[{"id":5,"statusCode":4,"hash":"0123456789abcdef0123456789abcdef01234567"}]}}"#,
+        );
+        ticks(&r, 1).await;
+        let j = only_job(&r);
+        assert_eq!((j.phase, j.added_by_maglev), (Phase::Ready, false));
+        r.jobs.with(&j.id, |j, _| j.phase = Phase::Cleaning);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert_eq!(r.net.count("alldebrid.magnet_delete"), 0);
+        let _ = AD_UP_READY;
+    }
+
+    #[tokio::test]
+    async fn a_second_add_of_the_same_torrent_is_a_duplicate() {
+        let r = rig("dup");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
+        assert_eq!((e.code, e.id.as_deref()), (ErrorCode::Duplicate, Some(id.as_str())));
+        let _ = HASH;
+    }
+}

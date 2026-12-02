@@ -9,8 +9,12 @@
 //! and `tokens`.
 
 pub mod alldebrid;
+pub mod client;
 pub mod errors;
 pub mod http;
+pub mod jobs;
+pub mod machine;
+pub mod store;
 pub mod time;
 pub mod tokens;
 pub mod torbox;

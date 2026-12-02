@@ -62,6 +62,10 @@ pub enum ErrorCode {
     StreamUnsupported,
     /// Stream downloads: joining the video and audio failed (Kotlin reported it).
     MuxFailed,
+    /// A debrid service said no. The wire code is one of the `DEBRID_*` codes (or `INVALID_SOURCE`) from
+    /// `debrid::errors::DebridCode::as_str`.
+    #[serde(skip)]
+    Debrid(crate::debrid::errors::DebridCode),
 }
 
 /// Copy of the stream errors. `scripts/test-stream-contract.js` checks these strings.
@@ -106,6 +110,7 @@ impl ErrorCode {
             ErrorCode::StreamLive => "STREAM_LIVE",
             ErrorCode::StreamUnsupported => "STREAM_UNSUPPORTED",
             ErrorCode::MuxFailed => "MUX_FAILED",
+            ErrorCode::Debrid(c) => c.as_str().unwrap_or("DEBRID_UNKNOWN"),
         }
     }
 }
