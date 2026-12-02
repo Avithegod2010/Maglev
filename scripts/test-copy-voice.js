@@ -199,6 +199,78 @@ async function main() {
   const teaching = fs.readFileSync(path.join(root, 'components/transfers/TeachingEmptyState.tsx'), 'utf8');
   check('TeachingEmptyState reads its words from copy.ts', /constants\/copy/.test(teaching) && !/>\s*\n\s*Paste a magnet/.test(teaching));
 
+  // ---- copy only from codes (video sites and sign-in) ----
+  // Rule T: the engine's own text is named `debugMessage`, so the type checker finds every reader. Only the files below may
+  // read it, each for a Rust or engine message in plain English (a link probe, a torrent action), never for a video-site or
+  // sign-in result: those screens build their words from the code (`videoSiteErrorMessage`, `signInBlock`).
+  const DEBUG_MESSAGE_ALLOWED = {
+    'utils/crashLog.ts': 'the debug log, which writes it after DebugLogRedactor',
+    'context/EngineContext.tsx': 'the INTERNAL wrap writes it, engineError carries it for Rust-coded failures',
+    'utils/assistant/toolRunner.ts': 'an empty placeholder for the assistant when the engine call itself threw',
+    'app/(tabs)/index.tsx': 'Rust message of a torrent action',
+    'app/add-torrent.tsx': 'Rust message of adding a torrent',
+    'app/torrent/[id].tsx': 'Rust message of a torrent action',
+    'app/download/[id].tsx': 'engine message of a link download action',
+    'app/add-download.tsx': 'link probe and add errors (Rust, plain English); the video-site read reads its code copy',
+    'app/download-options.tsx': 'adding the download (Rust, plain English); the video-site read reads its code copy',
+    'components/subtitles/SubtitleSheet.tsx': 'the folder toast of openFolder (Rust); the banners are rewritten to code copy in the sheet change',
+    'components/transfers/useDownloadActions.ts': 'Rust message of a transfer action',
+    'utils/addErrorNotice.ts': 'the stopped-engine notice reads the reason a failed restart gives (Rust, plain English)',
+    'components/transfers/resumeRules.ts': 'the file-health hold shows the engine\'s own sentence',
+    'components/browser/foundBatch.ts': 'carries the add error of a batch item',
+    'components/browser/StreamSheet.tsx': 'stream probe and add errors (Rust)',
+    'components/browser/startFound.ts': 'carries the probe or add error to its caller',
+    'components/browser/FoundDownload.tsx': 'link probe and add errors (Rust)',
+    'components/detail/DoneActions.tsx': 'Rust message of a file action',
+    'components/detail/sheets.tsx': 'Rust message of a file action',
+    'components/detail/playActions.ts': 'Rust message of a play action',
+    'components/detail/useTorrentDetail.ts': 'Rust message of a detail action',
+  };
+  const tsFiles = [...walk(path.join(root, 'app')), ...walk(path.join(root, 'components')), ...walk(path.join(root, 'context')), ...walk(path.join(root, 'utils'))];
+  const debugReaders = tsFiles.map(rel).filter((f) => /\bdebugMessage\b/.test(fs.readFileSync(path.join(root, f), 'utf8')));
+  check('rule T: only allow-listed files touch debugMessage', debugReaders.every((f) => f in DEBUG_MESSAGE_ALLOWED), debugReaders.filter((f) => !(f in DEBUG_MESSAGE_ALLOWED)).join(', '));
+  check('rule T: the video-site and sign-in screens that were rewritten never read it', ['app/choose-videos.tsx', 'components/transfers/VideoWorkBanners.tsx', 'utils/videoSites.ts', 'utils/signIn.ts', 'utils/videoPlaylist.ts'].every((f) => !debugReaders.includes(f)));
+  check('rule T: EngineResult names the engine text debugMessage, not message', /debugMessage: string;/.test(fs.readFileSync(path.join(root, 'modules/maglev-engine/src/MaglevEngine.types.ts'), 'utf8').split('export type EngineResult')[1].split('export type NativeEncryption')[0]));
+  const bridgeSrc = fs.readFileSync(path.join(root, 'modules/maglev-engine/src/MaglevNativeBridge.ts'), 'utf8');
+  check('rule T: the bridge moves Kotlin\'s message to debugMessage in one place', /function withDebugMessage/.test(bridgeSrc) && /withDebugMessage\(camelizeKeys/.test(bridgeSrc));
+
+  // Rule C: copy holds no code, no yt-dlp text and no extractor tag.
+  const CODE_RE = /\b[A-Z]+_[A-Z_]+\b/;
+  const LEAK_RE = /ERROR:|\[[a-z]+(:[a-z]+)?\]/;
+  const exported = [];
+  for (const [name, value] of Object.entries(copy)) {
+    if (value && (typeof value === 'object' || typeof value === 'function' || typeof value === 'string')) collect(value, [name], 'any', exported);
+  }
+  const vs = await import('../utils/videoSites.ts');
+  for (const [code, text] of Object.entries(vs.VIDEO_SITE_MESSAGES)) exported.push({ path: `VIDEO_SITE_MESSAGES.${code}`, kind: 'any', text });
+  const quickText = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt'), 'utf8');
+  const errFns = quickText.slice(quickText.indexOf('fun errorTitle'), quickText.indexOf('enum class ErrorStep'));
+  // Only the text right of `->` (the `when` keys are codes on purpose).
+  for (const m of errFns.matchAll(/->\s*(?:if\s*\([^)]*\)\s*)?"((?:[^"\\]|\\.)*)"/g)) exported.push({ path: 'QuickShareText.error*', kind: 'any', text: m[1] });
+  check('rule C: copy was collected (copy.ts, VIDEO_SITE_MESSAGES, QuickShareText)', exported.length > 400, String(exported.length));
+  const leaks = exported.filter((e) => CODE_RE.test(e.text) || LEAK_RE.test(e.text));
+  check('rule C: no copy string holds an error code, "ERROR:" or an extractor tag', leaks.length === 0, '\n    ' + leaks.map((l) => `${l.path}: ${l.text}`).join('\n    '));
+
+  // Rule K: Kotlin never logs or notifies from a `.message`.
+  function ktFiles(dir, out = []) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) ktFiles(p, out);
+      else if (e.name.endsWith('.kt')) out.push(p);
+    }
+    return out;
+  }
+  const KT = path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine');
+  const ktBad = [];
+  for (const f of [...ktFiles(path.join(KT, 'videosites')), ...ktFiles(path.join(KT, 'share'))]) {
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/\bLog\.[a-z]\(|\bsetContentTitle\(|\bsetContentText\(/g)) {
+      const call = balanced(src, m.index + m[0].length - 1, '(', ')');
+      if (/\.message\b/.test(call)) ktBad.push(`${path.relative(KT, f)}: ${call.replace(/\s+/g, ' ').slice(0, 100)}`);
+    }
+  }
+  check('rule K: no Log call or notification text takes a .message', ktBad.length === 0, '\n    ' + ktBad.join('\n    '));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);
