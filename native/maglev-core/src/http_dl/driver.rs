@@ -1408,6 +1408,19 @@ impl Downloads {
         self.state_of(id)
     }
 
+    /// A secret-link (debrid) download that ended on a bad status (404, 410, ...) waits for a fresh link instead of
+    /// staying failed. The part file, the size and the validator stay, so `refresh_url` resumes from the same byte.
+    /// Returns false for any other download or state.
+    pub fn expire_link(self: &Arc<Self>, id: &str) -> bool {
+        let ok = self
+            .update(id, |r, _| r.secret_link && r.state == State::Error(DlError::HttpStatus))
+            .unwrap_or(false);
+        if ok {
+            self.dispatch(id, Event::LinkDied);
+        }
+        ok
+    }
+
     pub fn is_needs_link(&self, id: &str) -> bool {
         self.state_of(id) == Some(State::NeedsLink)
     }
@@ -4657,6 +4670,139 @@ mod link_refused_tests {
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- a link that dies in the middle of the file ----
+
+    /// What the flaky server does: the first full GET sends `CUT` bytes and drops the connection, and from then on
+    /// every request answers 404 until `alive` is set again. `ranges` logs the Range header of each GET.
+    struct Flaky {
+        dead: std::sync::atomic::AtomicBool,
+        cut_armed: std::sync::atomic::AtomicBool,
+        ranges: std::sync::Mutex<Vec<String>>,
+    }
+
+    const CUT: usize = 1000;
+
+    async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let range = text.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("range").then(|| v.trim().to_string())
+        });
+        if st.dead.load(SeqCst) {
+            sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let body: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        if range.as_deref() == Some("bytes=0-0") {
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(&body[..1]).await?;
+            return sock.shutdown().await;
+        }
+        st.ranges.lock().unwrap().push(range.clone().unwrap_or_default());
+        let start = range
+            .as_deref()
+            .and_then(|r| r.strip_prefix("bytes="))
+            .and_then(|r| r.strip_suffix('-'))
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        let head = if start == 0 {
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n")
+        } else {
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                FILE_LEN - start,
+                FILE_LEN - 1
+            )
+        };
+        sock.write_all(head.as_bytes()).await?;
+        if start == 0 && st.cut_armed.swap(false, SeqCst) {
+            sock.write_all(&body[..CUT]).await?;
+            sock.flush().await?;
+            st.dead.store(true, SeqCst);
+            return sock.shutdown().await;
+        }
+        sock.write_all(&body[start..]).await?;
+        sock.shutdown().await
+    }
+
+    async fn serve_flaky() -> (u16, Arc<Flaky>) {
+        let st = Arc::new(Flaky {
+            dead: std::sync::atomic::AtomicBool::new(false),
+            cut_armed: std::sync::atomic::AtomicBool::new(true),
+            ranges: std::sync::Mutex::new(Vec::new()),
+        });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let st3 = st2.clone();
+                tokio::spawn(async move {
+                    let _ = flaky_answer(sock, st3).await;
+                });
+            }
+        });
+        (port, st)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_secret_download_that_hits_a_404_mid_file_resumes_from_the_same_byte_on_a_fresh_link() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tmpdir("deadlink");
+        let (port, st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let url = format!("http://127.0.0.1:{port}/a.bin");
+        let id = d.add(&url, r#"{"segments":1,"secret_link":true}"#).unwrap().id;
+        let snap = wait_state(&d, "error").await;
+        assert_eq!(snap["error"]["code"], "HTTP_STATUS");
+        let held = snap["downloaded"].as_u64().unwrap();
+        assert!(held > 0 && (held as usize) < FILE_LEN, "held {held}");
+
+        // Only a secret-link download in that error can wait for a link.
+        assert!(d.expire_link(&id));
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+        assert!(!d.expire_link(&id));
+
+        st.dead.store(false, SeqCst);
+        d.refresh_url(&id, &format!("{url}?fresh=1"), "{}").await.unwrap();
+        wait_state(&d, "finished").await;
+        let got = std::fs::read(dir.join("a.bin")).unwrap();
+        let want: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        assert_eq!(got, want);
+        // The request after the dead link asked for the rest of the file, not the whole of it.
+        let last = st.ranges.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last, format!("bytes={held}-"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_download_that_is_not_a_secret_link_stays_failed_on_a_404() {
+        let dir = tmpdir("deadlink-plain");
+        let (port, _st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+        wait_state(&d, "error").await;
+        assert!(!d.expire_link(&id));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

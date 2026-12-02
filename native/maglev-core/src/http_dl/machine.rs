@@ -160,6 +160,9 @@ pub enum Event {
     Stalled { attempts: u32 },
     /// Extra: process start for a download that was added with `paused: true` and never ran.
     RestoreStartPaused,
+    /// Extra: a secret-link (debrid) download whose link answered 404 or another bad status. Only a fresh link helps,
+    /// and the bytes already on disk stay for it.
+    LinkDied,
     /// Extra: restart of a download that needs a password, cookie or signed link that was never saved.
     SecretsLost,
     /// Extra: `UserRetry` while governance blocks. Goes to the pause instead of the network.
@@ -333,6 +336,9 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             vec![Effect::RenamePart, Effect::MediaScan, Effect::NotifyFinished],
         ),
         (S::Verifying, E::HashBad) => (S::Error(DlError::ChecksumMismatch), vec![Effect::KeepFile]),
+
+        // Extra: the link is dead, the bytes are not.
+        (S::Error(DlError::HttpStatus), E::LinkDied) => (S::NeedsLink, vec![Effect::KeepPart]),
 
         (S::NeedsLink, E::NewLink { matches: true }) => (S::Queued, vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: false }) => (S::Error(DlError::FileChanged), vec![]),
@@ -781,6 +787,14 @@ mod tests {
     #[test]
     fn a_stalled_error_can_be_retried() {
         assert_eq!(step(S::Error(DlError::Stalled), E::UserRetry), (S::Resolving, vec![F::Probe]));
+    }
+
+    #[test]
+    fn a_dead_link_goes_to_needs_link_keeping_the_part_and_only_from_a_status_error() {
+        assert_eq!(step(S::Error(DlError::HttpStatus), E::LinkDied), (S::NeedsLink, vec![F::KeepPart]));
+        for s in [S::Downloading, S::Finished, S::NeedsLink, S::Error(DlError::Network), S::Error(DlError::FileChanged), S::Gone] {
+            assert_eq!(step(s, E::LinkDied), (s, vec![]), "{s:?}");
+        }
     }
 
     #[test]

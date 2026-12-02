@@ -53,6 +53,8 @@ pub trait Host: Send + Sync {
     fn child_state(&self, download_id: &str) -> ChildState;
     /// Run a child that stopped on a network or stall error again, on the same link.
     fn retry_child(&self, download_id: &str);
+    /// A child that ended on a bad status waits for a fresh link, bytes kept. False when it cannot (not in that state).
+    fn expire_child(&self, download_id: &str) -> bool;
     /// The downloads that carry this job's id, as `(download id, file key)`. A start that the app's death cut off
     /// before the job saved it is found this way.
     fn children_of(&self, job_id: &str) -> Vec<(String, String)>;
@@ -977,22 +979,32 @@ impl DebridJobs {
                     self.host.retry_child(&did);
                     return self.finish_links(&job.id);
                 }
-                // The server says the file is not at this link (404, 410, ...). The download that holds it can't take
-                // a new link in that state, so the file starts again from a fresh link. Three in a row stop the job.
+                // The server says the file is not at this link (404, 410, ...). The download waits for a fresh link
+                // and keeps its bytes. Three in a row stop the job. A fresh link that works resets the count only
+                // when the download then carries on, so the count survives the refresh below.
                 Some(ChildState::LinkDead) => {
                     let did = child.map(|c| c.download_id.clone()).unwrap_or_default();
-                    let n = self.with(&job.id, |j, _| {
-                        j.link_refusals += 1;
-                        j.link_refusals
-                    });
-                    if n.unwrap_or(0) >= 3 {
+                    let n = self
+                        .with(&job.id, |j, _| {
+                            j.link_refusals += 1;
+                            j.link_refusals
+                        })
+                        .unwrap_or(0);
+                    if n >= 3 {
                         let e = DebridError::new(job.service, DebridCode::Refused, None, None);
                         self.apply(&job.id, Event::Fail(job_error(&e)));
                         return;
                     }
-                    self.host.remove_child(&did, true);
-                    self.with(&job.id, |j, _| j.children.retain(|c| c.download_id != did));
-                    self.get_link(&job, f, None, &tok, &copy_id, now).await;
+                    if self.host.expire_child(&did) {
+                        self.last_refresh.lock().remove(&did);
+                        self.get_link(&job, f, Some(did), &tok, &copy_id, now).await;
+                        self.with(&job.id, |j, _| j.link_refusals = j.link_refusals.max(n));
+                    } else {
+                        // Not a download that can wait for a link: start the file again.
+                        self.host.remove_child(&did, true);
+                        self.with(&job.id, |j, _| j.children.retain(|c| c.download_id != did));
+                        self.get_link(&job, f, None, &tok, &copy_id, now).await;
+                    }
                     return self.finish_links(&job.id);
                 }
                 Some(ChildState::Broken(code)) => {
@@ -1334,6 +1346,7 @@ mod tests {
         removed: Mutex<Vec<String>>,
         torrents: Mutex<Vec<String>>,
         retried: Mutex<Vec<String>>,
+        expired: Mutex<Vec<String>>,
         orphans: Mutex<Vec<(String, String, String)>>,
         refresh_error: Mutex<Option<ErrorCode>>,
     }
@@ -1375,6 +1388,16 @@ mod tests {
         fn retry_child(&self, id: &str) {
             self.children.lock().insert(id.to_string(), ChildState::Running);
             self.retried.lock().push(id.to_string());
+        }
+        fn expire_child(&self, id: &str) -> bool {
+            let mut c = self.children.lock();
+            if c.get(id) == Some(&ChildState::LinkDead) {
+                c.insert(id.to_string(), ChildState::NeedsLink);
+                self.expired.lock().push(id.to_string());
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -1840,7 +1863,7 @@ mod tests {
 
     // H7: a child in an error is not "running".
     #[tokio::test]
-    async fn a_dead_link_starts_the_file_again_and_a_broken_child_stops_the_job() {
+    async fn a_dead_link_gets_a_fresh_link_keeping_its_bytes_and_a_broken_child_stops_the_job() {
         let r = rig("h7");
         r.jobs.set_token(Service::TorBox, KEY);
         let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
@@ -1849,8 +1872,11 @@ mod tests {
         r.net.on("torbox.requestdl", TB_LINK);
         ticks(&r, 3).await;
         assert_eq!(only_job(&r).phase, Phase::Downloading);
-        assert_eq!(r.host.removed.lock().as_slice(), ["dl_9"]);
-        assert_eq!(r.host.started.lock().len(), 1);
+        // The same download takes the new link: nothing removed, nothing started.
+        assert_eq!(r.host.expired.lock().as_slice(), ["dl_9"]);
+        assert_eq!(r.host.refreshed.lock().as_slice(), ["dl_9"]);
+        assert!(r.host.removed.lock().is_empty());
+        assert!(r.host.started.lock().is_empty());
 
         let r = rig("h7-broken");
         r.jobs.set_token(Service::TorBox, KEY);
@@ -2043,5 +2069,76 @@ mod tests {
         assert_eq!(safe_segments("../x/./y"), ["x", "y"]);
         assert!(clean_segment(&"é".repeat(200)).len() <= 255);
         assert_eq!(clean_segment("..."), "_");
+    }
+
+    // NoDoubleDownload at the entry: the torrent engine refuses a hash a debrid job holds, and the other way round.
+    #[tokio::test]
+    async fn add_torrent_is_refused_while_a_debrid_job_holds_the_hash() {
+        let r = rig("no-double-1");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        let e = crate::debrid::host::refuse_if_debrid_owns(&r.jobs, MAGNET).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Duplicate);
+        // A different torrent is not affected.
+        let other = "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert!(crate::debrid::host::refuse_if_debrid_owns(&r.jobs, other).is_ok());
+    }
+
+    #[tokio::test]
+    async fn add_torrent_is_allowed_once_the_debrid_job_is_over() {
+        let r = rig("no-double-2");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Cancelled);
+        assert!(only_job(&r).phase.is_over());
+        assert!(crate::debrid::host::refuse_if_debrid_owns(&r.jobs, MAGNET).is_ok());
+    }
+
+    #[test]
+    fn debrid_add_is_refused_when_maglev_already_has_the_torrent() {
+        let known = "0123456789abcdef0123456789abcdef01234567";
+        let e = crate::debrid::host::refuse_if_in_maglev(MAGNET, |id| id == known).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Duplicate);
+        assert_eq!(e.message, "This torrent is already in Maglev.");
+        assert!(crate::debrid::host::refuse_if_in_maglev(MAGNET, |_| false).is_ok());
+    }
+
+    // The hand-off goes through the unchecked add, so the hash the job still holds does not refuse it.
+    #[tokio::test]
+    async fn hand_off_is_not_refused_by_the_job_that_holds_the_hash() {
+        let r = rig("no-double-3");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("alldebrid.magnet_status", AD_EMPTY);
+        r.net.on("alldebrid.magnet_status", AD_EMPTY);
+        r.net.on("alldebrid.magnet_upload", AD_UP_NOT_READY);
+        r.net.on("alldebrid.magnet_delete", AD_OK);
+        ticks(&r, 4).await;
+        assert!(r.jobs.has_hash("0123456789abcdef0123456789abcdef01234567"));
+        assert!(r.jobs.hand_to_torrent(&only_job(&r).id).is_ok());
+    }
+
+    // A link that dies three times in a row, even right after each fresh one, stops the job.
+    #[tokio::test]
+    async fn three_dead_links_in_a_row_stop_the_job() {
+        let r = rig("dead-three");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        set_downloading(&r, &id, &["a.mkv"], &[("a.mkv", "dl_9")]);
+        for _ in 0..3 {
+            r.net.on("torbox.requestdl", TB_LINK);
+        }
+        for round in 1..=3 {
+            r.host.children.lock().insert("dl_9".into(), ChildState::LinkDead);
+            ticks(&r, 3).await;
+            if round < 3 {
+                assert_eq!(only_job(&r).phase, Phase::Downloading, "round {round}");
+                assert_eq!(only_job(&r).link_refusals, round, "round {round}");
+            }
+        }
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Failed);
+        assert_eq!(r.host.expired.lock().len(), 2);
+        assert!(r.host.removed.lock().is_empty());
     }
 }
