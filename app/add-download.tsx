@@ -13,7 +13,7 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { FoundItem } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, ExperimentalTag, RadioCard, Screen, TextField } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ProgressBar, RadioCard, Screen, TextField } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
@@ -46,6 +46,12 @@ function splitName(name: string): { base: string; ext: string } {
   return { base: name.slice(0, i), ext: name.slice(i) };
 }
 
+/** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
+const PAGE_READ_MS = 20_000;
+
+/** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED']);
+
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
 const PART_OPTIONS: { value: DownloadParts; label: string }[] = PART_CHOICES.map((n) => ({ value: n, label: String(n) }));
@@ -68,6 +74,9 @@ export default function AddDownloadScreen() {
   const [noVideo, setNoVideo] = useState(false);
   // The read failed on the video support that came with the app: the error offers Update now.
   const [readerOld, setReaderOld] = useState(false);
+  // The read is a guess on a link that isn't on the video-site list (the check called it a page): it says so while it
+  // works and gives up after PAGE_READ_MS.
+  const [pageRead, setPageRead] = useState(false);
   // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
   const [siteCode, setSiteCode] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
@@ -124,6 +133,7 @@ export default function AddDownloadScreen() {
     setNotAFile(false);
     setNoVideo(false);
     setReaderOld(false);
+    setPageRead(false);
     setAddError(null);
     setAddStopped(false);
     setStreamItem(null);
@@ -135,12 +145,30 @@ export default function AddDownloadScreen() {
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
   const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false): Promise<boolean> => {
+    setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     readIdRef.current = readId;
-    const res = await maglevEngine.videoSitesResolve(input, readId, fresh);
+    // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
+    // The cancel only lets go of this screen's hold on the read. When another caller (a background job) is reading
+    // the same link the read joins that one and keeps running for it, so the wait must end here, not on the answer.
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const deadline = quiet
+      ? new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (readIdRef.current === readId) void maglevEngine.videoSitesCancel(readId);
+            resolve(null);
+          }, PAGE_READ_MS);
+        })
+      : null;
+    const answer = maglevEngine.videoSitesResolve(input, readId, fresh);
+    const res = deadline ? await Promise.race([answer, deadline]) : await answer;
+    if (timer) clearTimeout(timer);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return true;
+    if (!res || (quiet && timedOut)) return false;
     if (res.ok) {
       let raw: { formats?: unknown } | null = null;
       let info: VideoSiteInfo | null = null;
@@ -160,6 +188,8 @@ export default function AddDownloadScreen() {
       }
       // A page that lists no format at all has no video. One that lists formats Maglev can't save may still play in the browser.
       const none = !Array.isArray(raw?.formats) || raw.formats.length === 0;
+      // On a page that isn't a known video site, no formats is just a page: it ends as a page link always did.
+      if (quiet && none) return false;
       setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
       setNoVideo(none);
       setNotAFile(!none);
@@ -167,7 +197,9 @@ export default function AddDownloadScreen() {
       setPhase('error');
       return true;
     }
-    if (quiet && (res.code === 'SITE_NOT_SUPPORTED' || res.code === 'VIDEO_SITES_UNAVAILABLE')) return false;
+    // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
+    // gets its own message. Every other failure is "no video here" and ends as a page link always did.
+    if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '')) return false;
     setSiteCode(res.code ?? null);
     setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
     setNotAFile(errorOffersBrowser(res.code));
@@ -235,8 +267,12 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
-      // A web page that isn't a known video site may still hold a video: try it before giving up.
-      if ((res.code ?? '').toUpperCase() === 'NOT_A_FILE' && (await readSite(input, mine, true))) return;
+      // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
+      // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
+      // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
+      const code = (res.code ?? '').toUpperCase();
+      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
+      if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
       setErrorView(probeErrorView(res.code, res.message, res.httpStatus));
@@ -452,7 +488,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Reading the video…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
       </Screen>
@@ -464,7 +503,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Checking the link…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">Checking the link…</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>
       </Screen>
@@ -766,6 +808,7 @@ const makeStyles = (c: ThemeColors) =>
     captionLink: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText, marginLeft: 4 },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

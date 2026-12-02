@@ -14,6 +14,7 @@ object QuickShareText {
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find videos on this page"
     const val CLOSE = "Close"
+    const val CANCEL = "Cancel"
     const val WEB_PAGE = "This is a web page, not a file"
     const val CHECKING = "Checking the link…"
     const val SERVER_BUSY = "The server is busy"

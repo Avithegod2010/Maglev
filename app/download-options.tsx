@@ -9,7 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -27,7 +27,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, videoSiteName, type SoundQuality, type VideoSiteOption,
+  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteOption,
 } from '../utils/videoSites';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
@@ -384,6 +384,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={close} />
         </View>
       </Screen>
@@ -431,7 +434,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
-  const siteName = videoSiteName(url) ?? info.site;
+  const siteName = siteDisplayName(url, info);
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
   return (
@@ -627,6 +630,7 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     headText: { flex: 1, gap: 2 },

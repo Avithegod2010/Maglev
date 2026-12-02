@@ -23,6 +23,8 @@ export interface ProgressCardProps {
   /** Read instead of the percent text. */
   percentLabel?: string;
   progress: number;
+  /** The amount is not known: the bar keeps moving instead of showing a fill. */
+  indeterminate?: boolean;
   tone: ProgressTone;
   barLabel: string;
   /** When set, the whole card reads as this one label. */
@@ -32,7 +34,7 @@ export interface ProgressCardProps {
 }
 
 /** The progress card both transfer pages (and the previews in the Download page sheet) draw: badge and percent, the bar, then what is under it. */
-export function ProgressCard({ badge, percent, percentLabel, progress, tone, barLabel, accessibilityLabel, children }: ProgressCardProps) {
+export function ProgressCard({ badge, percent, percentLabel, progress, indeterminate, tone, barLabel, accessibilityLabel, children }: ProgressCardProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -43,7 +45,7 @@ export function ProgressCard({ badge, percent, percentLabel, progress, tone, bar
           {percent}
         </Text>
       </View>
-      <ProgressBar progress={progress} tone={tone} accessibilityLabel={barLabel} />
+      <ProgressBar progress={progress} indeterminate={indeterminate} tone={tone} accessibilityLabel={barLabel} decorative={!!accessibilityLabel} />
       {children}
     </View>
   );

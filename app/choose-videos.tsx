@@ -6,7 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C } from '../constants/copy';
-import { Button, EmptyBlock, Screen, Sheet, TextField } from '../components/ui';
+import { Button, EmptyBlock, ProgressBar, Screen, Sheet, TextField } from '../components/ui';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
@@ -197,7 +197,10 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     return (
       <Screen title={C.title} onBack={onClose}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>{C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.reading}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
         </View>
       </Screen>
@@ -383,7 +386,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     return (
       <Screen title={C.title} onBack={onClose}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>{C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.reading}</Text>
         </View>
       </Screen>
     );
@@ -434,6 +437,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     header: { padding: spacing.lg, gap: spacing.md, alignItems: 'flex-start' },
     listTitle: { ...type.heading, fontSize: type.size.xl, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },

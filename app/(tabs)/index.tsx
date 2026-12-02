@@ -64,8 +64,6 @@ const LIST_END = 96;
 
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
-/** Indeterminate bars sweep this many times, then rest (an endless sweep keeps Android from going idle). */
-const LIST_SWEEPS = 3;
 
 /**
  * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
@@ -517,7 +515,7 @@ export default function TransfersScreen() {
     // A new nameLines re-renders the list, so FlashList measures the new card heights in the same pass.
     [renderTorrent, onDownloadPress, onDownloadAction, selectionMode, selectedIds, startDownloadSelection, onSwipeRemoveDownload, swipeEnabled, subtitleIcon, onDownloadSubtitles, showFileIcons, nameLines],
   );
-  const progressMotion = useMemo<ProgressMotion>(() => ({ active: focused, sweeps: LIST_SWEEPS }), [focused]);
+  const progressMotion = useMemo<ProgressMotion>(() => ({ active: focused, sweeps: null }), [focused]);
 
   const filtering = filter !== 'all' || query.trim().length > 0;
   const filterLabel = FILTERS.find((f) => f.id === filter)?.label ?? '';
