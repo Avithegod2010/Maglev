@@ -162,26 +162,35 @@ Kotlin sends a few fields the TS types don't include yet: `serviceBlocked` on `o
 
 ### Debrid services
 
-TorBox and AllDebrid, designed in [designs/debrid.md](designs/debrid.md) and modelled in [specs/debrid/](../specs/debrid/README.md). Rust (`native/maglev-core/src/debrid/`) makes every call to a service; Kotlin stores the keys (`debrid/DebridTokenStore.kt`, AES-GCM with an Android Keystore key) and hands them to Rust at every start; TS never holds a key except a pasted one on its way to Kotlin once. Nothing here is reachable from TS yet: the bridge methods arrive with the parts that build them, and this page lists them now so the shape is agreed first.
+TorBox and AllDebrid, designed in [designs/debrid.md](designs/debrid.md) and modelled in [specs/debrid/](../specs/debrid/README.md). Rust (`native/maglev-core/src/debrid/`) makes every call to a service; Kotlin stores the keys (`debrid/DebridTokenStore.kt`, AES-GCM with an Android Keystore key) and hands them to Rust at every start; TS never holds a key except a pasted one on its way to Kotlin once. The Rust and Kotlin sides of every method below exist (part 2). The `maglevEngine` functions that call them arrive with the TS bridge (part 3), so nothing here is reachable from TS yet.
 
 | Method | Goes to | Returns | Built in |
 |---|---|---|---|
-| `debridAccounts()` | Kotlin | `[{service, connected, state: 'ok' \| 'sign_in', name, plan, premiumUntil \| null, isTrial}]` | part 2 |
-| `debridConnectStart(service)`, `debridConnectPoll(service)`, `debridConnectCancel(service)` | Kotlin, then Rust | Sign-in by device code (TorBox) or PIN (AllDebrid). `Start` answers `{userCode, verifyUrl, expiresInSec, intervalSec}`; `Poll` answers `{state: 'waiting' \| 'connected' \| 'expired' \| 'denied'}`. Kotlin saves the key and strips it before answering. | part 2 |
-| `debridSaveKey(service, key)`, `debridDisconnect(service)`, `debridRefreshAccount(service)` | Kotlin, then Rust | `{name}` or `DEBRID_SIGN_IN`; nothing; one entry of `debridAccounts`. | part 2 |
-| `debridCheck(service, source)` | Rust | `{cached: 'yes' \| 'no' \| 'unknown', files: [{path, size}] \| null}`. AllDebrid always answers `unknown` without a call. | part 2 |
-| `addDebridTorrent(source, {service, onlyFiles, folder, approved})`, `debridJobAction(jobId, action)`, `debridChooseFiles(jobId, files \| 'all')`, `debridToTorrent(jobId)`, `debridRefreshLink(jobId, downloadId)` | Rust | The job and its actions. `action` is `fetch`, `retry`, `cancel` or `resend`. | part 2 |
+| `debridAccounts()` | Kotlin | `[{service, connected, state: 'ok' \| 'sign_in', name, plan, premiumUntil \| null, isTrial}]` | Kotlin: part 2, TS: part 3 |
+| `debridConnectStart(service)`, `debridConnectPoll(service)`, `debridConnectCancel(service)` | Kotlin, then Rust | Sign-in by device code (TorBox) or PIN (AllDebrid). `Start` answers `{userCode, verifyUrl, expiresInSec, intervalSec}`; `Poll` answers `{state: 'waiting' \| 'connected' \| 'expired' \| 'denied'}`. Kotlin saves the key and strips it before answering. | Kotlin `DebridAccounts.connect*`, TS part 3 |
+| `debridSaveKey(service, key)`, `debridDisconnect(service)`, `debridRefreshAccount(service)` | Kotlin, then Rust | `{name}` or `DEBRID_SIGN_IN`; nothing; one entry of `debridAccounts`. A refused key is marked bad. | Kotlin `DebridAccounts`, TS part 3 |
+| `debridCheck(service, source)` | Rust | `{cached: 'yes' \| 'no' \| 'unknown', files: [{path, size}] \| null}`. AllDebrid always answers `unknown` without a call. | Rust part 2, TS part 3 |
+| `addDebridTorrent(source, {service, onlyFiles, folder, approved})`, `debridJobAction(jobId, action)`, `debridChooseFiles(jobId, files \| 'all')`, `debridToTorrent(jobId)`, `debridRefreshLink(jobId, downloadId)` | Rust | `{jobId}` (or `DUPLICATE` with `id`); nothing; nothing; `{torrentId}`; nothing. `action` is `fetch`, `retry`, `cancel` or `resend` (`resend` only for a job whose copy is gone). A file choice is `'all'` or a list of file keys (the file's path). | Rust part 2, TS part 3 |
 
 JNI exports for debrid:
 
 | Export | Arguments | Built in |
 |---|---|---|
 | `nativeSetDebridToken` | `service` (`torbox` or `alldebrid`), `token`. An empty token forgets the key (a later part also cancels that service's jobs in the same call). Process-wide: it works before `nativeInit` and an engine restart keeps the keys. Answers `{ok:true}`, never the key. | part 1 |
-| `nativeDebridSignInStart`, `nativeDebridSignInPoll`, `nativeDebridSignInCancel`, `nativeDebridCheckKey`, `nativeDebridAccount`, and one export per Rust method above | | part 2 |
+| `nativeDebridSignInStart`, `nativeDebridSignInPoll`, `nativeDebridSignInCancel` | `service` | part 2 |
+| `nativeDebridCheckKey` | `service`, `key`. A pasted key: asks the service, saves nothing, answers the account (no key). | part 2 |
+| `nativeDebridAccount` | `service`. The held key's account. A `DEBRID_SIGN_IN` answer also marks the service signed out in `debridAccounts`. | part 2 |
+| `nativeAddDebridTorrent` | `source`, `optionsJson` (`service`, `only_files`, `folder`, `approved`). Magnet links only until a later part reads a .torrent file's hash. | part 2 |
+| `nativeDebridJobAction` | `id`, `action` | part 2 |
+| `nativeDebridChooseFiles` | `id`, `filesJson` | part 2 |
+| `nativeDebridToTorrent`, `nativeDebridRefreshLink` | `id` | part 2 |
+| `nativeDebridCheck` | `service`, `source` | part 2 |
 
 `nativeDebridSignInPoll` is the only export whose answer holds a key; Kotlin saves it and never forwards it to JS.
 
-Snapshot: `listTorrents()` and `onTelemetry` gain `debridJobs: DebridJobSnapshot[]` (shape in the design), and `DownloadSnapshot` gains `debridJobId?`. Config: `NativeConfig` gains `debrid_not_cached` (`ask`, `fetch`, `maglev`) and `debrid_remove_done` (bool), both returned by `nativeGetEffectiveConfig`. These arrive with the job store (part 2) and the settings keys (part 3).
+Snapshot: `nativeListTorrents` answers `debrid_jobs` (shape in the design; `phase` is one of `checking`, `adding`, `ask`, `limit`, `cloud`, `choose`, `ready`, `downloading`, `sign_in`, `failed`, `removing`, `done`, and `cancelled` for a job that was removed or disconnected) and `debrid_accounts: [{service, state: 'ok' | 'sign_in'}]`, which is how Kotlin learns a key was refused and saves the mark (`DebridAccounts.syncBadMarks`). Each link download gains `debrid_job_id` and `file_key`. `onTelemetry` carries the same fields from part 3. Config: `NativeConfig` has `debrid_not_cached` (`ask`, `fetch`, `maglev`; default `ask`) and `debrid_remove_done` (bool; default true), both live (no restart) and returned by `nativeGetEffectiveConfig`. The settings screen and `toNativeConfig` arrive in part 3.
+
+A link download started by a job is added through the existing link-download path with `secret_link: true`, `debrid_job_id` and `file_key`. Its saved record keeps only the link's scheme and host (an AllDebrid link carries its secret in the path), so after a restart it waits in `needs_link` and the job fetches a fresh link without asking the user. Rust's service errors reach callers as `DEBRID_*` codes (see the design's error table); `INVALID_SOURCE` stays the existing code.
 
 What leaves the phone, and never does: a key goes only to its own service (in an `Authorization` header; for TorBox `requestdl`, in the URL query, as TorBox's API requires). Rust logs a call as service, endpoint label, HTTP status and error code, and nothing else. `DebugLogRedactor` also removes `token=`, `apikey=` and `check=` values and the exact text of any saved key. `plugins/withBackupRules.js` keeps `maglev_debrid.xml` out of Android backup.
 
@@ -222,7 +231,7 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
 | `nativeSetDebridToken` | `service`, `token`. See [Debrid services](#debrid-services). |
 
-50 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+61 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
