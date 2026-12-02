@@ -182,9 +182,51 @@ object StorageManager {
 
     fun copiedUri(context: Context, id: String): String? = prefs(context).getString(copiedUriKey(id), null)
 
+    private const val KEY_TEMPS = "saf_temp_uris"
+    private val tempLock = Any()
+
+    /**
+     * Remembers a temp document Maglev created in a picked folder, before any byte is written. Startup removes exactly
+     * these URIs after an interrupted copy and never anything by name, so a user's own file can't be swept. Written
+     * with commit() so the entry is on disk before the copy can be killed.
+     */
+    fun recordTemp(context: Context, uri: String) = synchronized(tempLock) {
+        val p = prefs(context)
+        val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
+        if (next.add(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
+        Unit
+    }
+
+    /** Drops a temp document from the record once it is renamed or deleted. */
+    fun forgetTemp(context: Context, uri: String) = synchronized(tempLock) {
+        val p = prefs(context)
+        val next = HashSet(p.getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
+        if (next.remove(uri)) p.edit().putStringSet(KEY_TEMPS, next).commit()
+        Unit
+    }
+
+    fun recordedTemps(context: Context): Set<String> = synchronized(tempLock) {
+        HashSet(prefs(context).getStringSet(KEY_TEMPS, emptySet()) ?: emptySet())
+    }
+
+    private fun pendingFinalKey(id: String) = "pending_final:$id"
+
+    /** The final name a link copy is about to rename its verified temp to, so a retry after process death can adopt it. */
+    fun markPendingFinal(context: Context, id: String, name: String) {
+        prefs(context).edit().putString(pendingFinalKey(id), name).commit()
+    }
+
+    fun pendingFinal(context: Context, id: String): String? = prefs(context).getString(pendingFinalKey(id), null)
+
+    fun clearPendingFinal(context: Context, id: String) {
+        val p = prefs(context)
+        if (p.contains(pendingFinalKey(id))) p.edit().remove(pendingFinalKey(id)).apply()
+    }
+
     /** Forget every marker of a torrent, used when it is deleted. */
     fun clearCopied(context: Context, id: String) {
         val p = prefs(context)
+        clearPendingFinal(context, id)
         if (p.contains(copiedUriKey(id))) p.edit().remove(copiedUriKey(id)).apply()
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
         if (next.removeAll { it.startsWith("$id|") }) p.edit().putStringSet(KEY_COPIED, next).apply()

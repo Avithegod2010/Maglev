@@ -35,13 +35,13 @@ const safTemp = read(kt + 'storage/SafCopyTemp.kt');
 check('SAF copies stage under a .maglev.tmp name and rename only once complete (#387)',
   safTemp.includes('".maglev.tmp"')
   && saf.includes('SafCopyTemp.tempName')
-  && /DocumentsContract\.renameDocument\(context\.contentResolver,\s*tmp\.uri,\s*name\)/.test(saf)
-  && /DocumentsContract\.renameDocument\(context\.contentResolver,\s*tmp\.uri,\s*finalName\)/.test(saf));
-check('EngineHost sweeps leftover SAF temp files on startup before starting copies (#387)',
-  saf.includes('fun sweepTempFiles(')
-  && host.includes('SafStorageManager.sweepTempFiles(')
-  && /copyStagedTorrents[\s\S]{0,300}ensureSafTempSwept/.test(host)
-  && /copyStagedDownloads[\s\S]{0,300}ensureSafTempSwept/.test(host));
+  && saf.includes('DocumentsContract.renameDocument(')
+  && saf.includes('FLAG_SUPPORTS_RENAME'));
+check('EngineHost removes only the temp documents it recorded, in the background (#387)',
+  saf.includes('fun sweepRecordedTemps(')
+  && host.includes('SafStorageManager.sweepRecordedTemps(')
+  && host.includes('startSafTempSweep(c)')
+  && !saf.includes('fun sweepTempFiles('));
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll download-native checks passed');
