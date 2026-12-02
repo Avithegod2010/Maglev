@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Writes the two bundled data files the About pages read, so nothing is hand-written or fetched:
- *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + LAME, with licences
+ *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + LAME, with licences (texts of the LGPL ones in assets/licenses)
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
  * Other Rust crates are left out: their licences cannot be read offline, and we do not guess.
@@ -39,8 +39,15 @@ if (!field('license')) throw new Error('librqbit license not found in vendored C
 rows.push({ name: field('name'), version: field('version'), license: field('license'), url: field('repository') || '' });
 
 // LAME is compiled into the native library through the `mp3lame-sys` crate (pinned in native/maglev-core/Cargo.toml, which
-// carries LAME 4.0). LAME's licence terms ask for an acknowledgement with a link to its site.
-rows.push({ name: 'LAME', version: '4.0', license: 'LGPL-2.0-or-later', url: 'https://lame.sourceforge.io/' });
+// carries LAME 4.0). LAME is LGPL-2.0-or-later and the crate that builds it declares LGPL-3.0, so both texts are kept in
+// assets/licenses (like pixelarticons') and the row links to that folder. The library is linked statically and its source
+// is public, which is what lets anyone relink it.
+rows.push({
+  name: 'LAME',
+  version: '4.0',
+  license: 'LGPL-2.0-or-later, via mp3lame-sys (LGPL-3.0)',
+  url: 'https://github.com/Kaos599/Maglev/tree/main/assets/licenses',
+});
 
 rows.sort((a, b) => a.name.localeCompare(b.name));
 const q = (s) => JSON.stringify(s);
