@@ -157,7 +157,7 @@ The browser's ad blocker: Brave's adblock-rust in Rust, the lists and the update
   "lastUpdate": UpdateResult | null }   // the last Update now or daily run, not stored across restarts
 ```
 
-`UpdateResult`: `{kind, lists, hosts}`. `kind` is `upToDate` (every list answered 304), `updated` (at least one list went live; the new `updatedAt` times are the answer), `failed` (a host didn't answer: `hosts` names them, `lists` the lists) or `refused` (a list failed a check, the change cap or a canary: `lists` names them). A run that both refused and failed reports `failed`.
+`UpdateResult`: `{kind, lists, hosts}`. `kind` is `upToDate` (every list answered 304), `updated` (at least one list went live; the new `updatedAt` times are the answer), `failed` (a host didn't answer: `hosts` names them, `lists` the lists) or `refused` (a list failed a check or a canary: `lists` names them; a change held by the change cap is not reported). A run that both refused and failed reports `failed`.
 
 The view `MaglevBrowserView` has these for blocking:
 
@@ -360,7 +360,7 @@ Rust picks the code and writes a plain-English `message`. The app shows that mes
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
 | `FILTERS_UNREADABLE`, `FILTERS_WRITE`, `FILTERS_FORMAT`, `FILTERS_CANARY` | Rust (`filters`) | A list text on the phone can't be read; the engine file can't be written; `engine.bin` is damaged or from another adblock-rust version (Kotlin compiles the texts again); a new engine stopped blocking a known ad or blocked a plain page (the update or switch is refused). Never shown as they are: see "Filter lists" below. |
-| `LIST_INVALID`, `LIST_TOO_LARGE`, `LIST_CHANGED_TOO_MUCH` | Kotlin (`FilterStore`) | Filter list updates: not a filter list (HTML, too few rules, over 5% bad lines, under half the rules of the copy in use); over 10 MB; adds or removes over 5% of its rules in one update. The copy in use stays. |
+| `LIST_INVALID`, `LIST_TOO_LARGE`, `LIST_CHANGED_TOO_MUCH` | Kotlin (`FilterStore`) | Filter list updates: not a filter list (HTML, too few rules, over 5% bad lines, under half the rules of the copy in use); over 10 MB; adds or removes more of its rules in one update than the copy in use's age explains (5% plus 1% for every day since that copy was updated; the APK's own copies are exempt, since they are as old as the build). A change over the cap is held and shown as nothing: no red row, no "refused" line. The copy in use stays. |
 | `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
 
 `TRACKER`, `LOCAL_REDIRECT`, `BLOCKED`, `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` reach TS but are missing from the `EngineErrorCode` union; the copy code matches them as strings. `TRACKER` is typed on `SnapshotError.code`, and `DownloadError.code` lists `LOCAL_REDIRECT` and `BLOCKED` in an `Extract` over the union, which drops them. `STORAGE_UNAVAILABLE` and `FILE_TOO_LARGE` are typed nowhere. Add them to the union when you next touch it.

@@ -45,10 +45,13 @@ object FilterStore {
     private const val DEBOUNCE_MS = 500L
     /** Starts whose compile never finished before the APK's texts are used instead. */
     private const val MAX_TRIES = 2
-    /** A list may add or remove at most this share of its rules in one update... */
+    /** A list may add or remove at most this share of its rules in one update (more as its copy ages)... */
     private const val CHANGE_CAP = 0.05
     /** ...unless its own host has served such a change for this long. */
     private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
+    private const val DAY_MS = 24 * 60 * 60 * 1000L
+    /** The cap grows by this much for every day the copy in use is old. */
+    private const val AGE_CAP_PER_DAY = 0.01
     private const val TAG = "MaglevFilters"
     private const val PREFS = "maglev_filters"
     private const val ASSETS = "filters"
@@ -61,17 +64,19 @@ object FilterStore {
         val rules: Int,
         val bad: Int,
         val sha: String,
+        /** The text came with the APK, so it is as old as the build. */
+        val apk: Boolean = false,
     ) {
         fun toJson(): JSONObject = JSONObject().put("updatedAt", updatedAt ?: JSONObject.NULL)
             .put("etag", etag ?: JSONObject.NULL).put("lastModified", lastModified ?: JSONObject.NULL)
-            .put("rules", rules).put("bad", bad).put("sha", sha)
+            .put("rules", rules).put("bad", bad).put("sha", sha).put("apk", apk)
 
         companion object {
             fun of(o: JSONObject) = Meta(
                 if (o.isNull("updatedAt")) null else o.optLong("updatedAt"),
                 if (o.isNull("etag")) null else o.optString("etag"),
                 if (o.isNull("lastModified")) null else o.optString("lastModified"),
-                o.optInt("rules"), o.optInt("bad"), o.optString("sha"),
+                o.optInt("rules"), o.optInt("bad"), o.optString("sha"), o.optBoolean("apk"),
             )
         }
     }
@@ -81,6 +86,14 @@ object FilterStore {
         val have: Set<String> get() = lists.keys
         fun text(id: String) = File(File(dir, "lists"), "$id.txt")
         val engineFile get() = File(dir, "engine.bin")
+    }
+
+    /** What the checks made of one downloaded text: used, refused (and why it matters to the row), or held back. */
+    private sealed class Checked {
+        class Ok(val rules: Int, val bad: Int) : Checked()
+        object Refused : Checked()
+        /** Not wrong, only a bigger change than the copy in use's age explains: the copy stays and nothing is shown. */
+        object Held : Checked()
     }
 
     /** A list text that passed its checks, waiting in a staging folder. */
@@ -729,12 +742,12 @@ object FilterStore {
                 val target = File(File(staging, "lists"), "$id.txt")
                 target.writeText(text)
                 val checked = checkList(c, list, target, oldFile, old, f.mirror)
-                if (checked == null) {
-                    o.refused.add(id)
+                if (checked !is Checked.Ok) {
+                    if (checked is Checked.Refused) o.refused.add(id)
                     target.delete()
                     continue
                 }
-                staged[id] = Staged(Meta(null, f.validators?.etag, f.validators?.lastModified, checked.first, checked.second, sha))
+                staged[id] = Staged(Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha))
             } catch (x: FetchException) {
                 Log.w(TAG, "$id: ${x.code} ${x.message}")
                 if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
@@ -817,16 +830,16 @@ object FilterStore {
      * The checks on one downloaded text, after transport: shape (enough rules, few unreadable lines), shrink (not under
      * half the copy in use) and the change cap. Returns (rules, bad lines), or null when the text is refused.
      */
-    private fun checkList(c: Context, list: FilterList, file: File, oldFile: File?, old: Meta?, mirror: Boolean): Pair<Int, Int>? {
+    private fun checkList(c: Context, list: FilterList, file: File, oldFile: File?, old: Meta?, mirror: Boolean): Checked {
         val r = JSONObject(NativeCore.nativeFiltersInspect(file.path, list.format, oldFile?.path ?: ""))
-        if (!r.optBoolean("ok")) return null
+        if (!r.optBoolean("ok")) return Checked.Refused
         val rules = r.optInt("rules")
         val bad = r.optInt("bad_lines")
         val added = r.optInt("added")
         val removed = r.optInt("removed")
         if (rules < list.floor) {
             Log.w(TAG, "${list.id}: refused, $rules rules is under its floor of ${list.floor}")
-            return null
+            return Checked.Refused
         }
         // uBlock Origin's lists use options only uBlock Origin reads (`$urlskip` is 15% of uBO privacy), so the share of
         // unreadable lines is compared with the copy in use, not with a fixed 5%.
@@ -834,29 +847,34 @@ object FilterStore {
         val oldShare = old?.let { it.bad.toDouble() / (it.rules + it.bad).coerceAtLeast(1) } ?: 0.0
         if (share > maxOf(0.05, oldShare + 0.05)) {
             Log.w(TAG, "${list.id}: refused, ${"%.1f".format(share * 100)}% unreadable lines")
-            return null
+            return Checked.Refused
         }
         if (old != null && rules * 2 < old.rules) {
             Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old.rules} in use")
-            return null
+            return Checked.Refused
         }
         val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (old != null && old.rules > 0 && (added + removed).toDouble() / old.rules > CHANGE_CAP) {
-            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap")
+        val now = System.currentTimeMillis()
+        // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
+        // list became since, so the cap doesn't apply to it. For a downloaded copy the cap grows with its age, a point
+        // a day, so a phone that was off for a month isn't held up by a month of ordinary edits.
+        val ageDays = old?.updatedAt?.let { ((now - it) / DAY_MS).coerceAtLeast(0) } ?: 0L
+        val cap = CHANGE_CAP + AGE_CAP_PER_DAY * ageDays
+        if (old != null && !old.apk && old.rules > 0 && (added + removed).toDouble() / old.rules > cap) {
+            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(cap * 100)}%")
             logDiffSample(list.id, file, oldFile)
-            if (mirror) return null
-            val now = System.currentTimeMillis()
+            if (mirror) return Checked.Held
             val since = prefs.getLong("capSince.${list.id}", 0L)
             if (since == 0L) {
                 prefs.edit().putLong("capSince.${list.id}", now).apply()
-                return null
+                return Checked.Held
             }
             // The same kind of change, served by the list's own host for three days: a real rewrite, accepted.
-            if (now - since < CAP_GRACE_MS) return null
+            if (now - since < CAP_GRACE_MS) return Checked.Held
             Log.i(TAG, "${list.id}: over the change cap for three days from its own host; accepted")
         }
         prefs.edit().remove("capSince.${list.id}").apply()
-        return rules to bad
+        return Checked.Ok(rules, bad)
     }
 
     /** The first 50 rules added and removed, into the debug log, so a report shows what changed. */
@@ -1005,7 +1023,7 @@ object FilterStore {
         val first = dest.bufferedReader().use { it.readLine() } ?: ""
         val at = first.removePrefix("! maglev-updated-at:").trim().toLongOrNull()?.takeIf { first.startsWith("! maglev-updated-at:") }
         val r = JSONObject(NativeCore.nativeFiltersInspect(dest.path, formatOf(id), ""))
-        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), sha256(dest.readText()))
+        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), sha256(dest.readText()), apk = true)
     } catch (_: Exception) {
         null
     }
