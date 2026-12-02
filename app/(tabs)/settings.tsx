@@ -23,6 +23,8 @@ import { useStatsPrefs } from '../../utils/stats/prefs';
 import { useLinkDownloadPrefs } from '../../utils/prefs/linkDownloads';
 import { useSubtitleSettings } from '../../components/subtitles-settings/useSubtitleSettings';
 import { tipsCopy } from '../../constants/tipsCopy';
+import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
+import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
 import { visibleTips } from '../../components/tips/tipsLogic';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
@@ -58,6 +60,17 @@ function StatsRow() {
   const router = useRouter();
   const onPress = useCallback(() => router.push('/stats' as never), [router]);
   return <ListRow icon="grid" title="Stats" value={keep ? 'Your downloads, by day' : 'Off'} onPress={onPress} />;
+}
+
+/** Debrid row: what Kotlin saved about the accounts, read again each time Settings comes into view. It makes no call to a service. */
+function DebridRow() {
+  const { accounts, reload } = useDebridAccounts();
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+  return <SettingsRow icon="cloud" title={debridSettingsCopy.rowTitle} value={hubValue(accounts)} route="debrid" />;
 }
 
 /** Storage row: the only row that reads the engine, kept apart so the rest of the list stays still. */
@@ -303,6 +316,7 @@ export default function SettingsIndex() {
               <SectionHeader title="Transfers" />
               <Card>
                 <SettingsRow {...downloadsRow} />
+                <DebridRow />
                 <SettingsRow {...speedRow} />
                 <StorageRow />
                 <SettingsRow {...scheduleRow} />

@@ -33,6 +33,46 @@ const e = (
 });
 
 export const SETTINGS_INDEX: SettingEntry[] = [
+  // Debrid services
+  e(
+    "debrid-services",
+    "Debrid services",
+    "debrid",
+    "Debrid services",
+    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "premium", "cloud", "cached", "cache", "debrid account"],
+  ),
+  e(
+    "debrid-torbox",
+    "TorBox",
+    "debrid",
+    "Debrid services",
+    ["torbox", "debrid", "connect", "sign in", "api key", "account", "disconnect", "code"],
+    "Services",
+  ),
+  e(
+    "debrid-alldebrid",
+    "AllDebrid",
+    "debrid",
+    "Debrid services",
+    ["alldebrid", "all debrid", "debrid", "pin", "connect", "sign in", "api key", "account", "disconnect"],
+    "Services",
+  ),
+  e(
+    "debrid-not-cached",
+    "If the service doesn't have it",
+    "debrid",
+    "Debrid services",
+    ["not cached", "uncached", "cache", "cached", "fetch", "slot", "wait", "fallback", "torbox", "alldebrid", "debrid", "real-debrid"],
+    "Adding torrents",
+  ),
+  e(
+    "debrid-remove-done",
+    "Remove from the service after download",
+    "debrid",
+    "Debrid services",
+    ["delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
+    "Adding torrents",
+  ),
   // About
   e(
     "updates-version",
