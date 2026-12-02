@@ -34,6 +34,8 @@ import com.maglev.engine.storage.GalleryHide
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.storage.Mp3Converter
+import com.maglev.engine.storage.Mp3Route
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -2139,7 +2141,20 @@ object EngineHost {
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
+                    convert = { src, o, spec ->
+                        if (c == null) throw StreamMuxer.MuxException(Mp3Route.FAILED)
+                        val cover = Mp3Converter.prepareCover(spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) })
+                        val r = Mp3Route.convert(
+                            c, job.id, src, o,
+                            Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                            isCancelled = { !muxTracker.isWaiting(job.id) },
+                            onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                        )
+                        Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                    },
                 )
+                // A finished conversion no longer needs its picture; a failed one keeps it for Retry.
+                if (outcome == MuxOutcome.JOINED) job.convert?.coverPath?.takeIf { it.isNotEmpty() }?.let { runCatching { File(it).delete() } }
                 // The download was removed, or Rust couldn't be told: let the next poll try again if it still waits.
                 if (outcome == MuxOutcome.NOT_REPORTED) muxTracker.release(job.id)
                 pollNow()
