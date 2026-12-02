@@ -590,7 +590,9 @@ HardLimit ==
 \* A link the server check called a page (or 403) is a guess: it isn't on the list of
 \* video sites, so the read gets about 20 s, not 60. The read is killed and the card says
 \* "Couldn't read this video", with Try again and Maglev's browser. A known site never
-\* gives up this way.
+\* gives up this way. The card's wait ends at the deadline whether or not another caller
+\* holds the same read: the card lets go of its own hold only, so a read a background
+\* job shares keeps running for the job and is never cancelled by the card.
 PageGiveUp ==
   /\ card = "reading"
   /\ via \in {"page", "forbidden"}
