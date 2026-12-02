@@ -383,7 +383,7 @@ class QuickShareActivity : Activity() {
             ShareKind.WEB_PAGE -> {
                 val u = unsure
                 when {
-                    checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null)
+                    checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null, busy = true)
                     // Find videos opens the link in Maglev's browser, which also handles a link that turns out to be a file.
                     u != null -> CardState(
                         Glyph.WARNING, if (u == Unsure.BUSY) QuickShareText.SERVER_BUSY else QuickShareText.COULD_NOT_CHECK,

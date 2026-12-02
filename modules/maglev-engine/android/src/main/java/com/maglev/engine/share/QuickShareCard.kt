@@ -84,6 +84,8 @@ data class CardState(
     val warning: String?,
     val primary: CardButton,
     val secondary: CardButton?,
+    /** A moving bar under the text: the card is waiting on something with no amount to show. */
+    val busy: Boolean = false,
 )
 
 /** Colours of the three app themes (constants/theme.ts palettes). Kotlin holds a copy because the card runs with no JS. */
@@ -252,6 +254,7 @@ class QuickShareCard(
         s.detail?.let { text.addView(label(it, 13f, palette.muted).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
         top.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
         body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        if (s.busy) body.addView(barView(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(14) })
         s.savesTo?.let { body.addView(label("${QuickShareText.SAVES_TO} $it", 13f, palette.muted).apply { setPadding(0, dp(14), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
         // Balanced line breaks: a two-line warning splits evenly instead of leaving one word on the last line.
         s.warning?.let { body.addView(label(it, 13f, palette.warning, bold = true).apply { setPadding(0, dp(10), 0, 0); breakStrategy = Layout.BREAK_STRATEGY_BALANCED }) }
@@ -373,12 +376,15 @@ class QuickShareCard(
         track.background = GradientDrawable().apply { setColor(palette.border); cornerRadius = dp(2).toFloat() }
         track.clipToOutline = true
         track.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val still = android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        val still = reduceMotion()
         val primary = View(context).apply { setBackgroundColor(if (still) (palette.cyan and 0x00FFFFFF) or 0x59000000 else palette.cyan) }
         val secondary = View(context).apply { setBackgroundColor(palette.cyan); visibility = if (still) View.GONE else View.VISIBLE }
         track.addView(primary, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
         track.addView(secondary, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
         var w = 0
+        // Re-parenting (every render() takes the bar off the card and puts it back) must not restart the loop
+        // from zero: the play time is kept across the detach and restored on the next attach.
+        var savedPlayTime = 0L
         val clock = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = SWEEP_MS
             repeatCount = android.animation.ValueAnimator.INFINITE
@@ -403,12 +409,31 @@ class QuickShareCard(
         }
         if (!still) {
             track.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) { if (!clock.isStarted) clock.start() }
-                override fun onViewDetachedFromWindow(v: View) { clock.cancel() }
+                override fun onViewAttachedToWindow(v: View) {
+                    if (!clock.isStarted) {
+                        clock.start()
+                        clock.currentPlayTime = savedPlayTime
+                    }
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (clock.isStarted) savedPlayTime = clock.currentPlayTime % SWEEP_MS
+                    clock.cancel()
+                }
             })
         }
         bar = track
         return track
+    }
+
+    /**
+     * Reduce motion for the card. React Native reads the transition scale for its own bars, so the card treats
+     * either that or the animator scale being 0 as "no motion": Android's "remove animations" sets both, and a
+     * person who turned off only one still means it.
+     */
+    private fun reduceMotion(): Boolean {
+        val g = android.provider.Settings.Global
+        fun scale(name: String) = g.getFloat(context.contentResolver, name, 1f)
+        return scale(g.TRANSITION_ANIMATION_SCALE) == 0f || scale(g.ANIMATOR_DURATION_SCALE) == 0f
     }
 
     /** One segment's position at clock [t]: it eases from [from] to [to] between [t0] and [t1], and waits off the track either side. */
