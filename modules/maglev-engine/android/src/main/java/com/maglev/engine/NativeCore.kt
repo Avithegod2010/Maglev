@@ -89,5 +89,6 @@ object NativeCore {
     @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
     @JvmStatic external fun nativeMp3Finish(handle: Long): Int
     @JvmStatic external fun nativeMp3Abort(handle: Long)
+    @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
 }

@@ -434,6 +434,22 @@ export interface TorrentExport {
   bytes: number;
 }
 
+export type SortPreviewFile =
+  | { path: string; length: number }
+  | { name: string; size: number };
+
+export interface SortPreviewRequest {
+  name?: string | null;
+  contentType?: string | null;
+  files?: SortPreviewFile[] | null;
+}
+
+export interface SortPreviewResult {
+  /** Type folder name (e.g. "Videos"), or null when the type is not yet known. */
+  folder: string | null;
+  known: boolean;
+}
+
 /** Whether a file is as expected, gone, or changed outside Maglev. */
 export type FileHealthState = 'ok' | 'missing' | 'changed';
 
@@ -896,6 +912,7 @@ export interface MaglevEngineApi {
   /** What this phone can decode and display (CodecProbe.kt). Cached natively for the process. */
   getPlaybackSupport(): Promise<PlaybackSupport>;
   streamUrl(id: string, fileIndex: number): Promise<EngineResult<{ url: string; mime: string }>>;
+  sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
