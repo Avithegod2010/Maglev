@@ -212,6 +212,7 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+    private val safSweepStarted = AtomicBoolean(false)
 
     /**
      * Finished link downloads whose file the latest check found absent (deleted or moved outside Maglev). Memory only:
@@ -1838,16 +1839,16 @@ object EngineHost {
         val folder: String
         if (tree != null) {
             val uri = Uri.parse(tree)
-            // copyFileIntoTree keeps an existing file of the same size, so remove the old export first.
-            try {
-                SafStorageManager.findInTree(c, uri, fileName)?.delete()
-            } catch (e: Exception) {
-                Log.w(TAG, "could not replace the old export: ${e.message}")
-            }
-            val err = SafStorageManager.copyFileIntoTree(c, uri, fileName, dest)
+            startSafTempSweep(c)
+            // replace = true: an old export of the same size is rewritten, right before the new one is renamed in.
+            val err = SafStorageManager.copyFileIntoTree(c, uri, fileName, dest, replace = true)
             if (err != null) {
                 Log.w(TAG, "export copy into the chosen folder failed: $err")
-                return Json.failure("PERMISSION", "Maglev can't write to your download folder. Pick the folder again in Settings.")
+                return if (err == SafStorageManager.FOLDER_GONE) {
+                    Json.failure("PERMISSION", "Maglev can't write to your download folder. Pick the folder again in Settings.")
+                } else {
+                    Json.failure("COPY_FAILED", err)
+                }
             }
             folder = StorageManager.customName(c) ?: "your download folder"
         } else {
@@ -2438,11 +2439,32 @@ object EngineHost {
 
     fun emitStorageStatus() = emit("onStorageStatus", storageStatus())
 
+    /**
+     * Once per process, removes the temp documents an interrupted SAF copy left behind. It deletes only the URIs Maglev
+     * recorded when it created them, so it covers every folder the user ever picked and never touches a file by name.
+     * The record is read here, before the caller starts any copy, so a copy of this run is never in it. The delete runs
+     * in the background and copies do not wait for it.
+     */
+    private fun startSafTempSweep(c: Context) {
+        if (!safSweepStarted.compareAndSet(false, true)) return
+        val recorded = StorageManager.recordedTemps(c)
+        if (recorded.isEmpty()) return
+        ioScope.launch {
+            try {
+                val n = SafStorageManager.sweepRecordedTemps(c, recorded)
+                if (n > 0) Log.i(TAG, "saf copy: removed $n leftover temp file(s) from an earlier run")
+            } catch (t: Throwable) {
+                Log.w(TAG, "saf copy: couldn't clear leftovers (${t.javaClass.simpleName})")
+            }
+        }
+    }
+
     /** Copies finished staging torrents into the user's tree. Idempotent, retried after failures. */
     private fun copyStagedTorrents(torrents: List<Map<String, Any?>>) {
         val c = ctx ?: return
         val treeStr = StorageManager.customUri(c) ?: return
         val tree = android.net.Uri.parse(treeStr)
+        startSafTempSweep(c)
         for (t in torrents) {
             val id = t["id"] as? String ?: continue
             val folder = t["output_folder"] as? String ?: continue
@@ -2501,6 +2523,7 @@ object EngineHost {
         val c = ctx ?: return
         val treeStr = StorageManager.customUri(c) ?: return
         val tree = android.net.Uri.parse(treeStr)
+        startSafTempSweep(c)
         for (d in downloads) {
             if (d["state"] != "finished") continue
             val id = d["id"] as? String ?: continue
@@ -2524,7 +2547,7 @@ object EngineHost {
     private fun copyOneDownload(c: Context, tree: android.net.Uri, key: String, folder: String, name: String) {
         val source = File(folder, name)
         // Always a new file in the user's folder (a free name when `name` is taken); never an existing one.
-        val outcome = SafStorageManager.copyNewFileIntoTree(c, tree, name, source)
+        val outcome = SafStorageManager.copyNewFileIntoTree(c, tree, name, source, pendingKey = key)
         val error = outcome.error
         if (cancelledCopies.remove(key)) {
             // Removed while copying. A failed copy already removed what it created. A complete one stays unless
@@ -2541,6 +2564,7 @@ object EngineHost {
             val target = outcome.name ?: name
             StorageManager.markCopied(c, key, folder, tree.toString())
             StorageManager.markCopiedUri(c, key, created.toString())
+            StorageManager.clearPendingFinal(c, key)
             copyFailedAt.remove(key)
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
