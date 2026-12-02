@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Stack } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
+import { siteSheetCopy } from '../../constants/copy';
 import { Card, InputSheet, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { HostList } from '../../components/browser/HostList';
 import { ListRow } from '../../components/ui';
 import { addSiteHost, normalizeSiteHost, removeSiteHost } from '../../utils/browser/popups';
@@ -21,7 +23,10 @@ export default function BrowserRedirectSites() {
     <SettingsPage title={browserSettingsCopy.blocking.redirectSites}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
-        <ListRow icon="plus" title={c.addSite} onPress={() => setAddOpen(true)} />
+        {/* The switch needs an active site. A search for it lands on the manager's Add site row. */}
+        <FocusAnchor anchorKey={rowKey(siteSheetCopy.redirectToggle)}>
+          <ListRow icon="plus" title={c.addSite} onPress={() => setAddOpen(true)} />
+        </FocusAnchor>
       </Card>
       <HostList
         hosts={prefs.redirectBlockHosts}

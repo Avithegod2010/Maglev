@@ -99,6 +99,12 @@ async function main() {
   check("'   ' returns []", searchSettings("   ").length === 0);
   check("'zzzz' returns []", searchSettings("zzzz").length === 0);
   check("results are capped at 30", searchSettings("e").length <= 30);
+  const redirectToggle = searchSettings("Block automatic redirects")[0];
+  check(
+    "the exact redirect switch label opens the site manager",
+    redirectToggle?.title === "Block automatic redirects" && redirectToggle.page === "browser-redirect-sites",
+    redirectToggle ? redirectToggle.title + " / " + redirectToggle.page : "no result",
+  );
 
   // Words need not sit side by side (review finding, 0.25).
   check(
