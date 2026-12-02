@@ -53,7 +53,7 @@ class StreamMuxerTest {
 
     @Test fun h264FromAnyContainerIsWrittenWithLengthPrefixes() {
         // Media3's extractors give start-code (Annex B) samples for mp4, fMP4, WebM and MPEG-TS alike.
-        val sps = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1F, 0xAC.toByte(), 0xD9.toByte(), 0x40, 0x50, 0x05, 0xBB.toByte(), 0x01, 0x10)
+        val sps = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1F, 0xAC.toByte(), 0xD9.toByte(), 0x40, 0x50, 0x05, 0xBB.toByte(), 0x01, 0x10, 0, 0, 3, 0, 0x10, 0, 0, 3, 3, 0xC0.toByte(), 0xF1.toByte(), 0x83.toByte(), 0x19, 0x60)
         val pps = byteArrayOf(0, 0, 0, 1, 0x68, 0xEB.toByte(), 0xE3.toByte(), 0xCB.toByte(), 0x22, 0xC0.toByte())
         val format = androidx.media3.common.Format.Builder()
             .setSampleMimeType("video/avc").setWidth(1280).setHeight(720)
