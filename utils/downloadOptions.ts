@@ -4,6 +4,24 @@ import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './vi
 /** What one download is: the picture and sound, or the sound alone. */
 export type DownloadMode = 'video' | 'audio';
 
+/** The file an Audio download makes: the site's own sound as M4A, or an MP3 made from it. */
+export type AudioFormat = 'm4a' | 'mp3';
+
+/** MP3 quality. Normal is variable bit rate at about 190 kbps (`mp3Bitrate` 0); Small is a steady 128 kbps. */
+export type Mp3Quality = 'normal' | 'small';
+
+/** The `mp3Bitrate` the engine takes for a quality: 0 is variable bit rate, 128 is Small. */
+export function mp3Bitrate(q: Mp3Quality): number {
+  return q === 'small' ? 128 : 0;
+}
+
+/** About how big the MP3 comes out, from the length of the video. Null when the length is unknown. */
+export function mp3EstBytes(q: Mp3Quality, durationSec: number | null): number | null {
+  if (!durationSec || durationSec <= 0) return null;
+  const kbps = q === 'small' ? 128 : 190;
+  return Math.round((kbps * 1000 / 8) * durationSec);
+}
+
 /** A read answer is usable for a download for this long: site links expire (the same 10 minutes the native read cache keeps). */
 export const OPTIONS_FRESH_MS = 10 * 60 * 1000;
 
@@ -50,9 +68,13 @@ export function youllGet(p: {
   soundLanguage: string | null;
   soundQuality: 'small' | 'normal' | null;
   subtitleCount: number;
+  /** Audio only: MP3 and its quality, when the sound is saved as MP3. */
+  mp3?: Mp3Quality | null;
 }): string {
   const parts: string[] = [];
-  if (p.mode === 'audio') {
+  if (p.mode === 'audio' && p.mp3) {
+    parts.push('MP3 audio', `${p.mp3 === 'small' ? 'Small' : 'Normal'} quality`);
+  } else if (p.mode === 'audio') {
     parts.push('M4A audio');
     if (p.soundQuality) parts.push(`${p.soundQuality === 'small' ? 'Small' : 'Normal'} quality`);
   } else {
@@ -99,6 +121,12 @@ export const OPTIONS_COPY = {
   sound: 'Sound',
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',
+  audioFormat: 'Format',
+  audioFormatBody: 'MP3 plays everywhere. It takes a little longer and loses a little quality.',
+  mp3Quality: 'MP3 quality',
+  mp3QualityBody: 'Normal is about 190 kbps, variable. Small is 128 kbps.',
+  mp3Normal: 'Normal',
+  mp3Small: 'Small',
   subtitles: 'Subtitles',
   saveSubtitles: 'Save subtitles',
   saveSubtitlesBody: 'Saved as a separate file next to the video.',

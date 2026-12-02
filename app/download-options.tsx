@@ -20,9 +20,10 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, answerIsFresh, modeChoices, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
-  subtitleSummary, youllGet, type DownloadMode,
+  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
+  subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
 } from '../utils/downloadOptions';
+import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
@@ -79,6 +80,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [tier, setTier] = useState<SoundQuality | null>(null);
   const [pickKey, setPickKey] = useState<string | null>(null);
   const [mode, setMode] = useState<DownloadMode>(videoPrefs.videoType);
+  // Audio only: keep the site's M4A sound, or make an MP3. For this download only, like every choice here.
+  const [audioFormat, setAudioFormat] = useState<AudioFormat>('m4a');
+  const [mp3Quality, setMp3Quality] = useState<Mp3Quality>('normal');
   const [baseName, setBaseName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
   const [subsOn, setSubsOn] = useState(false);
@@ -317,13 +321,32 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
-      const res = await startDownload(picked.video.url, {
-        headers: engineHeaders(picked.video),
-        pageUrl: url,
-        name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
-        ...(folderPath ? { folder: folderPath } : {}),
-        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true } : {}),
-      });
+      // An MP3 carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a cache file the
+      // engine copies when the download is added, so the file goes again right after.
+      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined;
+      const cover = asMp3 ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
+      const coverFile = coverPath(cover);
+      let res;
+      try {
+        res = await startDownload(picked.video.url, {
+          headers: engineHeaders(picked.video),
+          pageUrl: url,
+          name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
+          ...(folderPath ? { folder: folderPath } : {}),
+          ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
+          ...(asMp3
+            ? {
+                audioFormat: 'mp3' as const,
+                mp3Bitrate: mp3Bitrate(mp3Quality),
+                audioTitle: info.title,
+                ...(info.uploader ? { audioArtist: info.uploader } : {}),
+                ...(coverFile ? { audioCoverPath: coverFile } : {}),
+              }
+            : {}),
+        });
+      } finally {
+        dropCover(cover);
+      }
       if (res.ok) {
         haptic('commit');
         // The subtitles are fetched in the background and saved next to the video when it finishes.
@@ -400,9 +423,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
   const summary = youllGet({
     mode: activeMode,
-    picked,
+    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec) } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
+    mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = videoSiteName(url) ?? info.site;
@@ -444,6 +468,33 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             />
           ))}
         </View>
+
+        {audioMode ? (
+          <>
+            <ChipGroup
+              label={C.audioFormat}
+              caption={C.audioFormatBody}
+              options={[{ value: 'm4a' as AudioFormat, label: 'M4A' }, { value: 'mp3' as AudioFormat, label: 'MP3' }]}
+              value={audioFormat}
+              onChange={(next) => {
+                haptic('select');
+                setAudioFormat(next);
+              }}
+            />
+            {audioFormat === 'mp3' ? (
+              <ChipGroup
+                label={C.mp3Quality}
+                caption={C.mp3QualityBody}
+                options={[{ value: 'normal' as Mp3Quality, label: C.mp3Normal }, { value: 'small' as Mp3Quality, label: C.mp3Small }]}
+                value={mp3Quality}
+                onChange={(next) => {
+                  haptic('select');
+                  setMp3Quality(next);
+                }}
+              />
+            ) : null}
+          </>
+        ) : null}
 
         {showSoundLanguage || showSoundQuality ? <Text style={styles.label}>{C.sound}</Text> : null}
         {showSoundLanguage && track ? (
