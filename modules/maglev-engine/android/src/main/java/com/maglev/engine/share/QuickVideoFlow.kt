@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * also after 60 s. Each model action is one function here, on the main thread:
  *
  * - [share] (`YouShare`), [kill] (`YouClose`, and the old read on a second share), [tryAgain] (`YouTryAgain`),
- *   [pickQuality], [download] (`YouTapDownload`), [moreOptions] (`YouTapMoreOptions`), [chooseVideos], [openBrowser].
+ *   [pickQuality], [pickType], [download] (`YouTapDownload`), [moreOptions] (`YouTapMoreOptions`), [chooseVideos], [openBrowser].
  * - [onAnswer] is `ReadAnswers` for the card's read: only the read the card waits for ([readId]) is shown, and a
  *   killed read shows nothing. [sixtySeconds] and [hardLimit] are the timers, started once yt-dlp is ready.
  * - A read's answer goes stale after [VideoSites.FRESH_MS]: Download writes the job with no answer then, so the job
@@ -50,7 +50,11 @@ class QuickVideoFlow(
     enum class Phase { PAGE_LINK, READING, SLOW, VIDEO, PLAYLIST, ERROR }
 
     private sealed class Result {
-        class Video(val json: String, val info: VideoSiteInfo.Info, val trimmed: JSONObject, val low: QuickShareAdd.LowSpace?) : Result()
+        class Video(
+            val json: String, val info: VideoSiteInfo.Info, val trimmed: JSONObject,
+            /** The space check for the video row and for the audio row: the card's switch picks which one counts. */
+            val lowVideo: QuickShareAdd.LowSpace?, val lowAudio: QuickShareAdd.LowSpace?,
+        ) : Result()
         class Playlist(val title: String, val count: Int, val shown: Int, val unavailable: Int, val truncated: Boolean) : Result()
         class Failed(val code: String) : Result()
     }
@@ -62,6 +66,9 @@ class QuickVideoFlow(
     /** "host" (a known video host and path), or "page" (a server check said page or 403): the quiet read. */
     private var via = "host"
     private val quality = QuickSharePrefs.videoQuality(app)
+    /** The Quick card's switch: starts on the Download saves setting and changes this download only. */
+    private var audio = QuickSharePrefs.videoType(app) == "audio"
+    private val phoneLanguage = QuickSharePrefs.soundLanguage(app)
 
     private var readSeq = 0
     /** The read the card waits for; 0 for none. */
@@ -121,19 +128,39 @@ class QuickVideoFlow(
     }
 
     fun pickQuality(i: Int) {
-        if (phase != Phase.VIDEO || quality != "ask") return
+        if (phase != Phase.VIDEO || !asks) return
         picked = i
         host.render()
     }
 
+    /**
+     * The Video | Audio switch (0 is Video, 1 is Audio). It changes this download only, and needs no new read: the
+     * video row and the audio row both come from the read the card already has.
+     */
+    fun pickType(i: Int) {
+        if (leaving || phase !in ACTION_PHASES) return
+        val next = i == 1
+        if (next == audio) return
+        audio = next
+        host.render()
+    }
+
+    /** "Ask each time" applies to pictures only: Audio has no heights to ask about. */
+    private val asks get() = quality == "ask" && !audio
+
+    /** True when the read has a row that saves as audio. A card that hasn't read yet assumes it does. */
+    private fun hasAudio(): Boolean = video?.info?.options?.any { it.audioOnly } ?: true
+
     private fun downloadEnabled(): Boolean {
         if (leaving) return false
         if (phase !in ACTION_PHASES) return false
-        return quality != "ask" || (phase == Phase.VIDEO && picked != null)
+        if (audio && phase == Phase.VIDEO && !hasAudio()) return false
+        return !asks || (phase == Phase.VIDEO && picked != null)
     }
 
-    /** The quality the job uses: the setting, or the chip picked with "Ask each time". */
+    /** The quality the job uses: the setting, "audio" for Audio, or the chip picked with "Ask each time". */
     private fun jobQuality(): String {
+        if (audio) return "audio"
         if (quality != "ask") return quality
         val o = video?.info?.options?.getOrNull(picked ?: -1) ?: return "best"
         return when {
@@ -269,11 +296,11 @@ class QuickVideoFlow(
     private fun videoResult(json: String, q: String): Result {
         val trimmed = JSONObject(json)
         if (trimmed.optString("_type") == "playlist") return Result.Failed(PLAYLIST)
-        val info = VideoSiteInfo.build(trimmed)
+        val info = VideoSiteInfo.build(trimmed, phoneLanguage)
         if (info.options.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
-        val est = (if (q == "ask") null else VideoSiteInfo.pick(info, q))?.estBytes
-        val low = est?.let { try { QuickShareAdd.lowSpace(it) } catch (t: Throwable) { null } }
-        return Result.Video(json, info, trimmed, low)
+        fun low(row: VideoSiteInfo.Option?): QuickShareAdd.LowSpace? =
+            row?.estBytes?.let { try { QuickShareAdd.lowSpace(it) } catch (t: Throwable) { null } }
+        return Result.Video(json, info, trimmed, low(if (q == "ask") null else VideoSiteInfo.pick(info, q)), low(VideoSiteInfo.pick(info, "audio")))
     }
 
     private fun playlistResult(json: String): Result {
@@ -408,7 +435,7 @@ class QuickVideoFlow(
                 site, Icon.VIDEO, null, sharedTitle ?: QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
                 listOf(VideoHosts.hostOf(url) ?: url), emptyList(), null, folder,
                 listOf(VButton(CardAction.READ_VIDEO, QuickShareText.READ_THIS_VIDEO, primary = false), downloadButton()),
-                emptyList(), null,
+                emptyList(), null, segment(),
             )
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink
@@ -424,7 +451,7 @@ class QuickVideoFlow(
                 VideoCardState(
                     site, if (list) Icon.QUEUE else Icon.VIDEO, null, title, if (slow) null else status, !slow,
                     if (slow) Notice(Icon.CLOCK, QuickShareText.SLOW_TITLE, QuickShareText.SLOW_BODY, null, error = true) else null,
-                    if (quality == "ask" || list) null else QuickShareText.upTo(quality), emptyList(), emptyList(),
+                    if (list) null else if (audio) QuickShareText.M4A_AUDIO else if (quality == "ask") null else QuickShareText.upTo(quality), emptyList(), emptyList(),
                     if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
                     // Download and More options stay on, also after 60 s: the read keeps going.
                     if (list) listOf(close) else listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving), downloadButton()),
@@ -433,17 +460,26 @@ class QuickVideoFlow(
                         VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER, primary = false),
                     ) else emptyList(),
                     null,
+                    if (list) emptyList() else segment(),
                 )
             }
             Phase.VIDEO -> {
                 val v = video!!
                 val info = v.info
-                val ask = quality == "ask"
-                val pick = if (ask) info.options.getOrNull(picked ?: -1) else VideoSiteInfo.pick(info, quality)
+                val ask = asks
+                val pick = when {
+                    audio -> VideoSiteInfo.pick(info, "audio")
+                    ask -> info.options.getOrNull(picked ?: -1)
+                    else -> VideoSiteInfo.pick(info, quality)
+                }
                 val lines = ArrayList<String>()
                 val count = v.trimmed.optInt("playlist_count", 0)
                 if (count > 1) lines += QuickShareText.postVideos(count)
-                val low = if (ask) null else v.low
+                // The height line tells the truth: when the video has nothing at the asked height, it says so.
+                val want = quality.removeSuffix("p").toIntOrNull()
+                val tallest = info.options.filter { !it.audioOnly }.maxOfOrNull { it.height ?: 0 } ?: 0
+                if (!audio && !ask && want != null && pick?.height != null && pick.height < want && pick.height == tallest) lines += QuickShareText.TALLEST
+                val low = if (ask) null else if (audio) v.lowAudio else v.lowVideo
                 val row = if (low != null) {
                     listOf(
                         VButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE, primary = false),
@@ -454,24 +490,29 @@ class QuickVideoFlow(
                 }
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
+                    audio && pick == null -> QuickShareText.NO_AUDIO
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
                     else -> null
                 }
                 VideoCardState(
                     site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: VideoSiteInfo.fileName(info, info.options[0]).substringBeforeLast('.'),
                     null, false, null,
-                    if (ask) null else pick?.let { VideoSiteInfo.line(it) }, lines,
+                    if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else it.height?.let { h -> "${h}p video" } ?: "video", it.estBytes?.let { b -> VideoSiteInfo.bytes(b) }) }, lines,
                     if (ask) info.options.mapIndexed { i, o -> VChip(chipLabel(o), picked == i) } else emptyList(),
                     warning, folder, row,
                     if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
+                    // One choice isn't a switch: a read with no audio row leaves it out.
+                    if (hasAudio()) segment() else emptyList(),
                 )
             }
         }
     }
 
+    private fun segment(): List<VChip> = listOf(VChip(QuickShareText.VIDEO, !audio), VChip(QuickShareText.AUDIO, audio))
+
     private fun downloadButton(): VButton {
-        val label = if (quality == "ask" && !(phase == Phase.VIDEO && picked != null)) QuickShareText.PICK_QUALITY else QuickShareText.DOWNLOAD
+        val label = if (asks && !(phase == Phase.VIDEO && picked != null)) QuickShareText.PICK_QUALITY else QuickShareText.DOWNLOAD
         return VButton(CardAction.DOWNLOAD, label, primary = true, enabled = downloadEnabled())
     }
 

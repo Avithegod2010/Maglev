@@ -12,7 +12,7 @@ export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h
 const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
 
 /** Most heights offered. */
-export const MAX_QUALITIES = 6;
+export const MAX_QUALITIES = 8;
 
 function hostOf(url: string): string {
   const m = /^https?:\/\/(?:[^/?#@]*@)?(\[[^\]]+\]|[^/?#:]+)/i.exec((url ?? '').trim());
@@ -315,8 +315,20 @@ function smallest(list: Cand[]): Cand | null {
 /** 144p and 240p get the small sound track; see `buildVideoSiteInfo`. */
 const SMALL_SOUND_MAX_HEIGHT = 240;
 
-/** "Best" means up to 1080p in 1.3: taller pictures aren't offered even when the site lists them. */
-export const MAX_VIDEO_HEIGHT = 1080;
+/** The tallest height the list offers. The default quality stays 1080p, so a taller row is only taken when picked. */
+export const MAX_VIDEO_HEIGHT = 2160;
+
+/** What "best" has always meant (the playlist chip, jobs saved by an older build): up to 1080p, never 4K unasked. */
+export const BEST_HEIGHT = 1080;
+
+/**
+ * The one place that says which picture-only streams the joiner can put in an mp4: H.264 in mp4 today. VP9 and AV1
+ * (every 1440p and 2160p stream on YouTube) join this rule when the Media3 joiner's `canJoin` accepts them, and then
+ * those heights show up in the list with no other change. Kotlin keeps the same rule (`VideoSiteInfo.joinerAccepts`).
+ */
+export function joinerAccepts(f: { ext?: string | null; vcodec?: string | null }): boolean {
+  return f.ext === 'mp4' && /^avc[13]/.test(f.vcodec ?? '');
+}
 
 function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
@@ -512,7 +524,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     if (pick.quality === 'normal') return audio;
     return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
   };
-  const videos = all.filter((c) => kindOf(c.fmt) === 'video' && c.fmt.ext === 'mp4' && /^avc[13]/.test(c.fmt.vcodec ?? '') && shortEdge(c.fmt));
+  const videos = all.filter((c) => kindOf(c.fmt) === 'video' && joinerAccepts(c.fmt) && shortEdge(c.fmt));
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
@@ -628,6 +640,22 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
   };
 }
 
+/**
+ * The row Download options starts on for the Video quality setting: the tallest height at or below it, else the
+ * smallest one there is (as the Quick card picks). "Ask each time" starts on the tallest. Sizes with no known height
+ * come last. Null when the video has no picture row.
+ */
+export function defaultVideoOption(options: readonly VideoSiteOption[], quality: string): VideoSiteOption | null {
+  const videos = options.filter((o) => !o.audioOnly);
+  if (videos.length === 0) return null;
+  const cap = Number(quality);
+  const tall = videos.filter((o) => o.height !== null);
+  if (!Number.isFinite(cap) || tall.length === 0) return videos[0];
+  const under = tall.filter((o) => (o.height as number) <= cap);
+  if (under.length > 0) return under.reduce((a, b) => ((b.height as number) > (a.height as number) ? b : a));
+  return tall.reduce((a, b) => ((b.height as number) < (a.height as number) ? b : a));
+}
+
 /** The default sound quality for a row: Small at 144p and 240p when the track has one, else Normal (#352). */
 export function defaultSoundQuality(option: VideoSiteOption | null | undefined, audioOptions: readonly VideoSiteAudioOption[]): SoundQuality {
   if (option && !option.audioOnly && option.height !== null && option.height <= SMALL_SOUND_MAX_HEIGHT && audioOptions.some((a) => a.tier === 'small')) {
@@ -663,6 +691,18 @@ export function soundAfterLanguageChange(track: VideoSiteAudioTrack | null | und
   const has = (q: SoundQuality) => track?.tiers.some((t) => t.tier === q) ?? false;
   if (has(current)) return current;
   return has('normal') ? 'normal' : 'small';
+}
+
+/**
+ * The track "Phone's language" picks: the first one in the phone's language that isn't an audio description (the
+ * original when it already is in that language, since the list puts it first). Null when the video has none, so the
+ * original is used. A video that isn't dubbed has one track and gives null.
+ */
+export function phoneTrackKey(info: Pick<VideoSiteInfo, 'audioTracks'>): string | null {
+  if (info.audioTracks.length < 2) return null;
+  const mine = phoneLanguage();
+  const t = info.audioTracks.find((x) => !x.isDescription && (x.language ?? '').toLowerCase().split('-')[0] === mine);
+  return t?.key ?? null;
 }
 
 /** The phone's language, for the order of the language list. */

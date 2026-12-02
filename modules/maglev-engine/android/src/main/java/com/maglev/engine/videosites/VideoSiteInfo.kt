@@ -26,8 +26,11 @@ object VideoSiteInfo {
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
 
-    const val MAX_QUALITIES = 6
-    const val MAX_VIDEO_HEIGHT = 1080
+    const val MAX_QUALITIES = 8
+    /** The tallest height the list offers. The default quality stays 1080p: a taller row is only taken when picked. */
+    const val MAX_VIDEO_HEIGHT = 2160
+    /** What "best" has always meant (jobs saved by an older build, the playlist queue): up to 1080p, never 4K unasked. */
+    const val BEST_HEIGHT = 1080
     private const val SMALL_SOUND_MAX_HEIGHT = 240
 
     private class Cand(val f: JSONObject, val index: Int)
@@ -119,8 +122,19 @@ object VideoSiteInfo {
         return ac.startsWith("mp4a") || ac.startsWith("aac")
     }
 
-    /** The quality list of a trimmed read, as utils/videoSites.ts builds it with the default sound. */
-    fun build(r: JSONObject): Info {
+    /**
+     * The one place that says which picture streams the joiner can put in an mp4: H.264 in mp4 today. VP9 and AV1
+     * (every 1440p and 2160p stream on YouTube) join this rule when the Media3 joiner's `canJoin` accepts them, and
+     * then 1440p and 2160p show up in the list with no other change. Mirrors `joinerAccepts` in utils/videoSites.ts.
+     */
+    internal fun joinerAccepts(ext: String?, vcodec: String?): Boolean = ext == "mp4" && Regex("^avc[13]").containsMatchIn(vcodec ?: "")
+
+    /**
+     * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
+     * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
+     * the original, as `phoneTrackKey` does on the screen.
+     */
+    fun build(r: JSONObject, phoneLanguage: String? = null): Info {
         val arr = r.optJSONArray("formats")
         val raw = ArrayList<JSONObject>()
         if (arr != null) for (i in 0 until arr.length()) raw += arr.optJSONObject(i) ?: JSONObject()
@@ -145,15 +159,27 @@ object VideoSiteInfo {
         } else {
             pool0
         }
-        val stereo = ownLanguage.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
-        val audioPool = if (stereo.isNotEmpty()) stereo else ownLanguage
+        // Phone's language: a ranked, non-description track in that language replaces the original's, unless the
+        // original already is in it.
+        val phone = phoneLanguage?.trim()?.lowercase()?.takeIf { ranked && it.isNotEmpty() }
+        fun baseLang(c: Cand) = (str(c.f, "language") ?: "").lowercase().substringBefore('-')
+        val phonePool = if (phone != null && ownLanguage.none { baseLang(it) == phone && !description(it) }) {
+            savableAudio.filter { baseLang(it) == phone && !description(it) }
+        } else {
+            emptyList()
+        }
+        val phoneLead = phonePool.maxByOrNull { rankOf(it) ?: Double.NEGATIVE_INFINITY }
+        val phoneLangFull = phoneLead?.let { (str(it.f, "language") ?: "").lowercase() }
+        val stereoSource = if (phoneLead != null) phonePool.filter { (str(it.f, "language") ?: "").lowercase() == phoneLangFull } else ownLanguage
+        val stereo = stereoSource.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
+        val audioPool = if (stereo.isNotEmpty()) stereo else stereoSource
         val audio = best(audioPool)
         val lowest = smallest(audioPool)
         val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
         val videos = all.filter {
-            kindOf(it.f) == Kind.VIDEO && str(it.f, "ext") == "mp4" && Regex("^avc[13]").containsMatchIn(str(it.f, "vcodec") ?: "") && shortEdge(it.f) != null
+            kindOf(it.f) == Kind.VIDEO && joinerAccepts(str(it.f, "ext"), str(it.f, "vcodec")) && shortEdge(it.f) != null
         }
-        val singles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") && isTop(it, topRank) }
+        val singles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") && (if (phoneLead != null) (str(it.f, "language") ?: "").lowercase() == phoneLangFull else isTop(it, topRank)) }
 
         val heights = LinkedHashSet<Int?>()
         singles.forEach { heights += shortEdge(it.f) }
@@ -200,16 +226,15 @@ object VideoSiteInfo {
     }
 
     /**
-     * The row for a quality setting: `best` is the tallest (up to 1080p), `1080p`/`720p`/`480p`/`360p` the tallest at or
-     * under it (else the smallest), `audio` Audio only. Null when the read has no row Maglev can save, or for `ask`.
+     * The row for a quality setting: `2160p`, `1440p`, `1080p`, `720p`, `480p` or `360p` is the tallest at or under it
+     * (else the smallest), `best` (older jobs) the same as 1080p, `audio` Audio only. Null when the read has no row Maglev can save, or for `ask`.
      */
     fun pick(info: Info, quality: String): Option? {
         if (info.options.isEmpty()) return null
         if (quality == "audio") return info.options.firstOrNull { it.audioOnly }
         val videos = info.options.filter { !it.audioOnly }
         if (videos.isEmpty()) return null
-        if (quality == "best") return videos.first()
-        val want = quality.removeSuffix("p").toIntOrNull() ?: return null
+        val want = (if (quality == "best") BEST_HEIGHT else quality.removeSuffix("p").toIntOrNull()) ?: return null
         val tall = videos.filter { it.height != null }
         return tall.filter { it.height!! <= want }.maxByOrNull { it.height!! }
             ?: tall.minByOrNull { it.height!! }

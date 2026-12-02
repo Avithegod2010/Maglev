@@ -355,11 +355,12 @@ class QuickShareActivity : Activity() {
         val flow = QuickVideoFlow(app, ui, worker, host)
         video = flow
         if (card == null) {
-            val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(app)), ::onAction, ::finish, flow::pickQuality)
+            val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(app)), ::onAction, ::finish, flow::pickQuality, flow::pickType)
             card = c
             setContentView(c.view)
         } else {
             card?.onChip = flow::pickQuality
+            card?.onSegment = flow::pickType
         }
         flow.share(url, sharedTitle(original), viaPage, fromPage)
     }

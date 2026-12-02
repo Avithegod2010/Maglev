@@ -7,6 +7,7 @@ import com.maglev.engine.NativeCore
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.QuickShareAdd
+import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.util.Json
 import org.json.JSONArray
 import org.json.JSONObject
@@ -233,7 +234,7 @@ object PlaylistQueue {
             currentQueue = null
         }
         if (json == null) return
-        val info = try { VideoSiteInfo.build(JSONObject(json)) } catch (t: Throwable) { null }
+        val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, q.optString("quality", "720p")) }
         if (info == null || option == null) {
             update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", "SITE_NO_FORMAT") }

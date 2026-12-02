@@ -71,6 +71,8 @@ class VideoCardState(
     val row: List<VButton>,
     val stack: List<VButton>,
     val hint: VButton?,
+    /** The Video | Audio switch: two choices, one checked. Empty when the card has no choice to offer. */
+    val segment: List<VChip> = emptyList(),
 )
 
 /** Everything the card shows. The activity builds one per state; [QuickShareCard.render] draws it. */
@@ -100,6 +102,7 @@ class QuickShareCard(
     private val onAction: (CardAction) -> Unit,
     private val onDismiss: () -> Unit,
     var onChip: (Int) -> Unit = {},
+    var onSegment: (Int) -> Unit = {},
 ) {
     companion object {
         /** `mode` is the saved Appearance mode: oled, dim, light or system (system follows the phone). */
@@ -274,6 +277,7 @@ class QuickShareCard(
             v.status?.let {
                 gap(label(it, 12f, palette.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
             }
+            if (v.segment.isNotEmpty()) gap(segmentView(v.segment))
             if (v.bar) gap(barView(), dp(3))
             n?.let { gap(noticeView(it)) }
             v.quality?.let { gap(label(it, 13f, palette.text).apply { fontFeatureSettings = "tnum" }) }
@@ -393,6 +397,39 @@ class QuickShareCard(
         box.addView(label(n.body, 13f, palette.muted).apply { setPadding(0, dp(6), 0, 0); breakStrategy = Layout.BREAK_STRATEGY_BALANCED })
         n.meta?.let { box.addView(label(it, 12f, palette.muted).apply { setPadding(0, dp(6), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
         return box
+    }
+
+    /**
+     * The Video | Audio switch: a radio group of two equal halves in one hairline frame, 44dp tall. The checked half
+     * is the accent colour on a faint accent fill; it changes this download only.
+     */
+    private fun segmentView(items: List<VChip>): View {
+        val row = LinearLayout(context)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.contentDescription = QuickShareText.SWITCH_LABEL
+        row.background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(dp(1), palette.border); cornerRadius = dp(10).toFloat() }
+        items.forEachIndexed { i, c ->
+            row.addView(label(c.label, 14f, if (c.checked) palette.accent else palette.text, bold = c.checked).apply {
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                background = GradientDrawable().apply {
+                    setColor(if (c.checked) ColorUtils.setAlphaComponent(palette.accent, 0x1F) else Color.TRANSPARENT)
+                    cornerRadius = dp(10).toFloat()
+                }
+                isClickable = true
+                isSelected = c.checked
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = "android.widget.RadioButton"
+                        info.isCheckable = true
+                        info.isChecked = c.checked
+                    }
+                }
+                setOnClickListener { if (!c.checked) onSegment(i) }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        return row
     }
 
     /** Quality chips for "Ask each time": a radio group, wrapping, 44dp tall. */

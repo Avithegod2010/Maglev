@@ -21,6 +21,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
 (async () => {
   const V = await import('../utils/videoSites.ts');
+  const { defaultVideoOption } = V;
 
   // ---- host detection
   for (const u of [
@@ -170,7 +171,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('dubbed: a language with one quality keeps the nearest level', V.soundAfterLanguageChange(hi, 'small') === 'normal' && V.soundAfterLanguageChange(d0.audioTracks[0], 'small') === 'small');
   const dSmall = V.buildVideoSiteInfo(dubbed, { quality: 'small' });
   check('dubbed: a picked quality applies to every row', dSmall.options.filter((o) => o.audio).every((o) => o.audio.url.endsWith('139-en.m4a')));
-  check('above 1080p is never offered', !V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: 1440, protocol: 'https' }] }).options.some((o) => (o.height ?? 0) > 1080));
+  const tall = (h) => V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: h, protocol: 'https' }] }).options.map((o) => o.height).filter((x) => x !== null);
+  check('a plain file is offered up to 2160p and never above', tall(1440).join() === '1440' && tall(2160).join() === '2160' && tall(4320).length === 0, [tall(1440), tall(2160), tall(4320)]);
+  check('the default quality stays 1080p: a taller row is only taken when picked', defaultVideoOption(V.buildVideoSiteInfo({ formats: [{ format_id: 'a', url: 'https://a.test/a.mp4', ext: 'mp4', height: 2160, protocol: 'https' }, { format_id: 'b', url: 'https://a.test/b.mp4', ext: 'mp4', height: 1080, protocol: 'https' }] }).options, '1080').height === 1080);
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
   check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
   check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);

@@ -62,7 +62,20 @@ object QuickShareText {
     const val SHOW = "Show"
 
     /** The quality line before the read: the setting, never a claim about the video. */
-    fun upTo(quality: String) = "Up to ${if (quality == "720p") "720p" else "1080p"}"
+    fun upTo(quality: String) = "Up to $quality"
+
+    /** The Video | Audio switch. */
+    const val SWITCH_LABEL = "Download saves"
+    const val VIDEO = "Video"
+    const val AUDIO = "Audio"
+
+    /** The quality line before the read, in Audio: the format, never a claim about the video. */
+    const val M4A_AUDIO = "M4A audio"
+    const val NO_AUDIO = "This video has no sound Maglev can save."
+    const val TALLEST = "The tallest this video has"
+
+    /** "You'll get 1080p video · about 252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
+    fun youllGet(what: String, bytes: String?) = "You'll get $what · ${if (bytes != null) "about $bytes" else "size unknown"}"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
     fun playlistMeta(n: Int) = if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
     fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"

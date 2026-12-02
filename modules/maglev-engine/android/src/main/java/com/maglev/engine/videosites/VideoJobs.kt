@@ -9,6 +9,7 @@ import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.ErrorStep
 import com.maglev.engine.share.QuickShareAdd
+import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
 import com.maglev.engine.util.Json
@@ -45,7 +46,7 @@ object VideoJobs {
     private val running: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-job-timer").apply { isDaemon = true } }
 
-    private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio")
+    private val QUALITIES = setOf("best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio")
 
     private fun holderOf(id: String) = "job-$id"
 
@@ -226,7 +227,7 @@ object VideoJobs {
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
             return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
         }
-        val info = try { VideoSiteInfo.build(JSONObject(answer)) } catch (t: Throwable) { null }
+        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
         if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
         option.estBytes?.let { need ->
