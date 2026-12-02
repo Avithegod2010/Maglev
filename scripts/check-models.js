@@ -4,6 +4,12 @@
 //
 //   node scripts/check-models.js                       every .cfg under specs/
 //   node scripts/check-models.js specs/share-handoff   one folder (or one .cfg file)
+//   node scripts/check-models.js --jobs 2              use 2 cores (default: every core)
+//
+// Models run side by side, one TLC (one Java process) each, sharing the cores: a heavy model gets half of them as TLC
+// workers, every other model one. The heaviest start first, by the times of the last run on this machine
+// (.cache/models/timings.json), so the run doesn't end waiting on one long model. Results print in the order the
+// files sort, whichever finishes first.
 //
 // The first line of each .cfg states the expected result:
 //   \* expect: pass                          TLC must find no broken rule
@@ -19,15 +25,19 @@
 
 'use strict';
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const SPECS = path.join(ROOT, 'specs');
 const CACHE = path.join(ROOT, '.cache', 'tla');
 const JAR = path.join(CACHE, 'tla2tools.jar');
+// What this script remembers between runs: how long each model took (timings.json).
+const STATE = path.join(ROOT, '.cache', 'models');
+const TIMINGS = path.join(STATE, 'timings.json');
 // CI caches .cache/tla under a key with this version in it, so change both together.
 const TLA_VERSION = '1.7.4';
 const JAR_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
@@ -35,6 +45,9 @@ const JAR_SHA256 = '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e05
 // A model meant to be run on every pull request finishes in seconds. Past this, the constants are too big.
 const TLC_TIMEOUT_MS = 5 * 60 * 1000;
 const TLC_MAX_OUTPUT = 64 * 1024 * 1024;
+// A model that took longer than this last time (or one expected to pass that has no time yet, since those explore
+// every state) is heavy: it gets several TLC workers. Every other model runs on one worker, side by side with others.
+const HEAVY_SECS = 10;
 
 // The .cfg keywords TLC knows. A rule list ends at the next one.
 const CFG_KEYWORDS = new Set([
@@ -145,32 +158,66 @@ function specFor(cfg, lines) {
  * in a fixed order, so it reports the shortest path, and when two rules break, the same one on every run. A model
  * expected to pass explores every state either way, so it uses every core.
  */
-function runTlc(cfg, spec, workers, rules) {
-  const meta = path.join(CACHE, 'states', `${path.basename(path.dirname(cfg))}-${path.basename(cfg, '.cfg')}-${process.pid}`);
+function runTlc(cfg, spec, workers, rules, heapMb) {
+  const meta = path.join(CACHE, 'states', `${path.basename(path.dirname(cfg))}-${path.basename(cfg, '.cfg')}-${process.pid}-${workers}`);
+  // TLC copies the standard modules (Naturals.tla, Sequences.tla...) into java.io.tmpdir before parsing. Two TLCs
+  // sharing one folder read each other's half-written copies, so each gets its own.
+  const tmp = `${meta}-tmp`;
+  fs.mkdirSync(tmp, { recursive: true });
   const args = [
     '-XX:+UseParallelGC',
+    `-Xmx${heapMb}m`,
+    `-Djava.io.tmpdir=${tmp}`,
     '-cp', JAR, 'tlc2.TLC',
     '-config', path.relative(path.dirname(spec), cfg),
     '-workers', workers,
     '-metadir', meta, // TLC's working files go to .cache, not next to the spec
     path.basename(spec),
   ];
-  const r = spawnSync('java', args, {
-    cwd: path.dirname(spec),
-    encoding: 'utf8',
-    timeout: TLC_TIMEOUT_MS,
-    killSignal: 'SIGKILL',
-    maxBuffer: TLC_MAX_OUTPUT,
+  return new Promise((resolve) => {
+    const child = spawn('java', args, { cwd: path.dirname(spec), stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let size = 0;
+    let stopped = null;
+    const collect = (b) => {
+      size += b.length;
+      if (size > TLC_MAX_OUTPUT) {
+        if (!stopped) {
+          stopped = 'ENOBUFS';
+          child.kill('SIGKILL');
+        }
+        return;
+      }
+      chunks.push(b);
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    const timer = setTimeout(() => {
+      stopped = 'ETIMEDOUT';
+      child.kill('SIGKILL');
+    }, TLC_TIMEOUT_MS);
+    let spawnError = null;
+    child.on('error', (e) => {
+      spawnError = e;
+    });
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      fs.rmSync(meta, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+      resolve(readTlc({ status, out: Buffer.concat(chunks).toString('utf8'), stopped, spawnError }, rules));
+    });
   });
-  fs.rmSync(meta, { recursive: true, force: true });
-  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-  if (r.error?.code === 'ETIMEDOUT') {
+}
+
+/** TLC's result from its exit code and output. */
+function readTlc({ status, out, stopped, spawnError }, rules) {
+  if (stopped === 'ETIMEDOUT') {
     return { kind: 'error', reason: 'TLC ran longer than 5 minutes; shrink the constants in the .cfg', out: '' };
   }
-  if (r.error?.code === 'ENOBUFS') {
+  if (stopped === 'ENOBUFS') {
     return { kind: 'error', reason: 'TLC printed more than 64 MB; shrink the constants in the .cfg', out: '' };
   }
-  if (r.error) return { kind: 'error', reason: `Java didn't run: ${r.error.message}`, out };
+  if (spawnError) return { kind: 'error', reason: `Java didn't run: ${spawnError.message}`, out };
   // TLC prints a Progress line every minute on a long run, then the final count: take the last one, not the first.
   const states = [...out.matchAll(/([\d,]+) distinct states found/g)].at(-1)?.[1]?.replace(/,/g, '');
   const steps = [...out.matchAll(/^State (\d+):/gm)].reduce((n, m) => Math.max(n, Number(m[1]) - 1), 0);
@@ -182,7 +229,7 @@ function runTlc(cfg, spec, workers, rules) {
     return { kind: 'fail', rule, temporal: true, steps, out };
   }
   if (/^Error: Deadlock reached/m.test(out)) return { kind: 'fail', rule: 'deadlock', steps, out };
-  if (r.status === 0 && /No error has been found/.test(out)) return { kind: 'pass', states, out };
+  if (status === 0 && /No error has been found/.test(out)) return { kind: 'pass', states, out };
   return { kind: 'error', reason: 'TLC stopped with an error', out };
 }
 
@@ -214,11 +261,140 @@ function mismatch(expect, result) {
   return null;
 }
 
+function readTimings() {
+  try {
+    return JSON.parse(fs.readFileSync(TIMINGS, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writeTimings(timings) {
+  try {
+    fs.mkdirSync(STATE, { recursive: true });
+    fs.writeFileSync(TIMINGS, `${JSON.stringify(timings, null, 1)}\n`);
+  } catch {
+    // Only a scheduling hint; a run never fails over it.
+  }
+}
+
+/** The options after the script name: { target, jobs }. Stops with a message on anything else. */
+function parseArgs(argv) {
+  const opts = { target: null, jobs: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--jobs') {
+      const n = Number(argv[++i]);
+      if (!Number.isInteger(n) || n < 1) stop('--jobs needs a whole number of 1 or more.');
+      opts.jobs = n;
+    } else if (a.startsWith('-')) {
+      stop(`Unknown option ${a}. Pass a folder or a .cfg file under specs/, or nothing for all of them, and optionally --jobs <n>.`);
+    } else if (opts.target === null) {
+      opts.target = a;
+    } else {
+      stop(`Pass one folder or .cfg file, not several (${opts.target}, ${a}).`);
+    }
+  }
+  return opts;
+}
+
+/** A model to run: its file, its name as printed, and what it should do; or the reason it can't run. */
+function planModel(cfg) {
+  const rel = path.relative(SPECS, cfg);
+  const name = rel.startsWith('..') ? cfg : rel.split(path.sep).join('/');
+  const text = fs.readFileSync(cfg, 'utf8');
+  const lines = text.split(/\r?\n/);
+  const expect = readExpectation(lines);
+  const found = specFor(cfg, lines);
+  const rules = readRules(text);
+  const problem = !expect
+    ? 'the first line must be "\\* expect: pass" or "\\* expect: fail <RuleName>" (optionally "in <N> steps")'
+    : found.error
+      ? `can't tell which .tla to check: ${found.error}`
+      : rules.invariants.length + rules.properties.length === 0
+        ? 'it names no rule to check. List at least one under INVARIANTS (or PROPERTIES), or TLC passes without checking anything'
+        : null;
+  return { cfg, name, expect, spec: found.spec, rules, problem };
+}
+
+/** How many TLC workers a model gets: several for a heavy one, else one. */
+function weightOf(m, timings, cores) {
+  const secs = timings[m.name];
+  const heavy = secs === undefined ? m.expect?.kind === 'pass' : secs >= HEAVY_SECS;
+  return heavy ? Math.max(1, Math.ceil(cores / 2)) : 1;
+}
+
+/** Runs one model on `workers` TLC workers and returns the lines to print and whether it gave the expected result. */
+async function checkModel(m, workers, heapMb) {
+  if (m.problem) return { ok: false, text: `FAIL ${m.name}: ${m.problem}` };
+  const t0 = Date.now();
+  let result = await runTlc(m.cfg, m.spec, String(workers), m.rules, heapMb);
+  // With several workers TLC can report a longer path than the shortest one, or the other of two rules that break.
+  // A model expected to fail takes that result only when it is exactly the one expected; anything else is decided
+  // again on one worker, where the search order is fixed. A model expected to pass that fails runs again on one
+  // worker for a path to read.
+  if (workers > 1 && (m.expect.kind === 'pass' ? result.kind === 'fail' : result.kind === 'error' || mismatch(m.expect, result))) {
+    result = await runTlc(m.cfg, m.spec, '1', m.rules, heapMb);
+  }
+  const elapsed = (Date.now() - t0) / 1000;
+  const secs = elapsed.toFixed(1);
+  if (result.kind === 'error') {
+    const tail = result.out.trim() ? `\n${indent(result.out.trim().split('\n').slice(-25).join('\n'))}` : '';
+    return { ok: false, elapsed, text: `FAIL ${m.name}: ${result.reason} (${secs}s)${tail}` };
+  }
+  const why = mismatch(m.expect, result);
+  if (why) {
+    const tail = result.kind === 'fail' ? `\n${indent(trace(result.out))}` : '';
+    return { ok: false, elapsed, text: `FAIL ${m.name}: ${why} (${secs}s)${tail}` };
+  }
+  return {
+    ok: true,
+    elapsed,
+    text:
+      m.expect.kind === 'pass'
+        ? `PASS ${m.name} ${Number(result.states).toLocaleString('en-US')} states (${secs}s)`
+        : `PASS ${m.name} ${m.expect.rule} breaks, as expected, after ${stepWord(result.steps)} (${secs}s)`,
+  };
+}
+
+/**
+ * Runs every model on `cores` cores: each takes as many as it has TLC workers. The heaviest start first (new models
+ * first of all, since their time is unknown), strictly in that order, so a heavy model never waits behind a stream of
+ * light ones. Prints each result in file order as soon as every earlier one is printed.
+ */
+async function runAll(models, cores, timings) {
+  const totalMb = os.totalmem() / 1024 / 1024;
+  const order = models
+    .map((m, i) => ({ i, workers: Math.min(cores, weightOf(m, timings, cores)) }))
+    .sort((a, b) => (timings[models[b.i].name] ?? Infinity) - (timings[models[a.i].name] ?? Infinity) || a.i - b.i);
+  const results = new Array(models.length);
+  let printed = 0;
+  let free = cores;
+  let next = 0;
+  return new Promise((resolve) => {
+    const startMore = () => {
+      while (next < order.length && order[next].workers <= free) {
+        const { i, workers } = order[next++];
+        free -= workers;
+        // Each Java's heap is its share of 60% of the memory, so the models running side by side never use it all.
+        const heapMb = Math.max(512, Math.floor((totalMb * 0.6 * workers) / cores));
+        checkModel(models[i], workers, heapMb).then((r) => {
+          results[i] = r;
+          free += workers;
+          while (printed < models.length && results[printed]) console.log(results[printed++].text);
+          if (printed === models.length) resolve(results);
+          else startMore();
+        });
+      }
+    };
+    startMore();
+  });
+}
+
 async function main() {
-  const arg = process.argv[2];
-  if (arg?.startsWith('-')) stop(`Unknown option ${arg}. Pass a folder or a .cfg file under specs/, or nothing for all of them.`);
-  const target = path.resolve(arg ?? SPECS);
-  if (!fs.existsSync(target)) stop(`No such file or folder: ${arg}`);
+  const opts = parseArgs(process.argv.slice(2));
+  const target = path.resolve(opts.target ?? SPECS);
+  if (!fs.existsSync(target)) stop(`No such file or folder: ${opts.target}`);
   const cfgs = findCfgs(target);
   if (cfgs.length === 0) stop(`No .cfg files under ${path.relative(ROOT, target) || '.'}`);
 
@@ -232,52 +408,18 @@ async function main() {
   }
   await ensureJar();
 
-  let failed = 0;
-  for (const cfg of cfgs) {
-    const rel = path.relative(SPECS, cfg);
-    const name = rel.startsWith('..') ? cfg : rel.split(path.sep).join('/');
-    const text = fs.readFileSync(cfg, 'utf8');
-    const lines = text.split(/\r?\n/);
-    const expect = readExpectation(lines);
-    const found = specFor(cfg, lines);
-    const rules = readRules(text);
-    const problem = !expect
-      ? 'the first line must be "\\* expect: pass" or "\\* expect: fail <RuleName>" (optionally "in <N> steps")'
-      : found.error
-        ? `can't tell which .tla to check: ${found.error}`
-        : rules.invariants.length + rules.properties.length === 0
-          ? 'it names no rule to check. List at least one under INVARIANTS (or PROPERTIES), or TLC passes without checking anything'
-          : null;
-    if (problem) {
-      console.log(`FAIL ${name}: ${problem}`);
-      failed++;
-      continue;
-    }
-    const t0 = Date.now();
-    let result = runTlc(cfg, found.spec, expect.kind === 'fail' ? '1' : 'auto', rules);
-    // Several workers can report a longer path than the shortest one. Run again on one worker for a path to read.
-    if (expect.kind === 'pass' && result.kind === 'fail') result = runTlc(cfg, found.spec, '1', rules);
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    if (result.kind === 'error') {
-      console.log(`FAIL ${name}: ${result.reason} (${secs}s)`);
-      if (result.out.trim()) console.log(indent(result.out.trim().split('\n').slice(-25).join('\n')));
-      failed++;
-      continue;
-    }
-    const why = mismatch(expect, result);
-    if (!why) {
-      console.log(
-        expect.kind === 'pass'
-          ? `PASS ${name} ${Number(result.states).toLocaleString('en-US')} states (${secs}s)`
-          : `PASS ${name} ${expect.rule} breaks, as expected, after ${stepWord(result.steps)} (${secs}s)`,
-      );
-    } else {
-      console.log(`FAIL ${name}: ${why} (${secs}s)`);
-      if (result.kind === 'fail') console.log(indent(trace(result.out)));
-      failed++;
-    }
+  const models = cfgs.map(planModel);
+  const cores = opts.jobs ?? os.availableParallelism();
+  const timings = readTimings();
+  const t0 = Date.now();
+  const results = await runAll(models, cores, timings);
+  for (let i = 0; i < models.length; i++) {
+    if (results[i].elapsed !== undefined) timings[models[i].name] = Math.round(results[i].elapsed * 10) / 10;
   }
-  console.log(`\n${cfgs.length - failed} of ${cfgs.length} models gave the expected result.`);
+  writeTimings(timings);
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${models.length - failed} of ${models.length} models gave the expected result.`);
+  console.log(`(${((Date.now() - t0) / 1000).toFixed(0)}s on ${cores} cores)`);
   process.exit(failed ? 1 : 0);
 }
 
