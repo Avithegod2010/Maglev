@@ -14,6 +14,7 @@ object QuickShareText {
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find videos on this page"
     const val CLOSE = "Close"
+    const val CANCEL = "Cancel"
     const val WEB_PAGE = "This is a web page, not a file"
     const val CHECKING = "Checking the link…"
     const val SERVER_BUSY = "The server is busy"
@@ -74,8 +75,9 @@ object QuickShareText {
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
 
-    /** "You'll get 1080p video · about 252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
-    fun youllGet(what: String, bytes: String?) = "You'll get $what · ${if (bytes != null) "about $bytes" else "size unknown"}"
+    /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
+    /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
+    fun youllGet(what: String, size: String?) = "You'll get $what · ${size ?: "size unknown"}"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
     fun playlistMeta(n: Int) = if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
     fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"

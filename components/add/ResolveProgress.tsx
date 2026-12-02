@@ -65,7 +65,7 @@ export function ResolveProgress({ infoHash, starting, onStartNow, onCancel }: Pr
     <View style={styles.centered} accessibilityLiveRegion="polite">
       <Text style={styles.heading}>Getting torrent info…</Text>
       <View style={styles.loadingBar}>
-        <ProgressBar indeterminate accessibilityLabel="Getting torrent info" />
+        <ProgressBar indeterminate decorative />
       </View>
       {line ? (
         <View style={styles.row}>

@@ -1,6 +1,6 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
-import { formatBytes } from '../constants/format.ts';
+import { sizeLabel } from '../constants/format.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 
 /**
@@ -34,6 +34,34 @@ export function videoSiteName(url: string): string | null {
 
 export function isVideoSiteUrl(url: string): boolean {
   return videoSiteHost(url) !== null;
+}
+
+/** Second-level names that sit under a country code ("bbc.co.uk"), so the brand is the label before them. */
+const SHARED_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+
+/** "https://www.snapchat.com/spotlight/x" is "Snapchat": the brand label of the host, capitalised. Empty when there is no host. */
+function brandOfHost(host: string): string {
+  const labels = host.replace(/^www\./, '').split('.').filter(Boolean);
+  if (labels.length === 0) return '';
+  if (labels.length === 1) return labels[0];
+  let i = labels.length - 2;
+  if (labels[labels.length - 1].length === 2 && SHARED_SECOND_LEVEL.has(labels[i]) && labels.length > 2) i -= 1;
+  const brand = labels[i];
+  return brand.charAt(0).toUpperCase() + brand.slice(1);
+}
+
+/**
+ * The site's name for a card or sheet. A listed site keeps its own name. Any other site is named from the page address
+ * yt-dlp settled on ("Snapchat"), or from the link when it gave none. The generic reader, which found a video on a page
+ * no site-specific reader knows, has no site to name, so the host stands in ("example.com").
+ */
+export function siteDisplayName(url: string, info?: { site: string; webpageUrl?: string | null } | null): string {
+  const listed = videoSiteName(url);
+  if (listed) return listed;
+  const plain = hostOf(url).replace(/^www\./, '');
+  if (!info || !info.site || /^generic/i.test(info.site)) return plain;
+  const host = hostOf(info.webpageUrl ?? '') || hostOf(url);
+  return brandOfHost(host) || plain || info.site;
 }
 
 function pathOf(url: string): string {
@@ -73,6 +101,8 @@ export interface VideoSiteAudioOption {
   label: string;
   abrKbps: number | null;
   estBytes: number | null;
+  /** True when `estBytes` is the file's real length, false when it is an estimate. */
+  sizeExact: boolean;
   part: VideoSitePart;
 }
 
@@ -110,7 +140,7 @@ export interface SoundPick {
 
 export interface VideoSiteOption {
   id: string;
-  /** "1080p · about 240 MB", "Audio only · 8 MB". */
+  /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate or joined), "Audio only · downloads ~4.8 MB" (taken out of a video), "Audio only · —" (unknown). */
   label: string;
   /** The short edge of the picture, which is what the label shows (a 720x1280 phone video is 720p). Null for audio and unknown sizes. */
   height: number | null;
@@ -120,8 +150,12 @@ export interface VideoSiteOption {
   extractAudio?: boolean;
   /** The video part's size when the sound comes separately, so a sound change updates the total. */
   videoEstBytes?: number | null;
+  /** Whether `videoEstBytes` is exact. */
+  videoSizeExact?: boolean;
   ext: string;
   estBytes: number | null;
+  /** True only when the file Maglev writes is exactly this size: every part has the site's real length (a joined row is the sum of its parts). Never true for Audio only taken out of a video, nor for any size from a site off the list. */
+  sizeExact: boolean;
   video: VideoSitePart;
   /** Set when the video file has no sound: the engine fetches both and joins them. */
   audio: VideoSitePart | null;
@@ -149,6 +183,8 @@ export interface VideoSiteInfo {
   subtitles: VideoSiteSubtitle[];
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
+  /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
+  webpageUrl: string | null;
 }
 
 export type VideoSiteErrorCode =
@@ -379,6 +415,11 @@ function sizeOf(f: RawFormat): number | null {
   return num(f.filesize) ?? num(f.filesize_approx);
 }
 
+/** True when the size is the file's real length (`filesize`), not yt-dlp's rough `filesize_approx` or a bitrate guess. */
+function isExactSize(f: RawFormat): boolean {
+  return num(f.filesize) !== null;
+}
+
 /** The listed size, else the bitrate times the length. Null when neither is known. */
 function sizeOrRate(f: RawFormat, durationSec: number | null): number | null {
   const listed = sizeOf(f);
@@ -403,13 +444,30 @@ function xSizeOf(f: RawFormat, formats: RawFormat[], durationSec: number | null)
   return kbps ? Math.round((kbps * 1000 * durationSec) / 8) : null;
 }
 
-function labelFor(prefix: string, est: number | null): string {
-  return est ? `${prefix} · about ${formatBytes(est)}` : `${prefix} · —`;
+function labelFor(prefix: string, est: number | null, exact: boolean): string {
+  return est ? `${prefix} · ${sizeLabel(est, exact)}` : `${prefix} · —`;
+}
+
+/** Audio only taken out of a video: the number is what is downloaded, the m4a that comes out is smaller. Always an estimate. */
+function extractLabel(est: number | null): string {
+  return est ? `Audio only · downloads ${sizeLabel(est, false)}` : 'Audio only · —';
+}
+
+/**
+ * Whether a read's `filesize` can be trusted as the file's real length. A site on the video list states it; a page
+ * read by the generic reader (any site, from the any-site fallback) can carry a guess in that field, so every size
+ * there is an estimate. The address yt-dlp settled on (`webpage_url`) must be on the list; a read that has none (the
+ * listed-site reads before the fallback) is judged by its extractor.
+ */
+function sizesTrusted(r: Record<string, unknown>): boolean {
+  if (typeof r.extractor_key === 'string' && /^generic/i.test(r.extractor_key)) return false;
+  const page = typeof r.webpage_url === 'string' ? r.webpage_url : '';
+  return page ? isVideoSiteUrl(page) : true;
 }
 
 /** #352's chip label: "Small (4 MB)", or the word alone when the size is unknown. */
-function audioChipLabel(word: string, est: number | null): string {
-  return est ? `${word} (${formatBytes(est)})` : word;
+function audioChipLabel(word: string, est: number | null, exact: boolean): string {
+  return est ? `${word} (${sizeLabel(est, exact)})` : word;
 }
 
 const rankOf = (c: Cand): number | null =>
@@ -441,9 +499,10 @@ function audioOption(tier: SoundQuality, c: Cand): VideoSiteAudioOption {
   return {
     tier,
     id: String(c.fmt.format_id ?? `audio-${c.index}`),
-    label: audioChipLabel(tier === 'small' ? 'Small' : 'Normal', est),
+    label: audioChipLabel(tier === 'small' ? 'Small' : 'Normal', est, isExactSize(c.fmt)),
     abrKbps: num(c.fmt.abr) ?? num(c.fmt.tbr),
     estBytes: est,
+    sizeExact: est !== null && isExactSize(c.fmt),
     part: part(c.fmt),
   };
 }
@@ -460,6 +519,7 @@ type ExtractableSingle = {
   id: string;
   height: number | null;
   estBytes: number | null;
+  sizeExact: boolean;
   tbr: number | null;
   video: VideoSitePart;
 };
@@ -495,7 +555,11 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
  */
 export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const rawFormats: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  const listed: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
+  const rawFormats: RawFormat[] = sizesTrusted(r)
+    ? listed
+    : listed.map((f) => (f && num(f.filesize) !== null ? { ...f, filesize: null, filesize_approx: num(f.filesize_approx) ?? num(f.filesize) } : f));
   const isX = r.extractor_key === 'Twitter';
   const duration = num(r.duration);
   const all: Cand[] = rawFormats
@@ -595,13 +659,15 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
       const est = singleEstimate(single.fmt);
+      const exact = est !== null && isExactSize(single.fmt);
       const opt: VideoSiteOption = {
         id: String(single.fmt.format_id ?? `single-${single.index}`),
-        label: labelFor(prefix, est),
+        label: labelFor(prefix, est, exact),
         height: h,
         audioOnly: false,
         ext: single.fmt.ext ?? 'mp4',
         estBytes: est,
+        sizeExact: exact,
         video: part(single.fmt),
         audio: null,
       };
@@ -612,14 +678,18 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
       const v = sizeOf(video.fmt);
       const a = sizeOf(sound.fmt);
       const est = v !== null && a !== null ? v + a : null;
+      const vExact = v !== null && isExactSize(video.fmt);
+      const exact = est !== null && vExact && isExactSize(sound.fmt);
       options.push({
         id: `${video.fmt.format_id ?? video.index}+${sound.fmt.format_id ?? sound.index}`,
-        label: labelFor(prefix, est),
+        label: labelFor(prefix, est, exact),
         height: h,
         audioOnly: false,
         videoEstBytes: v,
+        videoSizeExact: vExact,
         ext: 'mp4',
         estBytes: est,
+        sizeExact: exact,
         video: part(video.fmt),
         audio: part(sound.fmt),
         sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
@@ -631,11 +701,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     const est = sizeOf(sound.fmt);
     options.push({
       id: `audio-${sound.fmt.format_id ?? sound.index}`,
-      label: labelFor('Audio only', est),
+      label: labelFor('Audio only', est, est !== null && isExactSize(sound.fmt)),
       height: null,
       audioOnly: true,
       ext: 'm4a',
       estBytes: est,
+      sizeExact: est !== null && isExactSize(sound.fmt),
       video: part(sound.fmt),
       audio: null,
       sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
@@ -648,6 +719,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         id: String(c.fmt.format_id ?? `single-${c.index}`),
         height: shortEdge(c.fmt),
         estBytes: singleEstimate(c.fmt),
+        sizeExact: singleEstimate(c.fmt) !== null && isExactSize(c.fmt),
         tbr: num(c.fmt.tbr),
         video: part(c.fmt),
       }));
@@ -655,12 +727,13 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     if (smallestSingle) {
       options.push({
         id: `audio-extract-${smallestSingle.id}`,
-        label: smallestSingle.estBytes ? `Audio only · downloads about ${formatBytes(smallestSingle.estBytes)}` : 'Audio only · —',
+        label: extractLabel(smallestSingle.estBytes),
         height: null,
         audioOnly: true,
         extractAudio: true,
         ext: 'm4a',
         estBytes: smallestSingle.estBytes,
+        sizeExact: false,
         video: smallestSingle.video,
         audio: null,
       });
@@ -682,6 +755,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     subtitles: subtitlesOf(r),
     postVideos: count,
+    webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
   };
 }
 
@@ -718,11 +792,12 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const vBytes = o.videoEstBytes ?? null;
       const aBytes = pickedAudio.estBytes;
       const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
+      const sizeExact = estBytes !== null && (o.videoSizeExact ?? false) && pickedAudio.sizeExact;
       const prefix = o.height ? `${o.height}p` : 'Video';
-      return { ...o, audio: pickedAudio.part, estBytes, label: labelFor(prefix, estBytes), sound: pickedAudio.tier };
+      return { ...o, audio: pickedAudio.part, estBytes, sizeExact, label: labelFor(prefix, estBytes, sizeExact), sound: pickedAudio.tier };
     }
     if (o.audioOnly && !o.extractAudio) {
-      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, label: labelFor('Audio only', pickedAudio.estBytes), sound: pickedAudio.tier };
+      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, sizeExact: pickedAudio.sizeExact, label: labelFor('Audio only', pickedAudio.estBytes, pickedAudio.sizeExact), sound: pickedAudio.tier };
     }
     return o;
   });
