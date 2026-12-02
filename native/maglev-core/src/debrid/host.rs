@@ -17,7 +17,7 @@ use super::tokens::Token;
 use super::{AccountInfo, Cached, Service};
 use crate::engine::MaglevEngine;
 use crate::error::{EngineError, ErrorCode};
-use crate::http_dl::machine::State;
+use crate::http_dl::machine::{DlError, State};
 use crate::http_dl::Downloads;
 
 /// Parts per link download for a debrid file. TorBox advises at most 4 connections; AllDebrid uses 4 until a phone
@@ -57,8 +57,23 @@ impl Host for EngineHost {
             None | Some(State::Gone) => ChildState::Gone,
             Some(State::Finished) => ChildState::Finished,
             Some(State::NeedsLink) => ChildState::NeedsLink,
+            // An error is not "running": a dead link needs a fresh one, a network error one more try, and the rest
+            // (disk, folder, a file that changed) ends the job with the reason.
+            Some(State::Error(e)) => match e {
+                DlError::HttpStatus => ChildState::LinkDead,
+                DlError::Network | DlError::Stalled => ChildState::Retryable,
+                other => ChildState::Broken(other.as_str()),
+            },
             Some(_) => ChildState::Running,
         }
+    }
+
+    fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
+        self.downloads.children_of_job(job_id)
+    }
+
+    fn retry_child(&self, download_id: &str) {
+        let _ = self.downloads.retry(download_id);
     }
 
     fn remove_child(&self, download_id: &str, delete_files: bool) {
@@ -69,10 +84,6 @@ impl Host for EngineHost {
         let engine = self.engine.get().and_then(Weak::upgrade).ok_or_else(EngineError::not_initialized)?;
         let opts = json!({ "output_folder": folder }).to_string();
         engine.add_torrent(source, &opts).map(|r| r.id)
-    }
-
-    fn blocked(&self) -> bool {
-        self.downloads.network_blocked()
     }
 }
 
@@ -161,7 +172,17 @@ impl MaglevEngine {
             crate::source::Source::Magnet(m) => m.info_hash,
             _ => return Ok(json!({ "cached": "unknown", "files": Value::Null })),
         };
-        let (cached, files) = self.debrid_call(40, self.debrid.client().look(svc, &tok, &hash))?;
+        let looked = self.run(Duration::from_secs(40), self.debrid.client().look(svc, &tok, &hash))?;
+        let (cached, files) = match looked {
+            Ok(v) => v,
+            Err(e) => {
+                // A revoked key seen here flips the jobs and the bad mark, like it does at the account call.
+                if e.code == DebridCode::SignIn {
+                    self.debrid.on_error("", e.clone(), now_ms(), Some(&tok));
+                }
+                return Err(engine_error(&e));
+            }
+        };
         let cached = match cached {
             Cached::Yes => "yes",
             Cached::No => "no",
@@ -197,6 +218,7 @@ impl MaglevEngine {
             Polled::Waiting => json!({ "state": "waiting" }),
             Polled::Expired => json!({ "state": "expired" }),
             Polled::Connected { key, account } => {
+                self.debrid.note_account(svc, &account.account_id);
                 let mut v = account_json(&account);
                 v["state"] = json!("connected");
                 v["key"] = json!(key);
@@ -221,10 +243,13 @@ impl MaglevEngine {
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;
         match self.run(Duration::from_secs(40), self.debrid.client().account(svc, &tok))? {
-            Ok(a) => Ok(account_json(&a)),
+            Ok(a) => {
+                self.debrid.note_account(svc, &a.account_id);
+                Ok(account_json(&a))
+            }
             Err(e) => {
                 if e.code == DebridCode::SignIn {
-                    self.debrid.on_error("", e.clone(), now_ms());
+                    self.debrid.on_error("", e.clone(), now_ms(), Some(&tok));
                 }
                 Err(engine_error(&e))
             }

@@ -56,7 +56,11 @@ pub struct Copy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AddOutcome {
+    /// The add made this copy.
     Added(Copy),
+    /// The service said the torrent was already on the account (TorBox `DUPLICATE_ITEM`, or an AllDebrid id that was
+    /// in the list before the upload). The copy is the user's: it is used and never taken off.
+    Existing(Copy),
     /// TorBox, with `add_only_if_cached`: it does not have the torrent, and nothing was added.
     NotCached,
 }
@@ -182,19 +186,26 @@ impl Client {
                     },
                     Err(e) if e.code == DebridCode::NotCached => Ok(AddOutcome::NotCached),
                     Err(e) if e.code == DebridCode::AlreadyOnService => match self.find_copy(svc, key, hash).await? {
-                        Some(c) => Ok(AddOutcome::Added(c)),
+                        Some(c) => Ok(AddOutcome::Existing(c)),
                         None => Err(DebridError::unreadable(svc, e.http_status)),
                     },
                     Err(e) => Err(e),
                 }
             }
             Service::AllDebrid => {
+                // The ids on the account before the upload: AllDebrid answers an upload of a magnet it already holds
+                // with that magnet's id, and its list may not show hashes, so the id is what proves the copy was there.
+                let before: Vec<i64> = alldebrid::parse_status_all(&self.call(&alldebrid::status_all(key.expose())).await?)?
+                    .iter()
+                    .map(|m| m.id)
+                    .collect();
                 let spec = match source {
                     Source::Magnet(m) => alldebrid::upload_magnet(key.expose(), m),
                     Source::File { name, bytes } => alldebrid::upload_torrent_file(key.expose(), name, bytes),
                 };
                 let up = alldebrid::parse_upload(&self.call(&spec).await?)?;
-                Ok(AddOutcome::Added(Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size }))
+                let copy = Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size };
+                Ok(if before.contains(&up.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
             }
         }
     }

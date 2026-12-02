@@ -388,7 +388,7 @@ Timeouts: connect 10 s, a whole call 30 s, a .torrent upload 60 s.
 
 ### Network rules, offline, battery
 
-- Service calls obey the same block as link probes (`blocks_network()`: Wi-Fi only, VPN only, offline, unvalidated network). A blocked call waits; the row says "Waiting for Wi-Fi" or "Waiting for VPN" like any blocked download.
+- Wi-Fi only and VPN only hold the file downloads, not the small service calls (checking, adding, polling, removing a copy): an owner decision, so a cancel on mobile data still takes the copy off the service. The link downloads hold themselves like any blocked download ("Waiting for Wi-Fi"). A refresh that is blocked or fails on the network is not counted as a refused link.
 - Offline: nothing is sent; the poller sleeps until the network is back.
 - The schedule and battery rules pause the link downloads as today. The poller also stops while a schedule or Pause all holds.
 

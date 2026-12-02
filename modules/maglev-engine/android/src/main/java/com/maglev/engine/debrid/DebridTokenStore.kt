@@ -4,7 +4,9 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -25,8 +27,8 @@ enum class DebridService(val wire: String) {
  *
  * Each key is encrypted with an AES-GCM key that never leaves the Android Keystore (alias [ALIAS]); the ciphertext sits in
  * the private SharedPreferences file [PREFS], which `plugins/withBackupRules.js` keeps out of Android backup. A restore onto
- * another phone brings no Keystore key, so a ciphertext that can't be opened is dropped and the service reads as not
- * connected.
+ * another phone brings no Keystore key, so a ciphertext that can't be opened for good is marked bad and the service asks
+ * the user to sign in again. A key is never deleted behind the user's back, and reading it never changes the store.
  *
  * Not `androidx.security:security-crypto` (deprecated) and not `expo-secure-store`: a headless start has no JS to read it.
  * Rust holds the keys in memory only; [DebridAccounts.handTokensToEngine] hands them over at every start.
@@ -72,15 +74,31 @@ object DebridTokenStore {
         return pack(cipher.iv, cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
     }
 
-    private fun decrypt(packed: String): String? {
+    /** What opening a saved key came to. */
+    sealed class Read {
+        data class Key(val plain: String) : Read()
+
+        /** Nothing can open this ciphertext any more (the Keystore key is gone or changed, or the bytes are damaged). */
+        object Dead : Read()
+
+        /** The Keystore failed for now (after boot, an OEM hiccup). The key may open next time. */
+        object Later : Read()
+    }
+
+    private fun decrypt(packed: String): Read {
+        val raw = try { Base64.decode(packed, Base64.NO_WRAP) } catch (_: IllegalArgumentException) { return Read.Dead }
+        if (raw.size <= 12) return Read.Dead
         return try {
-            val raw = Base64.decode(packed, Base64.NO_WRAP)
-            if (raw.size <= 12) return null
             val cipher = Cipher.getInstance(TRANSFORM)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, raw, 0, 12))
-            String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+            Read.Key(String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8))
+        } catch (_: AEADBadTagException) {
+            Read.Dead
+        } catch (_: InvalidKeyException) {
+            // Includes KeyPermanentlyInvalidatedException.
+            Read.Dead
         } catch (_: Exception) {
-            null
+            Read.Later
         }
     }
 
@@ -93,13 +111,14 @@ object DebridTokenStore {
         true
     }
 
-    /** The saved key, or null when none is saved or it can't be opened (the dead ciphertext is dropped). */
-    fun get(c: Context, service: DebridService): String? = synchronized(lock) {
+    /** Opens the saved key. Changes nothing: the debug-log export reads keys through here too. */
+    fun read(c: Context, service: DebridService): Read? = synchronized(lock) {
         val packed = prefs(c).getString(KEY_PREFIX + service.wire, null) ?: return null
-        val plain = decrypt(packed)
-        if (plain == null) forgetLocked(c, service)
-        plain
+        decrypt(packed)
     }
+
+    /** The saved key, or null when none is saved or it can't be opened right now. Never changes the store. */
+    fun get(c: Context, service: DebridService): String? = (read(c, service) as? Read.Key)?.plain
 
     fun forget(c: Context, service: DebridService) = synchronized(lock) { forgetLocked(c, service) }
 
@@ -124,7 +143,7 @@ object DebridTokenStore {
 
     fun isBad(c: Context, service: DebridService): Boolean = prefs(c).getBoolean(BAD_PREFIX + service.wire, false)
 
-    /** Every key that opens and isn't marked bad, by service. For the log redactor and the engine hand-over. */
+    /** Every key that opens and isn't marked bad, by service. For the log redactor and the engine hand-over. Read only. */
     fun usableKeys(c: Context): Map<DebridService, String> {
         val out = linkedMapOf<DebridService, String>()
         for (s in DebridService.values()) {

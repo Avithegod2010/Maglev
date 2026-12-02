@@ -10,7 +10,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::client::Client;
-use super::errors::DebridError;
+use super::errors::{DebridCode, DebridError};
 use super::tokens::Token;
 use super::{alldebrid, torbox, AccountInfo, Plan, Service};
 
@@ -33,6 +33,9 @@ pub enum Polled {
 enum Session {
     TorBox { device_code: String },
     AllDebrid { check: String, pin: String },
+    /// The user approved and the service handed the key over, but the account call after it failed. The key is kept
+    /// here (memory only) so the next poll asks for the account again: the device code works once.
+    Approved(String),
 }
 
 pub struct SignIn {
@@ -64,13 +67,16 @@ impl SignIn {
         enum Which {
             T(String),
             A(String, String),
+            Done(String),
         }
         let which = match self.sessions.lock().get(&svc) {
             Some(Session::TorBox { device_code }) => Which::T(device_code.clone()),
             Some(Session::AllDebrid { check, pin }) => Which::A(check.clone(), pin.clone()),
+            Some(Session::Approved(k)) => Which::Done(k.clone()),
             None => return Ok(Polled::Expired),
         };
         let key = match which {
+            Which::Done(k) => Some(k),
             Which::T(dc) => match torbox::parse_device_token(&self.client.call(&torbox::device_token(&dc)).await?)? {
                 torbox::SignInPoll::Waiting => return Ok(Polled::Waiting),
                 torbox::SignInPoll::Expired => None,
@@ -88,9 +94,21 @@ impl SignIn {
                 Ok(Polled::Expired)
             }
             Some(k) => {
-                self.sessions.lock().remove(&svc);
-                let account = self.client.account(svc, &Token::new(k.clone())).await?;
-                Ok(Polled::Connected { key: k, account })
+                // The session ends only once the account answered. A timeout or a busy service here must not make the
+                // user sign in again: the approved key waits for the next poll.
+                self.sessions.lock().insert(svc, Session::Approved(k.clone()));
+                match self.client.account(svc, &Token::new(k.clone())).await {
+                    Ok(account) => {
+                        self.sessions.lock().remove(&svc);
+                        Ok(Polled::Connected { key: k, account })
+                    }
+                    Err(e) => {
+                        if e.code == DebridCode::SignIn {
+                            self.sessions.lock().remove(&svc);
+                        }
+                        Err(e)
+                    }
+                }
             }
         }
     }
@@ -142,6 +160,24 @@ mod tests {
         }
         // The session is gone once it connected.
         assert_eq!(s.poll(Service::TorBox).await.unwrap(), Polled::Expired);
+    }
+
+    // M3: the user approved; a failing account call must not make them sign in again.
+    #[tokio::test]
+    async fn an_account_call_that_fails_keeps_the_approved_key_for_the_next_poll() {
+        let (s, net) = rig();
+        net.on("torbox.device_start", r#"{"success":true,"detail":"ok","data":{"device_code":"dc-secret","code":"123456","interval":5,"expires_in":600,"friendly_verification_url":"tbx.to/d"}}"#);
+        s.start(Service::TorBox).await.unwrap();
+        net.on("torbox.device_token", r#"{"success":true,"detail":"ok","data":{"access_token":"KEY-FROM-FIXTURE"}}"#);
+        net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        assert!(s.poll(Service::TorBox).await.is_err());
+        net.on("torbox.user_me", r#"{"success":true,"detail":"ok","data":{"auth_id":"u1","email":"a@b.test","plan":0}}"#);
+        match s.poll(Service::TorBox).await.unwrap() {
+            Polled::Connected { key, .. } => assert_eq!(key, "KEY-FROM-FIXTURE"),
+            other => panic!("{other:?}"),
+        }
+        // The device code was used once only.
+        assert_eq!(net.count("torbox.device_token"), 1);
     }
 
     #[tokio::test]
