@@ -116,8 +116,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
-          # Same rule as the Gradle cache: only dev and main pushes and the nightly run write it.
-          save-if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) || github.event_name == 'schedule' }}
+          # Same rule as the Gradle cache: only dev and main pushes write it.
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Run tests
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
@@ -144,7 +144,14 @@ jobs:
         with:
           # Tests import .ts files directly with type stripping, which needs Node 22.18 or newer.
           node-version: '22.18'
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       # A tree retargeted at a rehearsal fork (scripts/rehearsal-retarget.js) must never land here. The release
       # workflow refuses one too; this catches it on the pull request. It keys on GITHUB_REPOSITORY, which is
@@ -155,6 +162,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Save npm cache
+        # Pull requests only read: their save would sit in a scope nothing else can read. One job saves it (every job
+        # shares the key), and only when the restore above wasn't an exact hit.
+        if: steps.npm-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.npm
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Typecheck
         run: npm run typecheck
@@ -280,19 +296,25 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Only pushes to dev and main and the nightly run write it. A pull request or feature branch saves 1 to 2.5 GB
-          # that nothing else can read (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap
+          # Only pushes to dev and main write it. A pull request, feature branch or the nightly run saves 1 to 2.5 GB
+          # that nothing else needs (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap
           # and got the useful entries evicted within hours. A pull request reads its base branch's entries and main's
-          # (the default branch). main rarely builds (it reuses the pull request's APKs), so the nightly run, which
-          # runs on main, is what keeps main's entries there: a pull request into main never starts from nothing.
+          # (the default branch).
           # When no entry matches this job and commit, setup-gradle falls back to this job's newest entry, then to
           # any job's on this OS (https://github.com/gradle/actions/blob/main/docs/setup-gradle.md#caching).
-          cache-read-only: ${{ !((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) || github.event_name == 'schedule') }}
+          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
 
       - name: Accept Android SDK licenses
         run: |
@@ -318,9 +340,9 @@ jobs:
           restore-keys: android-arm64
           max-size: 2G
           # GitHub scopes caches by ref, and a pull request can read only its base branch's (and the default branch's,
-          # main). Pushes to dev write what pull requests into dev read; main, the nightly run (which runs on main) and
-          # pull requests into main write what pull requests into main read, since main rarely builds itself.
-          save: ${{ github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main' }}
+          # main). Only pushes to dev and main write it: a pull request's save sits in a scope nothing else can read,
+          # and the nightly run only needs to read. `save` is the action's input (hendrikmuhs/ccache-action action.yml).
+          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
       - name: Download jniLibs
         uses: actions/download-artifact@v8
@@ -492,7 +514,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
@@ -788,7 +817,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
