@@ -129,8 +129,18 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
   return d.state !== 'finished' && (!d.size || d.size <= 0);
 }
 
-/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. */
+/**
+ * How far an MP3 conversion is, 0 to 1, or null when there is no real number. The engine reports thousandths and
+ * holds at 990 until the file is copied and renamed, so 990 and up (and an unknown value) are not progress.
+ */
+export function audioConvertFraction(d: DownloadSnapshot): number | null {
+  if (d.state !== 'verifying' || !d.audioConvert) return null;
+  return typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < 990 ? d.muxProgress / 1000 : null;
+}
+
+/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. A conversion with a real percent is not. */
 export function isIndeterminate(d: DownloadSnapshot): boolean {
+  if (audioConvertFraction(d) !== null) return false;
   return d.state === 'resolving' || d.state === 'verifying' || (d.state === 'downloading' && isSizeUnknown(d));
 }
 
@@ -141,13 +151,15 @@ export function downloadProgressLabel(d: DownloadSnapshot): string {
     const known = d.size && d.size > 0 ? d.size : d.downloaded;
     return known > 0 ? `done, ${formatBytes(known)}` : 'done';
   }
-  if (isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
+  if (audioConvertFraction(d) === null && isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
   return `${Math.round(downloadProgress(d) * 100)} percent`;
 }
 
 /** 0 to 1. Unknown size reads as 0; check `isSizeUnknown` and show an indeterminate bar instead. */
 export function downloadProgress(d: DownloadSnapshot): number {
   if (d.state === 'finished') return 1;
+  const converting = audioConvertFraction(d);
+  if (converting !== null) return converting;
   if (!d.size || d.size <= 0) return 0;
   return Math.min(1, Math.max(0, d.downloaded / d.size));
 }
@@ -270,8 +282,9 @@ export function downloadStatus(
     case 'verifying': {
       // An MP3 conversion reports how far it is (thousandths). The engine holds at 990 until the file is copied and
       // renamed, and an unknown value is not a number, so both of those say Finishing.
-      if (d.audioConvert && typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < 990) {
-        return mk('Making MP3…', 'muted', Math.floor(d.muxProgress / 10), d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+      const converting = audioConvertFraction(d);
+      if (converting !== null) {
+        return mk('Making MP3…', 'muted', Math.floor(Math.round(converting * 1000) / 10), d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
       }
       return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
     }

@@ -13,7 +13,7 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { FoundItem } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, ExperimentalTag, RadioCard, Screen, TextField } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ProgressBar, RadioCard, Screen, TextField } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
@@ -488,7 +488,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
       </Screen>
@@ -500,7 +503,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Checking the link…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">Checking the link…</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>
       </Screen>
@@ -601,7 +607,7 @@ export default function AddDownloadScreen() {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
-    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
         {alreadyNote}
@@ -802,6 +808,7 @@ const makeStyles = (c: ThemeColors) =>
     captionLink: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText, marginLeft: 4 },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

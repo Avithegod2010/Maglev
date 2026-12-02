@@ -111,7 +111,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   if (!it) return null;
   const adding = phase === 'adding';
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {

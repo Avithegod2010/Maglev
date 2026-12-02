@@ -9,7 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -20,7 +20,7 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
-  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, optionKey, splitSubtitles,
+  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
   subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
 } from '../utils/downloadOptions';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
@@ -384,6 +384,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
           <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={close} />
         </View>
       </Screen>
@@ -420,10 +423,12 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
-  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+  const mp3Mode = audioMode && audioFormat === 'mp3';
+  const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
+  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
     mode: activeMode,
-    picked: audioMode && audioFormat === 'mp3' ? { ...picked, estBytes: mp3EstBytes(mp3Quality, info.durationSec) } : picked,
+    picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
     mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
@@ -460,7 +465,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           {(audioMode ? [picked] : videoRows).map((o) => (
             <RadioCard
               key={optionKey(o)}
-              title={o.label}
+              title={mp3Mode ? mp3RowLabel(mp3Est) : o.label}
               description=""
               icon={o.audioOnly ? 'file-audio' : 'file-video'}
               selected={optionKey(o) === optionKey(picked)}
@@ -503,7 +508,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         {showSoundQuality ? (
           <ChipGroup
             label={C.soundQuality}
-            options={info.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
+            options={info.audioOptions.map((a) => ({ value: a.tier, label: mp3Mode ? (a.tier === 'small' ? 'Small' : 'Normal') : a.label }))}
             value={activeTier}
             onChange={(next) => {
               haptic('select');
@@ -625,6 +630,7 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     headText: { flex: 1, gap: 2 },
