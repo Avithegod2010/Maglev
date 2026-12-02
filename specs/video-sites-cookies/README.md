@@ -1,12 +1,14 @@
 # Sign-in for video sites (1.3)
 
-Some videos only open for signed-in people: private, age-restricted and members-only videos, Instagram posts, and YouTube's "Sign in to confirm you're not a bot". Today Maglev can only say "sign in in the browser and play it". With this feature the reader (yt-dlp) gets your sign-in for that one site, for that one read:
+Some videos only open for signed-in people: private, age-restricted and members-only videos, Instagram posts, and YouTube's "Sign in to confirm you're not a bot". Today Maglev can only say "sign in in the browser and play it". With this feature the reader (yt-dlp) gets your account for that one site, for that one read:
 
-1. **Your sign-in from Maglev's browser.** Sign in to the site in Maglev's browser once. When a read says it needs a sign-in, the error offers **Use my sign-in**, and you can let Maglev use it on that site from now on.
-2. **A cookies file.** Import a `cookies.txt` file (Netscape format) exported from a computer browser. Maglev keeps it encrypted, never backs it up, and shows which sites it covers.
-3. **Sites that use your sign-in**, a list in Settings → Video sites, where you add, change or remove a site without visiting it.
+1. **Your account in Maglev's browser.** When a video needs your account, **Sign in to {site}** opens Maglev's browser at the site's sign-in page. **Signed in? Back to the video** brings you back, and **Try again with my account** reads the video again with it. If that works, Maglev asks once whether to use your account on that site automatically next time.
+2. **A cookies file**, under **Other ways to sign in**, for sites that won't sign in in Maglev's browser: a `cookies.txt` file (Netscape format) exported from a computer browser. Maglev keeps it encrypted and never backs it up.
+3. **Sites that use your account**, a list in Settings → Video sites. A listed site uses your account when a video needs it, with no tap. There is one mode and no source to pick: Maglev uses its browser when it's signed in to the site, otherwise the file.
 
-What can go wrong is about secrets on disk and process death. Each read that uses a sign-in writes that site's cookies to a file yt-dlp can read. Android may close Maglev before the file is deleted, a yt-dlp process can write the file again after Maglev deleted it, and a background read may already run in the new process when the leftover sweep starts. Private browsing must never feed a read: private tabs get their own WebView profile, so their cookies never reach the jar a read looks at. On a WebView without profiles there is one jar for the whole app, and a marker on disk keeps the browser's sign-in blocked until a full cleanup. The model (`SignInFiles.tla`) checks the file lifecycle, both private designs and the rejected ones.
+The screens are the owner-approved mockups (sign-in mockups v2). This page is the spec they are built from; the UI inventory the coordinator keeps lists every surface with its copy.
+
+What can go wrong is about secrets on disk and process death. Each read that uses your account writes that site's cookies to a file yt-dlp can read. Android may close Maglev before the file is deleted, a yt-dlp process can write the file again after Maglev deleted it, and a background read may already run in the new process when the leftover sweep starts. Private browsing must never feed a read: private tabs get their own WebView profile, so their cookies never reach the jar a read looks at. On a WebView without profiles there is one jar for the whole app, and a marker on disk keeps the browser's sign-in blocked until a full cleanup. A playlist you said yes to uses your account for that list only, and must stop using it the moment you stop using your account on the site. The models (`SignInFiles.tla`, `QueueAccount.tla`) check the file lifecycle, both private designs, the playlist's yes, and the rejected designs.
 
 Check it:
 
@@ -16,7 +18,7 @@ node scripts/check-models.js specs/video-sites-cookies
 
 Everything else in this page (what the screens say, the bridge, the cookie conversion) is layout, copy and pure functions, which need no model.
 
-**Gate before any code: phone check 3.** The browser source for YouTube rests on Google accepting a sign-in inside Maglev's WebView. Run check 3 on Android 16 with a debug build that uses the real `MaglevBrowserView` user agent before PR A starts, and write the result here. If Google refuses, the browser source for `youtube.com` is cut from 1.3, the cookies-file import becomes the main path for YouTube, and its screens are designed again as the main path (owner review) before PR A.
+**Gate before any code: phone check 3.** Using your YouTube account through Maglev's browser rests on Google accepting a sign-in inside Maglev's WebView. Run check 3 on Android 16 with a debug build that uses the real `MaglevBrowserView` user agent before PR A starts, and write the result here. If Google refuses, **Sign in to youtube.com** is cut from 1.3, the cookies file becomes the main path for YouTube, and its screens are designed again as the main path (owner review) before PR A.
 
 | Check 3 result | Date | Build |
 |---|---|---|
@@ -26,21 +28,23 @@ Everything else in this page (what the screens say, the bridge, the cookie conve
 
 | # | Decision | Why |
 |---|---|---|
-| 1 | Keep the existing code `SITE_NEEDS_LOGIN` for "this read needs a sign-in". Add `SITE_SIGN_IN_REFUSED` for "a read used your sign-in and the site still refused it", and `SITE_BLOCKED_WITH_SIGN_IN` for "a read used a sign-in that looks valid and YouTube still blocked it". | `SITE_NEEDS_LOGIN` is already in Kotlin, TS, the card, the copy and `test-video-sites`. The next step differs for each: the first offers your sign-in, the second asks you to sign in again, and the third must not ask you to sign in again, because a sign-in won't fix it (YouTube may also want PO tokens or a solved n-challenge, which Maglev doesn't send; see [YouTube](#youtube)). |
-| 2 | The browser source reads the **live** jar of the WebView's **Default profile** at every read. Maglev never stores a copy of browser cookies. | No second copy of the secrets to protect. The jar is always the newest: when YouTube rotates its cookies while you browse in Maglev's browser, the next read gets the rotated ones. Signing out in the browser (or clearing its data) stops the sign-in at once. |
-| 3 | Cookies come out of the jar with `CookieManagerCompat.getCookieInfo` (androidx.webkit 1.6+, Maglev ships 1.14.0), after `CookieManager.flush()`. Without `WebViewFeature.GET_COOKIE_INFO` the browser source is not offered: the read ends on `SIGN_IN_UNAVAILABLE`, and the cookies file still works. | `getCookieInfo` returns Set-Cookie lines built by Chromium's `BuildCookieAttributesLine`, so a Netscape line can be written without guessing. It includes HttpOnly cookies: Chromium's `GetCookieListAsyncHelper` asks with `CookieOptions::MakeAllInclusive()`. `getCookie` returns only `name=value` pairs: a fallback built on it would invent the domain, path and flags and merge same-named cookies of different hosts, so there is none. `flush()` puts the jar on disk before the read, so a rotation the page just made survives Android closing Maglev during the read (Seal and YTDLnis both flush first). |
-| 4 | Only cookies whose domain is the site or one of its subdomains go into the file. "The site" is `RegistrableHost.of(host)` (the Kotlin rule the browser already uses), then the [alias table](#sites-aliases-and-extractors). A site that is a shared hosting suffix (`github.io`, `blogspot.com` …) is refused with `SIGN_IN_BAD_SITE`. When a read asks for a sign-in, the site is the one **the extractor that asked** belongs to, not the link's. | Never the whole jar. There is no parent above a registrable domain, so "the site and its subdomains" is everything a site's own pages can set for it. One rule in Kotlin, not a third copy: headless reads need it with no JS, and the TS `SLD` set already differs from Kotlin's `SECOND_LEVEL`. A shared hosting suffix would cover every user's site under it. A blog page with an embedded YouTube video asks for YouTube's sign-in, not the blog's. |
+| 1 | Keep the existing code `SITE_NEEDS_LOGIN` for "this read needs your account". Add `SITE_SIGN_IN_REFUSED` for "a read used your account and the site still refused it", and `SITE_BLOCKED_WITH_SIGN_IN` for "a read used an account that looks valid and YouTube still blocked it". | `SITE_NEEDS_LOGIN` is already in Kotlin, TS, the card, the copy and `test-video-sites`. The next step differs for each: the first offers to sign in, the second says your account can't watch this video, and the third must not ask you to sign in again, because a sign-in won't fix it (YouTube may also want PO tokens or a solved n-challenge, which Maglev doesn't send; see [YouTube](#youtube)). |
+| 2 | The browser's sign-in is read from the **live** jar of the WebView's **Default profile** at every read. Maglev never stores a copy of browser cookies. | No second copy of the secrets to protect. The jar is always the newest: when YouTube rotates its cookies while you browse in Maglev's browser, the next read gets the rotated ones. Signing out in the browser (or clearing its data) stops it at once. |
+| 3 | Cookies come out of the jar with `CookieManagerCompat.getCookieInfo` (androidx.webkit 1.6+, Maglev ships 1.14.0), after `CookieManager.flush()`. Without `WebViewFeature.GET_COOKIE_INFO` Maglev's browser can't share its sign-in on this phone: every **Sign in to {site}** button is hidden, and a read that would need the browser ends on the permanent `SIGN_IN_BROWSER_UNSUPPORTED`, which points to Other ways to sign in. `SIGN_IN_UNAVAILABLE` is only for temporary failures. | `getCookieInfo` returns Set-Cookie lines built by Chromium's `BuildCookieAttributesLine`, so a Netscape line can be written without guessing. It includes HttpOnly cookies: Chromium's `GetCookieListAsyncHelper` asks with `CookieOptions::MakeAllInclusive()`. `getCookie` returns only `name=value` pairs: a fallback built on it would invent the domain, path and flags and merge same-named cookies of different hosts, so there is none. A missing feature never comes back by trying again, so it gets its own code and never says "Try again". `flush()` puts the jar on disk before the read, so a rotation the page just made survives Android closing Maglev during the read (Seal and YTDLnis both flush first). |
+| 4 | Only cookies whose domain is the site or one of its subdomains go into the file. "The site" is `RegistrableHost.of(host)` (the Kotlin rule the browser already uses), then the [alias table](#sites-aliases-and-extractors). A site that is a shared hosting suffix (`github.io`, `blogspot.com` …) is refused with `SIGN_IN_BAD_SITE`. When a read asks for an account, the site is the one **the extractor that asked** belongs to, not the link's. | Never the whole jar. There is no parent above a registrable domain, so "the site and its subdomains" is everything a site's own pages can set for it. One rule in Kotlin, not a third copy: headless reads need it with no JS, and the TS `SLD` set already differs from Kotlin's `SECOND_LEVEL`. A shared hosting suffix would cover every user's site under it. A blog page with an embedded YouTube video asks for your YouTube account, not the blog's. |
 | 5 | The cookies file given to yt-dlp is a fresh temp file per read, never the stored import. The sweep lists `run/` and deletes every file that is not a live record of this run. | yt-dlp writes its whole cookie jar back to the `--cookies` path when it closes (`YoutubeDL.close` → `save_cookies` → `cookiejar.save()`), creating the file again if Maglev deleted it. A yt-dlp process that outlives its read (a kill that lands while it closes; youtubedl-android's interrupt path calls `process.destroy()` and returns without waiting) can do that after its record is gone, so a sweep that went only by ledger names would never find the file. |
 | 6 | The imported cookies file is kept in `noBackupFilesDir`, **encrypted** with AES-256-GCM. The key lives in the Android Keystore (alias `maglev_signin`, `PURPOSE_ENCRYPT \| PURPOSE_DECRYPT`, no user authentication, no unlocked-device requirement), the same pattern `DebridTokenStore` uses for debrid keys. | `noBackupFilesDir` keeps it out of Auto Backup and device transfer. Encryption is defence in depth for a file that can hold long-lived sessions for many sites: a copy of the file off the phone (a rooted phone, a forensic image) can't be read without the non-exportable key. Headless reads run while the phone is locked, so the key must not need an unlock or a user check. Not `androidx.security:security-crypto` (deprecated) and not `expo-secure-store` (a headless start has no JS). The honest limit: Maglev's WebView jar is not encrypted by Maglev, so this protects the imported file, not the browser. |
 | 7 | The WebView's data folder (`app_webview/`, which also holds the private profiles) is excluded from Auto Backup and device transfer. | Auto Backup includes everything under `getDir()`, and the WebView keeps its cookie database in `app_webview/`. Without this, a sign-in made in Maglev's browser would go to the user's Google Drive backup. This also drops Search's site-check clearances from backups; they are tied to the phone's address anyway. Backups made before 1.3 already hold the jar; the 1.3 release notes say so. |
-| 8 | A site in the list is used **when a video needs it** by default: Maglev reads without your sign-in first and reads again with it only when the site asks. **Every time** is a choice per site, **not offered for `youtube.com`**. | yt-dlp's own guidance for YouTube: "By using your account with yt-dlp, you run the risk of it being banned … Use it only when necessary." With Every time on YouTube, every shared link, playlist page and subtitle fetch would carry the account. Sites where a signed-in read gives more (Instagram) can be set to Every time. |
-| 9 | YouTube: the recommended way is to sign in in Maglev's browser (if check 3 passes). Importing a YouTube cookies file is allowed, with the robots.txt export tip; using your YouTube sign-in shows the account-risk line. See [YouTube](#youtube). | The rotation problem in yt-dlp's wiki is about a copy of cookies taken from a browser that keeps using them. Decision 2 never takes a copy: each read gets the jar's current cookies. |
-| 10 | Cookies from private browsing are never used. **Main design:** each private WebView calls `WebViewCompat.setProfile(view, "private-<n>")` before anything else, when `WebViewFeature.MULTI_PROFILE` is supported; the browser source reads only the Default profile; profiles of ended private sessions are deleted at the next start. **Fallback** (no `MULTI_PROFILE`, or `setProfile` threw): a marker on disk, a live Kotlin count of private views, and a full cleanup (every cookie removed) that alone clears the marker. While the marker is set the browser source refuses (`SIGN_IN_PRIVATE`); an imported file still works. | With profiles a private session's cookies never enter the jar a read looks at, so private browsing no longer blocks your sign-in, and a private visit no longer signs you out of a site (today's per-host wipe expires the site's cookies in the shared jar). Without profiles Maglev can't tell a private cookie from a normal one, and today's per-host wipe misses hosts it never noted, so only removing every cookie makes the marker true again. The model shows an in-memory marker, a cleanup that ignores views opened during it, a cleanup that began while a view was open, the per-host wipe, and a write that skips the epoch check all leak. |
-| 11 | The site list and the imported file live in Kotlin (`noBackupFilesDir/signin/`), not in the kv store. TS reads and changes them through the bridge. Each site has one entry: signing in to it again, or setting it again, changes that entry in place. | Rule 6: a setting must reach the code it controls. The Quick card's background job and the playlist queue read after Android closed Maglev, with no JS running, so Kotlin must own the list. It is not in Maglev's settings backup either, because it says which sites you are signed in to. |
-| 12 | File fetches don't carry cookies in 1.3. The read uses your sign-in; Maglev's own downloader fetches the file links as today. | The read is what sites lock. yt-dlp puts a per-format `cookies` field in its JSON when it has cookies (`_calc_headers`), and `trim` already drops it (not in `FORMAT_KEYS`), so no cookie crosses the bridge or reaches the read cache. Carrying cookies into Rust and into saved download state is a bigger surface; see [What is not done](#what-is-not-done). |
-| 13 | "Sign out" also expires the site's **auth domains** (for `youtube.com`: `google.com`, `accounts.google.com`, `accounts.youtube.com`), and its copy says it signs you out of Google in Maglev's browser. | YouTube signs itself back in from the Google session (the `accounts.youtube.com` redirect) when the page loads, so expiring only `youtube.com` cookies would leave you signed in. |
-| 14 | Saved jobs and playlist queues keep only `auto` or `off`. After a restart they ask the site list again. | A job or queue saved with "use my sign-in" would keep sending the account after you removed the site from the list or signed out. The list is the one place that says yes. |
-| 15 | `classify` reads only yt-dlp's `ERROR:` lines; the rotation check reads only its `WARNING:` lines. | A signed read leaves out `--no-warnings` so the rotation warning reaches stderr. Without the split, an unrelated failure (an HTTP 403, "Requested format is not available") whose stderr also holds a warning with "cookies" or "sign in" would be classified as a sign-in failure and tell you to sign in again. |
+| 8 | **One mode: when a video needs it.** A listed site is read without your account first and again with it only when the site asks. There is no "Every time" mode, for any site. | yt-dlp's own guidance for YouTube: "By using your account with yt-dlp, you run the risk of it being banned … Use it only when necessary." One mode for every site keeps the list a plain yes or no, and a shared link, playlist page or subtitle fetch never carries the account unless the site asked. |
+| 9 | **No source to pick.** For each read, Maglev uses its browser when the browser is signed in to the site, otherwise the cookies file when it covers the site, otherwise whatever the browser has for the site (see [Where your account comes from](#where-your-account-comes-from)). No bridge function takes a `source`. | A choice the user can't judge ("Maglev's browser" or "Cookies file") is a setting that can only be wrong. The browser is the newest source when it's signed in; the file is for sites that won't sign in there. |
+| 10 | Cookies from private browsing are never used. **Main design:** each private WebView calls `WebViewCompat.setProfile(view, "private-<n>")` before anything else, when `WebViewFeature.MULTI_PROFILE` is supported; reads use only the Default profile; profiles of ended private sessions are deleted at the next start. Maglev's sign-in tab is always a normal tab. **Fallback** (no `MULTI_PROFILE`, or `setProfile` threw): a marker on disk, a live Kotlin count of private views, and a full cleanup (every cookie removed) that alone clears the marker. While the marker is set the browser's sign-in is refused (`SIGN_IN_PRIVATE`); an imported file still works. | With profiles a private session's cookies never enter the jar a read looks at, so private browsing no longer blocks your account, and a private visit no longer signs you out of a site (today's per-host wipe expires the site's cookies in the shared jar). Without profiles Maglev can't tell a private cookie from a normal one, and today's per-host wipe misses hosts it never noted, so only removing every cookie makes the marker true again. The model shows an in-memory marker, a cleanup that ignores views opened during it, a cleanup that began while a view was open, the per-host wipe, and a write that skips the epoch check all leak. |
+| 11 | The site list, what Maglev knows about each site's sign-in, the sites you said No to, the playlists you said yes to, and the imported file live in Kotlin (`noBackupFilesDir/signin/`), not in the kv store. TS reads and changes them through the bridge. Each site has one entry. | Rule 6: a setting must reach the code it controls. The Quick card, its background job and the playlist queue read after Android closed Maglev, with no JS running, so Kotlin must own them. They are not in Maglev's settings backup either, because they say which sites you are signed in to. |
+| 12 | File fetches don't carry cookies in 1.3. The read uses your account; Maglev's own downloader fetches the file links as today. | The read is what sites lock. yt-dlp puts a per-format `cookies` field in its JSON when it has cookies (`_calc_headers`), and `trim` already drops it (not in `FORMAT_KEYS`), so no cookie crosses the bridge or reaches the read cache. Carrying cookies into Rust and into saved download state is a bigger surface; see [What is not done](#what-is-not-done). |
+| 13 | "Stop and sign out" also expires the site's **auth domains** (for `youtube.com`: `google.com`, `accounts.google.com`, `accounts.youtube.com`), and its caption says it signs you out of YouTube and Google (Gmail too) in Maglev's browser. | YouTube signs itself back in from the Google session (the `accounts.youtube.com` redirect) when the page loads, so expiring only `youtube.com` cookies would leave you signed in. |
+| 14 | Saved Quick card jobs keep only `auto` or `off`. A playlist queue keeps `auto` or `off`, its `usedSite`, and, when you left **Use my account for these N videos** on or tapped **Try these with my account**, a **grant** for that queue and that site in `signin/grants.json`. Each entry re-checks the list and the grant, and picks its source again, when it reads, and again under the lock when it writes the cookies file. Stopping your account on the site removes every grant for it. | A job or queue saved with "use my account" as a plain flag would keep sending the account after you stopped using it on the site or signed out. The grant is yes for that list only, kept where the stop can reach it under the same lock as the write (model `QueueAccount.tla`). |
+| 15 | `classify` reads only yt-dlp's `ERROR:` lines; the rotation check reads only its `WARNING:` lines, and only for `youtube.com`. | A read with your account leaves out `--no-warnings` so the rotation warning reaches stderr. Without the split, an unrelated failure (an HTTP 403, "Requested format is not available") whose stderr also holds a warning with "cookies" or "sign in" would be classified as a sign-in failure. yt-dlp's rotation warning is YouTube's only, so the stale flag is YouTube's only. |
+| 16 | "Maglev knows you're signed in" means: for `youtube.com`, yt-dlp's auth-cookie check passes on the jar and the stale flag is clear; for any other site, you came back through **Signed in? Back to the video** from Maglev's own sign-in tab for that site (recorded per site) and the jar still has cookies for it; for a site the readable cookies file covers, the file. Cookies from visiting a site never count. | A visit leaves cookies on most sites, so "the jar has cookies" says nothing about a sign-in. Saying "Signed in" from them would be a fabricated value (reality rule 2). Only YouTube has a check Maglev can make; for every other site the honest signal is that you said so in Maglev's own sign-in tab. |
+| 17 | **Only copy keyed by a known code reaches the user.** Screens, the card, notifications, toasts, Copy details and accessibility labels show the text Maglev's copy holds for the error's code, with one fixed fallback. Never a native `message`, never a code string, never yt-dlp's own text. | yt-dlp's stderr can hold cookie lines, account names and paths; a native message is English written for logs. See [Copy only from codes](#copy-only-from-codes) for the eight places that leak today and the check that keeps them closed. |
 
 Sources for these decisions are in [Sources](#sources).
 
@@ -50,32 +54,36 @@ A read of one link (Kotlin, `VideoSites.resolve`), the design that passes:
 
 ```mermaid
 stateDiagram-v2
-  state "Reading without sign-in" as Plain
+  state "Reading without your account" as Plain
+  state "Picking where the account comes from" as Pick
   state "Checking the private marker" as Check
   state "Taking the site's cookies" as Taking
   state "Writing the site's cookies file" as Writing
-  state "Reading with your sign-in" as Signed
-  state "Needs a sign-in" as Needs
-  state "Your sign-in didn't work" as Refused
-  state "Blocked even with your sign-in" as Blocked
+  state "Reading with your account" as Signed
+  state "Needs your account" as Needs
+  state "Your account can't watch this" as Refused
+  state "Blocked even with your account" as Blocked
   state "Private browsing is on" as Private
-  state "Nothing saved for this site" as Missing
-  [*] --> Plain: signIn off, or auto and the site isn't set to Every time
-  [*] --> Check: signIn on, or auto and the site is set to Every time
+  state "Can't use Maglev's browser" as Unsupported
+  state "Nothing for this site" as Missing
+  [*] --> Plain: signIn off or auto
+  [*] --> Pick: signIn on (Try again with my account, Use my account)
   Plain --> [*]: the video
-  Plain --> Check: the site asks for a sign-in, and that site is in your list (auto)
-  Plain --> Needs: the site asks for a sign-in, and it isn't in your list
-  Check --> Private: browser source and the marker is set (fallback only)
-  Check --> Taking: file source, or the marker is clear (epoch noted)
-  Taking --> Missing: no cookies for the site in the chosen place
+  Plain --> Pick: the site asks, and the site is listed or this queue has a grant for it (auto)
+  Plain --> Needs: the site asks, no list entry, no grant
+  Pick --> Check: the browser (signed in, or nothing else covers the site)
+  Pick --> Taking: the cookies file covers the site
+  Pick --> Unsupported: the browser would be needed and GET_COOKIE_INFO is missing
+  Check --> Private: the marker is set (fallback only)
+  Check --> Taking: the marker is clear (epoch noted)
+  Taking --> Missing: no cookies for the site
   Taking --> Writing: the lines are built, the name recorded first
   Writing --> Private: the marker was set or the epoch moved since the check
+  Writing --> Needs: the list entry and the grant are both gone (a queue entry)
   Writing --> Signed: the file is written (0600)
   Signed --> [*]: the video (the file is deleted)
-  Signed --> Refused: the site still asks, and the sign-in looks stale or isn't one (the file is deleted)
-  Signed --> Blocked: YouTube still blocks, and the sign-in looks valid (the file is deleted)
-  Needs --> Check: you tap Use my sign-in
-  Needs --> [*]: you tap Sign in in Maglev's browser, then come back
+  Signed --> Refused: the site still asks, and the account looks stale or can't watch it (the file is deleted)
+  Signed --> Blocked: YouTube still blocks, and the account looks valid (the file is deleted)
 ```
 
 The cookies file and the private marker (`SignInFiles.tla`):
@@ -87,7 +95,7 @@ stateDiagram-v2
   state "Left behind by a closed run" as Left
   state "Written back by a yt-dlp that outlived its read" as Late
   [*] --> Recorded: reserve (sweeps first)
-  Recorded --> Running: write (marker clear, epoch unchanged)
+  Recorded --> Running: write (marker clear, epoch unchanged, still allowed)
   Recorded --> [*]: write refused, then release
   Running --> [*]: release
   Recorded --> Left: Android closes Maglev
@@ -111,14 +119,33 @@ stateDiagram-v2
   Cleaning --> Set: no token, a view is open, or the epoch moved
 ```
 
-## Where the sign-in comes from
+A playlist's yes (`QueueAccount.tla`):
 
-| Source | What it is | Stored by Maglev | Used when |
-|---|---|---|---|
-| `browser` | The site's cookies in Maglev's browser: the Default profile's jar, never a private profile | Nothing. Read live at each read. | `GET_COOKIE_INFO` is supported, the private marker is clear, and the jar has at least one cookie for the site. |
-| `file` | The site's lines from your imported cookies file | `signin/cookies.enc`, AES-256-GCM, Keystore key `maglev_signin` | The file covers the site and can be decrypted. Private browsing doesn't matter. |
+```mermaid
+stateDiagram-v2
+  state "No grant" as None
+  state "Granted for this list and site" as Granted
+  [*] --> None: Download N videos with Use my account off
+  [*] --> Granted: Download N videos with Use my account on (grant written before the queue)
+  None --> Granted: Try these with my account
+  Granted --> None: Stop using my account on the site, or the queue is dismissed
+```
 
-When a read asks for a sign-in (`signIn: "on"`) and the site isn't in the list, the source is `browser` if the jar has cookies for the site, else `file` if the file covers it, else `SIGN_IN_MISSING`. A site in the list uses the source set for it.
+## Where your account comes from
+
+`SignInSources.pick(site)` in Kotlin, at every read that uses your account, in this order:
+
+1. **Maglev's browser, signed in:** `GET_COOKIE_INFO` is supported, the private marker is clear, and Maglev knows the browser is signed in to the site (decision 16, without the file part).
+2. **The cookies file:** it covers the site. Private browsing doesn't matter. If it can't be decrypted, the read ends on `SIGN_IN_FILE_UNREADABLE`.
+3. **Maglev's browser, whatever it has:** the jar has at least one cookie for the site. This is what makes **Try again with my account** work for someone who signed in in Maglev's browser by browsing, without the sign-in tab.
+4. Otherwise: `SIGN_IN_BROWSER_UNSUPPORTED` when steps 1 and 3 were skipped for a missing `GET_COOKIE_INFO`; `SIGN_IN_PRIVATE` when they were skipped for the marker; else `SIGN_IN_MISSING`.
+
+| Source | What it is | Stored by Maglev |
+|---|---|---|
+| `browser` | The site's cookies in Maglev's browser: the Default profile's jar, never a private profile | Nothing. Read live at each read. |
+| `file` | The site's lines from your imported cookies file | `signin/cookies.enc`, AES-256-GCM, Keystore key `maglev_signin` |
+
+The source is reported back in the read answer (`signIn.source`) and in a sign-in error's `details.source`, so `SIGN_IN_MISSING` can say which place had nothing.
 
 ## Sites, aliases and extractors
 
@@ -139,7 +166,7 @@ All three tables live in `videosites/signin/SignInSites.kt` and are pure.
 
 Subdomains need no alias: `music.youtube.com`, `m.youtube.com`, `vm.tiktok.com`, `vt.tiktok.com`, `clips.twitch.tv` and `old.reddit.com` already give their site.
 
-`SHARED_HOSTS` (hosting suffixes from the public suffix list's private part that a video link may use): `github.io`, `gitlab.io`, `blogspot.com`, `netlify.app`, `vercel.app`, `pages.dev`, `web.app`, `firebaseapp.com`, `appspot.com`, `herokuapp.com`, `neocities.org`, `glitch.me`. `RegistrableHost.of("alice.github.io")` is `github.io`, so a link there gets `SIGN_IN_BAD_SITE` instead of a sign-in that would cover every `github.io` site.
+`SHARED_HOSTS` (hosting suffixes from the public suffix list's private part that a video link may use): `github.io`, `gitlab.io`, `blogspot.com`, `netlify.app`, `vercel.app`, `pages.dev`, `web.app`, `firebaseapp.com`, `appspot.com`, `herokuapp.com`, `neocities.org`, `glitch.me`. `RegistrableHost.of("alice.github.io")` is `github.io`, so a link there gets `SIGN_IN_BAD_SITE` instead of an account that would cover every `github.io` site.
 
 **From the extractor that asked to a site.** yt-dlp's error line starts with the extractor's name in brackets (`ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age`). The part before any `:` is looked up here; with no entry (including `generic`), the site comes from the link.
 
@@ -159,134 +186,189 @@ Subdomains need no alias: `music.youtube.com`, `m.youtube.com`, `vm.tiktok.com`,
 | `patreon` | `patreon.com` |
 | `soundcloud` | `soundcloud.com` |
 
-The site goes back in the error's details (`details.site`), and TS uses that site for every later call (`signInStatus`, Use my sign-in, the switch, Sign in in Maglev's browser).
+The site goes back in the error's details (`details.site`), and TS uses that site for every later call (`signInStatus`, Try again with my account, Sign in to {site}, the next-time question).
 
-**Extra URLs, auth cookie names and auth domains.**
+**Sign-in pages, extra URLs, auth cookie names and auth domains.**
 
-| Site | Extra URLs read for cookies | Auth cookie names (never dropped by the cap) | Auth domains (expired by Sign out) |
-|---|---|---|---|
-| `youtube.com` | `https://music.youtube.com/` | `LOGIN_INFO`, `SID`, `HSID`, `SSID`, `APISID`, `SAPISID`, `__Secure-1PSID`, `__Secure-3PSID`, `__Secure-1PAPISID`, `__Secure-3PAPISID` | `google.com`, `accounts.google.com`, `accounts.youtube.com` |
-| any other | none | none known | none |
+| Site | Sign-in page | Extra URLs read for cookies | Auth cookie names (never dropped by the cap) | Auth domains (expired by Stop and sign out) |
+|---|---|---|---|---|
+| `youtube.com` | `https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F` | `https://music.youtube.com/` | `LOGIN_INFO`, `SID`, `HSID`, `SSID`, `APISID`, `SAPISID`, `__Secure-1PSID`, `__Secure-3PSID`, `__Secure-1PAPISID`, `__Secure-3PAPISID` | `google.com`, `accounts.google.com`, `accounts.youtube.com` |
+| any other | the video page, or `https://{site}/` when the page belongs to another site (the embedded case) | none | none known | none |
 
 ## Flows
 
-### A read needs a sign-in
+### A video needs your account
 
-Where: Add a link (`app/add-download.tsx`), Download options (`app/download-options.tsx`), Choose videos (`app/choose-videos.tsx`), the Quick card (`share/QuickVideoFlow.kt`).
+Where: Add a link (`app/add-download.tsx`), Download options (`app/download-options.tsx`), Choose videos (`app/choose-videos.tsx`), the Quick card (`share/QuickVideoFlow.kt`). The same error block is used on the three screens; the card has its own small version with the same buttons and rules.
 
-1. The read ends on `SITE_NEEDS_LOGIN` with `details.site`. The screen calls `signInStatus(details.site)`. The screen never reads the private-browsing setting; only Kotlin's marker decides.
-2. **The marker is set** (`privateActive`, fallback WebViews only) and the file doesn't cover the site: `privateOn` with **Open settings** (to Settings → Browser → Privacy and site data) and **Close**. Turning private browsing off closes the private views; when the last one closes, Kotlin runs the full cleanup, which clears the marker.
-3. **A sign-in is there** (`browser.found` or `file.covers`): the message, then **Use my sign-in** (filled) and **Sign in in Maglev's browser**. Under them a switch, off by default: **Use my sign-in on {site} next time too**, with `ytRisk` under it for `youtube.com`. Use my sign-in reads again with `signIn: "on"` and `fresh: true`; when the switch is on it first calls `signInSetSite(site, "needed", source)`.
-4. **No sign-in yet**: the message, then **Sign in in Maglev's browser** (filled) and **Paste another link** (or **Close** on the card).
-5. **Sign in in Maglev's browser** opens a new normal (not private) tab at the site's sign-in page (`signInPageFor(site, pageUrl)` in `utils/signIn.ts`): for `youtube.com` `https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F`, for every other site the video page itself, or `https://{site}/` when the page belongs to another site (the embedded case). With profiles, a normal tab can be opened while private browsing is on. On a fallback WebView with private browsing on, the button shows step 2's message instead.
-6. When the screen is back in front, it calls `signInStatus(site)` again. With a sign-in now found it shows **Try again with my sign-in** (filled) instead of step 4's buttons.
-7. A read with your sign-in that the site still refuses ends on `SITE_SIGN_IN_REFUSED`: **Sign in in Maglev's browser** and **Close**. One that YouTube blocks while the sign-in looks valid ends on `SITE_BLOCKED_WITH_SIGN_IN`: **Try again** and **Close**, never "sign in again".
+1. The read ends on `SITE_NEEDS_LOGIN` with `details.site`. The screen calls `signInStatus(details.site)` and builds the block from its `known`, `browser.available` and `privateActive` (helper `signInBlock(status, code)` in `utils/signIn.ts`; the card uses the same rules in `QuickShareText`).
+2. **Maglev can't tell you're signed in** (`known` false; mockup frame 1): title **This video needs your account**, body "{site} only shows this video to people who are signed in.", then **Sign in to {site}** (filled) with the caption "Opens Maglev's browser. Come back here when you're done.", then **Try again with my account** (for people who know they're already signed in in Maglev's browser). Add a link also shows **Paste another link** under these.
+3. **Maglev knows you're signed in** (`known` true; frame 3): the same title and body, the line **Signed in to {site}**, then **Try again with my account** (filled) and **Sign in with another account**. For YouTube this shows whenever the auth-cookie check passes; for other sites only after you came back through the sign-in tab's **Signed in? Back to the video** (or when the cookies file covers the site).
+4. **Try again with my account** reads again with `signIn: "on"` and `fresh: true`. **Sign in to {site}** and **Sign in with another account** open the sign-in tab (below).
+5. **When the read with your account works** and the site is neither listed nor declined (`signInStatus.listed` and `.declined` false), the screen shows the question above the formats (frame 4): **Use your account on {site} automatically next time?** with **Yes** and **No**, and for `youtube.com` the risk line "Using your account for lots of downloads can get it limited or banned by YouTube." **Yes** calls `signInAddSite(site)`. **No** calls `signInDeclineSite(site)` and hides it; it never comes back for this site. Leaving the screen without an answer asks again after the next read with your account that works. On the Quick card the same question sits above Download after it worked.
+6. **Phone limits** (frame 9). Without `GET_COOKIE_INFO` (`browser.available` false) no **Sign in to {site}** button is shown anywhere: step 2's buttons become **Other ways to sign in** (filled; opens Settings → Sites that use your account with Other ways to sign in open) and **Try again with my account** only when the cookies file covers the site. On a fallback WebView with private browsing on (the `privateBrowsing` setting on and `browserPrivateIsolation().profiles` false), **Sign in to {site}** first asks: title "Private browsing is on", body "On this phone, signing in only lasts until you leave the browser.", with **Close** and **Open settings** (Settings → Browser → Privacy and site data). This dialog is the only place TS reads the private-browsing setting; every read decision is Kotlin's marker.
 
-The background job's notification (`VideoJobs`) for `SITE_NEEDS_LOGIN` gets the action **Sign in**, which opens Download options for the link (`maglev://download-options?url=`), where steps 2 to 7 run. A new `ErrorStep.SIGN_IN` in `QuickShareText.kt` and `'signIn'` in `VideoSiteErrorStep` carry it.
+### The sign-in tab
+
+Frame 2. `openSignInTab(site, pageUrl)` in `utils/signIn.ts` opens Maglev's browser on top of the screen that asked, at the site's sign-in page (the table above).
+
+- The tab is always a **normal** tab, never a private one, even with private browsing on. With profiles it can't leak into private tabs or take their cookies. With private browsing on, the bar adds one muted line above its button: "This tab isn't private, so you stay signed in. Your private tabs stay private." (On a fallback WebView with private browsing on, step 6's dialog comes first and no tab opens.)
+- A fixed bar at the bottom: **Signed in? Back to the video**. It stays while you move between the site's pages. Tapping it calls `signInRecordTab(site)`, closes the tab, returns to the screen that opened it, and that screen calls `signInStatus(site)` again (so frame 1 becomes frame 3).
+- **One sign-in tab per site.** Opening it again for the same site focuses that tab and loads the sign-in page in it; the tab keeps `signInFor: {site}` in the tab list (`components/browser/useTabs.ts`), and loses it when you close the tab or tap the bar.
+- **From the Quick card or a notification** Maglev has no screen under the browser, so it opens `maglev://download-options?url=<link>&signIn=1`: Download options opens for the link and at once puts the sign-in tab for `details.site` on top. **Back to the video** then lands on Download options, which reads again.
+- The system Back button closes the tab like the bar, without `signInRecordTab`.
 
 ### Download options
 
-A **Sign-in** row with two chips, **Don't use** and **Use my sign-in**, shown when `signInStatus` says a sign-in is there, the site is in the list, or the read used one. It starts on **Use my sign-in** when the read used one (the answer's `signIn.used`) or the site is set to Every time. Changing it reads again with `signIn: "off"` or `"on"` and `fresh: true`. The caption names the source: "Uses your youtube.com sign-in from Maglev's browser." or "… from your cookies file."
+A **Your account** row with two chips, **Don't use** and **Use my account** (frame 4), shown when the read used your account (the answer's `signIn.used`), the site is listed, or `known` is true. It starts on **Use my account** when the read used it. Changing it reads again with `signIn: "off"` or `"on"` and `fresh: true`, with "Checking the video again…" above the list while it reads. There is no caption naming a source.
 
 ### The Quick card, its background job, the playlist queue
 
-They read with `signIn: "auto"`, so a site in the list works with no tap. A job written to disk keeps `signIn` as `"auto"` or `"off"` only (decision 14); a Download options read with `"on"` is saved as `"auto"`. A playlist queue keeps one `signIn` (`"auto"` or `"off"`) and `usedSite` (the site the playlist read used a sign-in for, or null) for all its entries. After Android closes Maglev, the job or queue reads again and the Kotlin site list decides, with no JS.
+They read with `signIn: "auto"`, so a listed site works with no tap. A job written to disk keeps `signIn` as `"auto"` or `"off"` only (decision 14); a Download options read with `"on"` is saved as `"auto"`. After Android closes Maglev, the job or queue reads again and the Kotlin list (and the queue's grant) decides, with no JS.
 
-Choose videos, when the playlist read used your sign-in and that site isn't in the list, shows `queueNeedsList` and the switch `nextTimeToo` above Start, on by default. With the switch off, entries that need a sign-in end on `SITE_NEEDS_LOGIN`.
+The card's sign-in error has the same buttons and rules as steps 2 and 3, with no switch: **Sign in to {site}** opens `maglev://download-options?url=&signIn=1`; ✕ closes the card. In the background the job's notification is titled with the card title ("Needs your account") and has one action, **Open**, which opens Download options for the video (`maglev://download-options?url=`).
+
+**Choose videos** (frame 6). When reading the playlist needed your account (the playlist answer's `signIn.used`) and the site isn't listed, above **Download N videos**:
+
+- **Use my account for these {n} videos**, a switch, on: every video in this list uses your account when it needs it. `videoQueueStart` gets `useAccount: true` and `usedSite`; Kotlin writes the grant before the queue (decision 14).
+- **Also use it on {site} next time**, a switch, off: when on, Download N videos also calls `signInAddSite(site)`.
+- For `youtube.com`, the risk line under them.
+
+With the first switch off, entries that need your account end on `SITE_NEEDS_LOGIN`.
+
+**Transfers** (frame 7):
+
+- A failed Quick card job with a sign-in code shows a banner: the card title for its code ("Needs your account"), the video's title under it, and **Open**, which opens Download options for that video (the code's table below). `SITE_RATE_LIMITED` has no action.
+- A queue's entries that ended on `SITE_NEEDS_LOGIN` say **Needs your account** (lock icon, warning tone). When any do, the queue card shows **Try these with my account**: `videoQueueRetryWithAccount(id)` writes a grant for the queue's site and runs only those entries again, with your account.
+- An entry that never ran because the list stopped itself says **The list stopped**; the queue card's line is "The list stopped. {reason}". An entry you stopped keeps today's "Not added: you stopped". A list stops itself when every later video would fail the same way (too many videos, private browsing, no account); it then ends as done, not as stopped by you, so **Try these with my account** can run it again.
 
 What each code does:
 
-| Code | Queue entry | Queue | Job notification |
-|---|---|---|---|
-| `SITE_NEEDS_LOGIN` | Fails with the code | Goes on | Title "Sign-in needed", action **Sign in** (Download options) |
-| `SITE_SIGN_IN_REFUSED` | Fails with the code | Goes on | Title "Sign-in didn't work", action **Sign in** (Download options) |
-| `SITE_BLOCKED_WITH_SIGN_IN` | Fails with the code | Goes on | Title "YouTube blocked it", action **Try again** |
-| `SITE_RATE_LIMITED` | Fails with the code | Stops adding: every entry left gets `stopped`; the queue notice is the code's message | Title "Too many videos for now", no action |
-| `SIGN_IN_PRIVATE` | Fails with the code | Stops adding (every later entry of the site would fail the same way) | Title "Private browsing is on", action **Open settings** (Privacy and site data) |
-| `SIGN_IN_MISSING` | Fails with the code | Stops adding | Title "Not signed in", action **Sign in** (Download options) |
-| `SIGN_IN_FILE_UNREADABLE` | Fails with the code | Stops adding | Title "Cookies file can't be opened", action **Open settings** (Sites that use your sign-in) |
-| `SIGN_IN_UNAVAILABLE` | Fails with the code | Goes on (it can be temporary) | Title "Couldn't use your sign-in", action **Try again** |
+| Code | Queue entry label | Queue | Notification title and action | Transfers banner action |
+|---|---|---|---|---|
+| `SITE_NEEDS_LOGIN` | Needs your account | Goes on | Needs your account · **Open** | **Open** |
+| `SITE_SIGN_IN_REFUSED` | Your account can't watch this | Goes on | Your account can't watch this · **Open** | **Open** |
+| `SITE_BLOCKED_WITH_SIGN_IN` | YouTube blocked it | Goes on | YouTube blocked it · **Open** | **Open** |
+| `SITE_RATE_LIMITED` | Too many videos for now | Stops itself; reason "YouTube is limiting your account for up to an hour." | Too many videos for now · none | none |
+| `SIGN_IN_PRIVATE` | Private browsing is on | Stops itself; reason "Private browsing is on." | Private browsing is on · **Open** | **Open** |
+| `SIGN_IN_MISSING` | Needs your account | Stops itself; reason "Maglev isn't signed in to {site}." | Needs your account · **Open** | **Open** |
+| `SIGN_IN_FILE_UNREADABLE` | Import your cookies file again | Stops itself; reason "Import your cookies file again." | Import your cookies file again · **Open** | **Open** |
+| `SIGN_IN_BROWSER_UNSUPPORTED` | Can't use Maglev's browser | Stops itself; reason "Maglev's browser can't share its sign-in on this phone." | Can't use Maglev's browser · **Open** | **Open** |
+| `SIGN_IN_UNAVAILABLE` | Couldn't use your account | Goes on (it can be temporary) | Couldn't use your account · **Open** | **Open** |
 
-A queue's summary line on Transfers counts failed entries by code ("3 need a sign-in").
+**Open** always lands on Download options for that video, which reads again and shows the code's block. `ErrorStep.OPEN` in `QuickShareText.kt` and `'open'` in `VideoSiteErrorStep` carry it. A queue's summary line counts entries by label ("3 need your account").
 
-### Settings → Video sites → Sites that use your sign-in
+### Settings → Video sites → Sites that use your account
 
-- Video sites gets a card with **Sites that use your sign-in** (caption: "None yet", "youtube.com" or "youtube.com and 2 more"), which opens `app/settings/video-sites-sign-in.tsx`.
-- That page: an intro line, one row per site, **Add a site**, and a **Cookies file** card.
-- A site row's title is the site. Its caption is the mode and the source, then the status: "When a video needs it · Maglev's browser · Signed in".
-- Tapping a site opens a sheet (`components/settings/SignInSiteSheet.tsx`). It has two chip groups: **Use my sign-in** (When a video needs it / Every time; for `youtube.com` only When a video needs it, shown as a caption, not chips) and **Sign-in from** (Maglev's browser / Cookies file; Cookies file is disabled when the file doesn't cover the site). Below them: **Sign in in Maglev's browser** and **Remove**. Each change calls `signInSetSite` at once; there is no Save button.
-- **Remove** asks: "Stop using your sign-in on {site}?" with **Stop using it**, **Stop, and sign out in Maglev's browser** and **Cancel**. For `youtube.com` the sign-out caption says it also signs you out of Google in Maglev's browser.
-- **Add a site** opens the same sheet with a **Site** text field first ("youtube.com", or a link: Kotlin keeps the site part). The sheet's **Add** button calls `signInSetSite` and closes it. Adding a site that is already in the list opens its entry instead of making a second one.
-- The **Cookies file** card holds **Import a cookies file** and the help line `importCaption`. Once a file is imported, a **Cookies file** row shows what it covers and when it was imported. Tapping that row opens `components/settings/CookiesFileSheet.tsx`, with one line per site (each with **Remove from the file**), **Replace with another file** and **Remove the file**. When the file can't be decrypted, the row says `fileUnreadable` and the sheet offers **Import again** and **Remove the file**.
+Frames 10 to 13.
+
+- Video sites gets one row, **Sites that use your account** (caption: "None yet", "youtube.com" or "youtube.com and 2 more"), which opens `app/settings/video-sites-sign-in.tsx`.
+- That page: the intro, one row per site, **Add a site**, and a collapsed **Other ways to sign in** row (caption "For sites that won't sign in here").
+- **A site row** shows only the site and its status (`status` from `signInSites`):
+
+  | Status | Shown when | Tone |
+  |---|---|---|
+  | **Signed in** | `youtube.com`, the auth-cookie check passes and the stale flag is clear | normal |
+  | **Not signed in** | `youtube.com`, otherwise | warning, with the warning icon |
+  | **Signed in here** | another site, recorded by `signInRecordTab` and the jar still has cookies for it | normal |
+  | **Not signed in yet** | another site, otherwise | warning, with the warning icon |
+  | **Uses your cookies file** | the browser isn't signed in by the rules above and the readable file covers the site | normal |
+  | **Turn off private browsing to use it** | the fallback marker is set and the file doesn't cover the site | warning, with the warning icon |
+
+  Visit cookies never make a row say signed in (decision 16). On a phone where private browsing blocks it, every row the file doesn't cover says so.
+- **Tapping a site** opens a short sheet (`components/settings/SignInSiteSheet.tsx`): its status, **Sign in to {site}** (hidden without `GET_COOKIE_INFO`) and **Stop using my account**.
+- **Stop using my account** asks (frame 12): "Stop using your account on {site}?" with **Stop, stay signed in**, **Stop and sign out** and **Cancel**. Under Stop and sign out: for `youtube.com` "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.", for other sites "Also signs you out of {site} in Maglev's browser." Stay signed in removes the site from the list; Maglev's browser stays signed in. Sign out also expires the site's cookies (and its auth domains) in Maglev's browser.
+- **Add a site** opens a sheet with one field, **Site** ("youtube.com", or a link: Kotlin keeps the site part), and **Add**, which calls `signInAddSite`. A bad entry shows its error under the field. Adding a site that is already listed opens its sheet instead of making a second entry.
+- **Other ways to sign in** opens in place (frame 11): "If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file.", three numbered steps ("On a computer, sign in to the site in Chrome or Firefox." / "Use a browser add-on that saves a "cookies.txt" file." / "Send the file to your phone and tap Import here."), then **Import a cookies file** with the caption "Maglev keeps it encrypted on this phone and never backs it up."
+- After an import the button becomes a row: **Cookies file** · "Covers vimeo.com and nebula.tv. Imported 2 Dec." with **Replace** (the file picker again) and **Remove** (calls `signInRemoveCookies()`). When the file can't be decrypted any more, the row's caption is "Import your cookies file again" in warning tone, with Replace and Remove.
+- **Import errors are inline**: a file Maglev can't use shows why, in red, right under the button (the `COOKIES_FILE_*` messages). A good import shows "Imported cookies for {n} sites." under the row, and only when the file covers `youtube.com`, the YouTube tip under that.
 - Import uses `expo-document-picker` with `copyToCacheDirectory: false`, so no copy of the file is left in the app's cache, and hands the `content://` address to `signInImportCookies`. Kotlin refuses any other scheme.
+- Opened from **Open cookies file** or **Other ways to sign in** on an error, the page opens with Other ways to sign in expanded (`?other=1`).
+
+### Settings → Browser → Privacy and site data (fallback phones only)
+
+Frame 13. When `browserPrivateIsolation().profiles` is false, turning **Private browsing** off asks first: "Turn off private browsing?" / "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account." with **Turn off and sign out** and **Keep it on**. Turn off sets the setting off; the private views close, and when the last one closes Kotlin's full cleanup removes every cookie (and every "signed in here" record). Keep it on closes the dialog. Phones with profiles turn it off with no dialog.
 
 ## Copy
 
-All copy lives in `constants/copy.ts` under `signInCopy` (TS) and in `QuickShareText.kt` for the card and notifications (Kotlin). `{site}` is the site.
+All TS copy lives in `constants/copy.ts` under `signInCopy`; the card's and notifications' copy lives in `QuickShareText.kt` (Kotlin), mirrored in `quickShareCopy.video.errorTitles` and checked by `test-video-sites`. `{site}` is the site, `{n}` a count.
 
 | Key | Text |
 |---|---|
-| `useMySignIn` | Use my sign-in |
-| `tryAgainWithSignIn` | Try again with my sign-in |
-| `signInInBrowser` | Sign in in Maglev's browser |
-| `nextTimeToo` | Use my sign-in on {site} next time too |
-| `queueNeedsList` | Some of these videos need your sign-in. Maglev uses it only for sites in Sites that use your sign-in. |
-| `privateOn` | Turn off private browsing to use your sign-in from Maglev's browser. |
-| `openSettings` | Open settings |
-| `optionsRow` | Sign-in |
-| `optionsDontUse` / `optionsUse` | Don't use / Use my sign-in |
-| `optionsFromBrowser` | Uses your {site} sign-in from Maglev's browser. |
-| `optionsFromFile` | Uses your {site} sign-in from your cookies file. |
-| `settingsRow` | Sites that use your sign-in |
+| `needsTitle` | This video needs your account |
+| `needsTitleShort` | Needs your account |
+| `needsBody` | {site} only shows this video to people who are signed in. |
+| `signInTo` | Sign in to {site} |
+| `signInToCaption` | Opens Maglev's browser. Come back here when you're done. |
+| `tryWithAccount` | Try again with my account |
+| `signedInTo` | Signed in to {site} |
+| `anotherAccount` | Sign in with another account |
+| `otherWays` | Other ways to sign in |
+| `otherWaysCaption` | For sites that won't sign in here |
+| `askNextTime` | Use your account on {site} automatically next time? |
+| `yes` / `no` | Yes / No |
+| `ytRisk` | Using your account for lots of downloads can get it limited or banned by YouTube. |
+| `optionsRow` | Your account |
+| `optionsDontUse` / `optionsUse` | Don't use / Use my account |
+| `checkingAgain` | Checking the video again… |
+| `tabBar` | Signed in? Back to the video |
+| `tabNotPrivate` | This tab isn't private, so you stay signed in. Your private tabs stay private. |
+| `privateSignInTitle` | Private browsing is on |
+| `privateSignInBody` | On this phone, signing in only lasts until you leave the browser. |
+| `openSettings` / `close` | Open settings / Close |
+| `queueUseAccount` | Use my account for these {n} videos |
+| `queueNextTime` | Also use it on {site} next time |
+| `queueTryWithAccount` | Try these with my account |
+| `queueListStopped` | The list stopped |
+| `queueListStoppedLine` | The list stopped. {reason} |
+| `queueNeedAccount` | {n} need your account |
+| `settingsRow` | Sites that use your account |
 | `settingsRowNone` | None yet |
-| `pageIntro` | When a video needs you to be signed in, Maglev reads it with your sign-in for that site. Only that site's cookies go to the reader, only for that read, and they are deleted right after. |
-| `modeLabel` | Use my sign-in |
-| `modeNeeded` / `modeAlways` | When a video needs it / Every time |
-| `modeYouTubeOnly` | Only when a video needs it. YouTube may block an account that downloads a lot. |
-| `sourceLabel` | Sign-in from |
-| `sourceBrowser` / `sourceFile` | Maglev's browser / Cookies file |
-| `statusSignedIn` | Signed in |
-| `statusNotSignedIn` | Not signed in |
-| `statusFound` | Sign-in saved in Maglev's browser |
-| `statusNothing` | Nothing saved for this site |
-| `statusStale` | Your sign-in stopped working. Sign in again. |
-| `statusPrivate` | Waiting for private browsing to end |
-| `statusFileUnreadable` | Your cookies file can't be opened |
-| `addSite` | Add a site |
-| `siteField` | Site |
-| `siteBad` | That isn't a site Maglev can use your sign-in on. Try something like youtube.com. |
-| `removeTitle` | Stop using your sign-in on {site}? |
-| `removeKeep` | Stop using it |
-| `removeSignOut` | Stop, and sign out in Maglev's browser |
-| `removeSignOutCaption` | Also removes {site}'s cookies from Maglev's browser. |
-| `removeSignOutCaptionGoogle` | Also signs you out of YouTube and Google in Maglev's browser. |
-| `fileCard` | Cookies file |
+| `settingsRowMore` | {site} and {n} more |
+| `pageIntro` | When a video needs it, Maglev uses your account for that site only. It gives the downloader a copy of that site's sign-in for one download, then deletes the copy. |
+| `statusSignedIn` / `statusNotSignedIn` | Signed in / Not signed in |
+| `statusSignedInHere` / `statusNotYet` | Signed in here / Not signed in yet |
+| `statusFile` | Uses your cookies file |
+| `statusPrivate` | Turn off private browsing to use it |
+| `addSite` / `siteField` / `add` | Add a site / Site / Add |
+| `siteBad` | That isn't a site Maglev can use your account on. Try something like youtube.com. |
+| `stopUsing` | Stop using my account |
+| `removeTitle` | Stop using your account on {site}? |
+| `removeKeep` / `removeSignOut` / `cancel` | Stop, stay signed in / Stop and sign out / Cancel |
+| `removeSignOutCaption` | Also signs you out of {site} in Maglev's browser. |
+| `removeSignOutCaptionGoogle` | Also signs you out of YouTube and Google (Gmail too) in Maglev's browser. |
+| `otherIntro` | If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file. |
+| `otherStep1` / `otherStep2` / `otherStep3` | On a computer, sign in to the site in Chrome or Firefox. / Use a browser add-on that saves a "cookies.txt" file. / Send the file to your phone and tap Import here. |
 | `importRow` | Import a cookies file |
-| `importCaption` | A cookies.txt file exported from a computer browser. Maglev keeps it encrypted on this phone, never backs it up, and gives the reader only the cookies of the site it reads. |
+| `importCaption` | Maglev keeps it encrypted on this phone and never backs it up. |
+| `fileRow` | Cookies file |
 | `fileCovers` | Covers {list}. Imported {date}. |
+| `fileUnreadable` | Import your cookies file again |
 | `imported` | Imported cookies for {n} sites. |
-| `replaceAsk` | Replace the cookies file you imported before? |
-| `replace` / `removeFile` / `removeFromFile` / `importAgain` | Replace with another file / Remove the file / Remove from the file / Import again |
-| `fileUnreadable` | Your cookies file can't be opened on this phone any more. Import it again. |
-| `ytRisk` | YouTube may block an account that downloads a lot. Use your sign-in only for videos that need it. |
+| `replace` / `removeFile` | Replace / Remove |
+| `openCookiesFile` | Open cookies file |
 | `ytRotation` | For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out. |
+| `privateOffTitle` | Turn off private browsing? |
+| `privateOffBody` | On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account. |
+| `privateOffYes` / `privateOffNo` | Turn off and sign out / Keep it on |
 
-`{list}` is up to three sites, then "and {n} more". `{date}` is the short date (`2 Dec`). `ytRisk` shows under the switch in step 3 and in the site sheet for `youtube.com`. `ytRotation` shows under `importCaption` always, in the import result when the file covers `youtube.com`, and in the Cookies file sheet.
+`{list}` is up to three sites joined with commas and "and", then "and {n} more". `{date}` is the short date (`2 Dec`). `ytRisk` shows under the next-time question and under Choose videos' switches for `youtube.com`. `ytRotation` shows only in the import result, and only when the file covers `youtube.com`.
 
 ## Settings and their search entries
 
 | Setting | Stored | Reaches | settingsIndex entry |
 |---|---|---|---|
-| A site in the list, its mode and source | `signin/sites.json` (Kotlin) | `VideoSites.resolve` reads it at every read, foreground or headless | `video-sites-sign-in` "Sites that use your sign-in", page `video-sites`, keywords: sign in, signed in, login, log in, account, cookies, private video, age-restricted, age, members, members-only, bot, confirm, youtube, instagram |
-| Add a site | same | same | `video-sites-sign-in-add` "Add a site", page `video-sites-sign-in`, page title "Sites that use your sign-in", keywords: sign in, login, account, site, cookies, add |
-| The imported cookies file | `signin/cookies.enc` (Kotlin) | `SignInCookies.collect` | `video-sites-cookies-import` "Import a cookies file", page `video-sites-sign-in`, keywords: cookies, cookies.txt, netscape, export, computer, desktop, browser extension, file, import, sign in, login; and `video-sites-cookies-file` "Cookies file", same page, keywords: cookies, cookies.txt, remove, replace, sites. This entry points at the **Cookies file card**, which is always there, not at the row that exists only after an import. |
-| Download options' Sign-in row | per read only; a saved job keeps `auto` or `off` | the read of that download | none: not a Settings page |
+| A site in the list | `signin/sites.json` (Kotlin) | `VideoSites.resolve` reads it at every read, foreground or headless | `video-sites-sign-in` "Sites that use your account", page `video-sites`, keywords: sign in, signed in, login, log in, account, cookies, private video, age-restricted, age, members, members-only, bot, confirm, youtube, instagram |
+| Add a site | same | same | `video-sites-sign-in-add` "Add a site", page `video-sites-sign-in`, page title "Sites that use your account", keywords: sign in, login, account, site, add |
+| The imported cookies file | `signin/cookies.enc` (Kotlin) | `SignInCookies.collect` | `video-sites-sign-in-other` "Other ways to sign in", same page, keywords: cookies, cookies.txt, cookies file, netscape, export, computer, desktop, browser add-on, extension, file, import, replace, remove. It points at the **Other ways to sign in** row, which is always there, and a search hit opens it. |
+| The next-time answer (Yes / No) | `signin/sites.json` (`declined`) | the question on the error screens and the card | none: not a Settings row; Yes shows up as a listed site |
+| Download options' Your account row | per read only; a saved job keeps `auto` or `off` | the read of that download | none: not a Settings page |
 
-`scripts/test-settings-coverage.js` gets one `ALLOW` line for the per-site rows: `"video-sites-sign-in: s.site": "one row per site in the list"`. The two sheets live in `components/settings/`, so their chip groups are not Settings rows.
+`scripts/test-settings-coverage.js` gets two `ALLOW` lines: `"video-sites-sign-in: s.site": "one row per site in the list"` and `"video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in"`. The site sheet lives in `components/settings/`, so its buttons are not Settings rows.
 
 ## Bridge
 
-All new functions are `AsyncFunction`s in `MaglevEngineModule.kt` (a new `signInFunctions()` part, like `videoSitesFunctions()`), resolve an `EngineResult`, run off the main thread, and never return a cookie name or value. The mock engine answers `VIDEO_SITES_UNAVAILABLE`.
+All new functions are `AsyncFunction`s in `MaglevEngineModule.kt` (a new `signInFunctions()` part, like `videoSitesFunctions()`), resolve an `EngineResult`, run off the main thread, and never return a cookie name or value. The mock engine answers `VIDEO_SITES_UNAVAILABLE`. No function takes a mode or a source.
 
 ### Changed
 
@@ -296,20 +378,20 @@ All new functions are `AsyncFunction`s in `MaglevEngineModule.kt` (a new `signIn
 | `videoSitesOptions(url, readId, takeOver?, fresh?, since?, signIn?)` | Same. A take-over keeps the card's read as it is; a different `signIn` is a new read. |
 | `videoSitesResolvePlaylist(url, start?, readId?, signIn?)` | Same. Private playlists need it. |
 | `videoSitesSubtitles(url, languages, downloadId, signIn?)` | Same (`"auto"` or `"off"`); the subtitles read follows the site list. |
-| `videoQueueStart(queue)` | `queue.signIn` (`"auto"` or `"off"`) and `queue.usedSite`, kept with the queue on disk. |
+| `videoQueueStart(queue)` | `queue.signIn` (`"auto"` or `"off"`), `queue.usedSite` (the site the playlist read used your account for, or null) and `queue.useAccount` (Use my account for these N videos). With `useAccount` and a `usedSite`, Kotlin writes the queue's grant to `signin/grants.json` before it writes the queue. |
 
 The read answer: `{ ok: true, json, readAt?, signIn: SignInUse }`:
 
 ```ts
 type SignInUse = {
-  used: boolean;                       // the answer came from a read with your sign-in
+  used: boolean;                       // the answer came from a read with your account
   site: string;                        // "youtube.com"
   source: 'browser' | 'file' | null;   // null when not used
-  stale: boolean;                      // yt-dlp warned that YouTube's account cookies are no longer valid
+  stale: boolean;                      // youtube.com only: yt-dlp warned that the account cookies were rotated
 };
 ```
 
-**Joining and caching.** A read that is still running is joined when its **join key** matches: `url + "\u0000" + mode + "\u0000" + startSource`, where `startSource` is decided when the read starts: `off` → `-`; `on` → the source chosen for the site; `auto` → the source when the list says Every time, else `-`. An `auto` read that then reads again with a sign-in (the site asked) starts a new `Read` with its own join key (`on`). The **cache key** is what was actually used: `url + "\u0000" + (used ? source : "-")`. A read with a sign-in is cached only in `signin/reads/` (see [Files](#files)).
+**Joining and caching.** A read that is still running is joined when its **join key** matches: `url + "\u0000" + mode + "\u0000" + startSource`, where `startSource` is `-` for `off` and `auto` (an `auto` read always starts without your account) and the picked source for `on`. An `auto` read that then reads again with your account (the site asked) starts a new `Read` with its own join key (`on`). The **cache key** is what was actually used: `url + "\u0000" + (used ? source : "-")`. A read with your account is cached only in `signin/reads/` (see [Files](#files)).
 
 ### New
 
@@ -317,57 +399,83 @@ type SignInUse = {
 |---|---|---|
 | `signInStatus(siteOrUrl)` | `SignInStatus` | `SIGN_IN_BAD_SITE` |
 | `signInSites()` | `{ sites: SignInSite[], file: CookiesFileInfo \| null }` | none |
-| `signInSetSite(siteOrUrl, mode, source)` | `{ site }`; adds the site or changes its one entry in place. `mode`: `"needed"` or `"always"` (`"always"` is refused for `youtube.com` with `INVALID_ARGUMENT`); `source`: `"browser"` or `"file"`. Empties the read cache of reads with a sign-in. | `SIGN_IN_BAD_SITE`, `INVALID_ARGUMENT` |
-| `signInRemoveSite(site, signOut)` | `{ signedOut }`: how many cookie names were expired. With `signOut`, the cookies of the site and of its auth domains in the Default jar are expired the way `clearCookies` does it (each host the jar has cookies for under them, host-only and `Domain=` forms, `/` and each directory). Empties the read cache of reads with a sign-in. | none |
-| `signInImportCookies(contentUri)` | `{ sites: string[], cookies: number, skipped: number }`. Replaces any earlier file; a site in it that is already in the list keeps its entry. | `COOKIES_FILE_UNREADABLE`, `COOKIES_FILE_TOO_BIG`, `COOKIES_FILE_JSON`, `COOKIES_FILE_NOT_NETSCAPE`, `COOKIES_FILE_EMPTY`, `SIGN_IN_UNAVAILABLE` (Keystore refused) |
-| `signInRemoveCookies(site?)` | `{ file: CookiesFileInfo \| null }`. A site removes its lines; null removes the file. A listed site whose source was `file` and is no longer covered falls back to `browser`. | `SIGN_IN_UNAVAILABLE` |
+| `signInAddSite(siteOrUrl)` | `{ site }`. Adds the site, or does nothing if it is listed; takes it off the declined list. Empties the read cache of reads with your account. | `SIGN_IN_BAD_SITE` |
+| `signInDeclineSite(site)` | `{}`. The next-time question's **No**: the site goes on the declined list and the question never shows for it again. | `SIGN_IN_BAD_SITE` |
+| `signInRecordTab(site)` | `{}`. The sign-in tab's **Signed in? Back to the video**: records "signed in here" for the site, and for `youtube.com` clears the stale flag. | `SIGN_IN_BAD_SITE` |
+| `signInRemoveSite(site, signOut)` | `{ signedOut }`: how many cookie names were expired. Removes the site and every queue grant for it, under `SignInFiles.lock`. With `signOut`, also drops its "signed in here" record and expires the cookies of the site and of its auth domains in the Default jar the way `clearCookies` does it (each host the jar has cookies for under them, host-only and `Domain=` forms, `/` and each directory). Empties the read cache of reads with your account. | none |
+| `signInImportCookies(contentUri)` | `{ sites: string[], cookies: number, skipped: number }`. Replaces any earlier file. | `COOKIES_FILE_UNREADABLE`, `COOKIES_FILE_TOO_BIG`, `COOKIES_FILE_JSON`, `COOKIES_FILE_NOT_NETSCAPE`, `COOKIES_FILE_EMPTY`, `SIGN_IN_UNAVAILABLE` (Keystore refused) |
+| `signInRemoveCookies()` | `{}`. Removes the whole file. | `SIGN_IN_UNAVAILABLE` |
+| `videoQueueRetryWithAccount(id)` | `{}`. For a queue that is done: writes a grant for the queue's site (`SignInGrants.grant`, `SignInFiles.lock`), then, under `VideoWork.lock`, sets every entry that ended on `SITE_NEEDS_LOGIN` or `SIGN_IN_MISSING`, or that the list stopped, back to waiting, and runs the queue again. A queue you stopped or that filled the disk is not offered it. | `INVALID_STATE` (not done, or no such entry), `INVALID_ARGUMENT` (no site) |
 | `browserPrivateIsolation()` | `{ profiles: boolean }`: true when private views get their own profile. `privateSession.wipe` skips its per-host wipe when true (private cookies never reach the Default jar), which ends today's "a private visit signs you out" problem. | none |
 
 ```ts
+type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
 type SignInStatus = {
   site: string;
-  listed: { mode: 'needed' | 'always'; source: 'browser' | 'file' } | null;
-  browser: { found: boolean; signedIn: boolean | null; available: boolean };  // available: GET_COOKIE_INFO
+  listed: boolean;
+  declined: boolean;                       // you answered No to the next-time question
+  known: boolean;                          // Maglev knows you're signed in (decision 16)
+  status: SignInStatusWord;                // the row's status (Settings table above)
+  browser: { available: boolean; found: boolean; signedIn: boolean | null; here: boolean };
   file: { covers: boolean; unreadable: boolean };
-  privateActive: boolean;                                 // the fallback marker is set
+  privateActive: boolean;                  // the fallback marker is set
+  stale: boolean;                          // youtube.com only
 };
-type SignInSite = {
-  site: string; mode: 'needed' | 'always'; source: 'browser' | 'file';
-  browserFound: boolean; signedIn: boolean | null; fileCovers: boolean; stale: boolean; addedAt: number;
-};
+type SignInSite = { site: string; status: SignInStatusWord; addedAt: number };
 type CookiesFileInfo = { importedAt: number; sites: string[]; cookies: number; unreadable: boolean };
 ```
 
-`signedIn` is known only for `youtube.com`: true when the Default jar holds `LOGIN_INFO` and one of `SAPISID`, `__Secure-1PAPISID`, `__Secure-3PAPISID` for `.youtube.com`, the check yt-dlp makes (`_has_auth_cookies` in `yt_dlp/extractor/youtube/_base.py`). It looks only at `youtube.com` cookies, because those are the ones a read sends. For every other site it is null, and the screens say "Sign-in saved in Maglev's browser" or "Nothing saved for this site", never "Signed in".
+`browser.available` is `GET_COOKIE_INFO`. `browser.found` is "the jar has at least one cookie for the site"; it never makes `known` or `status` say signed in on its own. `browser.signedIn` is known only for `youtube.com`: true when the Default jar holds `LOGIN_INFO` and one of `SAPISID`, `__Secure-1PAPISID`, `__Secure-3PAPISID` for `.youtube.com`, the check yt-dlp makes (`_has_auth_cookies` in `yt_dlp/extractor/youtube/_base.py`); null for every other site. `browser.here` is the `signInRecordTab` record and `found` together.
 
-The private cleanup is Kotlin's own (see [Private browsing](#private-browsing-kotlin)); there is no TS call for it, and `signInPrivateEpoch` / `signInPrivateCleared` from the first draft are gone.
-
-No new events: the settings page and the error screens call `signInStatus` or `signInSites` when they come to the front.
+The private cleanup is Kotlin's own (see [Private browsing](#private-browsing-kotlin)); there is no TS call for it. No new events: the settings page and the error screens call `signInStatus` or `signInSites` when they come to the front.
 
 ## Error codes, messages and actions
 
-Kotlin sends the message with `{site}` filled in and the site in `details.site`; `VIDEO_SITE_MESSAGES` holds the same text with "this site" for a missing message.
+Kotlin sends `details.site` and, for `SIGN_IN_MISSING`, `details.source`. Screens never show the native `message` (decision 17): TS builds the text from `signInCopy` and the code, Kotlin from `QuickShareText` and the code. A screen shows the block's title, its body, then its buttons in the order listed (the first is filled).
 
-| Code | Sent by | Message | Buttons |
+| Code | Sent by | Title (also the card's and the notification's title) | Body | Buttons |
+|---|---|---|---|---|
+| `SITE_NEEDS_LOGIN` | Kotlin (yt-dlp) | This video needs your account (card: Needs your account) | {site} only shows this video to people who are signed in. | See [A video needs your account](#a-video-needs-your-account): Sign in to {site} + Try again with my account, or (signed in) Try again with my account + Sign in with another account |
+| `SITE_SIGN_IN_REFUSED` | Kotlin (yt-dlp) | Your account can't watch this | Your {site} account can't watch this video. It may be for members only or private. | Close, Sign in with another account |
+| `SITE_BLOCKED_WITH_SIGN_IN` | Kotlin (yt-dlp) | YouTube blocked it | YouTube blocked this video even with your account. Signing in again won't help. Try again later. | Close, Try again (reads once more with the same account) |
+| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many videos for now | YouTube is limiting your account or connection for up to an hour. Try again later. | Close |
+| `SIGN_IN_PRIVATE` | Kotlin | Private browsing is on | Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser. | Open settings (Privacy and site data), Close |
+| `SIGN_IN_BROWSER_UNSUPPORTED` | Kotlin | Can't use Maglev's browser | Maglev's browser can't share its sign-in on this phone. | Other ways to sign in, Close |
+| `SIGN_IN_MISSING` (`source: file`) | Kotlin | Not in your cookies file | The cookies file you imported has nothing for {site}. | Open cookies file, Close |
+| `SIGN_IN_MISSING` (`source: browser`) | Kotlin | This video needs your account | {site} only shows this video to people who are signed in. | As `SITE_NEEDS_LOGIN` with `known` false |
+| `SIGN_IN_FILE_UNREADABLE` | Kotlin | Import your cookies file again | Maglev can't open the cookies file you imported any more. | Open cookies file, Close |
+| `SIGN_IN_UNAVAILABLE` | Kotlin | Couldn't use your account | Maglev couldn't use your account just now. Try again. | Try again, Close |
+| `SIGN_IN_BAD_SITE` | Kotlin | (inline under the field) | That isn't a site Maglev can use your account on. Try something like youtube.com. | none |
+| `COOKIES_FILE_UNREADABLE` | Kotlin | (inline under Import) | Maglev couldn't open that file. | none |
+| `COOKIES_FILE_TOO_BIG` | Kotlin | (inline) | That file is too big for a cookies file. | none |
+| `COOKIES_FILE_JSON` | Kotlin | (inline) | This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead. | none |
+| `COOKIES_FILE_NOT_NETSCAPE` | Kotlin | (inline) | This isn't a cookies.txt file. Export it in Netscape format. | none |
+| `COOKIES_FILE_EMPTY` | Kotlin | (inline) | That file has no cookies Maglev can use. They may have run out. | none |
+
+**Open cookies file** and **Other ways to sign in** open Settings → Sites that use your account with Other ways to sign in expanded. **Open settings** for `SIGN_IN_PRIVATE` goes to Settings → Browser → Privacy and site data, which asks before turning private browsing off (frame 13).
+
+`SIGN_IN_UNAVAILABLE` covers only what can pass: a temporary Keystore error (`KeyStoreException`, `ProviderException`, an I/O error), a site over the cookie cap with no auth-name entry, and an unexpected failure while collecting. A missing `GET_COOKIE_INFO` is `SIGN_IN_BROWSER_UNSUPPORTED`.
+
+The lock icon goes with every sign-in title except `SITE_RATE_LIMITED` and `SITE_BLOCKED_WITH_SIGN_IN` (clock) and `SIGN_IN_BROWSER_UNSUPPORTED` (warning).
+
+### Copy only from codes
+
+Rule (decision 17): what a person sees or hears is copy Maglev holds for a known code, with one fixed fallback (`VIDEO_SITE_MESSAGES.SITE_FAILED` in TS, `QuickShareText.errorBody(null, …)` in Kotlin). This covers screens, the card, notifications, toasts, banners, Copy details and accessibility labels. Never a native `message`, never a code string (`SIGN_IN_MISSING`), never yt-dlp's text (`ERROR: [youtube] …`). The debug log may hold a code, never yt-dlp's text.
+
+The places that break it today, all fixed by PR B (TS) or PR A (Kotlin):
+
+| # | Where | What leaks | Fix |
 |---|---|---|---|
-| `SITE_NEEDS_LOGIN` | Kotlin (yt-dlp) | This site only shows the video to signed-in people. | See [A read needs a sign-in](#a-read-needs-a-sign-in): Use my sign-in + Sign in in Maglev's browser, or Sign in in Maglev's browser + Paste another link |
-| `SITE_SIGN_IN_REFUSED` | Kotlin (yt-dlp) | {site} didn't take your sign-in for this video. Sign in again in Maglev's browser, or check that your account can watch it. | Sign in in Maglev's browser, Close |
-| `SITE_BLOCKED_WITH_SIGN_IN` | Kotlin (yt-dlp) | YouTube blocked this video even with your sign-in. Signing in again won't help; YouTube sometimes wants more than Maglev can send. Try again later. | Try again, Close |
-| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | YouTube is limiting this account or connection for up to an hour. Try again later. | Close |
-| `SIGN_IN_PRIVATE` | Kotlin | Turn off private browsing to use your sign-in from Maglev's browser. | Open settings, Close |
-| `SIGN_IN_MISSING` | Kotlin | Maglev's browser isn't signed in to {site}. / Your cookies file has nothing for {site}. | Sign in in Maglev's browser, Close |
-| `SIGN_IN_FILE_UNREADABLE` | Kotlin | Your cookies file can't be opened on this phone any more. Import it again. | Open settings, Close |
-| `SIGN_IN_UNAVAILABLE` | Kotlin | Maglev couldn't use your sign-in just now. Try again. | Try again, Close |
-| `SIGN_IN_BAD_SITE` | Kotlin | That isn't a site Maglev can use your sign-in on. Try something like youtube.com. | (inline under the field) |
-| `COOKIES_FILE_UNREADABLE` | Kotlin | Maglev couldn't open that file. | (toast) |
-| `COOKIES_FILE_TOO_BIG` | Kotlin | That file is too big for a cookies file. | (toast) |
-| `COOKIES_FILE_JSON` | Kotlin | This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead. | (toast) |
-| `COOKIES_FILE_NOT_NETSCAPE` | Kotlin | This isn't a cookies.txt file. Export it in Netscape format. | (toast) |
-| `COOKIES_FILE_EMPTY` | Kotlin | That file has no cookies Maglev can use. They may have run out. | (toast) |
+| 1 | `utils/videoSites.ts` `videoSiteErrorMessage(code, message)` | Returns the native `message` before the code's copy | Takes the code (and `details`) only; unknown code → the fallback |
+| 2 | `context/EngineContext.tsx`, the `INTERNAL` wrap of a thrown engine call | `e.message` becomes the result's `message`, which screens show | The wrap keeps `INTERNAL` with no message; screens map `INTERNAL` to the fallback |
+| 3 | `app/choose-videos.tsx` `startError` | `res.message \|\| C.startFailed` | The code's copy, else `C.startFailed` |
+| 4 | `components/transfers/model.ts`, the held line | `t.error.message` | The copy for `t.error.code`, else "Something went wrong" |
+| 5 | `components/subtitles/SubtitleSheet.tsx` banners and the folder toast | `state.error.message`, `r.message` | The copy for the code |
+| 6 | Accessibility labels built from an error (the error blocks, banners and card) | Whatever text the block got | The label is built from the same code copy as the visible text |
+| 7 | Kotlin debug log: `Log.w(TAG, "…${t.message}")` in `PlaylistQueue`, `VideoJobs`, `QuickVideoFlow`, `SubtitleStaging` | A raw `YoutubeDLException` message is yt-dlp's whole stderr, which on a read with your account can hold cookie values | Log the code only (`(t as? VideoSitesException)?.code ?: t.javaClass.simpleName`); a raw `YoutubeDLException` never reaches them (see [Redaction](#redaction-signinredactscrubtext-values)) |
+| 8 | `share/QuickShareText.errorBody(code)` | Has no site or source, so the card can't build `{site}` text and is tempted to show the native message | `errorBody(code, site, source)` |
 
-`SIGN_IN_UNAVAILABLE` covers: `GET_COOKIE_INFO` not supported, a temporary Keystore error (`KeyStoreException`, `ProviderException`, an I/O error), a site over the cookie cap with no auth-name entry, and an unexpected failure while collecting. Open settings for `SIGN_IN_PRIVATE` goes to Settings → Browser → Privacy and site data; for `SIGN_IN_FILE_UNREADABLE` to Sites that use your sign-in.
-
-The card's titles (`QuickShareText.errorTitle`): `SITE_SIGN_IN_REFUSED` "Sign-in didn't work", `SITE_BLOCKED_WITH_SIGN_IN` "YouTube blocked it", `SITE_RATE_LIMITED` "Too many videos for now", `SIGN_IN_PRIVATE` "Private browsing is on", `SIGN_IN_MISSING` "Not signed in", `SIGN_IN_FILE_UNREADABLE` "Cookies file can't be opened", `SIGN_IN_UNAVAILABLE` "Couldn't use your sign-in". The lock icon goes with all of them except `SITE_RATE_LIMITED` and `SITE_BLOCKED_WITH_SIGN_IN` (clock).
+**The check** (allowed as an edit to the existing copy suite, `scripts/test-copy-voice.js`): every string exported from `constants/copy.ts`, every value of `VIDEO_SITE_MESSAGES`, and every string literal in `QuickShareText.kt` fails if it matches `/\b[A-Z]+_[A-Z_]+\b/` (a code), `/ERROR:/` or `/\[[a-z]+(:[a-z]+)?\]/` (an extractor tag). And in `app/`, `components/` and `context/`, a `.message` read from an engine result passed to `Text`, `Banner`, `showNotice`, `accessibilityLabel` or `setClipboard` fails, with an allow list for messages Maglev wrote itself.
 
 ### How Kotlin tells them apart (`VideoSites.classify(stderr, use)`)
 
@@ -382,13 +490,13 @@ The text is first scrubbed (`SignInRedact.scrub`, below), then split into lines.
 
 "Sign-in" then becomes:
 
-- `SITE_NEEDS_LOGIN` when the read used no sign-in.
+- `SITE_NEEDS_LOGIN` when the read used no account.
 - `SITE_BLOCKED_WITH_SIGN_IN` when the read used one, the site is `youtube.com`, the lines sent hold yt-dlp's auth cookies (`LOGIN_INFO` and a `SAPISID`), `warnings` has no `account cookies are no longer valid`, and the error is not about the account (no `members-only`, `join this channel`, `private video`, `granted access`).
 - `SITE_SIGN_IN_REFUSED` otherwise.
 
 The site is the extractor's site (see [Sites, aliases and extractors](#sites-aliases-and-extractors)), sent as `details.site`.
 
-**Stale.** After a read with a sign-in, success or failure, `warnings` holding `account cookies are no longer valid` (yt-dlp: "The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure.") sets `signIn.stale: true` and the site's `stale` flag, until a later read with a sign-in has no such warning. `SITE_SIGN_IN_REFUSED` sets it too.
+**Stale (`youtube.com` only).** After a read with your account on `youtube.com`, success or failure, `warnings` holding `account cookies are no longer valid` (yt-dlp: "The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure.") sets `signIn.stale: true` and the stored `ytStale` flag, until a later read with your account has no such warning or you come back through the sign-in tab (`signInRecordTab`). A `SITE_SIGN_IN_REFUSED` on `youtube.com` sets it too. While it is set, `known` is false and YouTube's status is **Not signed in**, so the error offers **Sign in to youtube.com** first. Other sites have no stale flag: yt-dlp has no such warning for them.
 
 **Unit table** (in the existing `modules/maglev-engine/android/src/test/java/com/maglev/engine/videosites/VideoSitesTest.kt`, written with PR A, not now):
 
@@ -407,23 +515,24 @@ The site is the extractor's site (see [Sites, aliases and extractors](#sites-ali
 | `ERROR: [youtube] x: … has been rate-limited by YouTube for up to an hour` | either | `SITE_RATE_LIMITED` |
 | a stderr whose only mention of cookies is in a `WARNING:` line, with an `ERROR:` network failure | no | `SITE_FAILED` |
 
-## How a read uses a sign-in (Kotlin)
+## How a read uses your account (Kotlin)
 
 No `CookieManager` call is ever made while holding `SignInFiles.lock`, and nothing under the lock waits for the main thread. `EngineHost`'s start calls `CookieManager.getInstance()` once on the main thread (a warm-up), so that later calls from worker threads in a headless start never need the main thread to start WebView.
 
+0. `SignInSources.pick(context, site)` decides the source (see [Where your account comes from](#where-your-account-comes-from)); a queue entry first needs the site listed or its queue's grant (`SignInGrants.allows(site, queueId)`), else it ends on `SITE_NEEDS_LOGIN`.
 1. `PrivateMarker.forRead(context)`, under the lock, for the browser source: reads `private.json` and returns `{epoch, dirty}`. With `dirty` the read ends at once on `SIGN_IN_PRIVATE`.
 2. `SignInCookies.collect(context, site, source)`, holding no lock:
-   - **Browser:** requires `WebViewFeature.isFeatureSupported(GET_COOKIE_INFO)`, else `SIGN_IN_UNAVAILABLE`. Calls `CookieManager.getInstance().flush()` (the Default profile's jar; never `ProfileStore.getProfile` on a private name, which would block deleting it). Then, for each of the page URL (scheme, host and path only), `https://{site}/`, `https://www.{site}/`, `https://m.{site}/` and the site's extra URLs, `CookieManagerCompat.getCookieInfo(CookieManager.getInstance(), u)`. Each string is `name=value; domain=…; path=…; expires=…; secure; httponly; samesite=…`. Keep the first of each (domain, path, name).
+   - **Browser:** requires `WebViewFeature.isFeatureSupported(GET_COOKIE_INFO)` (step 0 never picks the browser without it; `SIGN_IN_BROWSER_UNSUPPORTED`). Calls `CookieManager.getInstance().flush()` (the Default profile's jar; never `ProfileStore.getProfile` on a private name, which would block deleting it). Then, for each of the page URL (scheme, host and path only), `https://{site}/`, `https://www.{site}/`, `https://m.{site}/` and the site's extra URLs, `CookieManagerCompat.getCookieInfo(CookieManager.getInstance(), u)`. Each string is `name=value; domain=…; path=…; expires=…; secure; httponly; samesite=…`. Keep the first of each (domain, path, name).
    - **File:** decrypts `cookies.enc` and keeps the lines whose domain is the site or a subdomain. `AEADBadTagException`, `KeyPermanentlyInvalidatedException` or a missing key: deletes `cookies.enc`, sets `unreadable: true` in `cookies.json`, ends on `SIGN_IN_FILE_UNREADABLE`. Any other Keystore or I/O error: `SIGN_IN_UNAVAILABLE`, the file is kept.
    - **Filter:** keep a cookie only when its domain without the leading dot equals the site or ends with `.{site}`. Drop a cookie whose name is empty or whose name or value has a tab, CR or LF (it can't be written as one Netscape line). Drop one whose expiry has passed.
    - **Cap: 500 cookies.** Over it, the site's auth cookie names are kept first, then the rest by most specific domain and longest path until 500. A site with no auth-name entry that is over the cap ends on `SIGN_IN_UNAVAILABLE` rather than dropping cookies at random.
 3. **Netscape line** (tab-separated, LF, one header line `# Netscape HTTP Cookie File`): `domain`, `TRUE` if the domain starts with `.` else `FALSE`, `path` (default `/`), `TRUE` if `secure` else `FALSE`, expiry in epoch seconds (the HTTP date parsed, `0` when there is none), `name`, `value`. An `httponly` cookie's line starts with `#HttpOnly_`, which yt-dlp reads (`YoutubeDLCookieJar._HTTPONLY_PREFIX`). SameSite and Partitioned have no field in the format and are dropped. Maglev writes only lines it built itself, so yt-dlp's "skipping cookie file entry" warning, which prints the whole line with its value, can't fire.
-4. `SignInFiles.reserve` → `write(…, epoch)` → yt-dlp → `release` (see [Files](#files)). `write` refuses for the browser source unless the marker is still clear **and** the epoch is the one step 1 returned. The request gets `--cookies <absolute path>`. A read with a sign-in leaves out `--no-warnings`, so the rotation warning reaches stderr; everything else is as today. The cookies go to yt-dlp only through the file path, never on the command line (`--add-header Cookie:` would put them in the process list and in `YoutubeDLResponse.command`).
+4. `SignInFiles.reserve` → `write(…, epoch)` → yt-dlp → `release` (see [Files](#files)). `write` refuses for the browser source unless the marker is still clear **and** the epoch is the one step 1 returned, and refuses for a queue entry unless the site is still listed or its queue still has a grant (`SITE_NEEDS_LOGIN`), so a stop that lands after step 0 is honoured. The request gets `--cookies <absolute path>`. A read with your account leaves out `--no-warnings`, so the rotation warning reaches stderr; everything else is as today. The cookies go to yt-dlp only through the file path, never on the command line (`--add-header Cookie:` would put them in the process list and in `YoutubeDLResponse.command`).
 5. `--cookies-from-browser` is not used. It reads a desktop browser's profile folder (Chrome, Firefox and others); Maglev's WebView is not one of them, and on Android there is no such profile to read.
 
 ### Redaction (`SignInRedact.scrub(text, values)`)
 
-youtubedl-android throws `YoutubeDLException(err)` with yt-dlp's whole stderr as the message. Every message and stderr from a read with a sign-in is scrubbed before anything else sees it: each cookie value of 4 or more characters is replaced by `…`, and any line starting with a cookie domain from the file is removed. A read with a sign-in never calls `Log.*` with yt-dlp's text, only with its code. The existing logs that print `t.message` (`PlaylistQueue`, `VideoJobs`, `QuickVideoFlow`) stay safe only while every exception that reaches them is a `VideoSitesException` with fixed text; PR A never lets a raw `YoutubeDLException` reach them. `DebugLogRedactor` already removes `Cookie:` and `Set-Cookie:` header values; nothing new reaches it.
+youtubedl-android throws `YoutubeDLException(err)` with yt-dlp's whole stderr as the message. Every message and stderr from a read with your account is scrubbed before anything else sees it: each cookie value of 4 or more characters is replaced by `…`, and any line starting with a cookie domain from the file is removed. No read calls `Log.*` with yt-dlp's text, only with its code. The existing logs that print `t.message` (`PlaylistQueue`, `VideoJobs`, `QuickVideoFlow`, `SubtitleStaging`) change to log the code only (leak point 7 in [Copy only from codes](#copy-only-from-codes)), and PR A never lets a raw `YoutubeDLException` reach them. `DebugLogRedactor` already removes `Cookie:` and `Set-Cookie:` header values; nothing new reaches it.
 
 ### Private browsing (Kotlin)
 
@@ -442,10 +551,10 @@ youtubedl-android throws `YoutubeDLException(err)` with yt-dlp's whole stderr as
 | Mark | `PrivateMarker.mark`, from creating a private view (or `setPrivateMode(true)`), before any page loads | count + 1, `epoch + 1`, `dirty = true`, written and synced. Writes only; waits on nothing else. |
 | Unmark | `PrivateMarker.unmark`, from `setPrivateMode(false)` and the view's destroy | count − 1. At 0 with `dirty`, starts the cleanup. |
 | Begin | `PrivateMarker.beginCleanup`, at count 0 with `dirty`, and at `EngineHost`'s start with `dirty` | Returns a token (the epoch) only when the count is 0, else none. Then posts the removal to the main thread. |
-| Remove | `BrowserData.clear(cookies = true)` on the main thread, no lock | `CookieManager.removeAllCookies`, then `flush`. Signs you out of every site in Maglev's browser. |
+| Remove | `BrowserData.clear(cookies = true)` on the main thread, no lock | `CookieManager.removeAllCookies`, then `flush`. Signs you out of every site in Maglev's browser, and drops every "signed in here" record (as every clear of the browser's cookies does). |
 | Clear | `PrivateMarker.clear(token)`, in the removal's callback | `dirty = false` only with a token, a count of 0, and the epoch still equal to the token. |
 
-`signInStatus.privateActive` is `dirty`. Settings → Browser → Privacy and site data on such a phone says, under Private browsing: "On this phone, turning private browsing off also signs you out of every site in Maglev's browser."
+`signInStatus.privateActive` is `dirty`. On such a phone, turning private browsing off in Privacy and site data asks first (frame 13, [Privacy and site data](#settings--browser--privacy-and-site-data-fallback-phones-only)).
 
 ## Files
 
@@ -453,13 +562,14 @@ Everything sits in `noBackupFilesDir/signin/` (mode 0700). Auto Backup and devic
 
 | Path | What | Lifetime |
 |---|---|---|
-| `sites.json` | `{v:1, sites:[{site, mode, source, stale, addedAt}]}`, one entry per site, written to a temp file and renamed | Until you remove the site |
+| `sites.json` | `{v:1, sites:[{site, addedAt}], here:{<site>: at}, declined:[site], ytStale}`, one entry per site, written to a temp file and renamed. `here` is the "signed in here" record per site; `declined` the sites you answered No for; `ytStale` YouTube's stale flag. | A site until you remove it; `here` until Stop and sign out or any clear of the browser's cookies; `declined` until you add the site |
+| `grants.json` | `[{queue, site, at}]`: the playlists you said yes to, synced on each change | Until you stop using your account on the site, or the queue is dismissed; each start and each grant write drop grants whose queue is gone (a start killed before the queue was written). A done queue keeps its grant, which nothing can use until Try these with my account runs it again. |
 | `cookies.enc` | The imported lines, AES-256-GCM (12-byte IV then ciphertext and tag, as `DebridTokenStore.pack`), key `maglev_signin` in the Android Keystore | Until you remove or replace it; deleted only on `AEADBadTagException`, `KeyPermanentlyInvalidatedException` or a missing key |
 | `cookies.json` | `{importedAt, sites, cookies, unreadable}` (no values) | With `cookies.enc`; kept with `unreadable: true` after the file was deleted as unreadable, until you import again or remove it |
 | `private.json` | `{epoch, dirty}`, the fallback private marker | `dirty` until a full cleanup clears it for the current epoch |
 | `run.json` | The ledger: `[{name, proc, at}]`, synced on each change | Until its read releases, or a sweep |
 | `run/<128-bit random hex>.txt` | The cookies file of one read, 0600 (`Os.chmod(path, 384)`, octal 600, right after creating it and before any byte is written) | From `write` to `release`; at most until the next sweep |
-| `reads/` | The read cache for reads with a sign-in (same format as `files/video-reads/`) | 30 minutes, as today; emptied when the site list, a source or the file changes |
+| `reads/` | The read cache for reads with your account (same format as `files/video-reads/`) | 30 minutes, as today; emptied when the site list or the file changes |
 
 ### One read's file, step by step (each one function under `SignInFiles.lock`)
 
@@ -467,7 +577,10 @@ Everything sits in `noBackupFilesDir/signin/` (mode 0700). Auto Backup and devic
 |---|---|---|
 | Check | `PrivateMarker.forRead(context): {epoch, dirty}` | Browser source only. `dirty` → `SIGN_IN_PRIVATE`. |
 | Reserve | `SignInFiles.reserve(context): String` | Sweeps first. Picks a fresh name, appends `{name, proc, at}` to `run.json`, syncs it (`FileOutputStream.fd.sync()`), and only then returns the name. `proc` is this process's random id (the same idea as `VideoJobs.PROC`). |
-| Write | `SignInFiles.write(context, name, lines, source, epoch)` | For `source == browser`, reads `private.json`; unless `dirty` is false and the epoch equals the one Check returned, writes nothing and throws `SIGN_IN_PRIVATE`. Otherwise creates the file, chmods it 0600, writes the lines and closes it. |
+| Write | `SignInFiles.write(context, name, lines, source, epoch, queueId?)` | For `source == browser`, reads `private.json`; unless `dirty` is false and the epoch equals the one Check returned, writes nothing and throws `SIGN_IN_PRIVATE`. For a queue entry, reads `sites.json` and `grants.json`; unless the site is listed or the queue has a grant for it, writes nothing and throws `SITE_NEEDS_LOGIN`. Otherwise creates the file, chmods it 0600, writes the lines and closes it. |
+| Grant | `SignInGrants.grant(context, queueId, site)`, from `videoQueueStart` (before the queue is written) and `videoQueueRetryWithAccount` | Appends the grant and syncs `grants.json`. |
+| Revoke | `SignInGrants.revoke(context, site)` inside `signInRemoveSite` | Removes the site's grants and syncs `grants.json`, in the same lock section as the site's removal from `sites.json`. |
+| Grant sweep | `SignInGrants.sweep(context)`, at `EngineHost`'s start and in every `grant` | Drops grants whose queue file is gone. |
 | Release | `SignInFiles.release(context, name)` | In the read's `finally`: deletes the file, then removes the record and syncs `run.json`. |
 | Sweep | `SignInFiles.sweep(context)` | From `EngineHost`'s start and from every `reserve`: lists `run/` and deletes every file whose name is not in a record with this run's `proc`, then drops the records of other runs. |
 
@@ -483,8 +596,8 @@ yt-dlp's wiki ([Extractors → Exporting YouTube cookies](https://github.com/yt-
 What Maglev does:
 
 1. **Recommended: sign in in Maglev's browser** (if check 3 passes). Maglev never exports a copy: each read gets the jar's current cookies (decision 2). Rotation is what the browser does to keep its own copy current, and the browser *is* the source here, so a rotation in Maglev's browser is picked up by the next read. yt-dlp itself never rotates: rotation runs in the page's script, and yt-dlp only checks that the cookies still sign it in (`_request_webpage` → the "no longer valid" warning).
-2. **A YouTube cookies file is allowed.** `ytRotation` (the robots.txt tip) shows under the import help, in the import result and in the file sheet. The stale flag ("Your sign-in stopped working. Sign in again.") shows when yt-dlp warns that the cookies were rotated.
-3. **Account risk:** the only mode for `youtube.com` is When a video needs it (decision 8), `ytRisk` shows under the next-time switch and in the site sheet, and `SITE_RATE_LIMITED` says plainly when YouTube limits the account. The wiki's rate limits: about 300 videos an hour as a guest, about 2000 with an account ([Common YouTube Errors](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later)).
+2. **A YouTube cookies file is allowed.** `ytRotation` (the robots.txt tip) shows in the import result when the file covers `youtube.com`. When yt-dlp warns that the cookies were rotated, the stale flag makes YouTube's status **Not signed in**.
+3. **Account risk:** the only mode is when a video needs it (decision 8), `ytRisk` shows under the next-time question and under Choose videos' switches, and `SITE_RATE_LIMITED` says plainly when YouTube limits the account. The wiki's rate limits: about 300 videos an hour as a guest, about 2000 with an account ([Common YouTube Errors](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later)).
 4. **Cookies are not always enough.** YouTube may also want a PO token or a solved n-challenge, which Maglev doesn't send (see [What is not done](#what-is-not-done)). A read whose sign-in looks valid and still gets "Sign in to confirm…" ends on `SITE_BLOCKED_WITH_SIGN_IN`, which never tells you to sign in again. Phone check 4 records the exact yt-dlp line when this happens.
 5. **Google's sign-in page in a WebView** is the gate at the top of this page. Google refuses OAuth ("Sign in with Google" on other sites) in embedded WebViews (`disallowed_useragent`). The YouTube sign-in at `accounts.google.com/ServiceLogin?service=youtube` is a first-party sign-in, which one open-source app reports working in an Android WebView in 2026; Seal and YTDLnis show no evidence either way.
 6. **Sign out** expires `youtube.com` and its auth domains (decision 13), so YouTube can't sign itself back in from the Google session.
@@ -493,16 +606,19 @@ What Maglev does:
 
 | Rule | Where |
 |---|---|
-| Cookies are never logged | `SignInRedact.scrub` before `classify`; no `Log.*` of yt-dlp text on a read with a sign-in; no bridge function returns a cookie |
-| Never in debug logs, crash reports or the share sheet | Same; error cards' Copy details use the fixed messages; `signInSites` reports names and counts only, and DebugLog's settings dump lists the number of sites, not their names |
-| Never in backups | `signin/` is in `noBackupFilesDir`; `app_webview/` (the Default jar and the private profiles) is excluded in `plugins/withBackupRules.js` (both the `full-backup-content` and `data-extraction-rules` lists, domain `root`); the read cache with a sign-in is in `signin/reads/`, not `files/video-reads/`; Maglev's own settings backup doesn't include the list |
+| Cookies are never logged | `SignInRedact.scrub` before `classify`; no `Log.*` of yt-dlp text on a read with your account; no bridge function returns a cookie |
+| Never in debug logs, crash reports or the share sheet | Same; only copy keyed by a code reaches the user, Copy details included ([Copy only from codes](#copy-only-from-codes)); Kotlin logs codes, never `t.message`; `signInSites` reports names and counts only, and DebugLog's settings dump lists the number of sites, not their names |
+| Never in backups | `signin/` is in `noBackupFilesDir`; `app_webview/` (the Default jar and the private profiles) is excluded in `plugins/withBackupRules.js` (both the `full-backup-content` and `data-extraction-rules` lists, domain `root`); the read cache of reads with your account is in `signin/reads/`, not `files/video-reads/`; Maglev's own settings backup doesn't include the list |
 | Temp file 0600, app-private, deleted after the read | `SignInFiles.write`, `release` |
 | Leftovers and written-back files swept | `SignInFiles.sweep` lists `run/` (model rules `SweepFindsEveryFile`, `LiveFileKept`) |
 | Imported file in `noBackupFilesDir`, encrypted | `SignInStore` (decision 6) |
 | Only the target site's cookies | `SignInCookies.collect` filter (decision 4) |
-| Private browsing cookies never used | Private profiles, Default-profile reads; fallback `PrivateMarker` + `SignInFiles.write` (model rules `NoPrivateCookiesUsed`, `MarkerTruthful`) |
+| Private browsing cookies never used | Private profiles, Default-profile reads, the sign-in tab always normal; fallback `PrivateMarker` + `SignInFiles.write` (model rules `NoPrivateCookiesUsed`, `MarkerTruthful`) |
+| A playlist uses your account only while you allow it | `SignInGrants` + `SignInFiles.write` (model `QueueAccount.tla`, rules `NoAccountAfterStop`, `YesKept`) |
 
-## The model (`SignInFiles.tla`)
+## The models
+
+### The cookies file and private browsing (`SignInFiles.tla`)
 
 | Rule | In plain words |
 |---|---|
@@ -548,105 +664,153 @@ Bounds in every cfg: 2 reads, 1 kill, 2 private views opened, 1 open at a time, 
 
 The model's private part covers the browser source only; the file source never reads the jar. A view that switches design mid-run (its `setProfile` threw) is the fallback design for that view.
 
+### A playlist's yes (`QueueAccount.tla`)
+
+| Rule | In plain words |
+|---|---|
+| `NoAccountAfterStop` | Once Stop using my account returns, no cookies file is written for a queue entry (a read already running finishes with the file it has). |
+| `YesKept` | A running queue you said yes to, and didn't stop, still has that yes on disk after Android closes Maglev. |
+| `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+Bounds: 2 entries, 1 kill, every entry needs your account. A run with 3 entries and 2 kills also passes (1,312 states).
+
+| Design | What it did | Result |
+|---|---|---|
+| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section. | All rules hold in all 282 reachable states. |
+| `QueueSavedOn.cfg` | "Use my account" saved as a plain flag in the queue file (decision 14 before the grant). | `NoAccountAfterStop` breaks in 5 steps: you start with yes, an entry checks, you stop using your account, and the write still sees the flag. |
+| `QueueCheckOnce.cfg` | The entry checks once, when its read needs the account; the write trusts it. | `NoAccountAfterStop` breaks in 5 steps: the stop lands between the check and the write. |
+| `GrantAfterQueue.cfg` | The queue is written first, the grant after it. | `YesKept` breaks in 3 steps: Android closes Maglev between the two, and the queue runs again with no yes. |
+
+| Action | Code | Lock |
+|---|---|---|
+| `YouStart(yes)` | `videoQueueStart`: `SignInGrants.grant`, then (`StartSecondHalf`) `PlaylistQueue.start` | `SignInFiles.lock`, then `VideoWork.lock` |
+| `YouRetry`, `RetrySecondHalf` | `videoQueueRetryWithAccount`: `SignInGrants.grant`, then `PlaylistQueue.retryWithAccount` | `SignInFiles.lock`, then `VideoWork.lock` |
+| `YouAddSite` | `signInAddSite` | `SignInFiles.lock` |
+| `YouStop` | `signInRemoveSite` (`sites.json` and `SignInGrants.revoke`) | `SignInFiles.lock` |
+| `NextEntry(e)` | `PlaylistQueue.runEntry`: `update(reading)` | `VideoWork.lock` |
+| `Check` | `SignInSources.pick` + `SignInGrants.allows` | `SignInFiles.lock` |
+| `Write` | `SignInFiles.write(…, queueId)` | `SignInFiles.lock` |
+| `ReadEnds` | `SignInFiles.release`, then the result written | `SignInFiles.lock`, then `VideoWork.lock` |
+| `QueueEnds` | `PlaylistQueue` marks the queue done | `VideoWork.lock` |
+| `AndroidKills`, `Restart` | Android; `EngineHost`'s start runs `SignInGrants.sweep` | `SignInFiles.lock` |
+
+The queue's own retry transition (done → running) is `YouRetryWithAccount` in [`specs/video-sites-quick/PlaylistQueue.tla`](../video-sites-quick/PlaylistQueue.tla).
+
 ## What is not done
 
 - **File fetches with cookies.** A site whose file links themselves need cookies (rare: most send signed CDN links) still fails on the fetch with the link-download error. A follow-up can keep the per-format `cookies` field in memory and hand it to the downloader.
 - **The browser's user agent for yt-dlp.** Some sites tie a sign-in to the browser that made it. yt-dlp's YouTube clients set their own user agents, so overriding it there would break reads. Not sent in 1.3.
-- **Signing in from the Quick card itself.** The card opens Maglev's browser; it has no web view of its own.
-- **Several accounts per site, and a separate sign-in session for Maglev's reader.** One jar, one sign-in per site.
-- **Telling "signed in" from "has cookies" on sites other than YouTube.**
+- **Signing in from the Quick card itself.** The card opens Download options with Maglev's browser on top; it has no web view of its own.
+- **Several accounts per site, and a separate sign-in session for Maglev's reader.** One jar, one account per site. "Sign in with another account" replaces the one in Maglev's browser.
+- **Checking a sign-in on sites other than YouTube.** Maglev trusts your **Signed in? Back to the video**; it can't tell a signed-in cookie from a visit cookie there.
+- **Choosing where your account comes from**, an "Every time" mode, and removing one site from the cookies file. Maglev picks the source; the mode is always "when a video needs it"; the file is replaced or removed whole.
+- **A stale flag for sites other than YouTube.** yt-dlp warns about rotated cookies only for YouTube.
 - **Exporting cookies** from Maglev.
 - **PO tokens, the n-challenge solver and other YouTube workarounds.** A read they would fix ends on `SITE_BLOCKED_WITH_SIGN_IN`.
 - **Cookies on a deeper path.** `getCookieInfo` is asked for `/`, the page's path and the extra URLs only, so a cookie set with a deeper `path=` on another page is missed. YouTube's sign-in cookies are on `/`.
 - **Pasting a cookies file from the clipboard.** Import is by file only.
-- **On WebViews without profiles,** ending private browsing signs you out of every site in Maglev's browser (the full cleanup). With profiles, private browsing no longer touches your normal sign-ins.
+- **On WebViews without profiles,** turning private browsing off signs you out of every site in Maglev's browser (the full cleanup), and signing in while private browsing is on isn't offered. With profiles, private browsing no longer touches your normal sign-ins.
 
 ## Possible trims for 1.3
 
-The review called these over-built for a first release. They stay in this spec; the owner decides.
+The owner's v2 review already cut the source choice, the Every time mode, Remove from the file and the stale flag outside YouTube. What could still go, if 1.3 needs less:
 
-- The **Sign-in from** chips for each site (one source per site could be picked automatically: the browser when it has cookies, else the file).
-- **Remove from the file** for one site (Replace and Remove the file would remain).
-- The **Every time** mode (already hidden for YouTube).
-- The **stale** flag on sites other than YouTube (yt-dlp's rotation warning is YouTube's only).
-- The **cookies-file import** as a whole, if check 3 passes: 1.3 could ship browser sign-in with profile isolation, the site list with the mode fixed to When a video needs it, and the error flow. If check 3 fails, the import is the main path and can't be trimmed.
-
-(The `getCookie` fallback the review also listed is already dropped, decision 3.)
+- The **cookies-file import** as a whole, if check 3 passes. 1.3 would ship the browser sign-in with profile isolation, the list, and the error flow; Other ways to sign in would wait. If check 3 fails, the import is the main path and can't be trimmed.
+- The **"signed in here" record**: other sites would always say "Not signed in yet" and always show frame 1's buttons. It costs one bridge call and one map in `sites.json`.
+- **Download options' Your account row**: Try again with my account already covers the first read; the row only lets you switch back.
 
 ## Implementation, in three pull requests
 
-Each has one owner and its own files. **A and B land together**: the `SITE_NEEDS_LOGIN` message and the new codes are mirrored between Kotlin (A) and `VIDEO_SITE_MESSAGES` plus `test-video-sites` (B), so one without the other fails CI's mirror checks. Merge them into `feature/video-sites-quick` back to back, or as one merge of a shared branch. **C depends on B's `constants/copy.ts`** (`signInCopy`), not only on B's types. The card's sign-in buttons and switch in A, and every screen in B and C, need the owner's approval of the mockups first (see the UI inventory the coordinator keeps). Phone check 3 runs before A starts.
+Each has one owner and its own files; no file is in two of them. **A and B land together**: the codes and copy are mirrored between Kotlin (A) and `VIDEO_SITE_MESSAGES` / `signInCopy` plus `test-video-sites` (B), so one without the other fails CI's mirror checks. Merge them into `feature/video-sites-quick` back to back, or as one merge of a shared branch. **C depends on B's `constants/copy.ts`** (`signInCopy`) and types. Every screen follows the owner-approved v2 mockups. Phone check 3 runs before A starts.
 
 **A. Kotlin engine** (`feature/video-sites-sign-in-engine`)
 
-- New `videosites/signin/SignInFiles.kt`: `reserve`, `write`, `release`, `sweep`, and the `lock`.
-- New `videosites/signin/PrivateMarker.kt`: `forRead`, `mark`, `unmark`, `beginCleanup`, `clear`, sharing `SignInFiles.lock`.
-- New `browser/PrivateProfiles.kt`: the feature check, profile names, `sweep`.
-- New `videosites/signin/SignInSites.kt`: the alias, `SHARED_HOSTS`, extractor, extra-URL, auth-name and auth-domain tables, and `siteOf` on top of `RegistrableHost.of`.
-- New `videosites/signin/SignInCookies.kt`: `collect`, the `getCookieInfo` conversion, the filter and cap, the YouTube signed-in check, and `expire` (shared with `clearCookies`).
-- New `videosites/signin/SignInStore.kt`: `sites.json`, `cookies.enc` and `cookies.json` (Keystore key spec, error sorting), the import parser (header, CRLF, `#HttpOnly_`, 7 fields, numeric expiry, 2 MB and 5000-line caps, JSON detection).
-- New `videosites/signin/SignInRedact.kt`.
-- `videosites/VideoSites.kt`: the `signIn` parameter on `resolve`, `resolvePlaylist` and `fetchSubtitles`; the join and cache keys; `signin/reads/`; `classify(stderr, use)` on `ERROR:` lines; the stale check on `WARNING:` lines; `details.site`; the new codes; the bare `cookies` hint removed. `VideoSitesTest.kt`: the unit table above.
-- `videosites/VideoJobs.kt`, `PlaylistQueue.kt`, `SubtitleStaging.kt`: keep `auto`/`off` and `usedSite`; the per-code table.
-- `share/QuickVideoFlow.kt`, `share/QuickShareText.kt`: the card's sign-in buttons, switch and copy; `ErrorStep.SIGN_IN`; the notification actions.
-- `browser/MaglevBrowserView.kt`: `setProfile` before the first load, rebuilding the WebView when `privateMode` changes after a load, the fallback `mark`/`unmark`.
-- `browser/BrowserData.kt`: the cleanup's callback calls `PrivateMarker.clear`.
-- `MaglevEngineModule.kt`: `signInFunctions()`, `browserPrivateIsolation`, and the new parameters.
-- `EngineHost.kt`: the `CookieManager` warm-up on the main thread, `PrivateProfiles.sweep`, `SignInFiles.sweep`, and the fallback cleanup when the marker is set.
-- `plugins/withBackupRules.js`: exclude `app_webview/`.
+| File | What |
+|---|---|
+| new `videosites/signin/SignInFiles.kt` | `reserve`, `write` (marker, epoch and grant checks), `release`, `sweep`, and the `lock` |
+| new `videosites/signin/PrivateMarker.kt` | `forRead`, `mark`, `unmark`, `beginCleanup`, `clear`, sharing `SignInFiles.lock` |
+| new `videosites/signin/SignInGrants.kt` | `grant`, `allows`, `revoke`, `sweep` on `grants.json` |
+| new `videosites/signin/SignInSources.kt` | `pick` (the four steps), `known` and the status word |
+| new `videosites/signin/SignInSites.kt` | the alias, `SHARED_HOSTS`, extractor, sign-in page, extra-URL, auth-name and auth-domain tables; `siteOf` on top of `RegistrableHost.of` |
+| new `videosites/signin/SignInCookies.kt` | `collect`, the `getCookieInfo` conversion, the filter and cap, the YouTube signed-in check, and `expire` (shared with `clearCookies`) |
+| new `videosites/signin/SignInStore.kt` | `sites.json` (list, `here`, `declined`, `ytStale`), `cookies.enc` and `cookies.json` (Keystore key spec, error sorting), the import parser (header, CRLF, `#HttpOnly_`, 7 fields, numeric expiry, 2 MB and 5000-line caps, JSON detection) |
+| new `videosites/signin/SignInRedact.kt` | `scrub` |
+| new `browser/PrivateProfiles.kt` | the feature check, profile names, `sweep` |
+| `videosites/VideoSites.kt` | `signIn` on `resolve`, `resolvePlaylist`, `fetchSubtitles`; the join and cache keys; `signin/reads/`; `classify` on `ERROR:` lines; the YouTube stale check on `WARNING:` lines; `details.site` and `details.source`; the new codes; the bare `cookies` hint removed; `VideoSitesTest.kt`: the unit table |
+| `videosites/VideoJobs.kt`, `PlaylistQueue.kt`, `SubtitleStaging.kt` | `auto`/`off`, `usedSite`, the grant id, `retryWithAccount`, the list stopping itself as done with `listStopped` entries, the per-code table; logs carry codes, never `t.message` |
+| `share/QuickVideoFlow.kt`, `share/QuickShareText.kt` | the card's sign-in block (frames 1, 3, 5, 8, 9), the next-time question above Download, `errorTitle`/`errorBody(code, site, source)`, `ErrorStep.OPEN`, the notification action **Open**, `maglev://download-options?url=&signIn=1` |
+| `browser/MaglevBrowserView.kt` | `setProfile` before the first load, the rebuild when `privateMode` changes after a load, the fallback `mark`/`unmark` |
+| `browser/BrowserData.kt` | the cleanup's callback calls `PrivateMarker.clear`; any cookie clear drops the `here` records |
+| `MaglevEngineModule.kt` | `signInFunctions()`, `videoQueueRetryWithAccount`, `browserPrivateIsolation`, the new parameters |
+| `EngineHost.kt` | the `CookieManager` warm-up on the main thread, `PrivateProfiles.sweep`, `SignInFiles.sweep`, `SignInGrants.sweep`, the fallback cleanup when the marker is set |
+| `plugins/withBackupRules.js` | exclude `app_webview/` |
 
-**B. TS bridge and screens** (`feature/video-sites-sign-in-ui`)
+**B. TS bridge, flows and screens** (`feature/video-sites-sign-in-ui`)
 
-- `modules/maglev-engine/src/MaglevEngine.types.ts`, `MaglevNativeBridge.ts`, `MaglevMockEngine.ts`: the functions and types above.
-- `utils/videoSites.ts`: the new codes, messages and `'signIn'` step; `details.site`.
-- New `utils/signIn.ts`: `signInPageFor`, status helpers.
-- `constants/copy.ts`: `signInCopy`.
-- `app/add-download.tsx`, `app/download-options.tsx`, `app/choose-videos.tsx`, `components/transfers/VideoWorkBanners.tsx`: the error flow, the Sign-in row, `queueNeedsList`.
-- `utils/browser/privateSession.ts` / `privateHosts.ts`: skip the per-host wipe when `browserPrivateIsolation().profiles`.
-- `components/browser/useTabs.ts`, `components/browser/TabWebView`: Sign in in Maglev's browser opens a normal tab.
-- `app/settings/browser-privacy.tsx`: the fallback line under Private browsing.
+| File | What |
+|---|---|
+| `modules/maglev-engine/src/MaglevEngine.types.ts`, `MaglevNativeBridge.ts`, `MaglevMockEngine.ts` | the functions and types above |
+| `utils/videoSites.ts` | the new codes and copy, `'open'` step, `details.site`/`details.source`; `videoSiteErrorMessage(code, details)` with no native message (leak 1) |
+| new `utils/signIn.ts` | `signInBlock`, `openSignInTab`, `signInPageFor`, the status-word copy map |
+| `constants/copy.ts` | `signInCopy`; the queue's `listStopped` label next to "Not added: you stopped" |
+| `context/EngineContext.tsx` | the `INTERNAL` wrap keeps no message (leak 2) |
+| `app/add-download.tsx`, `app/download-options.tsx`, `app/choose-videos.tsx` | the error block, the next-time question, the Your account row, `signIn=1`, Choose videos' two switches, `startError` from codes (leak 3) |
+| new `components/videoSites/SignInBlock.tsx` | the shared error block (frames 1, 3, 8, 9) and its accessibility labels (leak 6) |
+| `components/transfers/VideoWorkBanners.tsx`, `components/transfers/model.ts` | the job banner with **Open**, queue labels, **Try these with my account**, the held line from codes (leak 4) |
+| `components/subtitles/SubtitleSheet.tsx` | banners and the folder toast from codes (leak 5) |
+| `app/browser.tsx`, `components/browser/useTabs.ts`, `components/browser/TabWebView.tsx`, new `components/browser/SignInBar.tsx` | the sign-in tab: always normal, `signInFor`, one per site, the bottom bar and its private line |
+| `utils/browser/privateSession.ts`, `utils/browser/privateHosts.ts` | skip the per-host wipe when `browserPrivateIsolation().profiles` |
+| `scripts/test-video-sites.js`, `scripts/test-copy-voice.js` | the mirrors; the copy check from [Copy only from codes](#copy-only-from-codes) |
 
 **C. Settings and docs** (`feature/video-sites-sign-in-settings`, after B's copy and types merge)
 
-- `app/settings/video-sites.tsx`: the row.
-- New `app/settings/video-sites-sign-in.tsx`, `components/settings/SignInSiteSheet.tsx` and `components/settings/CookiesFileSheet.tsx`.
-- `utils/settingsIndex.ts`: the four entries.
-- `scripts/test-settings-coverage.js`: the `ALLOW` line.
-- `handbook/feature-map.md`: the Video sites row and its model.
+| File | What |
+|---|---|
+| `app/settings/video-sites.tsx` | the Sites that use your account row |
+| new `app/settings/video-sites-sign-in.tsx` | the page: status rows, Add a site, Other ways to sign in (collapsed, `?other=1`), the cookies-file row, inline import errors |
+| new `components/settings/SignInSiteSheet.tsx`, `components/settings/AddSiteSheet.tsx` | the site sheet with the Stop dialog (frame 12); the Add a site sheet |
+| `app/settings/browser-privacy.tsx` | the "Turn off private browsing?" dialog on fallback phones (frame 13) |
+| `utils/settingsIndex.ts`, `scripts/test-settings-coverage.js` | the three entries; the two `ALLOW` lines |
+| `handbook/feature-map.md` | the Video sites row and its models |
 
 ## Phone checks
 
-On Android 16, with a release-signed build unless said. **Owner** marks a check that needs the owner to sign in with a personal account; the rest need no account or a throwaway one.
+On Android 16, with a release-signed build unless said. **Owner** marks a check that needs the owner to sign in with a personal account; the rest need no account or a throwaway one. The frames are the v2 mockups.
 
-1. Share a YouTube age-restricted video while signed out. The card says "Sign-in needed" and offers Sign in in Maglev's browser.
-2. On the add screen, the same link: Sign in in Maglev's browser opens a new tab at Google's YouTube sign-in page.
+1. Share a YouTube age-restricted video while signed out. The card says "Needs your account" with **Sign in to youtube.com** (caption "Opens Maglev's browser. Come back here when you're done.") and **Try again with my account**, and no switch.
+2. On Add a link, the same link: frame 1 with **Paste another link** under the two buttons. **Sign in to youtube.com** opens a normal tab at Google's YouTube sign-in page, with "Signed in? Back to the video" fixed at the bottom; it stays while you move between pages.
 3. **Gate, before PR A. Owner.** In a debug build with the real `MaglevBrowserView` user agent, open `https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F` and sign in. Expected: Google accepts the sign-in and youtube.com shows the account. If Google refuses, write its exact words in the table at the top of this page; the cookies file becomes the main path.
-4. **Owner.** Back on the add screen: Try again with my sign-in. The age-restricted video reads and downloads. Settings → Video sites → Sites that use your sign-in still says None yet (the switch was off). If it ends on "YouTube blocked it", copy the yt-dlp line from the debug log into the PR (the PO-token case).
-5. **Owner.** Repeat with the switch on. `youtube.com` appears with "When a video needs it · Maglev's browser · Signed in". Sign in again in the browser and repeat: still one `youtube.com` row.
-6. **Owner.** Share another age-restricted video. The card reads it with no tap, and Download finishes. Then share a normal video: it reads without your sign-in (Download options' Sign-in row shows Don't use).
-7. **Owner.** A members-only or private video the account can't watch ends on "youtube.com didn't take your sign-in for this video".
-8. **Owner.** Tap Download on the card for an age-restricted video, swipe Maglev away from recents while it reads, and open Maglev. The job finishes or fails with a reason. `run-as com.maglev ls no_backup/signin/run/` is empty after the start, and `run.json` has no record of the old run.
-9. While a read with a sign-in runs, `run-as com.maglev ls -l no_backup/signin/run/` shows one file with `-rw-------`; it is gone when the read ends. The file holds only `youtube.com` lines (`run-as com.maglev cat` during a slow read).
-10. Turn on private browsing, open youtube.com in a private tab and sign in there with a throwaway account. While that tab is open, with `youtube.com` in the list and Maglev's normal browser signed out of YouTube, share an age-restricted video. (Android 16's WebView supports profiles; the debug log's start line says `profiles: true`.) Expected: the read ends on "Not signed in", `run-as com.maglev ls no_backup/signin/run/` stays empty throughout, and no cookies file is ever written.
-11. Turn on private browsing, open a private tab, swipe Maglev away, then share a video from a listed site (Maglev starts headless). With profiles: the read uses your normal sign-in, and `run-as com.maglev ls app_webview/` shows the old private profile gone after the start. On a fallback WebView: it ends on "Private browsing is on".
-12. Import a desktop `cookies.txt` (Netscape) through Settings → Import a cookies file. The row lists its sites. `run-as com.maglev ls cache/` has no copy of it, and `no_backup/signin/cookies.enc` is not readable text.
-13. Import a JSON cookies export and a random text file: each gives its own toast, and nothing is stored.
-14. With a file covering `youtube.com` from a throwaway account, set `youtube.com`'s source to Cookies file and read an age-restricted video. It works; the import shows the robots.txt tip.
-15. Remove `youtube.com` from the file. The site's source falls back to Maglev's browser, and its row shows that.
-16. Remove `youtube.com` with "Stop, and sign out in Maglev's browser". Reload youtube.com in Maglev's browser: you are signed out, and accounts.google.com is signed out too. Other sites stay signed in.
-17. Settings search: "cookies", "login", "age restricted" and "members" each find Sites that use your sign-in; "cookies.txt" finds Import a cookies file; "cookies file" lands on the Cookies file card before any import. Each opens and highlights its target.
+4. **Owner.** Sign in in that tab and tap **Signed in? Back to the video**: Add a link shows frame 3 ("Signed in to youtube.com", **Try again with my account** filled, **Sign in with another account**). Try again: the video reads, and "Use your account on youtube.com automatically next time?" shows with the YouTube risk line. Tap **No**. Settings → Video sites → Sites that use your account still says None yet. Force-stop Maglev, read another age-restricted video with Try again: the question doesn't come back. If it ends on "YouTube blocked it", copy the yt-dlp line from a debug build's log into the PR (the PO-token case).
+5. **Owner.** After clearing Maglev's data, repeat check 4 and tap **Yes**: `youtube.com` appears with "Signed in". Sign in again through the tab and repeat: still one `youtube.com` row.
+6. **Owner.** Share another age-restricted video: the card reads it with no tap, and Download finishes. Share a normal video: it reads without your account, and Download options' Your account row shows Don't use.
+7. **Owner.** A members-only or private video the account can't watch: "Your account can't watch this", "Your youtube.com account can't watch this video. It may be for members only or private.", **Close** then **Sign in with another account**.
+8. Tap Download on the card for an age-restricted video, swipe Maglev away from recents while it reads, and open Maglev. The job finishes or fails with a reason. `run-as com.maglev ls no_backup/signin/run/` is empty after the start, and `run.json` has no record of the old run.
+9. While a read with your account runs, `run-as com.maglev ls -l no_backup/signin/run/` shows one file with `-rw-------`; it is gone when the read ends. The file holds only `youtube.com` lines (`run-as com.maglev cat` during a slow read).
+10. Turn on private browsing, open youtube.com in a private tab and sign in there with a throwaway account. While that tab is open, with `youtube.com` listed and Maglev's normal browser signed out of YouTube, share an age-restricted video. (The debug log's start line says `profiles: true`.) Expected: the read never succeeds with the private account; it ends on "This video needs your account" (or "Your account can't watch this" if visit cookies were sent), and any `run/` file seen during the read has no cookie from the private tab.
+11. Turn on private browsing, open a private tab, swipe Maglev away, then share a video from a listed site (Maglev starts headless). The read uses your normal account, and `run-as com.maglev ls app_webview/` shows the old private profile gone after the start.
+12. Settings → Sites that use your account → **Other ways to sign in** opens in place with the three steps. Import a desktop `cookies.txt` (Netscape): the button becomes "Cookies file · Covers … Imported {date}." with Replace and Remove. `run-as com.maglev ls cache/` has no copy of it, and `no_backup/signin/cookies.enc` is not readable text.
+13. Import a JSON cookies export, then a random text file: each shows its own reason in red right under the button, no toast, and nothing is stored.
+14. With a file covering `youtube.com` from a throwaway account and Maglev's browser signed out of YouTube, read an age-restricted video with Try again with my account: it works from the file with no choice asked. The import result showed the robots.txt tip; importing a file without `youtube.com` shows no tip.
+15. With private browsing on, tap Sign in to youtube.com: the tab is a normal one, and the bar shows "This tab isn't private, so you stay signed in. Your private tabs stay private." above its button. Tap Sign in to youtube.com again from the error: the same tab comes to the front, not a second one.
+16. Stop using `youtube.com` with **Stop and sign out** (caption "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser."). Reload youtube.com in Maglev's browser: signed out, and accounts.google.com is signed out too. Other sites stay signed in. **Stop, stay signed in** on another site leaves Maglev's browser signed in to it.
+17. Settings search: "cookies", "login", "age restricted" and "members" each find Sites that use your account; "cookies.txt" finds Other ways to sign in, and opening it lands on that row, expanded and highlighted.
 18. `adb shell bmgr backupnow com.maglev` (or a Google backup check), then inspect: no `app_webview/`, no `no_backup/` content in the backup set.
-19. Share the debug log after a failed read with a sign-in: no cookie value, no `run/` path content, and no site names from the list.
-20. Any site via the any-site fallback that asks for a sign-in (for example an Instagram post): the same buttons appear, and Use my sign-in works after signing in to Instagram in Maglev's browser. **Owner** if it needs a personal account.
-21. Cold start straight into a private tab (private browsing on, open Maglev from a shared link to the browser), then share a listed site's video so a headless read runs. Expected: the read never uses the private tab's cookies (profiles: it uses the normal sign-in; fallback: "Private browsing is on").
-22. A read with your sign-in that fails for an unrelated reason (turn on airplane mode mid-read, or a format that isn't there) does not say "Sign-in didn't work".
-23. **Owner.** After "Stop, and sign out" for `youtube.com`, open youtube.com and wait for the page to finish loading: still signed out (check 16, after a full load).
-24. Lock the phone and let a background job with a file-source sign-in read. Expected: it reads with the file while locked.
-25. With private browsing left on, trigger the sign-in error on a fallback WebView (or force the fallback in a debug build). Expected: Open settings goes to Privacy and site data; turning private browsing off and coming back, Try again with my sign-in works.
-26. Kill Maglev with `adb shell am kill com.maglev` during a read with a sign-in, wait a minute, open Maglev, and `run-as com.maglev ls no_backup/signin/run/`. Expected: empty.
-27. Share a third-party page with an embedded YouTube video that needs a sign-in. Expected: the error offers your sign-in on youtube.com, not on the third-party site.
-28. **Owner.** With a cookies file from a browser that kept the YouTube session open, read until yt-dlp warns that the cookies were rotated. Expected: the site row shows "Your sign-in stopped working. Sign in again."
-29. Build with a WebView that lacks `MULTI_PROFILE` if one can be installed (an older WebView APK on an emulator); otherwise force the fallback in a debug build. Turn private browsing off after a private session: Maglev's browser is signed out of every site, and `private.json` shows `dirty: false`.
+19. Share the debug log after a failed read with your account: no cookie value, no `run/` path content, no site names from the list, and no yt-dlp `ERROR:` text (codes only).
+20. Any site via the any-site fallback that asks for an account (an Instagram post): frame 1 with **Sign in to instagram.com** first. Visit instagram.com without signing in: its status stays "Not signed in yet". Sign in through the tab and come back: "Signed in to instagram.com", and after Yes its row says "Signed in here". **Owner** if it needs a personal account.
+21. Cold start straight into a private tab (private browsing on, open Maglev from a shared link to the browser), then share a listed site's video so a headless read runs. Expected: the read never uses the private tab's cookies; it uses the normal account.
+22. A read with your account that fails for an unrelated reason (airplane mode mid-read, or a format that isn't there) does not say "Your account can't watch this".
+23. **Owner.** After "Stop and sign out" for `youtube.com`, open youtube.com and wait for the page to finish loading: still signed out (check 16, after a full load).
+24. Lock the phone and let a background job with a file-source account read. Expected: it reads with the file while locked.
+25. Fallback WebView (an older WebView APK on an emulator, or the fallback forced in a debug build), private browsing on: Sign in to {site} shows "Private browsing is on" / "On this phone, signing in only lasts until you leave the browser." with Close and Open settings. A read that needs the browser ends on "Private browsing is on" with Open settings. In Privacy and site data, turning private browsing off asks "Turn off private browsing?"; **Turn off and sign out** signs Maglev's browser out of every site, `private.json` shows `dirty: false`, and the rows say "Not signed in" / "Not signed in yet". On Android 16 the switch turns off with no dialog.
+26. Kill Maglev with `adb shell am kill com.maglev` during a read with your account, wait a minute, open Maglev, and `run-as com.maglev ls no_backup/signin/run/`. Expected: empty.
+27. Share a third-party page with an embedded YouTube video that needs an account. Expected: the block names youtube.com, not the third-party site.
+28. **Owner.** With a cookies file from a browser that kept the YouTube session open, read until yt-dlp warns that the cookies were rotated. Expected: YouTube's row says "Not signed in" in warning tone, and the next error offers **Sign in to youtube.com** first.
+29. In a debug build that reports no `GET_COOKIE_INFO`: no **Sign in to {site}** button anywhere; a read that needs the browser ends on "Can't use Maglev's browser" with **Other ways to sign in**, which opens the settings page with that section expanded.
+30. From the Quick card's sign-in block, **Sign in to youtube.com** opens Download options with the sign-in tab on top; Back to the video lands on Download options, which reads again. With the card's job in the background, the notification says "Needs your account" with one action, **Open**, which opens Download options for the video.
+31. **Owner.** A members-only playlist: Choose videos shows "Use my account for these N videos" (on), "Also use it on youtube.com next time" (off) and the risk line. Download: entries use the account, and the site is not added to the list. Repeat with the first switch off: entries say "Needs your account", and **Try these with my account** runs only those, with your account.
+32. A queue that stops itself (private browsing on a fallback WebView, or a rate limit): the entries left say "The list stopped" and the card's line gives the reason. Tap Stop adding on another queue: its entries say "Not added: you stopped".
+33. A failed card job with "Needs your account": Transfers shows its banner with the video's title and **Open**, which opens Download options for it.
+34. Provoke each error on each screen and on the card (airplane mode, a removed video, an age-restricted video signed out): no text shows a code (`SIGN_IN_…`), `ERROR:`, `[youtube]` or other yt-dlp text, Copy details included; TalkBack reads the same text as the screen.
 
 ## Sources
 
