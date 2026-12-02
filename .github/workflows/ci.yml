@@ -313,6 +313,9 @@ jobs:
         with:
           # One cache for every build: dev now builds all three ABIs, and an arm64-only build finds its objects in it.
           key: android-all-abis
+          # Until dev has written an all-abis entry, the arm64 entries it wrote before every push built all three
+          # ABIs still hold the arm64 objects.
+          restore-keys: android-arm64
           max-size: 2G
           # GitHub scopes caches by ref, and a pull request can read only its base branch's (and the default branch's,
           # main). Pushes to dev write what pull requests into dev read; main, the nightly run (which runs on main) and
