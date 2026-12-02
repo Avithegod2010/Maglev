@@ -42,6 +42,14 @@ export function latin1(b: Uint8Array, max = 4096): string {
   return s;
 }
 
+/**
+ * Waits for the next turn of the event loop, so touches and timers queued behind a long page parse run first.
+ * A resolved promise is not enough: its callback runs before anything else that is queued.
+ */
+export function yieldToEvents(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** UTF-8 when valid, else Latin-1 (every byte becomes the code point of the same value). */
 export function textOf(bytes: Uint8Array): string {
   const utf8 = decodeUtf8Strict(bytes);

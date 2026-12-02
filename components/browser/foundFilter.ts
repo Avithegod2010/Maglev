@@ -21,13 +21,43 @@ export const FILTER_LABEL: Record<FoundFilter, string> = {
 const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
-/** Adds new items to the list (newest last), skipping ids already there, keeping the newest MAX_FOUND. */
+/** The most User-Agent candidates one item keeps. Matches the native side. */
+export const MAX_USER_AGENTS = 3;
+
+/** The newest list first (it already holds the older ones), then what we had; deduped and capped. */
+export function mergeUserAgents(incoming: readonly string[] | undefined, previous: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const u of [...(incoming ?? []), ...(previous ?? [])]) {
+    const t = typeof u === 'string' ? u.trim() : '';
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, MAX_USER_AGENTS);
+}
+
+/** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
 export function mergeFound(existing: readonly FoundItem[], incoming: readonly FoundItem[]): FoundItem[] {
-  const seen = new Set(existing.map((i) => i.id));
+  const indexById = new Map<string, number>();
+  existing.forEach((i, idx) => indexById.set(i.id, idx));
   const next = [...existing];
   for (const item of incoming) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
+    const idx = indexById.get(item.id);
+    if (idx !== undefined) {
+      const prev = next[idx];
+      const referer = prev.referer ?? item.referer;
+      const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
+      const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
+      const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
+      if (referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+        next[idx] = {
+          ...prev,
+          ...(referer !== undefined ? { referer } : {}),
+          ...(userAgent !== undefined ? { userAgent } : {}),
+          ...(userAgents.length ? { userAgents } : {}),
+        };
+      }
+      continue;
+    }
+    indexById.set(item.id, next.length);
     next.push(item);
   }
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;

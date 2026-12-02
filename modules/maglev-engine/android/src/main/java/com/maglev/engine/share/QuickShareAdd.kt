@@ -25,7 +25,8 @@ object QuickShareAdd {
 
     data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
     data class Existing(val percent: Int)
-    data class LowSpace(val needBytes: Long, val freeBytes: Long)
+    /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
+    data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
     data class Outcome(val ok: Boolean, val code: String?, val duplicate: Boolean, val serviceBlocked: Boolean)
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -160,7 +161,12 @@ object QuickShareAdd {
         return Existing(pct.coerceIn(0, 100))
     }
 
-    /** "Needs X, Y free": the same admission check the feed drain uses (`Admission`). Null when it fits or cannot be judged. */
+    /**
+     * "Free up X": the same admission check the feed drain uses (`Admission`). Null when it fits or cannot be judged.
+     * X is need minus budget, rounded up to a whole MiB so freeing it is always enough (freeUpLine in
+     * utils/admissionCopy.ts uses the same rule). The card shows no "free" figure: part of the phone's free space
+     * is kept for the phone, so such a figure would disagree with Android's Settings.
+     */
     fun lowSpace(needBytes: Long): LowSpace? {
         val space = EngineHost.freeSpace()
         if (space["ok"] != true) return null
@@ -174,7 +180,10 @@ object QuickShareAdd {
         // transfer that is paused as Storage full the moment it starts. The text shows the space Maglev can use.
         val usable = StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
         val out = Admission.admit(usable, pending, if (staged) 2 else 1, needBytes)
-        return if (out.result == Admission.Result.DoesntFit) LowSpace(out.need, (usable - Admission.RESERVE_BYTES).coerceAtLeast(0L)) else null
+        if (out.result != Admission.Result.DoesntFit) return null
+        val mib = 1024L * 1024
+        val shortfall = (out.need - out.budget).coerceAtLeast(1L)
+        return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
     }
 
     /**

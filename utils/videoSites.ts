@@ -76,7 +76,7 @@ export interface VideoSiteInfo {
 }
 
 export type VideoSiteErrorCode =
-  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE';
+  | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE' | 'VIDEO_SITES_OUTDATED';
 
 /** Plain-English messages. The native side sends the same ones; these cover a missing or unknown message. */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
@@ -88,7 +88,18 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
   SITE_NO_FORMAT: "Maglev can't find a video it can save on this page. Open it in the browser to find the video.",
   VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
+  /**
+   * The read failed while the copy that came with the app still runs (a fresh install that hasn't reached Wi-Fi yet).
+   * The screen offers Update now, which may use mobile data because the person asked for it.
+   */
+  VIDEO_SITES_OUTDATED:
+    'Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now.',
 };
+
+/** The read failed because video support still runs the copy that came with the app: offer Update now. */
+export function offersReaderUpdate(code: string | undefined): boolean {
+  return code === 'VIDEO_SITES_OUTDATED';
+}
 
 /** These two send the person to the browser instead of offering a retry. */
 export function errorOffersBrowser(code: string | undefined): boolean {
@@ -118,6 +129,7 @@ interface RawFormat {
   tbr?: number | null;
   abr?: number | null;
   audio_channels?: number | null;
+  language_preference?: number | null;
   protocol?: string;
   http_headers?: Record<string, string>;
 }
@@ -224,8 +236,23 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const audioCands = all.filter((c) => kindOf(c.fmt) === 'audio' && (c.fmt.ext === 'm4a' || /^mp4a/.test(c.fmt.acodec ?? '')) && !/-drc$/.test(c.fmt.format_id ?? ''));
   // Prefer stereo/mono over multi-channel surround (e.g. YouTube 5.1 formats 256/258, two to three times the
   // stereo size) so low qualities don't carry a surround audio track bigger than a higher muxed quality.
-  const stereoAudio = audioCands.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
-  const audioPool = stereoAudio.length > 0 ? stereoAudio : audioCands;
+  // A video with dubbed tracks lists every language at every bitrate, and the best bitrate can be a dub. yt-dlp ranks
+  // the tracks in language_preference (YouTube: original 10, default 5, other dubs -1, audio description -10). The top
+  // rank is taken over every audio track, not only the m4a ones we can save, so a dub can't win just because the
+  // original came in another container. A track without a rank counts as lowest when others have one; sites that
+  // rank nothing (X, Instagram, Reddit) keep every track.
+  const rankOf = (c: Cand): number | null => (typeof c.fmt.language_preference === 'number' && Number.isFinite(c.fmt.language_preference) ? c.fmt.language_preference : null);
+  const topOf = (list: Cand[]): number | null => {
+    const ranks = list.map(rankOf).filter((n): n is number => n !== null);
+    return ranks.length > 0 ? Math.max(...ranks) : null;
+  };
+  const topRank = topOf(all.filter((c) => kindOf(c.fmt) === 'audio'));
+  const isTop = (c: Cand, rank: number | null): boolean => rank === null || rankOf(c) === rank;
+  // When the original has no m4a track, take the best-ranked language that does, rather than any track at all.
+  const savableRank = audioCands.some((c) => isTop(c, topRank)) ? topRank : topOf(audioCands);
+  const ownLanguage = audioCands.filter((c) => isTop(c, savableRank));
+  const stereoAudio = ownLanguage.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  const audioPool = stereoAudio.length > 0 ? stereoAudio : ownLanguage;
   const audio = best(audioPool);
   // People pick 144p or 240p to save data, and there the sound is most of the file: YouTube's 128 kbps track is
   // about twice the size of a 144p picture. Those qualities get the smallest track when it is clearly smaller
@@ -234,7 +261,9 @@ export function buildVideoSiteInfo(raw: unknown): VideoSiteInfo {
   const lowest = smallest(audioPool);
   const smallAudio = audio && lowest && quality(lowest) <= quality(audio) * 0.75 ? lowest : audio;
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && c.fmt.ext === 'mp4' && /^avc[13]/.test(c.fmt.vcodec ?? '') && shortEdge(c.fmt));
-  const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v'));
+  // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
+  // top language is kept, so a dubbed single file can't stand in for the original at its height.
+  const singles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v') && isTop(c, topRank));
 
   const heights = new Set<number | null>();
   for (const c of singles) heights.add(shortEdge(c.fmt));

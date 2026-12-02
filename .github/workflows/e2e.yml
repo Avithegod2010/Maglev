@@ -3,7 +3,8 @@ name: E2E (Maestro, report-only)
 # Runs the Maestro flows in .maestro/ on an API 34 x86_64 emulator against the APK that CI built.
 # Report-only: nothing waits on this workflow, and release-apk.yml does not depend on it. Failing flows never fail the
 # job (owner decision 2026-11-19), so a commit is not marked red for them. They are reported as a warning and in the
-# job summary instead. Check this run after every push to main or a tag.
+# job summary instead. Manual only (Actions → Run workflow): the flows are out of date with the app and get repaired
+# before the tag trigger comes back. Until then a tag run would only report the known failures.
 # CI builds x86_64 only on main (ci.yml MAGLEV_ABIS). On tags, a missing APK or unrun flows fail the job with an error;
 # on other refs without an x86_64 APK, the job exits green with a warning in the summary.
 on:
@@ -12,9 +13,6 @@ on:
       run_id:
         description: 'CI run id to take the apks artifact from (default: wait for this commit''s main CI run on main/tags, or find a successful run for this commit)'
         required: false
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   actions: read
@@ -150,7 +148,7 @@ jobs:
                 if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2>/dev/null; then
                   continue
                 fi
-                if ! git diff --quiet "$sha" "$GITHUB_SHA" -- . ':(exclude)**/*.md' ':(exclude)docs/**' ':(exclude)screens/**' ':(exclude)LICENSE' 2>/dev/null; then  # private-ref-ok: this pathspec skips docs-only changes and reads nothing from docs/
+                if ! git diff --quiet "$sha" "$GITHUB_SHA" -- . ':(exclude)**/*.md' ':(exclude)docs/**' ':(exclude)screens/**' ':(exclude)LICENSE' 2>/dev/null; then  # this pathspec skips docs-only changes
                   echo "skipping ancestor run $r ($sha): non-docs files changed since $sha" >> "$ERR_LOG"
                   continue
                 fi

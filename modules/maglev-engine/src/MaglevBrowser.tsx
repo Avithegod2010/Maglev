@@ -28,6 +28,16 @@ export type FoundItem = {
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;
+  /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
+  referer?: string | null;
+  /** User-Agent header of the intercepted network request (or the WebView's active UA), when captured. */
+  userAgent?: string | null;
+  /**
+   * Every User-Agent worth trying for this item, best first, at most 3: the page's own, then the ones its requests
+   * carried, then the WebView setting. `userAgent` is the first. Some hosts accept a stream link only with the UA
+   * their player page was served to.
+   */
+  userAgents?: string[];
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };

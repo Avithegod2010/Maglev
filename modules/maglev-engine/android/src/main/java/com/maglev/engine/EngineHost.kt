@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import com.maglev.engine.service.TileModel
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
+import com.maglev.engine.storage.DownloadFileCheck
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.feeds.FeedStore
 import com.maglev.engine.power.PowerGovernanceManager
@@ -101,6 +102,12 @@ object EngineHost {
     private const val COPY_RETRY_MS = 60_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
     private const val DL_PREFIX = "dl:"
+    /**
+     * Every this many polls Kotlin looks at the files of finished link downloads, as Rust's tick does for torrents
+     * every 30 passes. A file deleted outside Maglev is noticed within this many polls even with the app open (it
+     * runs only while the app is on screen; coming to the front checks at once).
+     */
+    private const val DOWNLOAD_CHECK_POLLS = 30
     private const val FEED_RESOLVE_MS = 20_000L
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
@@ -203,6 +210,15 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Finished link downloads whose file the latest check found absent (deleted or moved outside Maglev). Memory only:
+     * the first check after a restart finds them again. Rows in it carry `file_missing` (see [withFileMissing]).
+     */
+    private val missingDownloads = ConcurrentHashMap.newKeySet<String>()
+    private val checkingDownloads = AtomicBoolean(false)
+    /** Starts at the threshold so the first poll after start runs a check. */
+    @Volatile private var pollsSinceDownloadCheck = DOWNLOAD_CHECK_POLLS
     @Volatile private var lastCopyError: String? = null
 
     private val bitfieldBuffer: ByteBuffer by lazy { ByteBuffer.allocateDirect(256) }
@@ -726,7 +742,7 @@ object EngineHost {
             forceEmit = false
             lastEmitAt = nowMs
             @Suppress("UNCHECKED_CAST")
-            val body = LinkedHashMap(Json.camelize(res) as Map<String, Any?>)
+            val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
             body["serviceBlocked"] = serviceBlocked
             emit("onTelemetry", body)
         }
@@ -738,6 +754,71 @@ object EngineHost {
         copyStagedDownloads(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
+        // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
+        if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
+            pollsSinceDownloadCheck = 0
+            checkDownloadFiles(downloads)
+        }
+    }
+
+    /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
+    fun listTorrents(): Map<String, Any?> = withFileMissing(call { NativeCore.nativeListTorrents() })
+
+    /** [res] with `file_missing: true` on every finished download in [missingDownloads]. Other rows are left as they are. */
+    private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
+        if (missingDownloads.isEmpty() || res["downloads"] == null) return res
+        val out = LinkedHashMap(res)
+        out["downloads"] = Json.list(res["downloads"]).map { d ->
+            val id = d["id"] as? String
+            if (d["state"] == "finished" && id != null && missingDownloads.contains(id)) {
+                LinkedHashMap(d).also { it["file_missing"] = true }
+            } else {
+                d
+            }
+        }
+        return out
+    }
+
+    /**
+     * Looks at the file of every finished link download, off the poll thread (a copy in a custom folder needs a
+     * content query). Absent puts the row in [missingDownloads], present takes it out, and "can't look" changes
+     * nothing. Checks never overlap; a check asked for while one runs is skipped, the next one catches up.
+     */
+    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        if (!checkingDownloads.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                var changed = false
+                val finished = HashSet<String>()
+                for (d in downloads) {
+                    if (d["state"] != "finished") continue
+                    val id = d["id"] as? String ?: continue
+                    finished.add(id)
+                    when (lookAtDownload(c, id, d)) {
+                        DownloadFileCheck.Seen.PRESENT -> if (missingDownloads.remove(id)) changed = true
+                        DownloadFileCheck.Seen.ABSENT -> if (missingDownloads.add(id)) changed = true
+                        DownloadFileCheck.Seen.UNKNOWN -> {}
+                    }
+                }
+                // A row that left the list or is downloading again has nothing to mark.
+                if (missingDownloads.retainAll(finished)) changed = true
+                if (changed) {
+                    forceEmit = true
+                    pollNow()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "download file check failed", t)
+            } finally {
+                checkingDownloads.set(false)
+            }
+        }
+    }
+
+    private fun lookAtDownload(c: Context, id: String, d: Map<String, Any?>): DownloadFileCheck.Seen {
+        val folder = d["folder"] as? String ?: return DownloadFileCheck.Seen.UNKNOWN
+        val name = d["name"] as? String ?: return DownloadFileCheck.Seen.UNKNOWN
+        return DownloadFileCheck.look(c, folder, name, StorageManager.copiedUri(c, DL_PREFIX + id))
     }
 
     private fun isFinished(t: Map<String, Any?>): Boolean {
@@ -1109,7 +1190,7 @@ object EngineHost {
         if (!isOk(list)) return list
         var n = 0
         for (t in Json.list(list["torrents"])) {
-            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING")) {
+            if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t) || parkedSeed(t)) {
                 val id = t["id"] as? String ?: continue
                 if (isOk(call { NativeCore.nativePause(id) })) n++
             }
@@ -1127,7 +1208,32 @@ object EngineHost {
         return linkedMapOf("ok" to true, "count" to n)
     }
 
-    /** Resumes user-paused torrents. Governance-paused ones stay paused until their gate opens, and so do torrents held by a file health tag. */
+    /**
+     * A torrent paused by a rule or the schedule (Wi-Fi only, battery, metered seeding, ...). Rust resumes it by
+     * itself once the rule clears, so Pause all marks it paused by the user: nothing restarts until Resume all, and
+     * the poll stops counting it as work that keeps the service wanted (which would clear user_paused_all).
+     * A seed limit and the health tags that wait for the user (changed or missing files, no peers) never resume by
+     * themselves, so they keep their tag. Health tags show up in `paused_by` under their own name, so the
+     * `health` field is what tells them apart from a rule.
+     */
+    private fun heldByRule(t: Map<String, Any?>): Boolean {
+        if (t["state"] != "PAUSED") return false
+        val by = t["paused_by"] as? String ?: return false
+        return by != "user" && by != "seed_limit" && (t["health"] as? String) !in setOf("files_changed", "files_missing", "no_peers")
+    }
+
+    /**
+     * A finished torrent parked without a seed slot (COMPLETED, no tag). Pausing the seeders frees their slots, and
+     * the planner would start this one in their place, so Pause all marks it paused by the user too. A seed-limit
+     * stop is also COMPLETED, but it carries its tag and keeps it, so Resume all does not seed past the limit.
+     */
+    private fun parkedSeed(t: Map<String, Any?>): Boolean = t["state"] == "COMPLETED" && t["paused_by"] == null
+
+    /**
+     * Resumes user-paused torrents, including the rule-paused ones Pause all took over. A rule that still blocks
+     * pauses them again on Rust's next tick. Torrents paused by a rule since stay paused until their gate opens,
+     * and so do torrents held by a file health tag.
+     */
     fun resumeAll(): Map<String, Any?> {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
@@ -1139,7 +1245,24 @@ object EngineHost {
             val heldByFiles = health == "files_changed" || health == "files_missing"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
-                if (isOk(call { NativeCore.nativeResume(id) })) n++
+                val folder = t["output_folder"] as? String
+                val storageBack = when (health) {
+                    // The card may have come back while no receiver listened: clear the tag, then resume.
+                    "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
+                        isOk(call { NativeCore.nativeSetHealth(id, "") })
+                    // Resume takes a full disk as freed, so it is right only when there is room again.
+                    "storage_full" -> StorageHealthDriver.hasRoomFor(
+                        folder, Json.long(t["included_bytes"]), Json.long(t["progress_bytes"]),
+                    )
+                    else -> true
+                }
+                if (!storageBack) {
+                    // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
+                    // back to its storage tag instead, so it starts by itself when the card or the space is back.
+                    call { NativeCore.nativeReleaseToHealth(id) }
+                } else if (isOk(call { NativeCore.nativeResume(id) })) {
+                    n++
+                }
             }
         }
         for (d in Json.list(list["downloads"])) {
@@ -1793,6 +1916,9 @@ object EngineHost {
     /** One scan of every torrent's files now. The result carries `changed`, the number of torrents whose tag changed. */
     fun scanFileHealth(): Map<String, Any?> {
         val res = call { NativeCore.nativeScanFileHealth() }
+        // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
+        val list = call { NativeCore.nativeListTorrents() }
+        if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
         pollNow()
         return res
     }
@@ -1882,7 +2008,9 @@ object EngineHost {
         val list = call { NativeCore.nativeListTorrents() }
         // Torrents and link downloads both still need space.
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list) else 0L
-        val out = Admission.admit(free, pending, if (staged) 2 else 1, selection)
+        // Less the storage rule's reserve, as the share card and the app do, so a feed match isn't paused at once.
+        val usable = com.maglev.engine.service.StorageGuard.shareCardFree(free, Json.long(space["totalBytes"]))
+        val out = Admission.admit(usable, pending, if (staged) 2 else 1, selection)
         if (out.result == Admission.Result.DoesntFit) Log.i(TAG, "feed match does not fit: need ${out.need}, budget ${out.budget}")
         return out.result != Admission.Result.DoesntFit
     }
@@ -2041,7 +2169,37 @@ object EngineHost {
     }
     fun retryDownload(id: String): Map<String, Any?> {
         ctx?.let { AutoRetry.reset(it, id) } // a retry by hand starts the automatic count again
+        val list = call { NativeCore.nativeListTorrents() }
+        val d = Json.list(list["downloads"]).firstOrNull { it["id"] == id }
+        if (d != null && d["state"] == "finished") return downloadAgain(id, d)
         return call { NativeCore.nativeRetryDownload(id) }.also { pollNow() }
+    }
+
+    /**
+     * Download again for a finished download whose file was deleted outside Maglev. It looks at the file once more
+     * first, so a file restored since the last check is never downloaded a second time under a free name. The copy
+     * markers go, so the new file is copied into the custom folder again; Rust then starts from 0 under the same name.
+     */
+    private fun downloadAgain(id: String, d: Map<String, Any?>): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        when (lookAtDownload(c, id, d)) {
+            DownloadFileCheck.Seen.PRESENT -> {
+                if (missingDownloads.remove(id)) forceEmit = true
+                pollNow()
+                return Json.failure("INVALID_STATE", "The file is still there")
+            }
+            DownloadFileCheck.Seen.UNKNOWN ->
+                return Json.failure("STORAGE_UNAVAILABLE", "Maglev can't reach that folder right now")
+            DownloadFileCheck.Seen.ABSENT -> {}
+        }
+        val key = DL_PREFIX + id
+        StorageManager.clearCopied(c, key)
+        mediaScanned.remove(key)
+        copyFailedAt.remove(key)
+        val res = call { NativeCore.nativeRetryDownload(id) }
+        if (isOk(res)) missingDownloads.remove(id)
+        pollNow()
+        return res
     }
 
     /** True while a Wi-Fi only, VPN, battery, schedule or offline rule has transfers stopped. */
@@ -2091,6 +2249,7 @@ object EngineHost {
             }
             copyFailedAt.remove(key)
             mediaScanned.remove(key)
+            missingDownloads.remove(id)
         }
         pollNow()
         return res
@@ -2168,6 +2327,8 @@ object EngineHost {
         if (c == null) return
         for (d in done) {
             val id = d["id"] as? String ?: continue
+            // A download that just finished wrote a new file; an older "file missing" no longer applies.
+            missingDownloads.remove(id)
             val name = d["name"] as? String ?: id
             val folder = d["folder"] as? String
             // Open for the finished file: its staged path, else the copy Maglev made in the user's folder.

@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineActions } from '../../context/EngineContext';
+import { useEngineActions, useTapView } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatProgressPercent, formatSpeed } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
@@ -313,6 +313,12 @@ export default function TorrentDetailScreen() {
   }, [detail]);
 
   const snap = detail?.snapshot ?? null;
+  // Pause/Resume follows the list row, which shows a tap at once. The polled snapshot can be up to a
+  // second behind, and a quick second tap on a stale button would send the same action again.
+  const tapView = useTapView(id);
+  const btn = tapView ?? snap;
+  const btnRunning =
+    tapView?.pendingAction === 'resume' || btn?.state === 'DOWNLOADING' || btn?.state === 'SEEDING' || btn?.state === 'QUEUED';
   const blockCtx = useLiveBlockContext();
   // Forget a hidden tracker once the engine no longer lists it.
   useEffect(() => {
@@ -598,12 +604,11 @@ export default function TorrentDetailScreen() {
   );
 
   const handlePlayPause = useCallback(async () => {
-    if (!id || !snap) return;
+    if (!id || !btn) return;
     haptic('tap');
-    const running = snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED';
-    const ok = running ? await pauseTorrent(id) : await resumeTorrent(id);
+    const ok = btnRunning ? await pauseTorrent(id) : await resumeTorrent(id);
     if (!ok) showNotice({ tone: 'danger', text: notices.detail.stateFailed });
-  }, [id, pauseTorrent, resumeTorrent, showNotice, snap]);
+  }, [id, pauseTorrent, resumeTorrent, showNotice, btn, btnRunning]);
 
   // Runs this torrent once although a rule (Wi-Fi only, battery, charger, schedule) paused it.
   const handleResumeAnyway = useCallback(async () => {
@@ -699,19 +704,15 @@ export default function TorrentDetailScreen() {
         pausedBy: snap.pausedBy,
       }
     : null;
-  const ruleResume = snap?.state === 'PAUSED' && canResumeAnyway(snap.pausedBy, blockCtx);
+  const ruleResume = !btnRunning && btn?.state === 'PAUSED' && canResumeAnyway(btn.pausedBy, blockCtx);
   // A file health tag holds the torrent; the Recheck banner is the way out, not Resume.
   const heldByFiles = snap?.state === 'PAUSED' && isHeldByFiles(snap);
   const headerActions = snap ? (
     <>
       {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles ? null : (
         <IconButton
-          icon={
-            snap.state === 'ERROR' ? 'retry' : snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED' ? 'pause' : 'play'
-          }
-          accessibilityLabel={
-            snap.state === 'ERROR' ? 'Retry' : snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED' ? 'Pause' : 'Resume'
-          }
+          icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
+          accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
           onPress={ruleResume ? handleResumeAnyway : handlePlayPause}
         />
       )}
@@ -812,6 +813,9 @@ export default function TorrentDetailScreen() {
   // Every included file is complete, so Open / Share / Open folder show.
   const includedFiles = files.filter((f) => f.included && f.length > 0);
   const allDone = !moving && includedFiles.length > 0 && includedFiles.every((f) => f.progressBytes >= f.length);
+  // Files deleted outside Maglev still read as complete until the banner's choice is made, and Open, Share and Open
+  // folder would only fail. The file-health banner above is the way out.
+  const filesGone = snap.health === 'files_missing' || snap.pausedBy === 'files_missing';
 
   const openSavedFolder = async () => {
     try {
@@ -929,7 +933,7 @@ export default function TorrentDetailScreen() {
         </View>
       ) : null}
 
-      {allDone ? (
+      {filesGone ? null : allDone ? (
         <DoneActions id={id} files={files} onNotice={showNotice} />
       ) : (
         <View style={styles.block}>
@@ -1246,7 +1250,8 @@ export default function TorrentDetailScreen() {
         onResume={() => resumeTorrent(id)}
         onNotice={(text) => showNotice({ tone: 'info', text })}
         onClose={() => setFileSheet(null)}
-        subtitles={fileSheet ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
+        missing={!!fileSheet && missingSet.has(fileSheet.index)}
+        subtitles={fileSheet && !missingSet.has(fileSheet.index) ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
         onFindSubtitles={(f) => {
           setFileSheet(null);
           setSubtitleTarget(torrentTarget(id, snap.outputFolder, f, downloadedFiles));

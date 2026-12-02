@@ -107,9 +107,11 @@ export function torrentEntryMode(
 
 /** A link-download card: a video by its name with some of it on disk, not a stream still being joined. */
 export function downloadEntryMode(
-  d: { state: string; name: string; folder: string; downloaded?: number; muxNeeded?: boolean },
+  d: { state: string; name: string; folder: string; downloaded?: number; muxNeeded?: boolean; fileMissing?: boolean },
   g: { master: boolean; sourcesOn: number },
 ): EntryMode {
+  // Subtitles are matched to the video file; with the file deleted outside Maglev there is nothing to match.
+  if (d.fileMissing) return 'hidden';
   return withLocation(
     entryMode({
       master: g.master,
@@ -248,6 +250,11 @@ export function sourceProblems(sources: readonly SubtitleSourceStatus[], nameOf:
     const code: SubtitleErrorCode = s.state === 'limit' ? 'limit' : s.state === 'challenge' ? 'challenge' : s.state === 'timeout' ? 'timeout' : 'error';
     return { id: s.providerId, text: errorCopy(code, { source: nameOf(s.providerId) }).message, code };
   });
+}
+
+/** How many sources gave no answer (timed out, failed, a bot check or a limit), for "m didn't answer". */
+export function noAnswerCount(sources: readonly SubtitleSourceStatus[]): number {
+  return failedSources(sources).length;
 }
 
 /** "2 sources didn't respond", the same wording Search uses. Empty when all answered. */

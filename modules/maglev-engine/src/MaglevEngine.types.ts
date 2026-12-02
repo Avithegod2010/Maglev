@@ -232,7 +232,20 @@ export type EngineErrorCode =
   | 'SITE_NEEDS_LOGIN'
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
-  | 'VIDEO_SITES_UNAVAILABLE';
+  | 'VIDEO_SITES_UNAVAILABLE'
+  /** App updates: checks, downloads and installs. */
+  | 'RATE_LIMITED'
+  | 'MANAGED'
+  | 'FOREIGN_BUILD'
+  | 'CANT_INSTALL_HERE'
+  | 'UPDATE_PULLED'
+  | 'UPDATE_SUPERSEDED'
+  | 'CHECK_FIRST'
+  | 'INSTALL_BLOCKED'
+  | 'UPDATE_INVALID'
+  | 'STORAGE_FULL'
+  | 'INSTALL_FAILED'
+  | 'INSTALL_CANCELLED';
 
 /** Progress of a magnet looking for its metadata. */
 export interface ResolveActivity {
@@ -252,6 +265,8 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
+      retryAt?: number;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
@@ -558,6 +573,12 @@ export interface DownloadSnapshot {
   stream?: DownloadStream | null;
   /** True while the video and audio parts of a stream are being joined (state `verifying`). */
   muxNeeded?: boolean;
+  /**
+   * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
+   * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
+   * `retryDownload` on such a download is Download again: from 0, same name.
+   */
+  fileMissing?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -896,7 +917,7 @@ export interface MaglevEngineApi {
   cancelUpdateDownload(): Promise<EngineResult>;
   /** Errors: UPDATE_INVALID, MANAGED, INSTALL_FAILED, STORAGE_FULL. */
   /** `sha256` is the release hash from `pending`; native verifies against it, not the file name. */
-  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user' }>>;
+  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user'; sessionId?: number }>>;
   /** Opens "Install unknown apps" for Maglev. */
   openInstallPermissionSettings(): Promise<EngineResult>;
   /** Deletes downloaded updates except the pending one. */
@@ -904,6 +925,28 @@ export interface MaglevEngineApi {
   /** kind: "available" or "ready". For "ready", `path` and `sha256` make the notice's Install action start the install. */
   postUpdateNotice(kind: 'available' | 'ready', version: string, path?: string | null, sha256?: string | null): Promise<EngineResult>;
   clearUpdateNotice(kind: 'available' | 'ready'): Promise<EngineResult>;
+  /** The settings the background update check follows; `waitForWifi` while the app waits for Wi-Fi to download. */
+  configureUpdates(config: UpdateScheduleConfig, waitForWifi: boolean): Promise<EngineResult>;
+  /** GitHub's release list as text, with a shared ETag and rate-limit wait. Errors: NETWORK, HTTP_STATUS, RATE_LIMITED. */
+  fetchReleases(appVersion: string): Promise<EngineResult<{ body: string }>>;
+  /** What the background check found since the last call (then forgotten). `path`: the downloaded, checked APK. */
+  takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>>;
+  /**
+   * The picker: each release's signed manifest, 1.1.2's list reader only if that throws. Errors: NETWORK,
+   * HTTP_STATUS, RATE_LIMITED. `UNSUPPORTED` without the native module (dev, web).
+   */
+  checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /** "Check GitHub without the update signature": tags and GitHub's digests, after a warning. Writes nothing that sticks. */
+  checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /**
+   * For an install the app thinks is running: `live` while PackageInstaller holds the committed session, `result` an
+   * onUpdateResult body that arrived while JS wasn't listening, for this session; kept until asked again with its `resultId` (it names the result it forgets).
+   */
+  installStatus(consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
+  /** One line in the updater's audit trail (last 40 events, in the exported debug log). Codes and state names only. */
+  recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult>;
+  /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
+  updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>>;
   // Lists that update themselves
   /** True only when `sigB64` is a valid ECDSA P-256 signature of `body` under the key embedded in the app. Never throws. */
   verifyListSignature(body: string, sigB64: string): Promise<boolean>;
@@ -918,6 +961,19 @@ export interface MaglevEngineApi {
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
   addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>>;
+  /**
+   * Reads the player page of a found stream once, with the one `userAgent` given (at least a 10 s read), and returns a
+   * link whose path equals `foundUrl`'s from the page or a script it packs. `url` is the fresh link; `userAgent`
+   * is the one the page was read with, which the link must be fetched with. Errors: NOT_FOUND (no such link on the
+   * page), NETWORK, INVALID_SOURCE. Never throws.
+   */
+  resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null },
+    timeoutMs: number,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
   /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
   videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
@@ -963,6 +1019,45 @@ export interface InstallSource {
   managedBy: ManagedBy | null;
   /** The installed versionCode (base * 10 + ABI digit), or null when it cannot be read. */
   versionCode?: number | null;
+  /**
+   * Whether this copy is signed with the release key. "foreign": another key (a CI or pull request build, a fork, an
+   * F-Droid build installed by hand), so Android would refuse every release over it. "unknown": unreadable.
+   */
+  signer?: 'release' | 'foreign' | 'unknown';
+}
+export interface UpdateScheduleConfig {
+  autoCheck: boolean;
+  mode: 'ask' | 'download' | 'auto';
+  skippedVersion: string | null;
+  wifiOnly: boolean;
+  vpnOnly: boolean;
+}
+/** A release the background check picked: the same fields as UpdateInfo in utils/update/check.ts. */
+export interface BackgroundRelease {
+  version: string;
+  tag: string;
+  notes: string;
+  pageUrl: string;
+  apkUrl: string;
+  sha256: string;
+  size: number;
+  /** The APK's versionCode. */
+  versionCode?: number;
+  /** 0 when unknown. */
+  minSdk?: number;
+  mode?: 'signed' | 'backup' | 'manual';
+}
+/** What `checkUpdate` answers. */
+export interface UpdateCheck {
+  info: BackgroundRelease | null;
+  /** `found`, `none`, `unverified` (the newest release's manifest doesn't check out) or `noKey` (no update key in this build). */
+  reason: 'found' | 'none' | 'unverified' | 'noKey';
+  /** The newest release this phone's Android is too old for, when it is newer than anything offered. */
+  newerAndroid: { version: string; minSdk: number } | null;
+  /** Base versionCodes of every release known to be pulled. */
+  pulled: number[];
+  /** `github` when the API couldn't answer and github.com's signed manifest did. */
+  source?: 'api' | 'github';
 }
 export interface UpdateNetwork {
   connected: boolean;
@@ -976,8 +1071,8 @@ export interface UpdateProgressEvent {
 }
 /** From the install session. `ok: true` carries `status`; `ok: false` carries a code and a plain message. */
 export type UpdateResultEvent =
-  | { ok: true; status: 'needs_user' | 'installed' }
-  | { ok: false; code: string; message: string };
+  | { ok: true; status: 'needs_user' | 'installed'; sessionId?: number; resultId?: number }
+  | { ok: false; code: string; message: string; retryAt?: number; sessionId?: number; resultId?: number };
 
 export type CodecSupport = 'hardware' | 'software' | 'none' | 'unknown';
 

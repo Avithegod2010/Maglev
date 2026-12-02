@@ -171,7 +171,8 @@ function runTlc(cfg, spec, workers, rules) {
     return { kind: 'error', reason: 'TLC printed more than 64 MB; shrink the constants in the .cfg', out: '' };
   }
   if (r.error) return { kind: 'error', reason: `Java didn't run: ${r.error.message}`, out };
-  const states = /([\d,]+) distinct states found/.exec(out)?.[1]?.replace(/,/g, '');
+  // TLC prints a Progress line every minute on a long run, then the final count: take the last one, not the first.
+  const states = [...out.matchAll(/([\d,]+) distinct states found/g)].at(-1)?.[1]?.replace(/,/g, '');
   const steps = [...out.matchAll(/^State (\d+):/gm)].reduce((n, m) => Math.max(n, Number(m[1]) - 1), 0);
   const broken = /^Error: (?:Invariant|Action property) (\w+) is violated/m.exec(out);
   if (broken) return { kind: 'fail', rule: broken[1], steps, out };

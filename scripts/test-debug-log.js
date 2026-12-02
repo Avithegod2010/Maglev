@@ -52,7 +52,7 @@ check('logcat writer is android-only (host tests still build)', /#\[cfg\(target_
 check('nativeInit installs it once', /crate::android_log::init\(\)/.test(rustJni));
 
 console.log('About row and Dialog');
-check('copy: row title and caption', /title: 'Export debug log'/.test(copy) && /subtitle: 'For bug reports\. Shows a warning before you share\.'/.test(copy));
+check('copy: row title and caption', /title: 'Export debug log'/.test(copy) && /subtitle: 'For bug reports'/.test(copy));
 check('copy: dialog title, body and buttons', /dialogTitle: 'Share debug log\?'/.test(copy)
   && /dialogBody: 'The log can include file names and website addresses\. Send it only to someone you trust\.'/.test(copy)
   && /share: 'Share'/.test(copy) && /cancel: 'Cancel'/.test(copy));

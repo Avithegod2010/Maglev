@@ -340,7 +340,7 @@
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "No",
-        "ytdlnis": "No",
+        "ytdlnis": "Partial",
         "newpipe": "No",
         "flud": "No",
         "1dm": "Partial",
@@ -348,7 +348,8 @@
         "fdm": "Yes"
       },
       "notes": {
-        "1dm": "Pause and resume work with links it supports. The Play page says so with the words supported links."
+        "1dm": "Pause and resume work with links it supports. The Play page says so with the words supported links.",
+        "ytdlnis": "Its README lists \"Pause / resume, re-download failed or cancelled items\" for its yt-dlp downloads. It does not list plain file links. Checked 2026-12-01."
       }
     },
     {
@@ -360,8 +361,8 @@
         "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "Partial",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
         "newpipe": "No",
         "flud": "No",
         "1dm": "Yes",
@@ -371,7 +372,8 @@
       "notes": {
         "libretorrent": "Its page does not describe background downloads or notifications.",
         "biglybt": "Shows a torrent service icon in the status bar.",
-        "ytdlnis": "Shows live notifications for running downloads. Its page describes background runs only through intents from other apps."
+        "ytdlnis": "Its README lists \"Android 16 live notifications for every running download\". Its source strings have a notification for the progress of downloads and an \"Unrestricted battery use\" prompt that \"keeps long downloads from being stopped in the background\" (https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Checked 2026-12-01.",
+        "seal": "Its source strings list a \"Download notification\" setting (\"Notify of downloaded files and progress\") and ask you to set battery use to Unrestricted \"to download in the background\" (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01."
       }
     },
     {
@@ -436,7 +438,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Find subtitles searches 21 free sources and saves the subtitle next to the video. Two sources match by file fingerprint; the rest match by name.",
+        "maglev": "Find subtitles has 21 free sources and saves the subtitle next to the video. The two broadest sources are on by default, the regional ones are switches you turn on, and each source is asked only for languages it covers. Two sources match by file fingerprint; the rest match by name.",
         "seal": "Its README lists \"Embed subtitles into the downloaded videos\". That uses subtitles the video's own site offers; it does not list a search of subtitle sites for a video you already have. Checked 2026-11-18.",
         "ytdlnis": "Its README lists embedding and burning in subtitles. That uses subtitles the video's own site offers; it does not list a search of subtitle sites for a video you already have. Checked 2026-11-18.",
         "1dm": "The Play description excerpts checked on 2026-11-18 do not mention subtitles. The full description did not load in that check, so this stays Not listed."
@@ -472,7 +474,7 @@
         "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
-        "seal": "No",
+        "seal": "Partial",
         "ytdlnis": "Partial",
         "newpipe": "No",
         "flud": "No",
@@ -482,7 +484,8 @@
       },
       "notes": {
         "ytdlnis": "Has a built-in browser for logging in, so that cookies can be used for downloads. It is not presented as a general browser.",
-        "fdm": "The developer says FDM is primarily a download manager, not a full-featured web browser."
+        "fdm": "The developer says FDM is primarily a download manager, not a full-featured web browser.",
+        "seal": "Opens a web page inside the app to generate cookies for sign-in (\"Generate new cookies\", refresh_cookies_desc in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). It is not presented as a general browser. Checked 2026-12-01."
       }
     },
     {
@@ -702,7 +705,7 @@
         "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
-        "seal": "No",
+        "seal": "Partial",
         "ytdlnis": "Partial",
         "newpipe": "No",
         "flud": "No",
@@ -711,7 +714,8 @@
         "fdm": "No"
       },
       "notes": {
-        "ytdlnis": "Chooses video and audio formats for each download. Its page does not describe stream quality or audio language choices in a browser."
+        "ytdlnis": "Chooses video and audio formats for each download. Its page does not describe stream quality or audio language choices in a browser.",
+        "seal": "Has \"Format selection\" (\"Select the format to download before starting the download\"), video and audio quality limits, and merging of separate audio and video streams (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its page does not describe stream quality or audio language choices in a browser. Checked 2026-12-01."
       }
     },
     {
@@ -770,8 +774,8 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
         "newpipe": "No",
         "flud": "Yes",
         "1dm": "Yes",
@@ -779,7 +783,9 @@
         "fdm": "Yes"
       },
       "notes": {
-        "libretorrent": "Its settings have \"Only use connections without a quota (for example Wi-Fi or Ethernet).\" (pref_umnetered_connections_only_summary in app/src/main/res/values/strings.xml). Its README does not name Wi-Fi."
+        "libretorrent": "Its settings have \"Only use connections without a quota (for example Wi-Fi or Ethernet).\" (pref_umnetered_connections_only_summary in app/src/main/res/values/strings.xml). Its README does not name Wi-Fi.",
+        "seal": "Its settings have \"Download using cellular\" (\"Allow downloading media when connected to metered networks\"), so downloads wait for Wi-Fi when it is off (download_with_cellular in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not name it. Checked 2026-12-01.",
+        "ytdlnis": "Its settings have \"Download over metered networks\" (\"Otherwise waits for an unmetered network\") (download_over_metered_networks in https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README does not name it. Checked 2026-12-01."
       }
     },
     {
@@ -791,8 +797,8 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
         "newpipe": "No",
         "flud": "No",
         "1dm": "Yes",
@@ -802,7 +808,9 @@
       "notes": {
         "libretorrent": "Its settings have \"Max. ⬇ speed\" and \"Max. ⬆ speed\" (pref_max_download_speed_title, pref_max_upload_speed_title) and a per-torrent \"Speed limit\" in app/src/main/res/values/strings.xml. The README does not list them.",
         "flud": "Its Play page says there are no speed limits on downloads or uploads.",
-        "fdm": "Says it adjusts traffic usage. It does not describe a fixed speed cap."
+        "fdm": "Says it adjusts traffic usage. It does not describe a fixed speed cap.",
+        "seal": "Its settings have \"Rate limit\" (\"Limit the maximum download speed\") (rate_limit in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01.",
+        "ytdlnis": "Its settings have \"Limit rate\" (\"Maximum download rate (in bytes per second)\") (limit_rate in https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01."
       }
     },
     {
@@ -920,8 +928,8 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "Partial",
-        "ytdlnis": "Partial",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
         "newpipe": "No",
         "flud": "Yes",
         "1dm": "Yes",
@@ -932,8 +940,8 @@
         "maglev": "OLED, Dim and Light themes, plus a retro pixel style.",
         "libretorrent": "Lists \"dark and black theme\".",
         "biglybt": "Its Play page lists \"Dark or Light Theme\".",
-        "seal": "Lists a Material You style UI with a dynamic colour theme. It does not name dark or light.",
-        "ytdlnis": "Lists Material You design with theming options. It does not name dark or light.",
+        "seal": "Its settings have \"Dark theme\" with a System option, a high contrast dark theme and a dynamic colour theme (dark_theme in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README names only a Material You style UI with a dynamic colour theme. Checked 2026-12-01.",
+        "ytdlnis": "Its settings have Theme options \"Dark\" and \"Light\" and a \"Pure black / white theme\" (https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README names Material You design with theming options. Checked 2026-12-01.",
         "flud": "Its Play page lists \"Ability to change theme (Light and Dark)\".",
         "1dm": "Its Play page lists \"Dark and Light themes\".",
         "adm": "Its Play page lists \"interface customization and themes\"."
@@ -975,7 +983,7 @@
         "maglev": "Yes",
         "libretorrent": "Partial",
         "biglybt": "No",
-        "seal": "No",
+        "seal": "Partial",
         "ytdlnis": "Yes",
         "newpipe": "Partial",
         "flud": "No",
@@ -989,7 +997,8 @@
         "ytdlnis": "Its README lists \"Backup and restore almost everything\". Checked 2026-11-18.",
         "newpipe": "Its README describes exporting and importing a database of history, subscriptions and playlists (Settings > Backup and Restore). It does not say settings are included. Checked 2026-11-18.",
         "1dm": "Its Play description lists \"Import download links from a text file\" and \"Export download links\", which saves the list of links but not settings. Checked 2026-11-18.",
-        "adm": "Its Play description lists \"backup list of downloads and settings\". Checked 2026-11-18."
+        "adm": "Its Play description lists \"backup list of downloads and settings\". Checked 2026-11-18.",
+        "seal": "Its source strings have export and import of the download history and of command templates. The export text says \"Downloaded files and preferences won't be backed up\" (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README lists no backup. Checked 2026-12-01."
       }
     },
     {
@@ -1011,7 +1020,7 @@
       },
       "notes": {
         "biglybt": "From the F-Droid listing for the F-Droid build. The Play listing did not show a version.",
-        "seal": "From the F-Droid listing.",
+        "seal": "From the F-Droid listing, which says this version requires Android 5.0 (stable 1.13.1; its build file at that tag has minSdk 21). Its main branch now has minSdk 24 (Android 7), so a later release may raise it. Checked 2026-12-01.",
         "libretorrent": "From the F-Droid listing.",
         "ytdlnis": "From its README and the F-Droid listing.",
         "newpipe": "From the F-Droid listing."
@@ -1505,6 +1514,126 @@
         {
           "q": "Is Maglev on Google Play?",
           "a": "Not yet. Install it from GitHub Releases or with Obtainium."
+        }
+      ]
+    },
+    {
+      "slug": "seal-alternative",
+      "app": "seal",
+      "title": "Maglev as an alternative to Seal",
+      "description": "Looking for a Seal alternative? Maglev is a free, open-source Android yt-dlp downloader that also runs torrents, web files and browser streams.",
+      "answer": "Yes, Maglev is a good Seal alternative if you also want torrents and web files. Both are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Seal only does yt-dlp, and its stable build also runs on Android 5 and 6.",
+      "sections": [
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps are open source under GPL-3.0, have no ads, no tracking and no in-app purchases, and need no account. Both use yt-dlp to fetch video and audio from supported sites, show download progress in a notification, can limit download speed, can hold downloads until you are on Wi-Fi, have a dark theme, and can check for updates outside a store."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev downloads torrents and magnet links with file selection, sequential video playback, RSS auto-download rules, and ratio or time seeding limits. Seal does not list torrent or magnet support.",
+            "Maglev downloads plain HTTP and HTTPS file links with pause, resume, and multi-part connections. Seal does not list plain file downloads.",
+            "Maglev includes a built-in browser that blocks ads, trackers, and crypto-mining scripts before they load, lists the videos and files on a page, and saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices. Seal opens a web page only to sign in and make cookies. It does not list a general browser or browser stream capture.",
+            "One search box in Maglev asks 40+ public torrent sources at once, merges duplicates, warns on fake-upload sources, and accepts Jackett or Prowlarr indexers. Maglev also has 21 free subtitle sources for saved videos (two broad ones on by default, regional ones you switch on), download scheduling, and VPN-only and low-battery rules. Seal's README lists embedding subtitles from the video site itself, not a subtitle search for saved videos. Seal backs up download history and command templates, while Maglev's backup also holds settings, search sources and torrents."
+          ]
+        },
+        {
+          "heading": "When Seal is the better choice",
+          "body": [
+            "Pick Seal if you run Android 5 or Android 6. Seal's current stable build (1.13.1) lists Android 5.0 and later, while Maglev requires Android 7.0 or later.",
+            "Pick Seal if you want to install from F-Droid, prefer a Material You dynamic theme, or only need yt-dlp features such as playlist one-click downloads, embedding metadata and thumbnails with mutagen, embedded aria2c, and custom yt-dlp command templates."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), or get it from the Orion Store.",
+            "Share any video link to Maglev or paste it with +, pick a quality, and downloads save into Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "Is there a Seal alternative that downloads torrents?",
+          "a": "Yes. Maglev downloads torrents and magnet links as well as yt-dlp video links and plain web files. Seal is built for yt-dlp video and audio sites and does not list torrent or magnet support."
+        },
+        {
+          "q": "Can Maglev download YouTube videos like Seal?",
+          "a": "Yes. Maglev uses yt-dlp like Seal. Paste or share a link and pick a quality. Maglev does not save live streams yet."
+        },
+        {
+          "q": "Is Maglev open source like Seal?",
+          "a": "Yes. Maglev and Seal are both free software under GPL-3.0, with no ads and no tracking."
+        },
+        {
+          "q": "Is Maglev on F-Droid like Seal?",
+          "a": "Not yet. Maglev installs from GitHub Releases, Obtainium or the Orion Store. Seal is on F-Droid and GitHub Releases."
+        },
+        {
+          "q": "Does Maglev run on the same Android versions as Seal?",
+          "a": "Not quite. Maglev needs Android 7.0 or later. Seal's current stable build (1.13.1) lists Android 5.0 or later."
+        }
+      ]
+    },
+    {
+      "slug": "ytdlnis-alternative",
+      "app": "ytdlnis",
+      "title": "Maglev as an alternative to YTDLnis",
+      "description": "Looking for a YTDLnis alternative? Maglev is a free, open-source Android yt-dlp downloader that also runs torrents, web files and browser streams.",
+      "answer": "Yes, Maglev is a good YTDLnis alternative if you also want torrents and web files. Both are free, GPL-3.0 Android 7+ apps with no ads that use yt-dlp. YTDLnis has more video editing and yt-dlp tools; Maglev puts video, files and torrents in one app.",
+      "sections": [
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps run on Android 7.0 and later, are open source under GPL-3.0 with no ads and no tracking, and use yt-dlp to download video and audio. Both support scheduling, backup and restore, speed limits, Wi-Fi-only downloads, a dark theme, notifications for running downloads, and self-updates on GitHub builds."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev runs torrents and magnet links with file selection, RSS auto-download rules, and sequential playback before a download finishes. YTDLnis does not list torrent or magnet support.",
+            "Maglev downloads plain HTTP and HTTPS file links with pause, resume, and multi-part transfers. YTDLnis does not list plain file downloads.",
+            "Maglev includes an ad-blocking browser that lists videos and files on a page and saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices. YTDLnis includes a browser for logging in to fetch cookies, not a general ad-blocking browser or stream capturer.",
+            "Maglev searches 40+ public torrent sources from one box (with Jackett and Prowlarr support), has 21 free subtitle sources for saved videos (two broad ones on by default, regional ones you switch on), and adds VPN-only and low-battery rules. YTDLnis lists embedding and burning subtitles offered by the video site itself, not searching subtitle sites for existing files."
+          ]
+        },
+        {
+          "heading": "When YTDLnis is the better choice",
+          "body": [
+            "Pick YTDLnis if you mainly download from video sites and want its media editing and power-user tools: cutting and cropping videos, splitting by chapters, SponsorBlock removal, synced lyrics from lrclib.net, an interactive bash terminal with FFmpeg and Python, custom yt-dlp command templates, and Tasker intents.",
+            "Pick YTDLnis if you want to install from F-Droid or IzzyOnDroid. Maglev installs from GitHub Releases, Obtainium or the Orion Store."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), or get it from the Orion Store.",
+            "Share any link or .torrent file to Maglev, or browse inside the app to capture page files and streams into Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "Does Maglev work like YTDLnis?",
+          "a": "For video links, yes. Maglev uses yt-dlp like YTDLnis: share or paste a link and pick a quality. It does not have YTDLnis editing tools such as video cutting, cropping, SponsorBlock removal or a terminal."
+        },
+        {
+          "q": "Is there a YTDLnis alternative that downloads torrents?",
+          "a": "Yes. Maglev downloads torrents and magnet links, plain web files and yt-dlp video links. YTDLnis does not list torrent or magnet support."
+        },
+        {
+          "q": "What does YTDLnis have that Maglev does not?",
+          "a": "YTDLnis includes video cutting and cropping, chapter splitting, SponsorBlock removal, synced lyrics lookup, an in-app bash terminal, custom yt-dlp command templates, Tasker intents, and F-Droid and IzzyOnDroid builds."
+        },
+        {
+          "q": "Is Maglev open source like YTDLnis?",
+          "a": "Yes. Maglev and YTDLnis are both free software under GPL-3.0, with no ads and no tracking."
+        },
+        {
+          "q": "Which Android versions do Maglev and YTDLnis support?",
+          "a": "Both support Android 7.0 and later."
         }
       ]
     }

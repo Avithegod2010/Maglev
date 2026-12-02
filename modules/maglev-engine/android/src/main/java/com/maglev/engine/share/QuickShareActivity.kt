@@ -77,12 +77,18 @@ class QuickShareActivity : Activity() {
             if (ShareHandoff.allowedRoute(route)) launchApp(route) else rejectRoute()
             return
         }
-        // Maglev's own route intents carry data and no action. Data with no action and no readable route is a route we
-        // could not accept, not a share, so it must not fall through to the "No link" card.
-        if (original.action == null && original.data != null) {
+        // Maglev's own route intents carry maglev:// data and no action. One whose route we could not read is rejected.
+        // Only a maglev:// route may close the card without showing anything: whatever another app sends ends on a card,
+        // an add or the app, at worst the "No link" card with Copy details, so a hand-off we misread still gets reported.
+        if (original.action == null && original.data?.scheme.equals("maglev", ignoreCase = true)) {
             rejectRoute()
             return
         }
+        // Some browsers (Soul Browser, issue #309) send a download to the card by name with no action: the link as data and
+        // a mime type. That is the VIEW it means, so treat it as one: the link is read from data, a file name extra applies,
+        // and a BROWSABLE one still counts as coming from a web page. Copy details keeps the shape as it was sent.
+        val shapeAsSent = if (original.action == null) handOffShape(original) else null
+        if (original.action == null && original.data != null) original.action = Intent.ACTION_VIEW
         if (original.action == Intent.ACTION_SEND_MULTIPLE) {
             // Several torrent files: MainActivity queues them (utils/shareQueue.ts).
             openMaglev(null)
@@ -91,7 +97,7 @@ class QuickShareActivity : Activity() {
         val (texts, mime) = candidates(original)
         cls = ShareClassify.classifyFirst(texts, mime)
         if (cls.kind == ShareKind.NONE) {
-            shape = handOffShape(original)
+            shape = shapeAsSent ?: handOffShape(original)
             Log.i(TAG, "No link in a hand-off:\n$shape")
         }
         if (original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
@@ -357,7 +363,7 @@ class QuickShareActivity : Activity() {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
                     low != null -> CardState(
-                        Glyph.WARNING, title, detail, folderName(), "Needs ${size(low.needBytes)}, ${size(low.freeBytes)} free",
+                        Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
                         CardButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, !adding),
                         CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE),
                     )
