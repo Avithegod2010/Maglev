@@ -587,6 +587,27 @@ HardLimit ==
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
 
+\* A link the server check called a page (or 403) is a guess: it isn't on the list of
+\* video sites, so the read gets about 20 s, not 60. The read is killed and the card says
+\* "Couldn't read this video", with Try again and Maglev's browser. A known site never
+\* gives up this way. The card's wait ends at the deadline whether or not another caller
+\* holds the same read: the card lets go of its own hold only, so a read a background
+\* job shares keeps running for the job and is never cancelled by the card.
+PageGiveUp ==
+  /\ card = "reading"
+  /\ via \in {"page", "forbidden"}
+  /\ speed # "quick"
+  /\ cardRead # 0
+  /\ owner[cardRead] = "card"
+  /\ card' = "error"
+  /\ errCode' = "timeout"
+  /\ owner' = OwnerAfter({cardRead}, 0, "none")
+  /\ killing' = KillingAfter({cardRead})
+  /\ UNCHANGED <<cardRead, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed, late, quality,
+                 picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
+                 picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
+                 silent>>
+
 \* The same 3-minute limit on a read Download options waits for: the read is
 \* killed and the screen shows "Couldn't read this video" with Try again.
 OptionsHardLimit ==
@@ -732,7 +753,7 @@ Next ==
   \/ ServerAnswers
   \/ \E r \in Reads : ProcessStarts(r) \/ KillerTries(r)
   \/ \E r \in Reads, a \in Answers : ReadAnswers(r, a)
-  \/ SixtySecondsPass \/ HardLimit \/ OptionsHardLimit
+  \/ SixtySecondsPass \/ HardLimit \/ PageGiveUp \/ OptionsHardLimit
   \/ CardGoesStale \/ HandoffGoesStale \/ OptionsReadsAgain
   \/ JobStartsRead \/ JobHardLimit \/ \E ok \in BOOLEAN : JobAdds(ok) \/ JobLooksUp
   \/ AndroidKillsMaglev
@@ -751,6 +772,7 @@ FairSpec ==
   /\ WF_vars(\E r \in Reads, a \in Answers : ReadAnswers(r, a))
   /\ WF_vars(SixtySecondsPass)
   /\ WF_vars(HardLimit)
+  /\ WF_vars(PageGiveUp)
   /\ WF_vars(OptionsHardLimit)
   /\ WF_vars(OptionsReadsAgain)
   /\ WF_vars(JobStartsRead)
@@ -836,6 +858,10 @@ ErrorHasWayOut == card = "error" => WayOut(errCode) # {}
 \* A slow site's answer, after 60 s, still reaches the card unless you leave it.
 SlowSiteStillShown ==
   (card = "slow" /\ speed = "slow") ~> (card \in {"video", "playlist", "error", "closed", "checking", "reading"})
+
+\* A guess on an unlisted page doesn't read for ever: it answers, fails, or gives up at about 20 s.
+PageReadEnds ==
+  (card = "reading" /\ via \in {"page", "forbidden"}) ~> (card # "reading")
 
 \* A Download tap ends: the video is added, or a notification says why not.
 DownloadTapEnds == (job \in JobBusy) ~> (job \in {"added", "notified"})
