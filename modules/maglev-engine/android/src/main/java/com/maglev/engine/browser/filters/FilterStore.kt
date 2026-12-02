@@ -169,21 +169,28 @@ object FilterStore {
             val target = synchronized(lock) { enabled intersect gen.have }
             // engine.bin is loaded only when it was built from exactly the lists switched on now.
             if (gen.engine == target && gen.engineFile.isFile) {
-                val r = JSONObject(NativeCore.nativeFiltersLoad(gen.engineFile.path, -1))
-                if (r.optBoolean("ok")) {
-                    synchronized(lock) {
-                        if (active == null && job == "idle") {
+                var loaded = false
+                // The model's Load is one step: the check that nothing else started and the load itself are under one
+                // lock, so Rust never holds an engine that Kotlin doesn't know about.
+                synchronized(lock) {
+                    if (active == null && job == "idle") {
+                        val r = JSONObject(NativeCore.nativeFiltersLoad(gen.engineFile.path, -1))
+                        if (r.optBoolean("ok")) {
                             active = gen
                             writeTries(c, 0)
                             afterLiveLocked()
+                            lock.notifyAll()
+                            loaded = true
+                        } else {
+                            Log.i(TAG, "engine.bin not usable (${r.optString("code")}), compiling the stored texts")
                         }
-                        lock.notifyAll()
                     }
+                }
+                if (loaded) {
                     Log.i(TAG, "engine loaded: ${gen.engine.size} lists")
                     emit()
                     return
                 }
-                Log.i(TAG, "engine.bin not usable (${r.optString("code")}), compiling the stored texts")
             }
         }
         synchronized(lock) {
