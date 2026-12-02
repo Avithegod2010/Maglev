@@ -105,6 +105,12 @@ class QuickShareCard(
     var onSegment: (Int) -> Unit = {},
 ) {
     companion object {
+        /** One cycle of the indeterminate bar, and the share of the track its two segments cover (same as the app's ProgressBar). */
+        private const val SWEEP_MS = 2000L
+        private const val PRIMARY_SHARE = 0.4f
+        private const val SECONDARY_SHARE = 0.25f
+        private val SWEEP_EASING = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
+
         /** `mode` is the saved Appearance mode: oled, dim, light or system (system follows the phone). */
         fun palette(context: Context, mode: String): CardPalette {
             val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -354,32 +360,61 @@ class QuickShareCard(
         return f
     }
 
-    /** A thin bar whose sweep runs three times and then holds still; it follows the system animator scale. */
+    /**
+     * The indeterminate bar for a read that has no amount to show: a long and a short segment cross the track on
+     * one clock, over and over, like Material 3's indeterminate linear progress
+     * (https://m3.material.io/components/progress-indicators/specs). It never stops while it is on the card, so a
+     * slow read does not look frozen. Android's "remove animations" setting (animator scale 0) leaves a still, faint
+     * full-width fill instead. The loop runs only while the bar is attached to a window.
+     */
     private fun barView(): View {
         bar?.let { return it }
         val track = FrameLayout(context)
         track.background = GradientDrawable().apply { setColor(palette.border); cornerRadius = dp(2).toFloat() }
         track.clipToOutline = true
         track.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val sweep = View(context).apply { setBackgroundColor(palette.cyan) }
-        track.addView(sweep, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+        val still = android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        val primary = View(context).apply { setBackgroundColor(if (still) (palette.cyan and 0x00FFFFFF) or 0x59000000 else palette.cyan) }
+        val secondary = View(context).apply { setBackgroundColor(palette.cyan); visibility = if (still) View.GONE else View.VISIBLE }
+        track.addView(primary, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+        track.addView(secondary, FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT))
+        var w = 0
+        val clock = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = SWEEP_MS
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                primary.translationX = sweepX(t, 0f, 0.6f, -w * PRIMARY_SHARE, w.toFloat())
+                secondary.translationX = sweepX(t, 0.25f, 0.85f, -w * SECONDARY_SHARE, w.toFloat())
+            }
+        }
         track.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
-            val w = r - l
-            if (w > 0 && sweep.layoutParams.width != w * 35 / 100) {
-                sweep.layoutParams = FrameLayout.LayoutParams(w * 35 / 100, ViewGroup.LayoutParams.MATCH_PARENT)
-                android.animation.ObjectAnimator.ofFloat(sweep, View.TRANSLATION_X, -w * 0.35f, w.toFloat()).apply {
-                    duration = 1400
-                    repeatCount = 2
-                    interpolator = android.view.animation.DecelerateInterpolator()
-                    addListener(object : android.animation.AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: android.animation.Animator) { sweep.translationX = 0f }
-                    })
-                    start()
+            val nw = r - l
+            if (nw > 0 && nw != w) {
+                w = nw
+                if (still) {
+                    primary.layoutParams = FrameLayout.LayoutParams(nw, ViewGroup.LayoutParams.MATCH_PARENT)
+                } else {
+                    primary.layoutParams = FrameLayout.LayoutParams((nw * PRIMARY_SHARE).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+                    secondary.layoutParams = FrameLayout.LayoutParams((nw * SECONDARY_SHARE).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
                 }
             }
         }
+        if (!still) {
+            track.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { if (!clock.isStarted) clock.start() }
+                override fun onViewDetachedFromWindow(v: View) { clock.cancel() }
+            })
+        }
         bar = track
         return track
+    }
+
+    /** One segment's position at clock [t]: it eases from [from] to [to] between [t0] and [t1], and waits off the track either side. */
+    private fun sweepX(t: Float, t0: Float, t1: Float, from: Float, to: Float): Float {
+        val f = ((t - t0) / (t1 - t0)).coerceIn(0f, 1f)
+        return from + (to - from) * SWEEP_EASING.getInterpolation(f)
     }
 
     private fun noticeView(n: Notice): View {
