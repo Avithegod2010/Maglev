@@ -221,8 +221,9 @@ jobs:
     uses: ./.github/workflows/_rust-android.yml
     with:
       ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
-      # Release builds (main, and pull requests into main) build all three ABIs; everything else builds arm64 only.
-      abis: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      # Pushes to dev and main, pull requests into main and the nightly run build all three ABIs; com.maglev.pr builds
+      # (pull requests into dev and other branches, runs by hand) build arm64 only. Same rule as MAGLEV_ABIS in `apk`.
+      abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
 
   apk:
     name: Build APK
@@ -233,9 +234,11 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
-      # Everyday CI builds arm64 only (plugins/withAbiSplits.js). main and pull requests into main build all three;
-      # main reuses a pull request's set when nothing changed (job reuse), and release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
-      MAGLEV_ABIS: ${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
+      # com.maglev.pr builds (pull requests into dev and other branches, runs by hand) build arm64 only, with no
+      # universal APK (plugins/withAbiSplits.js). Pushes to dev and main, pull requests into main and the nightly run
+      # build all three plus the universal APK: main reuses a pull request's set when nothing changed (job reuse), and
+      # release-apk.yml reuses main's `apks` artifact (app-{universal,arm64-v8a,armeabi-v7a,x86_64}-release.apk).
+      MAGLEV_ABIS: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
       # "release" (com.maglev) for pushes to main and dev, which the job `sign` re-signs, and for pull requests into
       # main, which main re-signs. "pr" (com.maglev.pr) for everything else.
       MAGLEV_APP_VARIANT: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'pull_request' && github.base_ref == 'main')) && 'release' || 'pr' }}
@@ -299,13 +302,13 @@ jobs:
       - name: Restore C++ compile cache (ccache)
         uses: hendrikmuhs/ccache-action@v1.2.25
         with:
-          # One cache per ABI set: arm64-only branch builds and three-ABI release builds don't evict each other.
-          key: android-${{ (github.ref == 'refs/heads/main' || github.base_ref == 'main') && 'all-abis' || 'arm64' }}
+          # One cache for every build: dev now builds all three ABIs, and an arm64-only build finds its objects in it.
+          key: android-all-abis
           max-size: 2G
-          # GitHub scopes caches by ref, and a pull request can read only its base branch's. So the arm64 cache is
-          # written by pushes to dev (what pull requests into dev read). The all-abis cache is written by main and by
-          # pull requests into main, because main reuses that pull request's APKs and rarely builds itself.
-          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
+          # GitHub scopes caches by ref, and a pull request can read only its base branch's (and the default branch's,
+          # main). Pushes to dev write what pull requests into dev read; main, the nightly run (which runs on main) and
+          # pull requests into main write what pull requests into main read, since main rarely builds itself.
+          save: ${{ github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main' }}
 
       - name: Download jniLibs
         uses: actions/download-artifact@v8
@@ -374,6 +377,12 @@ jobs:
       - name: Verify versionCodes (base*10 + ABI digit; universal is base*10)
         shell: bash
         run: |
+          # Exactly the APKs this build should make: one per ABI in MAGLEV_ABIS, plus the universal one when there are
+          # several.
+          WANT=$(for abi in ${MAGLEV_ABIS//,/ }; do echo "app-$abi-release.apk"; done; [[ "$MAGLEV_ABIS" == *,* ]] && echo app-universal-release.apk || true)
+          GOT_SET=$(cd android/app/build/outputs/apk/release && ls *.apk)
+          [ "$(echo "$WANT" | sort)" = "$(echo "$GOT_SET" | sort)" ] \
+            || { echo "::error::Expected $(echo $WANT), built $(echo $GOT_SET)"; exit 1; }
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
@@ -628,9 +637,8 @@ jobs:
           TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
           BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
-          WANT_ABIS="universal arm64-v8a"
-          [ "$IS_MAIN" = true ] && WANT_ABIS="universal arm64-v8a armeabi-v7a x86_64"
-          for abi in $WANT_ABIS; do
+          # dev and main both build every ABI and the universal APK.
+          for abi in universal arm64-v8a armeabi-v7a x86_64; do
             test -f "to-sign/apks-to-sign/app-${abi}-release.apk" || { echo "::error::app-${abi}-release.apk missing"; ls -R to-sign; exit 1; }
           done
           # Only bytes CI built with the test key, as com.maglev with this commit's versionCodes, get the release key.

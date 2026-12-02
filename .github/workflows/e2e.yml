@@ -5,7 +5,7 @@ name: E2E (Maestro, report-only)
 # job (owner decision 2026-11-19), so a commit is not marked red for them. They are reported as a warning and in the
 # job summary instead. Manual only (Actions → Run workflow): the flows are out of date with the app and get repaired
 # before the tag trigger comes back. Until then a tag run would only report the known failures.
-# CI builds x86_64 only on main (ci.yml MAGLEV_ABIS). On tags, a missing APK or unrun flows fail the job with an error;
+# CI builds x86_64 on dev and main pushes and pull requests into main (ci.yml MAGLEV_ABIS). On tags, a missing APK or unrun flows fail the job with an error;
 # on other refs without an x86_64 APK, the job exits green with a warning in the summary.
 on:
   workflow_dispatch:
