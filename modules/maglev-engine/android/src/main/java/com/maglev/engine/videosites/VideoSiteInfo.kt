@@ -23,7 +23,7 @@ object VideoSiteInfo {
         val estBytes: Long?,
         val video: Part,
         val audio: Part?,
-        /** True only when every part's size is the file's real length; false for an estimate or an unknown size. */
+        /** True only when every part's size is the file's real length; false for an estimate, an unknown size, Audio only taken out of a video, or a page off the video list. */
         val sizeExact: Boolean = false,
     )
 
@@ -148,14 +148,32 @@ object VideoSiteInfo {
     private const val JOIN_SOUND = "mp4a.40.2"
 
     /**
+     * Whether a read's `filesize` is the file's real length, as `sizesTrusted` in utils/videoSites.ts: not when the generic
+     * reader read the page, nor when the address yt-dlp settled on (`webpage_url`) is off the video list ([isListed]).
+     */
+    internal fun sizesTrusted(r: JSONObject, isListed: (String) -> Boolean): Boolean {
+        if (str(r, "extractor_key")?.startsWith("generic", ignoreCase = true) == true) return false
+        val page = str(r, "webpage_url")
+        return page.isNullOrEmpty() || isListed(page)
+    }
+
+    /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
      * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
      * the original, as `phoneTrackKey` does on the screen.
      */
-    fun build(r: JSONObject, phoneLanguage: String? = null): Info {
+    fun build(r: JSONObject, phoneLanguage: String? = null, isListed: (String) -> Boolean = { true }): Info {
         val arr = r.optJSONArray("formats")
         val raw = ArrayList<JSONObject>()
         if (arr != null) for (i in 0 until arr.length()) raw += arr.optJSONObject(i) ?: JSONObject()
+        // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
+        if (!sizesTrusted(r, isListed)) {
+            for (f in raw) {
+                val stated = num(f, "filesize") ?: continue
+                f.put("filesize_approx", num(f, "filesize_approx") ?: stated)
+                f.remove("filesize")
+            }
+        }
         val isX = str(r, "extractor_key") == "Twitter"
         val all = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isFile(it.f) }
         val savableAudio = all.filter {
@@ -239,7 +257,7 @@ object VideoSiteInfo {
                 if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
                 if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
             }
-            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null, it.sizeExact) }
+            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null, false) }
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
         return Info(
@@ -311,14 +329,19 @@ object VideoSiteInfo {
         return opts
     }
 
-    /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p" when the size is unknown: the Quick card's quality line. */
+    /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p · —" when the size is unknown, "Audio only · downloads ~4.8 MB" when taken out of a video: the Quick card's quality line. */
     fun line(o: Option): String {
         val prefix = when {
             o.audioOnly -> "Audio only"
             o.height != null -> "${o.height}p"
             else -> "Video"
         }
-        return if (o.estBytes != null) "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}" else prefix
+        return when {
+            o.estBytes == null -> "$prefix · —"
+            // Taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
+            o.extractAudio -> "$prefix · downloads ${sizeLabel(o.estBytes, false)}"
+            else -> "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}"
+        }
     }
 
     /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */

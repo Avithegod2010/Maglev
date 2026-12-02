@@ -19,6 +19,8 @@ class VideoSiteInfoTest {
         assertEquals("audio-140", info.options.last().id)
         assertEquals(9, info.options.size)
         assertEquals("1080p · 255 MB", VideoSiteInfo.line(p1080))
+        assertEquals("Audio only · 9.8 MB", VideoSiteInfo.line(info.options.last()))
+        assertTrue(info.options.all { it.audioOnly || it.sizeExact })
         assertEquals(1080, VideoSiteInfo.pick(info, "1080p")?.height)
         assertEquals(2160, VideoSiteInfo.pick(info, "2160p")?.height)
         assertEquals(720, VideoSiteInfo.pick(info, "720p")?.height)
@@ -41,8 +43,25 @@ class VideoSiteInfoTest {
         assertEquals("360:http-832,180:http-256,null:audio-extract-http-256", x.options.joinToString(",") { "${it.height}:${it.id}" })
         assertEquals(4843570L, x.options.first().estBytes)
         assertEquals("360p · ~4.6 MB", VideoSiteInfo.line(x.options.first()))
+        // Taken out of a video: the number is the download, never plain.
+        assertEquals("Audio only · downloads ~1.7 MB", VideoSiteInfo.line(x.options.last()))
+        assertEquals(false, x.options.last().sizeExact)
         val ig = VideoSiteInfo.build(fixture("instagram"))
+        // Unknown size is a dash, as the app shows it.
+        assertEquals("Video · —", VideoSiteInfo.line(ig.options.first()))
         assertEquals("2,audio-extract-2", ig.options.joinToString(",") { it.id })
         assertEquals(true, VideoSiteInfo.addOptions(ig, ig.options.last(), "https://www.instagram.com/reel/a/", null)["extractAudio"])
+    }
+
+    @Test fun aSizeFromAPageOffTheListIsAGuess() {
+        val generic = fixture("youtube").put("extractor_key", "Generic").put("webpage_url", "https://blog.example.net/post")
+        val info = VideoSiteInfo.build(generic)
+        assertTrue(info.options.none { it.sizeExact })
+        assertTrue(info.options.none { it.video.size != null })
+        assertEquals("1080p · ~255 MB", VideoSiteInfo.line(info.options.first { it.height == 1080 }))
+        val offList = VideoSiteInfo.build(fixture("youtube").put("webpage_url", "https://blog.example.net/post")) { false }
+        assertTrue(offList.options.none { it.sizeExact })
+        val listed = VideoSiteInfo.build(fixture("youtube").put("webpage_url", "https://www.youtube.com/watch?v=x")) { true }
+        assertTrue(listed.options.last().sizeExact)
     }
 }
