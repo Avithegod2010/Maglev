@@ -645,7 +645,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         }
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
-        skipRecord = d.crashed || d.refused != null;
+        // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
+        skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
           newDocument = true;
           d.lastUrl = e.url;
