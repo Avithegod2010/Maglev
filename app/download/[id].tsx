@@ -12,6 +12,7 @@ import { empty, notices } from '../../constants/copy';
 import {
   CANT_RESUME_HINT,
   LINK_COPIED_TEXT,
+  LINK_PRIVATE_TEXT,
   WIFI_ANYWAY_NOTE,
   downloadActions,
   downloadCaption,
@@ -151,6 +152,10 @@ export default function DownloadScreen() {
   // Source: tapping copies the address and says so (the app's one notice toast, as the browser does).
   const copyLink = useCallback(async () => {
     if (!d) return;
+    if (d.secretLink || d.debridJobId) {
+      showNotice({ message: LINK_PRIVATE_TEXT }, 2500);
+      return;
+    }
     try {
       dismissClip(d.urlDisplay);
       await Clipboard.setStringAsync(d.urlDisplay);
@@ -371,7 +376,7 @@ export default function DownloadScreen() {
           value={host}
           icon="link"
           onPress={() => void copyLink()}
-          accessibilityLabel={`Source ${host}. Copies the link.`}
+          accessibilityLabel={d.secretLink || d.debridJobId ? `Source ${host}. The link is private.` : `Source ${host}. Copies the link.`}
           testID="download-source"
         />
         {d.folder ? (

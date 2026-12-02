@@ -146,7 +146,7 @@ pub struct DownloadOptions {
     /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
     pub extract_audio: bool,
     /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
-    /// and path, never the query, and after a restart the download waits for a fresh link.
+    /// only, never the path or query, and after a restart the download waits for a fresh link.
     pub secret_link: bool,
     /// The debrid job that started this download, and the file it is for.
     pub debrid_job_id: Option<String>,
@@ -242,6 +242,9 @@ pub struct DlRecord {
     /// The debrid job that owns this download, and the file of the torrent it holds.
     pub debrid_job_id: Option<String>,
     pub file_key: Option<String>,
+    /// The user had paused a secret-link download when the app stopped. It waits for a fresh link like any other, then
+    /// goes back to paused instead of starting by itself.
+    pub resume_paused: bool,
 }
 
 impl Default for DlRecord {
@@ -282,6 +285,7 @@ impl Default for DlRecord {
             secret_link: false,
             debrid_job_id: None,
             file_key: None,
+            resume_paused: false,
         }
     }
 }
@@ -610,8 +614,19 @@ fn persisted(rec: &DlRecord) -> DlRecord {
     r
 }
 
+/// The link a resume record may hold. A secret link (a debrid direct link, whose path is the secret) is cut to its
+/// host: a resume always asks the debrid job for a fresh link, so the record never needs the path.
+pub(super) fn sidecar_url(rec: &DlRecord) -> String {
+    let url = rec.final_url.as_deref().unwrap_or(&rec.url);
+    if rec.secret_link {
+        origin_only(url)
+    } else {
+        url.to_string()
+    }
+}
+
 /// `scheme://host[:port]/` of a link, for a link whose whole path is a secret.
-fn origin_only(url: &str) -> String {
+pub(super) fn origin_only(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) => {
             let mut o = u.clone();
@@ -650,7 +665,7 @@ fn write_record_sidecar(rec: &DlRecord, live: &Live) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
-    let mut sc = Sidecar::new(rec.final_url.as_deref().unwrap_or(&rec.url), &rec.name, rec.size, rec.validator.clone());
+    let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
     match &live.parts {
         Some(p) => sc.segments = p.snapshot(),
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
@@ -1300,6 +1315,9 @@ impl Downloads {
             if rec.needs_login && !rec.mux_needed {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
+                    if rec.secret_link && rec.state == State::Paused(PauseReason::User) {
+                        rec.resume_paused = true;
+                    }
                     rec.state = st;
                     rec.paused_tag = None;
                     rec.status = None;
@@ -1462,6 +1480,21 @@ impl Downloads {
 
     fn is_offline(&self) -> bool {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
+    }
+
+    /// The downloads that belong to one debrid job, as `(download id, file key)`, whatever their state. A debrid job
+    /// calls this at load to find a download that was started but never written into the job (the app was killed
+    /// between the two saves), so the file is not started a second time.
+    pub fn children_of_job(&self, job_id: &str) -> Vec<(String, String)> {
+        let inner = self.inner.lock();
+        let mut out: Vec<(String, String)> = inner
+            .records
+            .values()
+            .filter(|r| r.debrid_job_id.as_deref() == Some(job_id) && r.state != State::Gone)
+            .map(|r| (r.id.clone(), r.file_key.clone().unwrap_or_default()))
+            .collect();
+        out.sort();
+        out
     }
 
     pub fn network_blocked(&self) -> bool {
@@ -1960,12 +1993,21 @@ impl Downloads {
                 live.denied = 0;
             });
         }
-        self.dispatch(id, Event::NewLink { matches });
+        self.apply_new_link(id, matches);
         if matches {
             self.pump();
             Ok(())
         } else {
             Err(EngineError::new(ErrorCode::FileChanged, "That link points to a different file"))
+        }
+    }
+
+    /// Feeds the machine the answer to a fresh link. A secret-link download the user had paused before a restart
+    /// takes the link and stays paused.
+    fn apply_new_link(self: &Arc<Self>, id: &str, matches: bool) {
+        self.dispatch(id, Event::NewLink { matches });
+        if matches && self.update(id, |r, _| std::mem::take(&mut r.resume_paused)).unwrap_or(false) {
+            self.dispatch(id, Event::UserPause);
         }
     }
 
@@ -2045,7 +2087,7 @@ impl Downloads {
                 };
                 json!({
                     "id": r.id,
-                    "url_display": display_url(&r.url),
+                    "url_display": if r.secret_link { origin_only(&r.url).trim_end_matches('/').to_string() } else { display_url(&r.url) },
                     "name": name,
                     "state": state_name(r.state),
                     "paused_by": if matches!(r.state, State::Paused(_)) { r.paused_tag.clone() } else { None },
@@ -2072,6 +2114,7 @@ impl Downloads {
                     "extract_audio": r.extract_audio,
                     "folder": r.folder,
                     "debrid_job_id": r.debrid_job_id,
+                    "secret_link": r.secret_link,
                     "file_key": r.file_key,
                     "added_at": r.added_at,
                     "error": r.error,
@@ -2594,7 +2637,7 @@ impl Downloads {
     fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
         let (folder, name, total, validator, resumable, url) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, r.url.clone())
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
@@ -2719,7 +2762,7 @@ impl Downloads {
         let mut bps_smooth: f64 = 0.0;
         let mut limit = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
         let (name, folder, url, validator, resumable) = match self.update(id, |r, _| {
-            (r.name.clone(), PathBuf::from(&r.folder), r.final_url.clone().unwrap_or_else(|| r.url.clone()), r.validator.clone(), r.resumable)
+            (r.name.clone(), PathBuf::from(&r.folder), sidecar_url(r), r.validator.clone(), r.resumable)
         }) {
             Some(x) => x,
             None => return Streamed::Stopped,
@@ -3893,6 +3936,83 @@ mod tests {
         let snap = d2.snapshots();
         let b = snap.iter().find(|s| s["id"] == "dl_b").unwrap();
         assert_eq!(b["down_limit_bps"], 250_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A secret link must reach no file, snapshot or saved list: only its host does.
+    #[test]
+    fn a_secret_link_never_reaches_the_sidecar_the_saved_list_or_the_snapshot() {
+        let (rt, dir) = (rt(), tmp("secret_sinks"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_s", State::Paused(PauseReason::User), |r| {
+            r.url = "https://cdn.test/dl/PATHSECRET/f.bin?k=QUERYSECRET".into();
+            r.final_url = Some("https://edge.test/dl/PATHSECRET2/f.bin".into());
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.name = "f.bin".into();
+            r.resumable = true;
+            r.validator = Some("\"v\"".into());
+            r.size = Some(1000);
+            r.held = 100;
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("f.bin".into());
+        });
+        let (rec, live) = {
+            let inner = d.inner.lock();
+            (inner.records["dl_s"].clone(), Live::default())
+        };
+        write_record_sidecar(&rec, &live);
+        let side = std::fs::read_to_string(sidecar_path(&d.default_dir, "f.bin")).unwrap();
+        d.save();
+        let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+        let snap = d.snapshots()[0].to_string();
+        for (what, text) in [("sidecar", &side), ("saved list", &saved), ("snapshot", &snap)] {
+            assert!(!text.contains("PATHSECRET") && !text.contains("QUERYSECRET"), "{what}: {text}");
+        }
+        assert!(side.contains("https://cdn.test") || side.contains("https://edge.test"));
+        assert_eq!(d.snapshots()[0]["url_display"], "https://cdn.test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // After a restart a secret download waits for a fresh link, and one the user had paused stays paused.
+    #[test]
+    fn a_paused_secret_download_asks_for_a_fresh_link_and_stays_paused_after_a_restart() {
+        let (rt, dir) = (rt(), tmp("secret_pause"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_p", State::Paused(PauseReason::User), |r| {
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        put(&d, "dl_q", State::Queued, |r| {
+            r.secret_link = true;
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        d.save();
+        drop(d);
+        let d2 = manager(&rt, &dir, &[]);
+        assert_eq!(d2.state_of("dl_p"), Some(State::NeedsLink));
+        assert_eq!(d2.state_of("dl_q"), Some(State::NeedsLink));
+        d2.apply_new_link("dl_p", true);
+        d2.apply_new_link("dl_q", true);
+        assert_eq!(d2.state_of("dl_p"), Some(State::Paused(PauseReason::User)));
+        assert_eq!(d2.state_of("dl_q"), Some(State::Queued));
+        // The pause survives a second restart as well.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_is_found_by_its_debrid_job_id() {
+        let (rt, dir) = (rt(), tmp("child_lookup"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        put(&d, "dl_3", State::Queued, |_| {});
+        assert_eq!(d.children_of_job("dj_1"), vec![("dl_1".to_string(), "a.mkv".to_string())]);
+        assert!(d.children_of_job("dj_9").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -73,6 +73,8 @@ function torrentToBackup(s: Snapshot, data: TorrentRestoreData | null): BackupTo
 /** A link download that can be asked for again. Null for one that needs a new link, or has no http(s) address. */
 export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
   if (d.state === 'needs_link') return null;
+  // A debrid link is private to the account and expires; the backup could only hold its host.
+  if (d.secretLink || d.debridJobId) return null;
   if (!/^https?:\/\//i.test(d.urlDisplay)) return null;
   return {
     url: scrubUrl(d.urlDisplay),

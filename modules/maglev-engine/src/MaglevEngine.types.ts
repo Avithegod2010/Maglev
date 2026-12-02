@@ -570,8 +570,12 @@ export interface DownloadError {
 
 export interface DownloadSnapshot {
   id: string;
-  /** Scheme, host and path only. Never a user name, password or query. */
+  /** Scheme, host and path only. Never a user name, password or query. A secret link shows its host only. */
   urlDisplay: string;
+  /** The link is private to the user's debrid account: never copy, show or save it. Absent means false. */
+  secretLink?: boolean;
+  /** The debrid job that owns this download. Absent or null for an ordinary download. */
+  debridJobId?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
