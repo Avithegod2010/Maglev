@@ -2339,10 +2339,10 @@ object EngineHost {
      */
     private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
-        com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d ->
+        com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
             val id = d["id"] as? String ?: return@place
             val name = d["name"] as? String ?: id
-            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, d["folder"] as? String), com.maglev.engine.videosites.SubtitleStaging.TROUBLE_NOTE)
+            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, d["folder"] as? String), note)
         }
     }
 
