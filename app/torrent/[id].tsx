@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FlatList, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl } from '../../components/ui';
+import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl, TextField } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -61,7 +61,8 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { banners, empty, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
@@ -139,6 +140,8 @@ export default function TorrentDetailScreen() {
   const [prioTarget, setPrioTarget] = useState<number[] | null>(null);
   const [prioError, setPrioError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Set<number> | null>(null);
+  const [fileQuery, setFileQuery] = useState('');
+  const deferredFileQuery = useDeferredValue(fileQuery);
   const [limitOpen, setLimitOpen] = useState(false);
   const [limitPending, setLimitPending] = useState<TorrentLimits | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -391,6 +394,19 @@ export default function TorrentDetailScreen() {
     () => (detail ? detail.files.map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)) : []),
     [detail, pending],
   );
+  const visibleFiles = useMemo(() => filterTorrentFiles(files, deferredFileQuery), [files, deferredFileQuery]);
+  const hasFileQuery = deferredFileQuery.trim().length > 0;
+  // What is ticked is always on screen: First, Normal, Skip and Remove act on the selection, so a file the filter
+  // hides must not stay ticked, or Remove could delete a file the user can no longer see.
+  useEffect(() => {
+    setSelection((prev) => {
+      if (!prev) return prev;
+      const shown = new Set(visibleFiles.map((f) => f.index));
+      if ([...prev].every((i) => shown.has(i))) return prev;
+      const kept = new Set([...prev].filter((i) => shown.has(i)));
+      return kept.size === 0 ? null : kept;
+    });
+  }, [visibleFiles]);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -1023,6 +1039,40 @@ export default function TorrentDetailScreen() {
       <View style={styles.tabs}>
         <SegmentedControl options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
       </View>
+      {tab === 'files' && files.length > 1 ? (
+        <View style={styles.filterBlock}>
+          <TextField
+            leadingIcon="search"
+            clearable
+            clearLabel={addTorrentFilterCopy.clear}
+            size="lg"
+            mono
+            value={fileQuery}
+            onChangeText={setFileQuery}
+            placeholder={addTorrentFilterCopy.placeholder}
+            returnKeyType="search"
+            accessibilityLabel={addTorrentFilterCopy.label}
+            testID="detail-file-filter"
+          />
+          {hasFileQuery ? (
+            <View style={styles.filterRow}>
+              <Text style={styles.muted}>
+                {visibleFiles.length} {visibleFiles.length === 1 ? addTorrentFilterCopy.match : addTorrentFilterCopy.matches}
+              </Text>
+              <Button
+                label={addTorrentFilterCopy.selectThese}
+                variant="ghost"
+                disabled={visibleFiles.length === 0 || visibleSelectionFlags(selection ?? new Set(), visibleFiles).allVisibleSelected}
+                accessibilityLabel={addTorrentFilterCopy.selectAllMatching}
+                onPress={() => {
+                  haptic('select');
+                  setSelection((prev) => selectVisibleFiles(prev ?? new Set(), visibleFiles));
+                }}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {tab === 'trackers' ? (
         <View style={styles.block}>
           <Button
@@ -1039,6 +1089,15 @@ export default function TorrentDetailScreen() {
   );
 
   const emptyFor = (): React.ReactElement | null => {
+    if (tab === 'files' && hasFileQuery && files.length > 0)
+      return (
+        <EmptyBlock
+          icon="search"
+          title={empty.detail.noMatchingFiles.title}
+          body={empty.detail.noMatchingFiles.body}
+          secondary={{ label: addTorrentFilterCopy.clearButton, onPress: () => setFileQuery('') }}
+        />
+      );
     if (tab === 'files')
       return <EmptyBlock icon="file" title={empty.detail.noFiles.title} body={empty.detail.noFiles.body} />;
     if (tab === 'peers' && snap && snap.peersLive > 0)
@@ -1050,7 +1109,7 @@ export default function TorrentDetailScreen() {
     return null;
   };
 
-  const data: unknown[] = tab === 'files' ? files : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
+  const data: readonly unknown[] = tab === 'files' ? visibleFiles : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
   // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
   // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
   const rowKeys = new Map<unknown, string>();
@@ -1107,13 +1166,25 @@ export default function TorrentDetailScreen() {
           <View style={styles.selectHead}>
             <IconButton icon="close" accessibilityLabel="Stop selecting" onPress={() => setSelection(null)} />
             <Text style={styles.selectCount}>{selection.size} selected</Text>
-            <Button
-              label={selection.size === files.length ? 'Select none' : 'Select all'}
-              variant="ghost"
-              onPress={() =>
-                setSelection(selection.size === files.length ? null : new Set(files.map((f) => f.index)))
-              }
-            />
+            {(() => {
+              // With a filter, Select all and Select none act on the files that match, like on Add torrent.
+              const allShown = visibleSelectionFlags(selection, visibleFiles).allVisibleSelected;
+              return (
+                <Button
+                  label={allShown ? 'Select none' : 'Select all'}
+                  variant="ghost"
+                  accessibilityLabel={
+                    hasFileQuery
+                      ? allShown ? addTorrentFilterCopy.deselectAllMatching : addTorrentFilterCopy.selectAllMatching
+                      : allShown ? addTorrentFilterCopy.deselectAll : addTorrentFilterCopy.selectAll
+                  }
+                  onPress={() => {
+                    const next = allShown ? deselectVisibleFiles(selection, visibleFiles) : selectVisibleFiles(selection, visibleFiles);
+                    setSelection(next.size === 0 ? null : next);
+                  }}
+                />
+              );
+            })()}
           </View>
           {/* The choices sit in the bar itself: no "Set priority" step and no sheet. Remove asks first. */}
           <View style={styles.selectActions} accessibilityRole="toolbar">
@@ -1327,6 +1398,8 @@ const makeStyles = (c: ThemeColors) =>
     limitRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     limitText: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     tabs: { marginBottom: spacing.md },
+    filterBlock: { marginBottom: spacing.md, gap: spacing.sm },
+    filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xxxl },
     loadingBar: { width: '60%' },
     selectBar: {

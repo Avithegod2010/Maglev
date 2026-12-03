@@ -272,6 +272,7 @@ export const empty = {
     downloadNotFound: { title: 'Download not found', body: 'It may have been removed.' },
     loadFailed: { title: "Couldn't load this torrent" },
     noFiles: { title: 'No files yet', body: 'File info appears once the torrent has its metadata.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     peersUnavailable: (connected: string | number) => ({
       title: "Peer details aren't available yet",
       body: `${toName(connected)} connected. The list fills in shortly.`,
@@ -299,7 +300,10 @@ export const empty = {
   },
 } as const;
 
-/** The Filter files box and its All/None buttons on Add torrent. Short labels and button names, not sentences. */
+/**
+ * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
+ * Short labels and button names, not sentences.
+ */
 export const addTorrentFilterCopy = {
   placeholder: 'Filter files',
   clear: 'Clear file filter',
@@ -311,6 +315,8 @@ export const addTorrentFilterCopy = {
   selectAll: 'Select all files',
   deselectAllMatching: 'Deselect all matching files',
   deselectAll: 'Deselect all files',
+  /** Files tab: starts selecting with every matching file ticked, so First, Normal, Skip or Remove act on them. */
+  selectThese: 'Select these',
 } as const;
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
