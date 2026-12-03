@@ -144,17 +144,18 @@ object AudioLadder {
     private data class Est(val bytes: Long?, val exact: Boolean)
 
     private fun estimate(rung: Rung, format: String, mp3: String, durationSec: Double?): Est {
-        val s = rung.sources.first()
-        if (format != "mp3") return Est(s.estBytes, s.estBytes != null && s.sizeExact)
+        // A rung with no source has no file to size; a ladder never builds one, but a caller may.
+        val s = rung.sources.firstOrNull()
+        if (format != "mp3") return if (s == null) Est(null, false) else Est(s.estBytes, s.estBytes != null && s.sizeExact)
         val fixed = mp3Kbps(mp3)
-        val kbps = if (fixed > 0) fixed else minOf(190, s.kbps ?: rung.kbps ?: 190)
+        val kbps = if (fixed > 0) fixed else minOf(190, s?.kbps ?: rung.kbps ?: 190)
         return Est(if (durationSec != null && durationSec > 0) Math.round(kbps * 1000 * durationSec / 8) else null, false)
     }
 
     /** "160 kbps · Best · ~4.1 MB", "Lossless (FLAC) · 31 MB", "Audio · 3 MB" with no bitrate, "—" for an unknown size. */
     fun rungLabel(rung: Rung, format: String, mp3: String, durationSec: Double?): String {
         val head = when {
-            rung.lossless -> "Lossless (${if (rung.sources.first().codec == "wav") "WAV" else "FLAC"})"
+            rung.lossless -> "Lossless (${if (rung.sources.firstOrNull()?.codec == "wav") "WAV" else "FLAC"})"
             rung.kbps != null -> "${rung.kbps} kbps"
             else -> "Audio"
         }
@@ -191,7 +192,7 @@ object AudioLadder {
         if (info.audioSources.isEmpty()) return null
         val format = effectiveFormat(formatPref, info.audioSources)
         val rung = pickRung(ladder(info.audioSources, format), qualityPref) ?: return null
-        val source = rung.sources.first()
+        val source = rung.sources.firstOrNull() ?: return null
         val save = saveOf(source, format, mp3Pref)
         val name = VideoSiteInfo.fileName(info, optionOf(source, save))
         val est = estimate(rung, format, mp3Pref, info.durationSec)
