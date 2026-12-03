@@ -46,7 +46,7 @@ const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
  * once the engine can answer rather than failing with "Engine not started" (the bridge does not
  * queue calls made before start).
  */
-const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|torrent\/|download\/)/;
+const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|download-options|torrent\/|download\/)/;
 
 /** Runs the subtitle requests. Renders nothing; does no work while there are none. */
 function SubtitleRequestRunner() {
@@ -172,6 +172,8 @@ function AppNavigation() {
             onboarding (0.12). scripts/test-route-guards.js keeps every route inside a guard.
           */}
           <Stack.Screen name="add-download" />
+          <Stack.Screen name="choose-videos" />
+          <Stack.Screen name="download-options" />
           <Stack.Screen name="browser" />
           <Stack.Screen name="browser-history" />
           <Stack.Screen name="browser-bookmarks" />
@@ -208,6 +210,8 @@ function AppNavigation() {
           <Stack.Screen name="settings/subtitles" />
           <Stack.Screen name="settings/tips" />
           <Stack.Screen name="settings/updates" />
+          <Stack.Screen name="settings/video-sites" />
+          <Stack.Screen name="settings/video-sites-sign-in" />
           <Stack.Screen name="settings/whats-new" />
           <Stack.Screen name="settings/watch" />
           <Stack.Screen name="stats" />

@@ -13,6 +13,7 @@ import { visibleTabs } from '../components/tabs/tabPrefs';
 import { getTabPrefs } from '../components/tabs/tabPrefsStore';
 import { shareBrowserRoute } from '../utils/browser/shareRoute';
 import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/src/downloadLink';
+import { stripSignInParams } from '../utils/signIn';
 
 const ADD_ROUTE = '/add-torrent';
 
@@ -69,7 +70,9 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // Some launchers pass the intent data as a router path with the magnet URI embedded after a slash.
     const embedded = /^\/?(magnet:.*)$/i.exec(raw);
     if (embedded) return addRoute(embedded[1]);
-    return stripShareMarker(path);
+    // A web page can send a maglev:// link, so every `signIn…` parameter goes too, except the ticket Kotlin issued
+    // (it opens the sign-in tab; a page can't make one).
+    return stripSignInParams(stripShareMarker(path));
   } catch {
     return '/';
   }

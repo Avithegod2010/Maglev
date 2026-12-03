@@ -122,7 +122,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
           {d.name}
         </Text>
-        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} accessibilityLabel={`${d.name} progress`} />
+        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} />
         <StatusLine status={status} />
         </View>
       </PressableScale>
@@ -174,7 +174,14 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     x.stalled === y.stalled &&
     x.eta === y.eta &&
     x.error?.code === y.error?.code &&
-    x.error?.message === y.error?.message
+    x.error?.message === y.error?.message &&
+    // Every other field the row's text reads (utils/downloadCopy.ts): an MP3 conversion only moves muxProgress, a
+    // file deleted in a file manager only flips fileMissing, and "Done in …" reads the two timing fields.
+    x.muxProgress === y.muxProgress &&
+    !!x.audioConvert === !!y.audioConvert &&
+    x.fileMissing === y.fileMissing &&
+    x.activeSecs === y.activeSecs &&
+    x.finishedAt === y.finishedAt
   );
 }
 

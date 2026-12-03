@@ -53,15 +53,16 @@ export type RelinkOutcome =
   | { kind: 'error'; message: string };
 
 /** What the engine's answer to a new link means for a download that was in `state` when it was sent. */
-export function relinkOutcome(res: { ok: boolean; code?: string; message?: string }, state: DownloadSnapshot['state']): RelinkOutcome {
+/** The words come from the code only: an engine message never reaches the screen. */
+export function relinkOutcome(res: { ok: boolean; code?: string }, state: DownloadSnapshot['state']): RelinkOutcome {
   if (res.ok) return { kind: 'updated' };
   if (res.code === 'FILE_CHANGED') {
     // needs_link keeps its old meaning: the download moved to "That link points to a different file", whose Start over restarts from 0.
-    if (state === 'paused') return { kind: 'choose', message: withStop(res.message || RELINK.differentFile) };
+    if (state === 'paused') return { kind: 'choose', message: withStop(RELINK.differentFile) };
     return { kind: 'error', message: RELINK.differentFile };
   }
   if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
-  return { kind: 'error', message: res.message || RELINK.failed };
+  return { kind: 'error', message: RELINK.failed };
 }
 
 function withStop(s: string): string {

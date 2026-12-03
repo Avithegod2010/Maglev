@@ -106,6 +106,8 @@ object QuickShareAdd {
         data class File(val info: Info) : Answer()
         /** The server answered, and called it a web page (HTML). The only answer that earns the page card. */
         object Page : Answer()
+        /** HTTP 403 on a link with no file extension: often a page that refuses plain requests. It gets a quiet read. */
+        object Forbidden : Answer()
         /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
@@ -131,7 +133,13 @@ object QuickShareAdd {
         }
         return when (probe["code"] as? String) {
             "NOT_A_FILE" -> Answer.Page
-            "HTTP_STATUS" -> if (((probe["http_status"] as? Number)?.toInt() ?: -1) in BUSY_STATUSES) Answer.Busy else Answer.Failed
+            // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
+            "LINK_REFUSED" -> Answer.Forbidden
+            "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
+                in BUSY_STATUSES -> Answer.Busy
+                403 -> Answer.Forbidden
+                else -> Answer.Failed
+            }
             else -> Answer.Failed
         }
     }

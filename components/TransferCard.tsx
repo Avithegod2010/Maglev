@@ -276,7 +276,7 @@ function TransferCardImpl({
           progress={pct / 100}
           tone={toneFor(t)}
           indeterminate={indeterminate}
-          accessibilityLabel={`${t.name} progress`}
+          decorative
           resetKey={t.id}
         />
         <StatusLine
@@ -372,7 +372,15 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.etaSeconds === y.etaSeconds &&
     x.pending === y.pending &&
     x.pendingAction === y.pendingAction &&
-    x.lastKnown === y.lastKnown
+    x.lastKnown === y.lastKnown &&
+    // The rest of what the row's text reads (components/transfers/model.ts): the held line comes from the error code,
+    // the seeding line from the ratio, and "Done in …" from the timing fields.
+    x.error?.code === y.error?.code &&
+    x.ratio === y.ratio &&
+    x.finished === y.finished &&
+    x.addedAt === y.addedAt &&
+    x.activeSecs === y.activeSecs &&
+    x.finishedAt === y.finishedAt
   );
 }
 

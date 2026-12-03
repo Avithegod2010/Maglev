@@ -202,6 +202,24 @@ impl Resolved {
     pub fn total_items(&self) -> usize {
         self.tracks.iter().map(|t| t.items.len()).sum()
     }
+
+    /// What an audio-only save needs of this stream. Kotlin reads the sound out of the one `<name>.part` file, so a
+    /// stream with a picture track and a separate sound track keeps only the sound, as the one track (`Main`, the
+    /// part file name Kotlin looks for). A single track stays whole: one that holds picture and sound together is
+    /// read for its sound afterwards. The picture's height and the size estimate are dropped, because neither
+    /// describes the sound alone and the file name must not claim a height.
+    pub fn audio_only(mut self) -> Resolved {
+        if self.tracks.len() > 1 {
+            if let Some(i) = self.tracks.iter().position(|t| t.role == TrackRole::Audio) {
+                let mut t = self.tracks.swap_remove(i);
+                t.role = TrackRole::Main;
+                self.tracks = vec![t];
+                self.est_bytes = None;
+            }
+        }
+        self.height = None;
+        self
+    }
 }
 
 /// The requests for one plain file: ranged chunks when the size is known, else one streamed whole file.
@@ -434,6 +452,30 @@ mod tests {
         assert_eq!(two.extension(), "mp4");
         assert!(two.mux_needed());
         assert_eq!(two.total_items(), 2);
+    }
+
+    #[test]
+    fn an_audio_save_keeps_only_the_sound_as_the_one_part_file() {
+        let seg = Segment::plain("https://a.test/a".into());
+        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4 };
+        let split = Resolved {
+            tracks: vec![t(TrackRole::Video, true), t(TrackRole::Audio, true)],
+            duration_sec: 9.0,
+            est_bytes: Some(1000),
+            height: Some(720),
+        };
+        let a = split.audio_only();
+        assert_eq!(a.tracks.len(), 1);
+        assert_eq!(a.tracks[0].role, TrackRole::Main);
+        assert!(!a.mux_needed());
+        assert_eq!((a.height, a.est_bytes), (None, None));
+        // One track stays whole (muxed sound, or an audio-only playlist), minus the picture height.
+        let one = Resolved { tracks: vec![t(TrackRole::Main, false)], duration_sec: 9.0, est_bytes: Some(500), height: Some(480) };
+        let b = one.audio_only();
+        assert_eq!((b.tracks.len(), b.est_bytes, b.height), (1, Some(500), None));
+        // Two tracks with no sound track are left alone: Kotlin then reports a video with no sound.
+        let silent = Resolved { tracks: vec![t(TrackRole::Video, true), t(TrackRole::Video, true)], duration_sec: 1.0, est_bytes: None, height: None };
+        assert_eq!(silent.audio_only().tracks.len(), 2);
     }
 
     #[test]

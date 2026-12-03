@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
 import android.net.Uri
 import android.os.SystemClock
@@ -320,6 +322,8 @@ object EngineHost {
         if (!NativeCore.loaded) {
             return Json.failure("ENGINE_UNAVAILABLE", NativeCore.loadError ?: "Engine library is not loaded")
         }
+        // Sign-in housekeeping first: before any bridge call or queue can use the account files, and before any WebView exists.
+        signInStart(c)
         val target = StorageManager.activeTarget(c)
         val session = StorageManager.sessionDir(c).absolutePath
         // The network watcher runs before the session exists, so the VPN rule is judged on a real
@@ -352,7 +356,43 @@ object EngineHost {
         pollNow()
         val st = storageStatus(probeTypes = true)
         emit("onStorageStatus", st)
+        // A playlist queue or a background video job left on disk carries on now that the engine runs.
+        com.maglev.engine.videosites.VideoWork.resume(c)
         return LinkedHashMap(res).apply { put("storage", st) }
+    }
+
+    /**
+     * What sign-in for video sites needs at every start (specs/video-sites-cookies):
+     * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
+     * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
+     * - on the main thread, before any WebView exists in this process: the private profiles of earlier sessions are deleted,
+     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView;
+     * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
+     * Each step is its own try: one failing never keeps the engine from starting.
+     */
+    private fun signInStart(c: Context) {
+        try {
+            com.maglev.engine.videosites.signin.SignInFiles.sweep(c)
+            com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
+        } catch (t: Throwable) {
+            Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
+        }
+        val warm = Runnable {
+            try {
+                com.maglev.engine.browser.PrivateProfiles.sweep()
+                android.webkit.CookieManager.getInstance()
+            } catch (t: Throwable) {
+                Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) warm.run() else Handler(Looper.getMainLooper()).post(warm)
+        try {
+            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c) { done ->
+                com.maglev.engine.browser.BrowserData.clear(c, null, true, false) { done() }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "private cleanup skipped: ${t.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -394,7 +434,9 @@ object EngineHost {
             p.edit().putInt(KEY_KILLS, p.getInt(KEY_KILLS, 0) + 1).apply()
         }
         // "Not wanted" used to stop the restart outright. It still does: a count of 0 vetoes the restart.
-        val wanted = p.getBoolean(KEY_WANTED, false)
+        // Video work on disk (a playlist queue, a Quick card's Download) is work too, or it would wait for the next app open.
+        val videoWork = com.maglev.engine.videosites.VideoWork.busy(c)
+        val wanted = p.getBoolean(KEY_WANTED, false) || videoWork
         val intent = RestartInput(
             userShutdown = p.getBoolean(KEY_USER_SHUTDOWN, false),
             userPausedAll = p.getBoolean(KEY_USER_PAUSED_ALL, false),
@@ -421,7 +463,7 @@ object EngineHost {
         // Link downloads count like torrents, or a restart with only a download running stops the service.
         val summary = summarize(allTransfers(torrents, downloads), list["streaming"] == true)
         notifyNeedsLink(downloads)
-        val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule
+        val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule + (if (videoWork) 1 else 0)
         if (RestartPolicy.decide(intent.copy(activeTorrents = counted)) == RestartDecision.StayStopped) {
             setWanted(c, false)
             stopService()
@@ -758,6 +800,7 @@ object EngineHost {
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
+        placeVideoSubtitles(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -1115,7 +1158,7 @@ object EngineHost {
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
-        val realWork = s.busy > 0 || s.pausedByRules > 0
+        val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
         val holdingPaused = holdForPaused && s.pausedByUser > 0
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
@@ -2380,6 +2423,8 @@ object EngineHost {
             copyFailedAt.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
+            // Its site subtitles, fetched or still being fetched, go with it.
+            ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
         }
         pollNow()
         return res
@@ -2441,6 +2486,26 @@ object EngineHost {
         }
 
     /** Notification and media scan on the edge to `finished`. The first poll after a restart never notifies. */
+    /** The "Open" action of a finished download's notice: its staged path, else the copy Maglev made in the user's folder. */
+    private fun openActionFor(c: Context, id: String, name: String, folder: String?, sortedInto: String?) = try {
+        val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, sortedInto) else null)
+            ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
+        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
+    } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
+
+    /**
+     * Writes the site subtitles of finished video downloads next to the video. When they could not be fetched or
+     * written, the finished notice is posted again saying so: the video itself is fine.
+     */
+    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
+            val id = d["id"] as? String ?: return@place
+            val name = d["name"] as? String ?: id
+            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, d["folder"] as? String, d["sorted_into"] as? String), note)
+        }
+    }
+
     private fun detectDownloadCompletions(downloads: List<Map<String, Any?>>) {
         val c = ctx
         val done = ArrayList<Map<String, Any?>>()
@@ -2461,13 +2526,7 @@ object EngineHost {
             missingDownloads.remove(id)
             val name = d["name"] as? String ?: id
             val folder = d["folder"] as? String
-            // Open for the finished file: its staged path, else the copy Maglev made in the user's folder.
-            val open = try {
-                val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, d["sorted_into"] as? String) else null)
-                    ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
-                if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
-            } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
-            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), open)
+            Notifications.notifyCompleted(c, id, name, Json.long(d["size"]), openActionFor(c, id, name, folder, d["sorted_into"] as? String))
             if (folder != null) ioScope.launch { try { scanPaths(c, folder, listOf(name)) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) } }
         }
     }

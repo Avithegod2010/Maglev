@@ -187,7 +187,7 @@ export default function TorrentDetailScreen() {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
                 send({ type: 'NOTICE_SHOWN' });
               } else {
-                send({ type: 'RESULT_ERR', code: res.code, message: res.message });
+                send({ type: 'RESULT_ERR', code: res.code, message: res.debugMessage });
               }
             })
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
@@ -216,7 +216,7 @@ export default function TorrentDetailScreen() {
               .addTrackers(id, e.urls)
               .then((res) => {
                 if (res.ok) send({ type: 'OK', addedCount: res.added });
-                else send({ type: 'ERR', message: res.message || "Couldn't add the trackers." });
+                else send({ type: 'ERR', message: res.debugMessage || "Couldn't add the trackers." });
               })
               .catch(() => send({ type: 'ERR', message: "Couldn't add the trackers. Try again." }));
           } else {
@@ -228,7 +228,7 @@ export default function TorrentDetailScreen() {
                   setHiddenTrackers((h) => [...h, url]);
                   send({ type: 'OK' });
                 } else {
-                  send({ type: 'ERR', message: res.message || "Couldn't remove the tracker." });
+                  send({ type: 'ERR', message: res.debugMessage || "Couldn't remove the tracker." });
                 }
               })
               .catch(() => send({ type: 'ERR', message: "Couldn't remove the tracker." }));
@@ -261,7 +261,7 @@ export default function TorrentDetailScreen() {
           }
           maglevEngine
             .resolveFiles(id, e.action, e.indices, e.dir)
-            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.message }))
+            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage }))
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
           break;
       }
@@ -421,7 +421,7 @@ export default function TorrentDetailScreen() {
           for (const i of indices) delete rest[i];
           return rest;
         });
-        showNotice({ tone: 'danger', text: res.message || notices.detail.priorityFailed });
+        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.priorityFailed });
       }
     },
     [files, id, prioTarget, showNotice],
@@ -470,7 +470,7 @@ export default function TorrentDetailScreen() {
       setRetryUntil(Date.now() + res.retryAfterSecs * 1000);
       showNotice({ tone: 'info', text: notices.detail.retryIn(res.retryAfterSecs) });
     } else {
-      showNotice({ tone: 'danger', text: res.message || notices.detail.peersFailed });
+      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.peersFailed });
     }
   }, [id, showNotice]);
 
@@ -507,7 +507,7 @@ export default function TorrentDetailScreen() {
       haptic('done');
       setSavedTorrent({ path: res.path, name: res.name, folder: res.folder });
     } else {
-      showNotice({ tone: 'danger', text: res.message || notices.detail.torrentSaveFailed });
+      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
     }
   }, [id, showNotice]);
 
@@ -518,7 +518,7 @@ export default function TorrentDetailScreen() {
       const res = await maglevEngine.setTorrentLimits(id, next);
       if (!res.ok) {
         setLimitPending(null);
-        showNotice({ tone: 'danger', text: res.message || notices.detail.limitFailed });
+        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.limitFailed });
       }
     },
     [id, showNotice],
@@ -535,7 +535,7 @@ export default function TorrentDetailScreen() {
           setMoveOpen(false);
           showNotice({ tone: 'info', text: notices.detail.moving });
         } else {
-          setMoveError(moveFailure(res.code, res.message));
+          setMoveError(moveFailure(res.code, res.debugMessage));
           haptic('fail');
         }
       } finally {
@@ -561,7 +561,7 @@ export default function TorrentDetailScreen() {
     setFixOpen(false);
     if (!id) return;
     const res = await maglevEngine.recheck(id);
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.message });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
   }, [id, showNotice]);
 
   // Free up space opens the list of finished downloads, largest first.
@@ -585,7 +585,7 @@ export default function TorrentDetailScreen() {
     setMoreOpen(false);
     if (!id) return;
     const res = await maglevEngine.openFolder(id);
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.detail.openFolderFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.openFolderFailed });
   }, [id, showNotice]);
 
   const handleDelete = useCallback(
@@ -617,19 +617,19 @@ export default function TorrentDetailScreen() {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.detail.stateFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
   }, [id, showNotice]);
 
   const handleScanFiles = useCallback(async () => {
     const res = await maglevEngine.scanFileHealth();
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.message });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
   }, [showNotice]);
 
   const handleKeepTrying = useCallback(async () => {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.setHealth(id, '');
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.common.retryFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
   }, [id, showNotice]);
 
   const handleBannerButton = useCallback(
@@ -822,7 +822,7 @@ export default function TorrentDetailScreen() {
   const openSavedFolder = async () => {
     try {
       const res = await maglevEngine.openFolder(id);
-      if (!res.ok) showNotice({ tone: 'danger', text: res.message || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
     } catch {
       showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }

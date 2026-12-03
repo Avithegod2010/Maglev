@@ -15,6 +15,14 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
+ * A media size as people read it: "82 MB" when the size is exact (the site gave the file's real length), "~82 MB" when
+ * it is an estimate (the site's rough figure, or bitrate times length, or a lossy conversion).
+ */
+export function sizeLabel(bytes: number, exact: boolean): string {
+  return `${exact ? '' : '~'}${formatBytes(bytes)}`;
+}
+
+/**
  * The compact amount, "134/587 MB" when both sides format to the same unit and
  * "820 MB/2.1 GB" when they differ. `done` drops a trailing ".0". `approx` goes before the total ("~", a stream's estimate).
  */

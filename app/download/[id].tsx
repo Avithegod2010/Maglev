@@ -19,6 +19,7 @@ import {
   downloadProgress,
   downloadProgressLabel,
   downloadStatus,
+  isIndeterminate,
   isSizeUnknown,
   linkSituation,
   linkWhy,
@@ -258,7 +259,8 @@ export default function DownloadScreen() {
     setBusy(false);
     if (!res.ok) {
       setChoice(null);
-      setLinkError(res.message || RELINK.failed);
+      const out = relinkOutcome(res, d.state);
+      setLinkError(out.kind === 'error' || out.kind === 'choose' ? out.message : RELINK.failed);
       return;
     }
     setChoice(null);
@@ -401,6 +403,7 @@ export default function DownloadScreen() {
         badge={<ProgressBadge label={status.lead} tint={tint} />}
         percent={percent}
         progress={frac}
+        indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
         barLabel="Download progress"
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}

@@ -248,12 +248,14 @@ object Notifications {
      * "Download finished". [openFile] is non-null only for a single-file torrent.
      * Two or more showing at once get a group summary.
      */
-    fun notifyCompleted(context: Context, id: String, name: String, sizeBytes: Long, openFile: PendingIntent?) {
+    fun notifyCompleted(context: Context, id: String, name: String, sizeBytes: Long, openFile: PendingIntent?, note: String? = null) {
         val nid = 5000 + (id.hashCode() and 0xFFFF)
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
             .setSmallIcon(R.drawable.ic_tile_maglev)
             .setContentTitle(name)
-            .setContentText(CompletionPolicy.body(sizeBytes))
+            .setContentText(note ?: CompletionPolicy.body(sizeBytes))
+            // A note replaces the finished notice already showing, so it must not buzz again.
+            .setOnlyAlertOnce(note != null)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setGroup(GROUP_COMPLETED)

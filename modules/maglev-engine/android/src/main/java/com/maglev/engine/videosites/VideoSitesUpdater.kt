@@ -65,7 +65,7 @@ object VideoSitesUpdater {
                 wm.enqueueUniqueWork(UNIQUE_SOON, if (changed) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, soon)
             }
         } catch (t: Throwable) {
-            Log.w("MaglevVideoSites", "could not schedule the yt-dlp update: ${t.message}")
+            Log.w("MaglevVideoSites", "could not schedule the yt-dlp update: ${t.javaClass.simpleName}")
         }
     }
 }

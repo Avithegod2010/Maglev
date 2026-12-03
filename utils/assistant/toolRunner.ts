@@ -205,7 +205,7 @@ async function callEngine<T>(fn: () => Promise<EngineResult<T>>): Promise<Engine
   try {
     return await fn();
   } catch {
-    return { ok: false, code: 'INTERNAL', message: '' };
+    return { ok: false, code: 'INTERNAL', debugMessage: '' };
   }
 }
 
