@@ -29,6 +29,52 @@ class VideoSiteInfoTest {
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
     }
 
+    @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {
+        val info = VideoSiteInfo.build(fixture("soundcloud"))
+        assertEquals(1, info.options.size)
+        val o = info.options.single()
+        assertEquals("audio-hls_aac_160k", o.id)
+        assertEquals("hls", o.stream)
+        assertTrue(o.audioOnly)
+        assertEquals(4_800_000L, o.estBytes)
+        assertEquals("Audio only · ~4.6 MB", VideoSiteInfo.line(o))
+        val opts = VideoSiteInfo.addOptions(info, o, "https://soundcloud.com/forss/flickermood", null)
+        assertEquals("https://soundcloud.com/", (opts["headers"] as Map<*, *>)["Referer"])
+        assertTrue(opts["parts"] == null && opts["extractAudio"] == null)
+    }
+
+    @Test fun plainFilesWinOverPlaylists() {
+        val f = org.json.JSONArray(
+            listOf(
+                JSONObject("{\"format_id\":\"hls-a\",\"url\":\"https://s.test/a.m3u8\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":256,\"tbr\":256,\"protocol\":\"m3u8_native\"}"),
+                JSONObject("{\"format_id\":\"a\",\"url\":\"https://s.test/a.m4a\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":128,\"tbr\":128,\"filesize\":1600000,\"protocol\":\"https\"}"),
+                JSONObject("{\"format_id\":\"hls-720\",\"url\":\"https://s.test/720.m3u8\",\"ext\":\"mp4\",\"vcodec\":\"avc1.4D401F\",\"acodec\":\"mp4a.40.2\",\"height\":720,\"tbr\":3000,\"protocol\":\"m3u8_native\"}"),
+                JSONObject("{\"format_id\":\"p360\",\"url\":\"https://s.test/360.mp4\",\"ext\":\"mp4\",\"vcodec\":\"avc1.4D401E\",\"acodec\":\"mp4a.40.2\",\"height\":360,\"tbr\":500,\"filesize\":6000000,\"protocol\":\"https\"}"),
+            ),
+        )
+        val info = VideoSiteInfo.build(JSONObject().put("title", "mixed").put("duration", 100).put("formats", f))
+        assertEquals("p360,audio-a", info.options.joinToString(",") { it.id })
+        assertTrue(info.options.all { it.stream == null })
+    }
+
+    @Test fun streamVariantChoiceMatchesTheApp() {
+        fun v(id: String, h: Int?, bw: Int, codecs: String, audio: String) = mapOf("id" to id, "height" to h, "bandwidth" to bw, "codecs" to codecs, "audio" to audio)
+        val master = mapOf(
+            "kind" to "hls",
+            "variants" to listOf(v("v1", 1080, 3000000, "avc1.640028,mp4a.40.2", "separate"), v("v2", 720, 1500000, "avc1.64001f,mp4a.40.2", "muxed"), v("v3", null, 128000, "mp4a.40.2", "muxed")),
+            "audio_tracks" to listOf(mapOf("id" to "a0")),
+        )
+        assertEquals("v2", VideoStreams.selection(master, 720, false)?.get("variantId"))
+        assertEquals("v1", VideoStreams.selection(master, 1440, false)?.get("variantId"))
+        assertEquals("v2", VideoStreams.selection(master, 480, false)?.get("variantId"))
+        assertEquals("v3", VideoStreams.selection(master, null, true)?.get("variantId"))
+        assertEquals("a0", VideoStreams.selection(master, 1080, false)?.get("audioId"))
+        val media = mapOf("kind" to "hls", "variants" to listOf(v("v0", null, 0, "", "muxed")))
+        assertEquals("v0", VideoStreams.selection(media, null, true)?.get("variantId"))
+        assertEquals("v0", VideoStreams.selection(media, 720, false)?.get("variantId"))
+        assertEquals(null, VideoStreams.selection(mapOf("kind" to "hls", "variants" to emptyList<Any>()), null, true))
+    }
+
     @Test fun hdrPicturesAreNeverOffered() {
         assertTrue(VideoSiteInfo.pictureJoins("vp09.00.51.08", "SDR"))
         assertTrue(VideoSiteInfo.pictureJoins("av01.0.13M.08", null))

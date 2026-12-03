@@ -35,6 +35,7 @@ import {
   isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteInfo,
 } from '../utils/videoSites';
+import { startVideoSiteStream } from '../utils/videoSiteStream';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -50,7 +51,7 @@ function splitName(name: string): { base: string; ext: string } {
 const PAGE_READ_MS = 20_000;
 
 /** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
-const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED']);
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING']);
 
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
@@ -456,13 +457,19 @@ export default function AddDownloadScreen() {
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
-      const res = await startDownload(picked.video.url, {
+      const base = {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-      });
+      };
+      // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
+        : await startDownload(picked.video.url, {
+            ...base,
+            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+          });
       if (res.ok) {
         haptic('commit');
         router.dismissTo('/');

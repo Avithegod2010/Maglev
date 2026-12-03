@@ -25,7 +25,8 @@ export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownl
     const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
     if (!res.ok) return false;
     const option = pickSameOption(buildVideoSiteInfo(JSON.parse(res.json)), d.name);
-    if (!option) return false;
+    // A playlist row is read again by its own start path; its links are not handed to the file refresh.
+    if (!option || option.stream) return false;
     const parts = partsOption(option);
     const out = await refreshDownloadUrl(d.id, option.video.url, {
       headers: engineHeaders(option.video),

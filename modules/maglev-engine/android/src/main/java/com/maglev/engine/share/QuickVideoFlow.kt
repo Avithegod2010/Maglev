@@ -578,7 +578,7 @@ class QuickVideoFlow(
         private const val MAX_PICTURE = 2 * 1024 * 1024
         private const val PLAYLIST = "PLAYLIST"
         /** The failures of an unlisted page's read that prove a video is there, so they keep their own message. */
-        private val PAGE_KEEPS = setOf("SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED)
+        private val PAGE_KEEPS = setOf("SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING", "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED)
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */

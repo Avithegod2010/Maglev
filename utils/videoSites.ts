@@ -159,6 +159,8 @@ export interface VideoSiteOption {
   video: VideoSitePart;
   /** Set when the video file has no sound: the engine fetches both and joins them. */
   audio: VideoSitePart | null;
+  /** Set when `video.url` is a playlist (a site that only streams, such as SoundCloud): the row starts the stream download instead of a file one. */
+  stream?: 'hls' | 'dash';
   /** The sound quality this row uses, when the sound comes as its own file. */
   sound?: SoundQuality | null;
 }
@@ -298,6 +300,9 @@ interface RawFormat {
   protocol?: string;
   http_headers?: Record<string, string>;
   dynamic_range?: string | null;
+  has_drm?: boolean | null;
+  /** The playlist of a DASH format: its own `url` is a fragment base, not something the stream path can read. */
+  manifest_url?: string | null;
 }
 
 interface Cand {
@@ -317,6 +322,24 @@ function shortEdge(f: RawFormat): number | null {
 /** Plain files only: a playlist (m3u8, DASH manifest) or a storyboard is not one. */
 function isFile(f: RawFormat): boolean {
   return typeof f.url === 'string' && /^https:\/\//i.test(f.url) && f.protocol === 'https';
+}
+
+/** Which playlist kind a format is, for the stream path: HLS (`m3u8`, `m3u8_native`) or DASH. Null for anything else. */
+function streamKindOf(f: RawFormat): 'hls' | 'dash' | null {
+  const p = f.protocol ?? '';
+  if (p === 'm3u8' || p === 'm3u8_native') return 'hls';
+  return p === 'http_dash_segments' ? 'dash' : null;
+}
+
+/** The playlist address of a stream format: its `url` for HLS, its `manifest_url` for DASH (the `url` there is a fragment base). */
+function streamUrlOf(f: RawFormat): string | null {
+  const u = streamKindOf(f) === 'dash' ? f.manifest_url : f.url;
+  return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
+}
+
+/** A stream Maglev's stream path can save as one track: a playlist that is not locked. Whether it carries a picture is `kindOf`'s question. */
+function isStream(f: RawFormat): boolean {
+  return streamKindOf(f) !== null && streamUrlOf(f) !== null && f.has_drm !== true;
 }
 
 type Kind = 'audio' | 'video' | 'single';
@@ -409,6 +432,17 @@ export function pictureJoins(f: { vcodec?: string | null; dynamic_range?: string
 
 function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
+}
+
+/** The part of a stream format: its playlist, with the headers yt-dlp says the player sends. */
+function streamPart(f: RawFormat): VideoSitePart {
+  return { url: streamUrlOf(f) as string, headers: { ...(f.http_headers ?? {}) }, size: null };
+}
+
+/** A stream's size is never stated: the bitrate (audio streams give `abr`) times the length, or null when either is unknown. */
+function streamSizeOf(f: RawFormat, durationSec: number | null): number | null {
+  const kbps = num(f.tbr) ?? num(f.abr);
+  return kbps && durationSec ? Math.round((kbps * 1000 * durationSec) / 8) : null;
 }
 
 function sizeOf(f: RawFormat): number | null {
@@ -736,6 +770,57 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         sizeExact: false,
         video: smallestSingle.video,
         audio: null,
+      });
+    }
+  }
+
+  // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that kind
+  // stands in, saved by the stream path. Plain files always win, so a site with both is listed exactly as before.
+  const streams: Cand[] = rawFormats.map((fmt, index) => ({ fmt, index })).filter((c) => c.fmt && isStream(c.fmt));
+  if (!options.some((o) => !o.audioOnly)) {
+    // One track with picture and sound. A picture-only stream would need its sound joined, which the stream path does not do for a media playlist.
+    const pictures = streams.filter((c) => kindOf(c.fmt) === 'single');
+    const rows: VideoSiteOption[] = [];
+    const heights = [...new Set(pictures.map((c) => shortEdge(c.fmt)))]
+      .filter((h) => h === null || h <= MAX_VIDEO_HEIGHT)
+      .sort((a, b) => (b ?? -1) - (a ?? -1))
+      .slice(0, MAX_QUALITIES);
+    for (const h of heights) {
+      const c = best(pictures.filter((x) => shortEdge(x.fmt) === h));
+      if (!c) continue;
+      const est = streamSizeOf(c.fmt, duration);
+      rows.push({
+        id: String(c.fmt.format_id ?? `stream-${c.index}`),
+        label: labelFor(h ? `${h}p` : 'Video', est, false),
+        height: h,
+        audioOnly: false,
+        ext: 'mp4',
+        estBytes: est,
+        sizeExact: false,
+        video: streamPart(c.fmt),
+        audio: null,
+        stream: streamKindOf(c.fmt) as 'hls' | 'dash',
+      });
+    }
+    options.unshift(...rows);
+  }
+  if (!options.some((o) => o.audioOnly)) {
+    // AAC and MP3 tracks play as saved; others (Opus in Ogg) are left out rather than saved as a file that won't play.
+    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac|mp3)/i.test(c.fmt.acodec ?? ''));
+    const c = best(sounds);
+    if (c) {
+      const est = streamSizeOf(c.fmt, duration);
+      options.push({
+        id: `audio-${c.fmt.format_id ?? c.index}`,
+        label: labelFor('Audio only', est, false),
+        height: null,
+        audioOnly: true,
+        ext: 'm4a',
+        estBytes: est,
+        sizeExact: false,
+        video: streamPart(c.fmt),
+        audio: null,
+        stream: streamKindOf(c.fmt) as 'hls' | 'dash',
       });
     }
   }

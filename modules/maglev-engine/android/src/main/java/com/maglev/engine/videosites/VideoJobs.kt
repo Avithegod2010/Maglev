@@ -237,7 +237,7 @@ object VideoJobs {
         synchronized(VideoWork.lock) {
             val fresh = VideoWork.load(c, id) ?: return false
             if (fresh.optString("state") != "adding") return false
-            val res = EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
+            val res = if (option.stream != null) VideoStreams.add(info, option, url, null) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
             when {
                 res["ok"] == true -> VideoWork.delete(c, id)
                 else -> {

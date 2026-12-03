@@ -29,6 +29,7 @@ import {
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
   videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteOption,
 } from '../utils/videoSites';
+import { startVideoSiteStream } from '../utils/videoSiteStream';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
 type Phase = 'ask' | 'reading' | 'open' | 'error';
@@ -65,7 +66,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { defaultStoragePath, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { defaultStoragePath, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
   const [videoPrefs] = useBrowserPrefs();
@@ -325,27 +326,33 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       const joined = partsOption(picked);
       // An MP3 carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a cache file the
       // engine copies when the download is added, so the file goes again right after.
-      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined;
+      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined && !picked.stream;
       const cover = asMp3 ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
       let res;
       try {
-        res = await startDownload(picked.video.url, {
+        const base = {
           headers: engineHeaders(picked.video),
           pageUrl: url,
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
           ...(folderPath ? { folder: folderPath } : {}),
-          ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
-          ...(asMp3
-            ? {
-                audioFormat: 'mp3' as const,
-                mp3Bitrate: mp3Bitrate(mp3Quality),
-                audioTitle: info.title,
-                ...(info.uploader ? { audioArtist: info.uploader } : {}),
-                ...(coverFile ? { audioCoverPath: coverFile } : {}),
-              }
-            : {}),
-        });
+        };
+        // A site that only streams: the row is a playlist, saved by the stream path (no MP3 there, see `streamRow`).
+        res = picked.stream
+          ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
+          : await startDownload(picked.video.url, {
+              ...base,
+              ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
+              ...(asMp3
+                ? {
+                    audioFormat: 'mp3' as const,
+                    mp3Bitrate: mp3Bitrate(mp3Quality),
+                    audioTitle: info.title,
+                    ...(info.uploader ? { audioArtist: info.uploader } : {}),
+                    ...(coverFile ? { audioCoverPath: coverFile } : {}),
+                  }
+                : {}),
+            });
       } finally {
         dropCover(cover);
       }
@@ -425,7 +432,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
-  const mp3Mode = audioMode && audioFormat === 'mp3';
+  // The stream download can't convert to MP3 (the engine refuses extract-audio with a stream), so a playlist row keeps its own sound.
+  const streamRow = picked.stream !== undefined;
+  const mp3Mode = audioMode && audioFormat === 'mp3' && !streamRow;
   const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
@@ -433,7 +442,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
-    mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
+    mp3: mp3Mode ? mp3Quality : null,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = siteDisplayName(url, info);
@@ -479,7 +488,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           ))}
         </View>
 
-        {audioMode ? (
+        {audioMode && !streamRow ? (
           <>
             <ChipGroup
               label={C.audioFormat}

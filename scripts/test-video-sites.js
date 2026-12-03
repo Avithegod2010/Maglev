@@ -370,6 +370,100 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('settings: prefs default on / off and reach native', /videoSitesAuto: true, videoSitesMobile: false/.test(read('utils/prefs/update.ts')) && hook.includes('videoSitesConfigure(videoSitesAuto, videoSitesMobile)'));
   check('settings rows are searchable', ['video-sites-auto', 'video-sites-mobile', 'video-sites-reader'].every((id) => idx.includes(`"${id}"`)));
 
+  // ---- A site that only streams (SoundCloud): no plain m4a, so the best AAC playlist is the Audio only row
+  const sc = V.buildVideoSiteInfo(fixture('soundcloud'));
+  check('soundcloud: one row, Audio only, from the 160 kbps AAC playlist', sc.options.length === 1 && sc.options[0].id === 'audio-hls_aac_160k' && sc.options[0].audioOnly, sc.options.map((o) => o.id));
+  check('soundcloud: the row is a playlist for the stream path, with its Referer and User-Agent', sc.options[0].stream === 'hls' && sc.options[0].video.url.endsWith('aac160.m3u8') && V.engineHeaders(sc.options[0].video).Referer === 'https://soundcloud.com/' && V.engineHeaders(sc.options[0].video)['User-Agent'] === 'Mozilla/5.0');
+  check('soundcloud: size is the bitrate times the length, shown as an estimate', sc.options[0].estBytes === 4_800_000 && sc.options[0].sizeExact === false && sc.options[0].label === 'Audio only · ~4.6 MB', sc.options[0].label);
+  check('soundcloud: Opus playlists and the plain mp3 are not the pick', !sc.options.some((o) => /opus|mp3/.test(o.id)));
+  check('soundcloud: no sound tiers or tracks (the stream path takes the one rendition)', sc.audioOptions.length === 0 && sc.audioTracks.length === 0);
+  const scNoRate = V.buildVideoSiteInfo({ title: 'x', formats: [{ format_id: 'a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', protocol: 'm3u8_native' }] });
+  check('stream with no bitrate or length: the size stays unknown', scNoRate.options[0].estBytes === null && scNoRate.options[0].label === 'Audio only · —', scNoRate.options[0].label);
+  // A locked playlist, a picture-only playlist and a DASH read with no manifest address are never offered.
+  const unusable = V.buildVideoSiteInfo({
+    title: 'x',
+    formats: [
+      { format_id: 'drm', url: 'https://s.test/d.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 96, protocol: 'm3u8_native', has_drm: true },
+      { format_id: 'vo', url: 'https://s.test/v.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'none', height: 720, tbr: 1500, protocol: 'm3u8_native' },
+      { format_id: 'dash', url: 'https://s.test/frag/', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 96, protocol: 'http_dash_segments' },
+    ],
+  });
+  check('stream rows: locked, picture-only and manifest-less formats give no row', unusable.options.length === 0, unusable.options.map((o) => o.id));
+  const dash = V.buildVideoSiteInfo({
+    title: 'x', duration: 100,
+    formats: [{ format_id: 'dash', url: 'https://s.test/frag/', manifest_url: 'https://s.test/m.mpd', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'http_dash_segments' }],
+  });
+  check('dash: the row points at the manifest, not the fragment base', dash.options[0].stream === 'dash' && dash.options[0].video.url === 'https://s.test/m.mpd', dash.options[0]);
+  // A site with muxed HLS only (some Twitch videos): one row per height, tallest first, plus its audio-only playlist.
+  const hlsOnly = V.buildVideoSiteInfo({
+    title: 'vod', duration: 600,
+    formats: [
+      { format_id: 'audio_only', url: 'https://s.test/a.m3u8', ext: 'mp4', vcodec: 'none', acodec: 'mp4a.40.2', tbr: 160, protocol: 'm3u8_native' },
+      { format_id: '480p', url: 'https://s.test/480.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 480, width: 852, tbr: 1000, protocol: 'm3u8_native' },
+      { format_id: '720p', url: 'https://s.test/720.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, width: 1280, tbr: 2500, protocol: 'm3u8_native' },
+    ],
+  });
+  check('hls only: pictures tallest first, then Audio only, all playlists', hlsOnly.options.map((o) => `${o.height}:${o.id}:${o.stream}`).join() === '720:720p:hls,480:480p:hls,null:audio-audio_only:hls', hlsOnly.options.map((o) => o.id));
+  check('hls only: the size is the bitrate times the length, an estimate', hlsOnly.options[0].estBytes === 187_500_000 && hlsOnly.options[0].label === '720p · ~179 MB', hlsOnly.options[0].label);
+  // A plain file for a kind always wins: this list has a plain m4a and a plain mp4 next to playlists.
+  const mixed = V.buildVideoSiteInfo({
+    title: 'mixed', duration: 100,
+    formats: [
+      { format_id: 'hls-a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 256, tbr: 256, protocol: 'm3u8_native' },
+      { format_id: 'a', url: 'https://s.test/a.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, tbr: 128, filesize: 1_600_000, protocol: 'https' },
+      { format_id: 'hls-720', url: 'https://s.test/720.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, tbr: 3000, protocol: 'm3u8_native' },
+      { format_id: 'p360', url: 'https://s.test/360.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, tbr: 500, filesize: 6_000_000, protocol: 'https' },
+    ],
+  });
+  check('mixed: plain files win for both kinds and no playlist is listed', mixed.options.map((o) => o.id).join() === 'p360,audio-a' && mixed.options.every((o) => !o.stream), mixed.options.map((o) => o.id));
+  check('plain-only reads (YouTube, X) have no playlist rows', [yt, x].every((i) => i.options.every((o) => !o.stream)));
+  // A plain picture with sound can give Audio only by extraction, so a playlist sound is not added next to it.
+  const plainPicture = V.buildVideoSiteInfo({
+    title: 'half', duration: 100,
+    formats: [
+      { format_id: 'p360', url: 'https://s.test/360.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, tbr: 500, filesize: 6_000_000, protocol: 'https' },
+      { format_id: 'hls-a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'm3u8_native' },
+    ],
+  });
+  check('plain picture: Audio only stays the plain extraction, not a playlist', plainPicture.options.map((o) => `${o.id}:${o.stream ?? 'file'}`).join() === 'p360:file,audio-extract-p360:file', plainPicture.options.map((o) => o.id));
+
+  // ---- The stream start path: which variant of a probe a row takes
+  const S = await import('../utils/videoSiteStream.ts');
+  const master = {
+    kind: 'hls', title: null, durationSec: 100, audioTracks: [{ id: 'a0', lang: 'en', name: null, bandwidth: null }],
+    variants: [
+      { id: 'v1', height: 1080, width: 1920, bandwidth: 3000000, codecs: 'avc1.640028,mp4a.40.2', estBytes: null, audio: 'separate' },
+      { id: 'v2', height: 720, width: 1280, bandwidth: 1500000, codecs: 'avc1.64001f,mp4a.40.2', estBytes: null, audio: 'muxed' },
+      { id: 'v3', height: null, width: null, bandwidth: 128000, codecs: 'mp4a.40.2', estBytes: null, audio: 'muxed' },
+    ],
+  };
+  check('stream start: 720p takes the 720p variant', S.chooseStreamSelection(master, { height: 720, audioOnly: false }).variantId === 'v2');
+  check('stream start: the tallest at or below the height; when all are taller, the shortest', S.chooseStreamSelection(master, { height: 1440, audioOnly: false }).variantId === 'v1' && S.chooseStreamSelection(master, { height: 480, audioOnly: false }).variantId === 'v2');
+  check('stream start: Audio only takes the variant with no picture', S.chooseStreamSelection(master, { height: null, audioOnly: true }).variantId === 'v3');
+  check('stream start: a separate sound takes the first track', S.chooseStreamSelection(master, { height: 1080, audioOnly: false }).audioId === 'a0');
+  const media = { kind: 'hls', title: null, durationSec: 100, audioTracks: [], variants: [{ id: 'v0', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed' }] };
+  check('stream start: a media playlist has the one variant, for a picture or for sound', S.chooseStreamSelection(media, { height: null, audioOnly: true }).variantId === 'v0' && S.chooseStreamSelection(media, { height: 720, audioOnly: false }).variantId === 'v0');
+  const calls = [];
+  const deps = {
+    probeStream: async (u, o) => { calls.push(['probe', u, o.headers]); return { ok: true, ...media }; },
+    startDownload: async (u, o) => { calls.push(['add', u, o.stream, o.name]); return { ok: true, id: 'd1' }; },
+  };
+  const started = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.m4a', pageUrl: 'https://soundcloud.com/forss/flickermood' });
+  check('stream start: reads the playlist, then adds with the stream selection and the row\'s headers', started.ok && calls[0][0] === 'probe' && calls[1][2].variantId === 'v0' && calls[1][2].kind === 'hls' && calls[1][1] === sc.options[0].video.url, calls);
+  const refused = await S.startVideoSiteStream({ ...deps, probeStream: async () => ({ ok: false, code: 'STREAM_PROTECTED', message: 'locked' }) }, sc.options[0], {});
+  check('stream start: a playlist the engine refuses comes back as its own error, with nothing added', refused.ok === false && refused.code === 'STREAM_PROTECTED');
+
+  // ---- Wiring: every add path sends a playlist row to the stream path
+  const addScreen = read('app/add-download.tsx');
+  const optsScreen = read('app/download-options.tsx');
+  check('screens: both start a playlist row through startVideoSiteStream', addScreen.includes('startVideoSiteStream(') && optsScreen.includes('startVideoSiteStream('));
+  check('screens: no MP3 or extra format choice on a playlist row', /asMp3 = [^;]*!picked\.stream/.test(optsScreen) && optsScreen.includes('audioMode && !streamRow'));
+  check('screens: stream-only reads on an unlisted page keep their own message instead of ending as a page link', /PAGE_READ_KEEPS[^;]*SITE_STREAM_ONLY/.test(addScreen));
+  const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  check('kotlin: the background job and the playlist queue add a playlist row through VideoStreams', read(`${ktDir}videosites/VideoJobs.kt`).includes('VideoStreams.add(') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('VideoStreams.add('));
+  check('kotlin: the trimmed read keeps manifest_url for DASH', read(`${ktDir}videosites/VideoSites.kt`).includes('"manifest_url"'));
+  check('refresh: a playlist row is never handed to the file link refresh', read('components/transfers/useVideoSiteRefresh.ts').includes('option.stream'));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);
