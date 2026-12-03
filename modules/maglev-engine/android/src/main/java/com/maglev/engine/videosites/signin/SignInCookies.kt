@@ -192,8 +192,26 @@ object SignInCookies {
     /** True when the jar has at least one cookie for [site] (never means signed in). False without `GET_COOKIE_INFO`. */
     fun found(site: String): Boolean = try { jar(site).isNotEmpty() } catch (_: Throwable) { false }
 
+    private fun noteKey(c: Cookie): String = c.domain + "\t" + c.name
+
     /** The (domain, name) of every cookie the jar holds for [site], for the sign-in tab's note. */
-    fun noteNames(site: String): Set<String> = jar(site).map { it.domain + "\t" + it.name }.toSet()
+    fun noteNames(site: String): Set<String> = jar(site).map { noteKey(it) }.toSet()
+
+    /**
+     * True when [now] holds a sign-in cookie that [before] (the note's keys) didn't. A site with known auth cookie names
+     * counts only those. Otherwise a login page's own CSRF or consent cookie must not count, so only a new cookie that
+     * outlives the session (has an expiry) and is Secure or HttpOnly does.
+     */
+    fun signedInSince(before: Set<String>, now: List<Cookie>, site: String): Boolean {
+        val auth = SignInSites.authCookieNames(site)
+        return now.any { c ->
+            noteKey(c) !in before &&
+                if (auth.isNotEmpty()) c.name in auth else c.expires != 0L && (c.secure || c.httpOnly)
+        }
+    }
+
+    /** [signedInSince] against the jar as it is now. */
+    fun signedInSince(before: Set<String>, site: String): Boolean = signedInSince(before, jar(site), site)
 
     /**
      * Expires the cookies of each of [domains] (a site, its subdomains) in the Default jar: every cookie `getCookieInfo`

@@ -9,7 +9,7 @@ import android.content.Context
  *   `take(ticket)` answers the site once and deletes the ticket. A `maglev://` link from anywhere else has no ticket
  *   Kotlin issued, so it can't open the sign-in tab.
  * - The sign-in tab's **cookie notes** (`signInBeginTab`, `signInRecordTab`): the (domain, name) of each cookie the jar
- *   held for the site when the tab's first page had loaded, so only a cookie that appeared after that counts as a sign-in.
+ *   held for the site when the tab's first page had loaded, so only a cookie that appeared after that counts as a sign-in, and only a sign-in cookie (see `SignInCookies.signedInSince`).
  */
 object SignInTickets {
     const val TTL_MS = 2 * 60 * 1000L
@@ -68,8 +68,8 @@ object SignInTickets {
             val n = notes[site]
             if (n != null && n.token == token) notes.remove(site) else null
         } ?: return false
-        val now = try { SignInCookies.noteNames(site) } catch (_: SignInException) { return false }
-        if ((now - note.names).isEmpty()) return false
+        val signedIn = try { SignInCookies.signedInSince(note.names, site) } catch (_: SignInException) { return false }
+        if (!signedIn) return false
         SignInStore.recordHere(c, site)
         if (site == SignInSites.YOUTUBE) SignInStore.setYtStale(c, false)
         return true
