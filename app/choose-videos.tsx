@@ -14,13 +14,17 @@ import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { isVideoSiteErrorCode, videoSiteErrorMessage, type VideoSiteErrorDetails } from '../utils/videoSites';
 import {
-  PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, defaultPlaylistQuality, entryResultLabel, formatPlaylistDuration,
+  PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
   rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
+import { listStoppedLine } from '../components/transfers/VideoWorkBanners';
 
 /** The playlist's own page size: Kotlin reads 100 entries from `start`. */
 const PAGE = 100;
 const POLL_MS = 1000;
+/** A failed queue read is asked again this often, this many times, before the screen says the list is gone. */
+const READ_RETRY_MS = 1000;
+const READ_RETRIES = 15;
 
 const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qualities[q] }));
 
@@ -401,6 +405,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const [gone, setGone] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const reload = useRef<() => void>(() => {});
 
   const running = queue?.state === 'running';
   const settled = queue !== null && !running;
@@ -408,10 +414,20 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let failedReads = 0;
     const tick = async () => {
       const res = await maglevEngine.videoWorkList();
       if (!alive) return;
-      const found = res.ok ? res.queues.find((q) => q.id === id) ?? null : null;
+      if (!res.ok) {
+        // A read that failed (the engine is still starting after a launch from the notification) says nothing about the
+        // queue, so it is asked again before the screen claims the list is gone.
+        failedReads += 1;
+        if (failedReads >= READ_RETRIES) setGone(true);
+        else timer = setTimeout(() => void tick(), READ_RETRY_MS);
+        return;
+      }
+      failedReads = 0;
+      const found = res.queues.find((q) => q.id === id) ?? null;
       if (!found) {
         setGone(true);
         return;
@@ -420,12 +436,35 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       // An ended queue never changes again, so polling stops with it.
       if (found.state === 'running') timer = setTimeout(() => void tick(), POLL_MS);
     };
+    reload.current = () => {
+      if (timer) clearTimeout(timer);
+      void tick();
+    };
     void tick();
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
     };
   }, [id]);
+
+  const tryWithAccount = async () => {
+    if (busy) return;
+    setBusy(true);
+    haptic('tap');
+    const res = await maglevEngine.videoQueueRetryWithAccount(id);
+    setRefused(!res.ok);
+    setBusy(false);
+    // The same queue runs again, so the screen goes back to polling it.
+    if (res.ok) reload.current();
+  };
+
+  const stopAccount = async () => {
+    if (busy) return;
+    setBusy(true);
+    await maglevEngine.videoQueueStopAccount(id);
+    setBusy(false);
+    reload.current();
+  };
 
   const stop = async () => {
     if (stopping) return;
@@ -446,11 +485,14 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     const again = retryableEntries(queue.entries).map((e) => ({ id: e.id, title: e.title, url: e.url }));
     if (again.length === 0) return;
     setBusy(true);
-    // The queue doesn't hand its quality back, so the retry starts from the Video quality setting.
+    // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
     const res = await maglevEngine.videoQueueStart({
       title: queue.title,
       pageUrl: queue.pageUrl,
-      quality: defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
+      quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
+      ...(queue.folder ? { folder: queue.folder } : {}),
+      signIn: queue.signIn ?? 'auto',
+      usedSite: queue.usedSite ?? null,
       entries: again,
     });
     if (!res.ok) {
@@ -481,6 +523,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   }
 
   const added = addedCount(queue.entries);
+  const needAccount = needAccountCount(queue);
+  const stoppedLine = listStoppedLine(queue);
   const retryable = retryableEntries(queue.entries).length;
   const headline = running
     ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
@@ -498,6 +542,10 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{headline}</Text>
+            {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
+            {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
+            {refused ? <Text style={styles.error}>{signInCopy.queueRetryFailed}</Text> : null}
+            {running && queue.usesAccount ? <Button label={signInCopy.queueStopAccount} variant="secondary" disabled={busy} onPress={() => void stopAccount()} /> : null}
             {running ? <Button label={stopping ? C.stopping : C.stopAdding} variant="secondary" disabled={stopping} onPress={() => void stop()} /> : null}
           </View>
         }
@@ -513,6 +561,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       />
       {settled ? (
         <View style={styles.bottom}>
+          {canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
           {retryable > 0 ? <Button label={C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>

@@ -459,6 +459,10 @@ object PlaylistQueue {
             "listStoppedSite" to (if (q.has("listStoppedSite")) q.optString("listStoppedSite") else null),
             "stoppedWhy" to (if (q.has("stoppedWhy")) q.optString("stoppedWhy") else null),
             "usedSite" to (if (q.has("usedSite")) q.optString("usedSite") else null),
+            // What the queue was started with, so a plain Try again on the queue screen keeps it.
+            "quality" to q.optString("quality", "720p"),
+            "signIn" to q.optString("signIn", VideoSites.SIGN_IN_AUTO),
+            "folder" to (if (q.has("folder")) q.optString("folder") else null),
         )
     }
 }

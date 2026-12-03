@@ -154,9 +154,34 @@ export function entryResultLabel(
   return labels[e.result] ?? '';
 }
 
-/** Entries that "Try again" starts over: the ones that failed or took too long. */
+/**
+ * Entries that "Try again" starts over: the ones that failed or took too long, and the ones the list stopped itself
+ * before reaching (they never ran, so dropping them would lose most of a playlist that stopped at its first video).
+ */
 export function retryableEntries<T extends QueueEntryLike>(entries: T[]): T[] {
-  return entries.filter((e) => e.result === 'failed' || e.result === 'timeout');
+  return entries.filter((e) => e.result === 'failed' || e.result === 'timeout' || e.result === 'listStopped');
+}
+
+export interface QueueLike {
+  state: string;
+  entries: QueueEntryLike[];
+  listStoppedBy?: string | null;
+  stoppedWhy?: string | null;
+}
+
+/** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
+export function needAccountCount(q: QueueLike): number {
+  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
+}
+
+/**
+ * Running the needy entries again at once would fail the same way after a rate limit, private browsing, an unreadable
+ * file or a browser that can't share its sign-in, so the button shows only when nothing but a missing account stopped
+ * the list (or the list didn't stop itself).
+ */
+export function canTryWithAccount(q: QueueLike): boolean {
+  if (q.state === 'running' || needAccountCount(q) === 0) return false;
+  return !q.listStoppedBy || q.stoppedWhy === 'account';
 }
 
 /** How many entries ended as added, or already in Maglev (both are in Transfers). */
