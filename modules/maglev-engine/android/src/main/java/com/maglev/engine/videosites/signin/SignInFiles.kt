@@ -32,10 +32,13 @@ object SignInFiles {
     private const val MODE_DIR = 448 // 0700
     private const val MODE_FILE = 384 // 0600
 
+    // Declared first: an object's properties are set in the order they are written, and PROC below needs it. With the
+    // order swapped, PROC ran randomHex while this was still null, the object failed to load, and every sign-in call
+    // after that threw.
+    private val random = SecureRandom()
+
     /** This process's id: a record of another process is a leftover. The same idea as `VideoJobs.PROC`. */
     val PROC: String = randomHex(8)
-
-    private val random = SecureRandom()
 
     internal fun randomHex(bytes: Int): String {
         val b = ByteArray(bytes)
