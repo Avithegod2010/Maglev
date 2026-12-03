@@ -240,7 +240,15 @@ export function FoundDownloadSheet({
     const edited = name.trim() !== '' && clean !== (probe?.name ?? t.name);
     const headers = await downloadHeaders(t);
     const categoryId = !folder && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
-    const res = await startDownload(t.url, { headers, ...pageUrlOption(t.pageUrl), ...(edited ? { name: clean } : {}), ...(folder ? { folder } : {}), ...(categoryId ? { category: categoryId } : {}) });
+    const explicitCategoryId = categoryId && categoryId !== 'other' ? categoryId : null;
+    const res = await startDownload(t.url, {
+      headers,
+      ...pageUrlOption(t.pageUrl),
+      ...(edited ? { name: clean } : {}),
+      ...(folder ? { folder } : {}),
+      sort: !folder && sortEnabled,
+      ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
+    });
     if (res.ok) {
       haptic('commit');
       // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.

@@ -147,15 +147,22 @@ pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
     )
 }
 
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Creates (or reuses) `dir` and checks that a file can be written there.
 pub fn probe_writable(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let probe = dir.join(format!(".maglev-write-test-{}", std::process::id()));
+    let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".maglev-write-test-{}-{seq}", std::process::id()));
     {
         let mut f = std::fs::File::create(&probe)?;
         f.write_all(b"x")?;
     }
-    std::fs::remove_file(&probe)
+    match std::fs::remove_file(&probe) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Resolves `<base>/<type_folder>`, checking that a file can be created there.
@@ -550,6 +557,22 @@ mod tests {
         assert_eq!(ok_into.as_deref(), Some("Videos"));
         assert!(!ok_fb);
         assert!(ok_dir.is_dir());
+
+        // Concurrent probes of the same folder must never collide or false-fail.
+        let handles: Vec<_> = (0..12)
+            .map(|_| {
+                let d = ok_dir.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..8 {
+                        probe_writable(&d).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&ok_dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

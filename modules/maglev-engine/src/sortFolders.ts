@@ -39,14 +39,25 @@ export const DEFAULT_SORT_BY_TYPE: SortByTypeSettings = {
 
 /**
  * Cleans one folder name segment using the same rules as `subfolderName` and Rust's `clean_folder_name`:
- * strips control chars and reserved characters, removes `..`, drops leading dots, caps at 64 chars.
+ * strips control chars and reserved characters, removes `..`, drops leading dots, caps at 64 chars
+ * and 200 UTF-8 bytes so multi-byte emoji stay below filename byte limits.
  */
 export function cleanSortFolderName(input: string): string {
   let n = (input ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\\/:*?"<>|]/g, '');
   while (n.includes('..')) n = n.replace(/\.\./g, '');
   n = n.replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim();
-  n = n.slice(0, 64).replace(/[. ]+$/, '');
-  return n;
+  const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+  let out = '';
+  let chars = 0;
+  let bytes = 0;
+  for (const ch of n) {
+    const chBytes = encoder ? encoder.encode(ch).length : (ch.codePointAt(0)! > 0xffff ? 4 : ch.codePointAt(0)! > 0x7ff ? 3 : ch.codePointAt(0)! > 0x7f ? 2 : 1);
+    if (chars >= 64 || bytes + chBytes > 200) break;
+    out += ch;
+    chars += 1;
+    bytes += chBytes;
+  }
+  return out.replace(/[. ]+$/, '');
 }
 
 function isPlain(v: unknown): v is Record<string, unknown> {
@@ -56,7 +67,7 @@ function isPlain(v: unknown): v is Record<string, unknown> {
 /**
  * Sanitizes a raw `sortByType` payload, keeping every valid unique name and resetting any
  * empty or case-insensitively colliding folder back to its default. Guarantees all seven
- * resulting folder names are distinct ignoring case (Acceptance Rule #12).
+ * resulting folder names are distinct ignoring case.
  */
 export function sanitizeSortByType(raw: unknown): {
   value: SortByTypeSettings;
@@ -115,7 +126,7 @@ export type SortFolderValidation =
 
 /**
  * Validates a rename candidate for one type folder against the remaining six folders,
- * ignoring case (Acceptance Rule #12).
+ * ignoring case.
  */
 export function validateSortFolderRename(
   id: SortCategoryId,

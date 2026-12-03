@@ -6,24 +6,19 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
-import { notices, sortByTypeCopy } from '../../constants/copy';
-import { pickFolderForThisDownload } from '../../utils/downloadFolder';
+import { notices } from '../../constants/copy';
 import { buildSavePreview } from '../../utils/sortDestination';
 import { Button } from '../ui';
 
 /**
- * "Save to · Change" for a single download sheet: uses `pickFolder()` so it only sets this download's
- * folder and leaves the user's default folder untouched.
+ * "Save to · Change" for the browser's stream sheet, same picker as Settings -> Storage (`pickDownloadFolder`).
+ * The picked folder (including SD-card / SAF trees) is stored by the engine as the active target.
  */
 export function SaveToRow({
-  folderLabel: controlledLabel,
-  onPickFolder,
   previewFolder = null,
   disabled,
   onError,
 }: {
-  folderLabel?: string | null;
-  onPickFolder?: (picked: { path: string; label: string } | null) => void;
   previewFolder?: string | null;
   disabled?: boolean;
   onError?: (message: string) => void;
@@ -32,20 +27,14 @@ export function SaveToRow({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { defaultStoragePath, storageStatus } = useMaglevEngine();
   const { settings } = useSettings();
-  const [internalLabel, setInternalLabel] = useState<string | null>(null);
-  const label = controlledLabel !== undefined ? controlledLabel : internalLabel;
+  const [label, setLabel] = useState<string | null>(null);
 
   const change = async () => {
     haptic('tap');
     try {
-      const res = await pickFolderForThisDownload(() => maglevEngine.pickFolder());
-      if (res.kind === 'cancelled') return;
-      if (res.kind === 'unsupported') {
-        onError?.(notices.inline.folderNotDirect);
-        return;
-      }
-      setInternalLabel(res.label);
-      onPickFolder?.({ path: res.path, label: res.label });
+      const res = await maglevEngine.pickDownloadFolder();
+      if ('cancelled' in res) return;
+      setLabel(res.displayName);
     } catch {
       onError?.(notices.inline.folderPickerFailed);
     }
@@ -53,12 +42,11 @@ export function SaveToRow({
 
   const preview = buildSavePreview({
     sortEnabled: settings.storage.sortByType.enabled,
-    customFolderLabel: label,
-    customNote: sortByTypeCopy.preview.oneDownloadCustom,
+    customFolderLabel: null,
     isStagingRoot: settings.downloadFolder?.mode === 'staging',
     previewFolder,
     storageStatus,
-    rootDisplay: settings.downloadFolder?.displayName ?? defaultStoragePath,
+    rootDisplay: label ?? settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
   });
 
   return (
@@ -68,9 +56,7 @@ export function SaveToRow({
         <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${preview.destination}`}>
           {preview.destination}
         </Text>
-        {label != null || preview.note ? (
-          <Text style={styles.meta}>{label != null ? sortByTypeCopy.preview.oneDownloadCustom : preview.note}</Text>
-        ) : null}
+        {preview.note ? <Text style={styles.meta}>{preview.note}</Text> : null}
       </View>
       <Button label="Change" variant="secondary" disabled={disabled} onPress={() => void change()} />
     </View>

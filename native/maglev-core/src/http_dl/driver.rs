@@ -302,6 +302,9 @@ pub struct DlRecord {
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
     pub sort_fallback: bool,
+    /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
+    #[serde(default)]
+    pub sort_category: Option<String>,
 }
 
 impl Default for DlRecord {
@@ -345,6 +348,7 @@ impl Default for DlRecord {
             sort_pending: false,
             sorted_into: None,
             sort_fallback: false,
+            sort_category: None,
         }
     }
 }
@@ -1774,17 +1778,18 @@ impl Downloads {
                 (
                     r.base_folder.clone().unwrap_or_else(|| r.folder.clone()),
                     r.requested_name.clone(),
+                    r.sort_category.clone(),
                     r.extract_audio,
                     r.stream.is_some(),
                 )
             })
         });
-        let Some((base, req_name, extract_audio, is_stream)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
         let type_folder = self.resolve_sort_folder_name(
-            None,
+            sort_cat.as_deref(),
             Some(effective_name),
             content_type,
             extract_audio,
@@ -2114,22 +2119,10 @@ impl Downloads {
             .map(sanitize_filename)
             .map(|n| if mp3 { mp3_file_name(&n) } else { n });
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
-        let (folder, stored_base, sort_pending, sorted_into, sort_fallback) = if should_sort {
-            if let Some(tf) = self.resolve_sort_folder_name(
-                opts.category.as_deref(),
-                requested_name.as_deref(),
-                None,
-                opts.extract_audio,
-                opts.stream.is_some(),
-            ) {
-                let (dir, into, fb) = crate::relocate::resolve_type_subfolder(Path::new(&base_folder), &tf)
-                    .map_err(|_| EngineError::new(ErrorCode::DiskFull, "Not enough free storage space"))?;
-                (dir.to_string_lossy().into_owned(), Some(base_folder.clone()), false, into, fb)
-            } else {
-                (base_folder.clone(), Some(base_folder.clone()), true, None, false)
-            }
+        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
+            (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
         } else {
-            (base_folder.clone(), None, false, None, false)
+            (base_folder.clone(), None, false, None, None, false)
         };
         let url_str = clean.to_string();
         let block = self.first_block();
@@ -2182,6 +2175,7 @@ impl Downloads {
                 sort_pending,
                 sorted_into,
                 sort_fallback,
+                sort_category,
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
@@ -6231,15 +6225,22 @@ mod sort_tests {
         cfg.folders.music = "Tunes".into();
         dl.set_sort_config(cfg);
 
-        // 1. Known from options name + custom folder name.
+        // 1. Sort decision and folder creation wait until probe/first byte (paused add creates no folder yet).
         let a1 = dl
             .add("http://127.0.0.1:9/x", r#"{"paused":true,"name":"clip.mp4"}"#)
             .unwrap();
         let r1 = dl.inner.lock().records.get(&a1.id).cloned().unwrap();
-        assert_eq!(PathBuf::from(&r1.folder), dir.join("Films"));
-        assert_eq!(r1.sorted_into.as_deref(), Some("Films"));
+        assert_eq!(PathBuf::from(&r1.folder), dir);
+        assert!(r1.sort_pending);
+        assert_eq!(r1.sorted_into, None);
         assert!(!r1.sort_fallback);
-        assert!(!r1.sort_pending);
+        assert!(!dir.join("Films").exists());
+        dl.finalize_pending_sort(&a1.id, "clip.mp4", None).unwrap();
+        let r1_done = dl.inner.lock().records.get(&a1.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&r1_done.folder), dir.join("Films"));
+        assert_eq!(r1_done.sorted_into.as_deref(), Some("Films"));
+        assert!(!r1_done.sort_fallback);
+        assert!(!r1_done.sort_pending);
 
         // 2. Explicit sort=false keeps the root folder.
         let a2 = dl
@@ -6272,11 +6273,15 @@ mod sort_tests {
         assert!(!r3.sort_fallback);
         assert!(final_path(&dir.join("Tunes"), "track.mp3").is_file());
 
-        // 4. Unwritable type folder (file blocking folder creation) falls back cleanly to root.
+        // 4. Unwritable type folder falls back cleanly when probe/first-byte resolves it (never at Add).
         std::fs::write(dir.join("Documents"), b"blocker").unwrap();
         let a4 = dl
             .add("http://127.0.0.1:9/z", r#"{"paused":true,"name":"book.pdf"}"#)
             .unwrap();
+        let r4_pre = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
+        assert!(r4_pre.sort_pending);
+        assert!(!r4_pre.sort_fallback);
+        dl.finalize_pending_sort(&a4.id, "book.pdf", None).unwrap();
         let r4 = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
         assert_eq!(PathBuf::from(&r4.folder), dir);
         assert_eq!(r4.sorted_into.as_deref(), Some("Documents"));

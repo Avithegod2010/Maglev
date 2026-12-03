@@ -320,6 +320,7 @@ export default function AddDownloadScreen() {
     rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
   });
   const previewCategoryId = !folderPath && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
+  const explicitCategoryId = previewCategoryId && previewCategoryId !== 'other' ? previewCategoryId : null;
 
   const onChangeText = (next: string) => {
     token.current++;
@@ -387,7 +388,8 @@ export default function AddDownloadScreen() {
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...(renamed ? { name: renamed } : {}),
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(previewCategoryId ? { category: previewCategoryId } : {}),
+        sort: !folderPath && sortEnabled,
+        ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
         segments: parts,
       });
       if (res.ok) {
@@ -438,7 +440,7 @@ export default function AddDownloadScreen() {
         pageUrl: urlRef.current,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(previewCategoryId ? { category: previewCategoryId } : {}),
+        sort: !folderPath && sortEnabled,
         ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
       });
       if (res.ok) {

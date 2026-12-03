@@ -1598,12 +1598,15 @@ impl MaglevEngine {
         source: &str,
         options_json: &str,
     ) -> Result<AddResult, EngineError> {
-        let opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
+        let mut opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
             AddOptions::default()
         } else {
             serde_json::from_str(options_json)
                 .map_err(|_| EngineError::internal("The download options couldn't be read"))?
         };
+        if opts.sort.is_none() {
+            opts.sort = Some(self.config.lock().sort_by_type.enabled);
+        }
         let src = parse_source(source)?;
         let now = now_secs();
 
@@ -4480,6 +4483,33 @@ mod tests {
         assert!(engine.find(mhash).is_some(), "the moving torrent was forgotten");
 
         engine.moves.lock().clear();
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn magnet_pending_captures_sort_setting_at_add_time() {
+        let base = std::env::temp_dir().join(format!("maglev-magnet-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true}}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let added = engine
+            .add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", r#"{"paused":true}"#)
+            .unwrap();
+        let off_cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":false}}"#;
+        engine.apply_config(off_cfg).unwrap();
+        let pending_sort = engine
+            .meta
+            .lock()
+            .get(&added.id)
+            .and_then(|m| m.pending.as_ref().and_then(|p| p.sort));
+        assert_eq!(pending_sort, Some(true));
+
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }

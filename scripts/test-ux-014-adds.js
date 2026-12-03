@@ -20,11 +20,11 @@ check(/useEngineNotice/.test(host) && /<Banner/.test(host) && /dismissNotice/.te
 check(/useSafeAreaInsets/.test(host), 'NoticeHost is safe-area aware');
 
 const saveTo = read('components/browser/SaveToRow.tsx');
-check(/pickFolder/.test(saveTo) && !/pickDownloadFolder/.test(saveTo) && /Save to/.test(saveTo) && /Change/.test(saveTo), 'SaveToRow picks a folder with Save to / Change');
+check(/pickDownloadFolder/.test(saveTo) && /Save to/.test(saveTo) && /Change/.test(saveTo), 'SaveToRow picks a folder with Save to / Change');
 for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
   const s = read(f);
   check(/mobileDataLine/.test(s) && /onMeteredNetwork/.test(s) && /wifiOnly/.test(s), `${f} shows the mobile-data note`);
-  // The found-file sheet uses SaveToChoice (this download only); the stream sheet uses SaveToRow (pickFolder, this download only).
+  // The found-file sheet picks a folder for this download only (SaveToChoice, R5). The stream sheet still uses the global picker.
   check(f.endsWith('FoundDownload.tsx') ? /<SaveToChoice/.test(s) : /<SaveToRow/.test(s), `${f} has a Save to / Change folder row`);
 }
 

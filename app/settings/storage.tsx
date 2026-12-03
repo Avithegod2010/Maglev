@@ -90,10 +90,7 @@ export default function StorageSettings() {
         <Banner
           tone="warning"
           title={sortByTypeCopy.unwritableBanner.title(unwritableFolder.name)}
-          body={sortByTypeCopy.unwritableBanner.body(
-            DEFAULT_SORT_FOLDERS[unwritableFolder.id].toLowerCase(),
-            rootLeaf,
-          )}
+          body={sortByTypeCopy.unwritableBanner.body(rootLeaf)}
           actionLabel={sortByTypeCopy.unwritableBanner.action}
           onAction={() => setEditingCategory(unwritableFolder.id)}
         />

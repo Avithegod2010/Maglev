@@ -92,7 +92,8 @@ const DEFAULT_FOLDER_NAMES: [&str; 7] = [
 ];
 
 /// Cleans one folder name segment using the same rules as `subfolderName`: strips control chars,
-/// path separators and reserved characters, removes `..`, drops leading dots, caps at 64 chars.
+/// path separators and reserved characters, removes `..`, drops leading dots, caps at 64 chars
+/// and 200 UTF-8 bytes so multi-byte emoji stay well below Android/Linux filename byte limits.
 pub fn clean_folder_name(input: &str) -> String {
     let mut cleaned: String = input
         .chars()
@@ -108,7 +109,15 @@ pub fn clean_folder_name(input: &str) -> String {
     }
     let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim().trim_start_matches('.').trim();
-    let capped: String = trimmed.chars().take(64).collect();
+    let mut capped = String::new();
+    let mut chars = 0usize;
+    for ch in trimmed.chars() {
+        if chars >= 64 || capped.len() + ch.len_utf8() > 200 {
+            break;
+        }
+        capped.push(ch);
+        chars += 1;
+    }
     capped.trim_end_matches(['.', ' ']).to_string()
 }
 
@@ -553,5 +562,12 @@ mod tests {
         assert_eq!(bad.sort_by_type.folders.music, "Music");
         assert_eq!(bad.sort_by_type.folders.documents, "Documents");
         assert_eq!(bad.sort_by_type.folders.other, "Other");
+
+        // 70 4-byte emoji (280 bytes) are capped cleanly on char boundary <= 200 bytes.
+        let emoji = "🎬".repeat(70);
+        let truncated = clean_folder_name(&emoji);
+        assert!(truncated.len() <= 200);
+        assert!(truncated.chars().count() <= 64);
+        assert_eq!(truncated.chars().count(), 50);
     }
 }

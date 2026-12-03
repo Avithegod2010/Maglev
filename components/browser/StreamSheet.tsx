@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, maglevEngine, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
+import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -19,7 +19,6 @@ import { pageUrlOption } from './pageUrlOption';
 import { audioLabel, buildSelection, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
-import { categoryIdForFolder } from '../../utils/sortDestination';
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
@@ -61,8 +60,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const [message, setMessage] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [tries, setTries] = useState(0);
-  const [pickedFolder, setPickedFolder] = useState<{ path: string; label: string } | null>(null);
-  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   const token = useRef(0);
   const editedRef = useRef(false);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
@@ -79,7 +76,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     setMessage(null);
     setVariantId(null);
     setAudioId(null);
-    setPickedFolder(null);
     const initial = preferredStreamName({
       pageTitle,
       itemPageTitle: item.pageTitle,
@@ -147,26 +143,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
-
-  useEffect(() => {
-    if (!item || !sortEnabled || pickedFolder) {
-      setPreviewFolder(null);
-      return;
-    }
-    let alive = true;
-    const base = sanitizeFileName(name.trim()) || 'stream';
-    maglevEngine
-      .sortPreview({ name: /\.[a-z0-9]{1,5}$/i.test(base) ? base : `${base}.mp4` })
-      .then((r) => {
-        if (alive) setPreviewFolder(r.known ? r.folder : null);
-      })
-      .catch(() => {
-        if (alive) setPreviewFolder(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [item, name, sortEnabled, sortFolders, pickedFolder]);
+  const previewFolder = sortEnabled ? (variant && variant.height === null ? sortFolders.music : sortFolders.videos) : null;
 
   if (!it) return null;
   const adding = phase === 'adding';
@@ -182,13 +159,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     const ok = accepted.current;
     const startUrl = ok?.url ?? it.url;
     const headers = await downloadHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
-    const categoryId = !pickedFolder && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
     const res = await startDownload(startUrl, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
-      ...(pickedFolder ? { folder: pickedFolder.path } : {}),
-      ...(categoryId ? { category: categoryId } : {}),
+      sort: sortEnabled,
       stream: buildSelection(probe.kind, probe, variant, audioId),
     });
     if (res.ok) {
@@ -271,8 +246,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               accessibilityLabel="File name"
             />
             <SaveToRow
-              folderLabel={pickedFolder?.label ?? null}
-              onPickFolder={setPickedFolder}
               previewFolder={previewFolder}
               disabled={adding}
               onError={setMessage}

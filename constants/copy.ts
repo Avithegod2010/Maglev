@@ -653,8 +653,8 @@ export const sortByTypeCopy = {
   },
   unwritableBanner: {
     title: (folderName: string) => `${folderName} folder can't be used`,
-    body: (typeLower: string, rootName: string) =>
-      `New ${typeLower} go straight into ${rootName} instead. Rename the folder or check it in Files.`,
+    body: (rootName: string) =>
+      `New downloads for this type go straight into ${rootName} instead. Rename the folder or check it in Files.`,
     action: 'Rename',
   },
   renameSheet: {
@@ -674,7 +674,6 @@ export const sortByTypeCopy = {
     torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
     pickedWhenItStarts: 'Folder: picked when it starts',
     batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
-    oneDownloadCustom: 'Only for this download. Your default folder stays as it is.',
     unwritableFallback: (folderName: string, rootName: string) =>
       `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
   },

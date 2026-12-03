@@ -177,6 +177,8 @@ object EngineHost {
     private const val QUIET_COMPLETION_MS = 30_000L
     /** Latest summary for the Quick Settings tile. Null until the first poll after init. */
     @Volatile private var lastSummary: TransferSummary? = null
+    @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
+    @Volatile private var typeFoldersProbed = false
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
     private var autoExitFired = false
@@ -301,12 +303,12 @@ object EngineHost {
             lastPushedLimits = null
             evaluateGovernance(force = false)
             startPolling()
-            emitStorageStatus()
+            emit("onStorageStatus", storageStatus(probeTypes = true))
             val out = LinkedHashMap<String, Any?>(applied)
             out["ok"] = true
             out["alreadyRunning"] = true
             startWarning?.let { out["config_warning"] = it }
-            out["storage"] = storageStatus()
+            out["storage"] = storageStatus(probeTypes = false)
             return out
         }
         return startEngine(configJson)
@@ -348,8 +350,9 @@ object EngineHost {
         call { NativeCore.nativeSetTransfersAllowed(true, REASON_STARTUP) }
         startPolling()
         pollNow()
-        emitStorageStatus()
-        return LinkedHashMap(res).apply { put("storage", storageStatus()) }
+        val st = storageStatus(probeTypes = true)
+        emit("onStorageStatus", st)
+        return LinkedHashMap(res).apply { put("storage", st) }
     }
 
     /**
@@ -660,7 +663,7 @@ object EngineHost {
             }
         }
         if (initialized) {
-            ioScope.launch { checkSafPermission()?.let { emitStorageStatus() } }
+            ioScope.launch { checkSafPermission()?.let { emitStorageStatus(probeTypes = true) } }
         }
     }
 
@@ -1003,10 +1006,12 @@ object EngineHost {
                     val files = Json.list(d["files"]).filter { it["included"] != false }
                     size = files.sumOf { Json.long(it["length"]) }
                     @Suppress("UNCHECKED_CAST")
-                    val folder = (d["snapshot"] as? Map<String, Any?>)?.get("output_folder") as? String
+                    val snap = d["snapshot"] as? Map<String, Any?>
+                    val folder = snap?.get("output_folder") as? String
+                    val sortedInto = snap?.get("sorted_into") as? String
                     val rel = files.singleOrNull()?.get("path") as? String
                     if (folder != null && rel != null) {
-                        val uri = viewUri(c, folder, rel)
+                        val uri = viewUri(c, folder, rel, id, sortedInto)
                         if (uri != null) open = Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(rel))
                     }
                 }
@@ -1017,8 +1022,15 @@ object EngineHost {
         }
     }
 
+    /** Returns candidate relative SAF paths (sorted prefix first, then bare [rel]). */
+    private fun safRelCandidates(c: Context, key: String, rel: String, sortedInto: String? = null): List<String> {
+        val prefix = StorageManager.copiedPrefix(c, key)?.takeIf { it.isNotEmpty() }
+            ?: sortedInto?.takeIf { it.isNotBlank() && !StorageManager.hasSortFallback(c, key) }
+        return if (prefix != null && !rel.startsWith("$prefix/")) listOf("$prefix/$rel", rel) else listOf(rel)
+    }
+
     /** Same resolution as FileActions.openFile: FileProvider for a POSIX path, else the SAF tree. */
-    private fun viewUri(c: Context, folder: String, rel: String): Uri? {
+    private fun viewUri(c: Context, folder: String, rel: String, key: String? = null, sortedInto: String? = null): Uri? {
         val f = File(folder, rel)
         if (f.exists()) {
             return try {
@@ -1028,7 +1040,12 @@ object EngineHost {
             }
         }
         val tree = StorageManager.customUri(c) ?: return null
-        return SafStorageManager.findInTree(c, Uri.parse(tree), rel)?.uri
+        val parsed = Uri.parse(tree)
+        val candidates = if (key != null) safRelCandidates(c, key, rel, sortedInto) else listOf(rel)
+        for (cand in candidates) {
+            SafStorageManager.findInTree(c, parsed, cand)?.uri?.let { return it }
+        }
+        return null
     }
 
     /** Summary for the Quick Settings tile, or null when the engine is not running. */
@@ -1318,6 +1335,12 @@ object EngineHost {
 
     fun cancelResolve(infoHash: String): Map<String, Any?> = call { NativeCore.nativeCancelResolve(infoHash) }
 
+    private fun currentSortEnabled(): Boolean {
+        if (!NativeCore.loaded) return false
+        val eff = call { NativeCore.nativeGetEffectiveConfig() }
+        return (eff["sort_by_type"] as? Map<*, *>)?.get("enabled") == true
+    }
+
     fun addTorrent(source: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val (src, failure) = localizeSource(source)
@@ -1326,8 +1349,9 @@ object EngineHost {
         val explicitFolder = (opts["output_folder"] as? String)?.trim()?.isNotEmpty() == true
         if (!explicitFolder && c != null) {
             opts["output_folder"] = StorageManager.activeTarget(c).path
-        } else if (explicitFolder && !opts.containsKey("sort")) {
-            opts["sort"] = false
+        }
+        if (!opts.containsKey("sort")) {
+            opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         pollNow()
@@ -1430,7 +1454,9 @@ object EngineHost {
     fun removeFiles(id: String, indices: List<Int>): Map<String, Any?> {
         // Resolve the paths first; the detail still lists skipped files afterwards, but this keeps the order obvious.
         val located = call { NativeCore.nativeGetDetail(id) }
-        val folder = ((located["snapshot"] as? Map<*, *>)?.get("output_folder")) as? String
+        val snap = located["snapshot"] as? Map<*, *>
+        val folder = snap?.get("output_folder") as? String
+        val sortedInto = snap?.get("sorted_into") as? String
         val rels = if (isOk(located)) {
             Json.list(located["files"])
                 .filter { f -> indices.contains((f["index"] as? Number)?.toInt()) }
@@ -1448,8 +1474,10 @@ object EngineHost {
             if (treeStr != null) {
                 val tree = android.net.Uri.parse(treeStr)
                 for (rel in rels) {
-                    if (!SafStorageManager.deleteFromTree(c, tree, rel)) {
-                        Log.w(TAG, "could not delete the copy of $rel from the chosen folder")
+                    val candidates = safRelCandidates(c, id, rel, sortedInto)
+                    val target = candidates.firstOrNull { SafStorageManager.findInTree(c, tree, it) != null } ?: rel
+                    if (!SafStorageManager.deleteFromTree(c, tree, target)) {
+                        Log.w(TAG, "could not delete the copy of $target from the chosen folder")
                         lastCopyError = "Couldn't delete a file from your chosen folder"
                     }
                 }
@@ -2226,12 +2254,14 @@ object EngineHost {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
         val rawFolder = opts["folder"] as? String
+        val explicitFolder = rawFolder != null && rawFolder.trim().isNotEmpty()
         if (opts["folder"] == null && c != null) {
             opts["folder"] = StorageManager.activeTarget(c).path
         } else if (rawFolder != null && rawFolder.trim().isEmpty() && c != null) {
             opts["folder"] = StorageManager.activeTarget(c).path
-        } else if (rawFolder != null && rawFolder.trim().isNotEmpty() && !opts.containsKey("sort")) {
-            opts["sort"] = false
+        }
+        if (!opts.containsKey("sort")) {
+            opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
         // An MP3's cover is copied to a file of this download's own: the caller may hand over the shared thumbnail, which
         // the list still shows after the download is gone and which another download may use too.
@@ -2433,7 +2463,7 @@ object EngineHost {
             val folder = d["folder"] as? String
             // Open for the finished file: its staged path, else the copy Maglev made in the user's folder.
             val open = try {
-                val uri = (if (folder != null) viewUri(c, folder, name) else null)
+                val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, d["sorted_into"] as? String) else null)
                     ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
                 if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
             } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
@@ -2453,6 +2483,15 @@ object EngineHost {
     }
 
     private fun probeTypeFolders(c: Context, rootPath: String, safLost: Boolean): List<Map<String, Any?>> {
+        if (safLost) return emptyList()
+        val treeUri = StorageManager.customUri(c)?.let { android.net.Uri.parse(it) }
+        val rootDir = File(rootPath)
+        // If the root folder itself is broken or read-only, don't blame any individual type folder.
+        if (treeUri != null) {
+            if (!SafStorageManager.isRootWritable(c, treeUri)) return emptyList()
+        } else if (!rootDir.exists() || !rootDir.isDirectory || !rootDir.canWrite()) {
+            return emptyList()
+        }
         val defaults = listOf(
             "videos" to "Videos",
             "music" to "Music",
@@ -2468,26 +2507,32 @@ object EngineHost {
         } else {
             null
         }
-        val treeUri = StorageManager.customUri(c)?.let { android.net.Uri.parse(it) }
-        val rootDir = File(rootPath)
+        val posixChildren = if (treeUri == null) rootDir.listFiles() else null
         return defaults.map { (id, def) ->
             val name = (configured?.get(id) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: def
-            val usable = when {
-                safLost -> true
-                treeUri != null -> SafStorageManager.isTypeFolderUsable(c, treeUri, name)
-                else -> {
-                    val sub = File(rootDir, name)
-                    !sub.exists() || (sub.isDirectory && sub.canWrite())
-                }
+            val usable = if (treeUri != null) {
+                SafStorageManager.isTypeFolderUsable(c, treeUri, name)
+            } else {
+                val sub = posixChildren?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                    ?: File(rootDir, name)
+                !sub.exists() || (sub.isDirectory && sub.canWrite())
             }
             linkedMapOf("id" to id, "name" to name, "usable" to usable)
         }
     }
 
-    fun storageStatus(): Map<String, Any?> {
+    fun storageStatus(probeTypes: Boolean = true): Map<String, Any?> {
         val c = ctx ?: return linkedMapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE")
         val t = StorageManager.activeTarget(c)
         val safLost = checkSafPermission() == true
+        val typeFolders = if (probeTypes || !typeFoldersProbed) {
+            probeTypeFolders(c, t.path, safLost).also {
+                cachedTypeFolders = it
+                typeFoldersProbed = true
+            }
+        } else {
+            cachedTypeFolders
+        }
         val m = linkedMapOf<String, Any?>(
             "ok" to true,
             "path" to t.path,
@@ -2496,13 +2541,13 @@ object EngineHost {
             "mode" to t.mode,
             "uri" to t.treeUri,
             "displayName" to StorageManager.customName(c),
-            "typeFolders" to probeTypeFolders(c, t.path, safLost),
+            "typeFolders" to typeFolders,
         )
         lastCopyError?.let { m["copyError"] = it }
         return m
     }
 
-    fun emitStorageStatus() = emit("onStorageStatus", storageStatus())
+    fun emitStorageStatus(probeTypes: Boolean = false) = emit("onStorageStatus", storageStatus(probeTypes))
 
     /**
      * Once per process, removes the temp documents an interrupted SAF copy left behind. It deletes only the URIs Maglev
@@ -2643,9 +2688,14 @@ object EngineHost {
         val created = outcome.uri
         if (error == null && created != null) {
             val target = outcome.name ?: name
-            val copiedRel = if (!outcome.fellBackToRoot && !sortedInto.isNullOrBlank()) "$sortedInto/$target" else target
+            val actualSub = outcome.resolvedSubfolder?.takeIf { it.isNotEmpty() }
+                ?: sortedInto?.takeIf { !it.isNullOrBlank() }
+            val copiedRel = if (!outcome.fellBackToRoot && actualSub != null) "$actualSub/$target" else target
             StorageManager.markCopied(c, key, folder, tree.toString())
             StorageManager.markCopiedUri(c, key, created.toString())
+            if (!outcome.fellBackToRoot && actualSub != null) {
+                StorageManager.markCopiedPrefix(c, key, actualSub)
+            }
             StorageManager.clearPendingFinal(c, key)
             if (outcome.fellBackToRoot) {
                 StorageManager.markSortFallback(c, key)
@@ -2665,21 +2715,24 @@ object EngineHost {
         emitStorageStatus()
     }
 
-    /** Resolves (outputFolder, relPath) for a torrent file, or null. Blocking. */
-    private fun fileLocation(id: String, fileIndex: Int): Pair<String, String>? {
+    /** Resolves (outputFolder, relPath, sortedInto) for a torrent file, or null. Blocking. */
+    private fun fileLocation(id: String, fileIndex: Int): Triple<String, String, String?>? {
         val d = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(d)) return null
         @Suppress("UNCHECKED_CAST")
-        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("output_folder") as? String ?: return null
+        val snap = d["snapshot"] as? Map<String, Any?> ?: return null
+        val folder = snap["output_folder"] as? String ?: return null
+        val sortedInto = snap["sorted_into"] as? String
         val rel = Json.list(d["files"]).firstOrNull { (it["index"] as? Number)?.toInt() == fileIndex }?.get("path") as? String
             ?: return null
-        return folder to rel
+        return Triple(folder, rel, sortedInto)
     }
 
-    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String) -> String?): Map<String, Any?> {
+    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String, String?) -> String?): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val loc = fileLocation(id, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
-        val err = act(c, loc.first, loc.second)
+        val sortedRel = safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
+        val err = act(c, loc.first, loc.second, sortedRel)
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 

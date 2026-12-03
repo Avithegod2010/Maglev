@@ -348,6 +348,7 @@ export default function AddTorrentScreen() {
         filePriorities,
         paused,
         outputFolder: folder?.uri ?? null /* null: the default folder; a picked folder is this download only */,
+        sort: !folder && settings.storage.sortByType.enabled,
         ...(categoryId ? { category: categoryId } : {}),
       });
     } catch (e) {
@@ -389,7 +390,12 @@ export default function AddTorrentScreen() {
     token.current++; // the pending resolveMetadata result (CANCELLED) is ignored
     let res;
     try {
-      res = await maglevEngine.addTorrent(source, { onlyFiles: null, filePriorities: null, outputFolder: folder?.uri ?? null });
+      res = await maglevEngine.addTorrent(source, {
+        onlyFiles: null,
+        filePriorities: null,
+        outputFolder: folder?.uri ?? null,
+        sort: !folder && settings.storage.sortByType.enabled,
+      });
     } catch (e) {
       setStarting(false);
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
