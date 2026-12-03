@@ -299,6 +299,20 @@ export const empty = {
   },
 } as const;
 
+/** The Filter files box and its All/None buttons on Add torrent. Short labels and button names, not sentences. */
+export const addTorrentFilterCopy = {
+  placeholder: 'Filter files',
+  clear: 'Clear file filter',
+  label: 'Filter files by name',
+  clearButton: 'Clear filter',
+  match: 'match',
+  matches: 'matches',
+  selectAllMatching: 'Select all matching files',
+  selectAll: 'Select all files',
+  deselectAllMatching: 'Deselect all matching files',
+  deselectAll: 'Deselect all files',
+} as const;
+
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
 /** The full-screen address surface while the address bar is being edited. */
 export const addressCopy = {
