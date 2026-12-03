@@ -374,6 +374,8 @@ object EngineHost {
         try {
             com.maglev.engine.videosites.signin.SignInFiles.sweep(c)
             com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
+            com.maglev.engine.videosites.signin.SignInStore.sweepTmp(c)
+            com.maglev.engine.videosites.VideoWork.sweepTmp(c)
         } catch (t: Throwable) {
             Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
         }
