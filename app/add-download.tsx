@@ -4,7 +4,7 @@ import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/pref
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -24,6 +24,8 @@ import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
+import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
+import { isSignInCode } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -33,7 +35,7 @@ import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorEndsHere, errorOffersBrowser,
   isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
-  type SoundQuality, type VideoSiteInfo,
+  type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
@@ -79,6 +81,11 @@ export default function AddDownloadScreen() {
   const [pageRead, setPageRead] = useState(false);
   // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
   const [siteCode, setSiteCode] = useState<string | null>(null);
+  // The site (and where an account would have come from) the read's error names, for the sign-in block.
+  const [siteDetails, setSiteDetails] = useState<VideoSiteErrorDetails | null>(null);
+  // What the last read said about your account: the next-time question asks only after a read that used it.
+  const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
+  const nextTime = useNextTimeQuestion(signInUse);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   const [folderLabel, setFolderLabel] = useState<string | null>(null);
@@ -122,6 +129,8 @@ export default function AddDownloadScreen() {
     token.current++;
     cancelRead();
     setSiteCode(null);
+    setSiteDetails(null);
+    setSignInUse(null);
     startingRef.current = false;
     setMessage(null);
     setErrorView(null);
@@ -144,7 +153,7 @@ export default function AddDownloadScreen() {
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false): Promise<boolean> => {
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
     setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -163,7 +172,7 @@ export default function AddDownloadScreen() {
           }, PAGE_READ_MS);
         })
       : null;
-    const answer = maglevEngine.videoSitesResolve(input, readId, fresh);
+    const answer = maglevEngine.videoSitesResolve(input, readId, fresh, signIn);
     const res = deadline ? await Promise.race([answer, deadline]) : await answer;
     if (timer) clearTimeout(timer);
     if (readIdRef.current === readId) readIdRef.current = null;
@@ -179,6 +188,7 @@ export default function AddDownloadScreen() {
         info = null;
       }
       if (info && info.options.length > 0) {
+        setSignInUse(res.signIn ?? null);
         setSite(info);
         setOptionId(info.options[0].id);
         setSoundOverride(null);
@@ -199,8 +209,9 @@ export default function AddDownloadScreen() {
     }
     // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
     // gets its own message. Every other failure is "no video here" and ends as a page link always did.
-    if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '')) return false;
+    if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
+    setSiteDetails(res.details ?? null);
     setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
@@ -210,7 +221,7 @@ export default function AddDownloadScreen() {
   }, []);
 
   const submit = useCallback(
-    async (raw: string, allowLan = false, fresh = false) => {
+    async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
       const input = normalizeIncoming(raw);
       // A magnet or a .torrent link is a torrent: hand it to Add torrent instead of refusing it.
       if (isTorrentSource(input)) {
@@ -239,7 +250,7 @@ export default function AddDownloadScreen() {
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
       if (isVideoLink(input)) {
-        await readSite(input, mine, false, fresh);
+        await readSite(input, mine, false, fresh, signIn);
         return;
       }
       setPhase('probing');
@@ -543,6 +554,21 @@ export default function AddDownloadScreen() {
       </Screen>
     );
   }
+  if (phase === 'error' && siteCode && isSignInCode(siteCode)) {
+    return (
+      <Screen title="Add a link" onBack={close} scroll>
+        <SignInErrorBlock
+          code={siteCode}
+          details={siteDetails}
+          pageUrl={urlRef.current}
+          onTryWithAccount={() => void submit(urlRef.current, false, true, 'on')}
+          onRetry={() => void submit(urlRef.current, false, true, 'auto')}
+          onClose={() => setPhase('input')}
+          below={<Button label="Paste another link" variant="ghost" fullWidth onPress={() => { setText(''); void handlePaste(); }} />}
+        />
+      </Screen>
+    );
+  }
   if (phase === 'error' && readerOld) {
     return (
       <Screen title="Add a link" onBack={close}>
@@ -633,6 +659,7 @@ export default function AddDownloadScreen() {
             />
           </View>
         ) : null}
+        {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
           <ExperimentalTag />
