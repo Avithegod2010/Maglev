@@ -251,18 +251,22 @@ section { padding: 56px 0; }
 .crumbs ol { align-items: center; }
 .crumbs a { display: inline-flex; align-items: center; min-height: 44px; color: var(--copy); }
 .cmp-full { padding-top: 32px; }
-.notes { margin: 20px 0 0; padding-left: 1.4em; font-size: 0.875rem; color: var(--copy); }
+.src-toggle { margin-top: 20px; }
+.src-toggle .notes { margin-top: 8px; }
+.src-toggle .src-h { margin-top: 24px; }
+.src-toggle .src-h:first-child { margin-top: 8px; }
+.notes { margin: 20px 0 0; padding-left: 1.4em; font-size: 0.875rem; color: var(--copy); overflow-wrap: anywhere; }
 .notes li { margin-top: 6px; }
 .notes b { color: var(--text); }
 .src-h { margin-top: 36px; font-size: 1.125rem; }
-.sources { margin: 10px 0 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--copy); }
+.sources { margin: 10px 0 0; padding: 0; list-style: none; font-size: 0.875rem; color: var(--copy); overflow-wrap: anywhere; }
 .sources li { padding: 10px 0; border-bottom: 1px solid var(--hairline); }
 .sources .kind { color: var(--muted); }
 .prose-sec { padding-top: 24px; }
 .prose .h2 { margin-top: 40px; }
 .prose .h2:first-child { margin-top: 0; }
-.prose p { margin-top: 12px; color: var(--copy); }
-.alt-list { margin: 12px 0 0; padding: 0; list-style: none; color: var(--copy); }
+.prose p { margin-top: 12px; color: var(--copy); overflow-wrap: anywhere; }
+.alt-list { margin: 12px 0 0; padding: 0; list-style: none; color: var(--copy); overflow-wrap: anywhere; }
 .alt-list li { padding: 12px 0; border-bottom: 1px solid var(--hairline); }
 .alt-list a { color: var(--text); }
 .cta-card p { margin-top: 8px; }
@@ -359,7 +363,7 @@ section { padding: 56px 0; }
 .faq summary::-webkit-details-marker { display: none; }
 .chev { color: var(--muted); transition: transform 0.2s ease; }
 details[open] .chev { transform: rotate(180deg); }
-.a { padding: 0 4px 18px; max-width: 66ch; }
+.a { padding: 0 4px 18px; max-width: 66ch; overflow-wrap: anywhere; }
 
 /* Maker */
 .maker { padding-top: 0; }

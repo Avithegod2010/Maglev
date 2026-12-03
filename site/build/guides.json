@@ -7,7 +7,7 @@
       "title": "YouTube downloader for Android, free and open source",
       "description": "Download YouTube videos and Shorts on Android with Maglev. Paste a link, pick a quality, save. Free, open source, no ads, no account.",
       "h1": "YouTube downloader for Android",
-      "answer": "Maglev is a free, open source YouTube downloader for Android. Share or paste a YouTube video or Shorts link, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads, with pause and resume, into Download/Maglev. No ads, no account.",
+      "answer": "Maglev is a free, open source YouTube downloader for Android. Share or paste a YouTube video or Shorts link, and a card opens right away, over the app you were in. Tap Download, or pick from up to 8 qualities, Audio only or MP3. It downloads, with pause and resume, into Download/Maglev. No ads, no account needed.",
       "stepsTitle": "How to download a YouTube video on Android",
       "steps": [
         [
@@ -20,7 +20,7 @@
         ],
         [
           "Pick a quality",
-          "Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities. Tap the one you want."
+          "Maglev reads the video on your phone with yt-dlp and shows up to 8 qualities, up to 4K. Tap the one you want."
         ],
         [
           "Watch it download",
@@ -37,7 +37,7 @@
       "limits": [
         "Live streams can't be saved.",
         "Protected video can't be saved. Maglev never gets around DRM.",
-        "A video behind a sign-in, such as an age-gated or private one, may not download. Maglev says \"needs sign-in\" when that happens.",
+        "Age-restricted and members-only videos need your account: sign in to YouTube in Maglev's browser, and Maglev uses it for that video.",
         "Maglev is not on Google Play. Install it from GitHub, Obtainium or another source listed on the home page."
       ],
       "faq": [
@@ -51,7 +51,7 @@
         ],
         [
           "What quality can I pick?",
-          "Maglev reads the video and shows up to 6 qualities. You pick one before the download starts. What is on offer depends on the video."
+          "Maglev reads the video and shows up to 8 qualities, up to 4K when the video has it. You pick one before the download starts, or let the card use your usual quality."
         ],
         [
           "Can Maglev download YouTube Shorts?",
@@ -59,7 +59,7 @@
         ],
         [
           "Can it download private or age-restricted videos?",
-          "Not reliably. A video behind a sign-in may not download, and Maglev tells you it needs sign-in. Live streams and protected video can't be saved."
+          "Yes. Maglev shows that the video needs your account. Sign in to YouTube in Maglev's browser, come back, and tap Try again with my account."
         ],
         [
           "Where are the videos saved?",
@@ -73,7 +73,7 @@
       "title": "Instagram Reels downloader for Android, free",
       "description": "Download public Instagram Reels and videos on Android with Maglev. Paste a link, pick a quality. Free, open source, no ads, no account.",
       "h1": "Instagram Reels downloader for Android",
-      "answer": "Maglev is a free, open source Instagram Reels downloader for Android. Share or paste the link of a public Reel or video, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads into Download/Maglev. Posts that need a sign-in may not download.",
+      "answer": "Maglev is a free, open source Instagram Reels downloader for Android. Share or paste the link of a Reel or video, and Maglev reads it with yt-dlp on your phone and shows up to 8 qualities. Pick one and it downloads into Download/Maglev. For posts that need your account, sign in to Instagram in Maglev's browser.",
       "stepsTitle": "How to download an Instagram Reel on Android",
       "steps": [
         [
@@ -86,7 +86,7 @@
         ],
         [
           "Pick a quality",
-          "Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities. Tap the one you want."
+          "Maglev reads the video on your phone with yt-dlp and shows up to 8 qualities. Tap the one you want."
         ],
         [
           "Watch it download",
@@ -100,15 +100,15 @@
         ]
       },
       "limits": [
-        "Many Instagram posts need a sign-in. Those may not download, and Maglev says \"needs sign-in\".",
-        "Private accounts can't be downloaded.",
+        "Many Instagram posts need your account. Sign in to Instagram in Maglev's browser, and Maglev uses it for those posts.",
+        "A private account's videos download only if your Instagram account can see them.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
         "Results vary by post. Public Reels and posts are the ones that can work."
       ],
       "faq": [
         [
           "Can Maglev download Instagram Reels?",
-          "Public Reels and posts, often yes. Paste the link, pick a quality and Maglev saves the video. Instagram asks many posts for a sign-in, and those may not download. Maglev says \"needs sign-in\" when that happens."
+          "Yes. Paste the link, pick a quality and Maglev saves the video. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
         ],
         [
           "Is this Instagram downloader free?",
@@ -116,7 +116,7 @@
         ],
         [
           "Can I download videos from a private account?",
-          "No. A private account's videos need a sign-in, and Maglev may not be able to download them."
+          "If your Instagram account follows it, yes. Sign in to Instagram in Maglev's browser, and Maglev can save the videos your account can see."
         ],
         [
           "Is Maglev safe, and is it open source?",
@@ -128,7 +128,7 @@
         ],
         [
           "Does it also work for Instagram posts, not only Reels?",
-          "Public videos in posts can work the same way: paste the link and pick a quality. Whether a post downloads depends on whether Instagram asks for a sign-in."
+          "Yes, the same way: paste the link and pick a quality. If Instagram asks for an account, sign in in Maglev's browser and try again."
         ]
       ]
     },
@@ -138,7 +138,7 @@
       "title": "X (Twitter) video downloader for Android, free",
       "description": "Download X (Twitter) videos on Android with Maglev. Paste the post link, pick a quality. Free, open source, no ads, no account.",
       "h1": "X (Twitter) video downloader for Android",
-      "answer": "Maglev is a free, open source X (Twitter) video downloader for Android. Share or paste the link of a post with a video, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads into Download/Maglev. Videos that need a sign-in may not download.",
+      "answer": "Maglev is a free, open source X (Twitter) video downloader for Android. Share or paste the link of a post with a video, and Maglev reads it with yt-dlp on your phone and shows up to 8 qualities. Pick one and it downloads into Download/Maglev. For videos that need your account, sign in to X in Maglev's browser.",
       "stepsTitle": "How to download a Twitter video on Android",
       "steps": [
         [
@@ -151,7 +151,7 @@
         ],
         [
           "Pick a quality",
-          "Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities. Tap the one you want."
+          "Maglev reads the video on your phone with yt-dlp and shows up to 8 qualities. Tap the one you want."
         ],
         [
           "Watch it download",
@@ -165,14 +165,14 @@
         ]
       },
       "limits": [
-        "A video behind a sign-in may not download. Maglev says \"needs sign-in\" when that happens.",
+        "A video that needs your account downloads after you sign in to X in Maglev's browser.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
         "Results vary by post and by video."
       ],
       "faq": [
         [
           "Can Maglev download X (Twitter) videos?",
-          "Public videos, often yes. Paste the post link, pick a quality and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so."
+          "Yes. Paste the post link, pick a quality and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again."
         ],
         [
           "Is this Twitter video downloader free?",

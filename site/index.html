@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maglev: free video, link and torrent downloader for Android</title>
-<meta name="description" content="Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.">
+<meta name="description" content="Free Android app that downloads YouTube, Instagram, X, Reddit, Vimeo and TikTok videos, multi-part files, magnets and torrents. Open source, no ads, no account. Android 7+.">
 <link rel="canonical" href="https://harshdayal.dev/maglev">
 <meta name="theme-color" content="#05070A">
 <meta name="color-scheme" content="dark">
@@ -20,7 +20,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
 <meta property="og:title" content="Maglev: free video, link and torrent downloader for Android">
-<meta property="og:description" content="Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.">
+<meta property="og:description" content="Free Android app that downloads YouTube, Instagram, X, Reddit, Vimeo and TikTok videos, multi-part files, magnets and torrents. Open source, no ads, no account. Android 7+.">
 <meta property="og:url" content="https://harshdayal.dev/maglev">
 <meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -29,7 +29,7 @@
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Maglev: free video, link and torrent downloader for Android">
-<meta name="twitter:description" content="Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.">
+<meta name="twitter:description" content="Free Android app that downloads YouTube, Instagram, X, Reddit, Vimeo and TikTok videos, multi-part files, magnets and torrents. Open source, no ads, no account. Android 7+.">
 <meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
 <meta name="twitter:image:alt" content="The Maglev pixel train logo next to the words: Download almost any link. One small app.">
 <script src="/maglev/assets/site.js" defer></script>
@@ -53,7 +53,7 @@
       "@id": "https://harshdayal.dev/maglev#webpage",
       "url": "https://harshdayal.dev/maglev",
       "name": "Maglev: free video, link and torrent downloader for Android",
-      "description": "Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.",
+      "description": "Free Android app that downloads YouTube, Instagram, X, Reddit, Vimeo and TikTok videos, multi-part files, magnets and torrents. Open source, no ads, no account. Android 7+.",
       "isPartOf": {
         "@id": "https://harshdayal.dev/maglev#website"
       },
@@ -67,7 +67,7 @@
         "height": 630
       },
       "datePublished": "2026-11-12",
-      "dateModified": "2026-12-02",
+      "dateModified": "2026-12-03",
       "author": {
         "@id": "https://harshdayal.dev/#person"
       },
@@ -97,7 +97,7 @@
       "operatingSystem": "Android 7.0 or later",
       "softwareVersion": "1.3",
       "datePublished": "2026-11-12",
-      "dateModified": "2026-12-02",
+      "dateModified": "2026-12-03",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -191,7 +191,7 @@
       "name": "Does Maglev have ads?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com, with no cookies and no identifiers. You can replace the list or turn the updates off in Settings."
+        "text": "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com (with jsDelivr fallback), with no cookies and no identifiers. You can replace the list or turn the updates off in Settings."
       }
     },
     {
@@ -215,7 +215,7 @@
       "name": "Does Maglev collect my data or use analytics?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and OpenRouter when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does."
+        "text": "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does."
       }
     },
     {
@@ -223,7 +223,7 @@
       "name": "Why isn't Maglev on the Google Play Store?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Not yet. A Google Play build is planned. Until then, install the APK from GitHub Releases, or add Maglev to Obtainium, which installs new versions from GitHub as they come out."
+        "text": "Not yet. A Google Play build is planned. Until then, install the APK from GitHub Releases, add Maglev to Obtainium, or get it from the Orion Store."
       }
     },
     {
@@ -247,7 +247,7 @@
       "name": "How do I download videos from websites on Android?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Paste or share the page's link to Maglev, pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download. Files that need the site's session still work, because Maglev uses the page's cookies for that download."
+        "text": "Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download with the page's cookies and referrer."
       }
     },
     {
@@ -279,7 +279,7 @@
       "name": "Can Maglev download YouTube videos?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Paste or share the link, pick a quality, and Maglev saves the video. Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. It updates yt-dlp by itself once a day on Wi-Fi (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved. A video behind a sign-in may not download, and Maglev says so. See the YouTube downloader guide."
+        "text": "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only or MP3. Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the YouTube downloader guide."
       }
     },
     {
@@ -287,7 +287,7 @@
       "name": "Can Maglev download subtitles?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev has 21 free sources with no account (the two broadest are on by default, regional ones are a switch away) and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes."
+        "text": "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name."
       }
     },
     {
@@ -295,7 +295,7 @@
       "name": "Can Maglev download Instagram Reels?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Public Reels and posts, often yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. Instagram asks many posts for a sign-in, and those may not download. Maglev says \"needs sign-in\" when that happens. See the Instagram Reels downloader guide."
+        "text": "Yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. See the Instagram Reels downloader guide."
       }
     },
     {
@@ -303,7 +303,7 @@
       "name": "Can Maglev download X (Twitter) videos?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Public videos, often yes. Paste or share the post's link, pick a quality, and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so. See the X (Twitter) video downloader guide."
+        "text": "Yes. Paste or share the post's link, pick a quality, and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again. See the X (Twitter) video downloader guide."
       }
     },
     {
@@ -316,10 +316,10 @@
     },
     {
       "@type": "Question",
-      "name": "Can Maglev save Instagram or X videos?",
+      "name": "Can Maglev save Instagram, X, Reddit, Vimeo or TikTok videos?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, for most public videos. Paste or share the link from Instagram, X or another video site and pick a quality. A video behind a sign-in may not download, and Maglev says so. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads. Protected video never saves, so results vary by site and by video."
+        "text": "Yes, for most videos. Paste or share the link and pick a quality. For a video that needs your account, sign in to the site in Maglev's browser and try again. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads."
       }
     },
     {
@@ -327,7 +327,7 @@
       "name": "Is there an ad-free browser for Android that downloads videos?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, Maglev's built-in browser is one. It blocks ads and trackers before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site."
+        "text": "Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing."
       }
     },
     {
@@ -343,7 +343,7 @@
       "name": "Is Maglev a good LibreTorrent or Flud alternative?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links and follows RSS feeds. It also downloads video links and files with resume, finds videos on web pages through an ad-free browser, and searches 40 built-in sources. The comparison page lists what each app's own page says."
+        "text": "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, and 40+ source torrent search. The comparison page lists what each app's own page says."
       }
     },
     {
@@ -351,7 +351,7 @@
       "name": "Can Maglev open magnet links and .torrent files?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Open them from your browser, a chat app, the clipboard or a share. You see every file in the torrent before it starts, and you can pick only the ones you want."
+        "text": "Yes. Open them from your browser, a chat app, the clipboard or a share (including multiple .torrent files at once). You see every file in the torrent before it starts, and you can pick only the ones you want."
       }
     },
     {
@@ -359,7 +359,7 @@
       "name": "Where can I find torrents to download?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "In Maglev's Search tab. One search asks up to 40 built-in public torrent indexes, and merges results that point to the same torrent. Results from sources known for fake uploads carry a warning. You can also add your own Jackett or Prowlarr indexer."
+        "text": "In Maglev's Search tab. One search asks over 40 built-in public torrent indexes, merges duplicates into one row and sorts by Best match. Sources known for fake uploads carry a warning, and you can filter by category, slider or exact size range, or add your own Jackett or Prowlarr indexer."
       }
     },
     {
@@ -391,7 +391,7 @@
       "name": "Can I back up Maglev and restore it on a new phone?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. In Settings > Backup, export one file with your settings, search sources, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore."
+        "text": "Yes. In Settings > Backup, export one file with your settings, search sources, feeds, bookmarks, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore."
       }
     },
     {
@@ -407,7 +407,7 @@
       "name": "Can I save downloads to a different folder?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. You can choose any folder for your downloads. You can even move a torrent's files to another folder while it is still downloading."
+        "text": "Yes. You can choose a default folder in Settings, override the folder for one download on the Add screen, or move a torrent's files to another folder while it is still downloading."
       }
     },
     {
@@ -415,7 +415,7 @@
       "name": "Can I pause and resume downloads?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. Pause, resume and retry work for torrents and for links, and they survive a restart. If a link has expired, Maglev asks for a fresh one and continues where it stopped."
+        "text": "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, tap Update link on its page to continue where it stopped."
       }
     },
     {
@@ -431,7 +431,7 @@
       "name": "Can I download only on Wi-Fi?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. You can set Maglev to download only on Wi-Fi, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down."
+        "text": "Yes. You can set Maglev to download only on Wi-Fi, only on specific Wi-Fi network names, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down."
       }
     },
     {
@@ -447,7 +447,7 @@
       "name": "How do I get updates?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Add Maglev to Obtainium and new versions install as they come out. Or download the new APK from GitHub Releases and install it over the old one; your downloads and settings stay."
+        "text": "Maglev checks for updates itself once a day (with signed release info and file verification), downloads on Wi-Fi and waits for you to tap Install, or notifies you in Tell me mode. You can also add Maglev to Obtainium or install from GitHub Releases; your downloads and settings stay."
       }
     },
     {
@@ -455,7 +455,7 @@
       "name": "Does Maglev check for updates, and what does that send?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Once a day, and when you tap Check for updates, Maglev asks api.github.com for the latest release. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → About stops the daily request. The update file downloads from GitHub's release file servers. By default Maglev downloads updates on Wi-Fi and asks before installing. Pick 'Tell me' to decide each time."
+        "text": "Once a day, and when you tap Check now, Maglev asks api.github.com (or github.com if the API is rate-limited) for the latest signed release info. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → Updates stops the daily request. The update file downloads from GitHub's release file servers."
       }
     },
     {
@@ -463,7 +463,7 @@
       "name": "What does the AI assistant do, and do I need it?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It runs on your own OpenRouter key, kept in secure storage, and can use free models. Turn it off and its tab disappears."
+        "text": "You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server, with free models available. Keys stay in Android's encrypted storage. Turn it off and its tab disappears."
       }
     },
     {
@@ -479,7 +479,7 @@
       "name": "Is Maglev finished?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Maglev is stable, and it keeps growing: new search sources and features arrive in regular updates. If something goes wrong, please report it on GitHub."
+        "text": "Maglev is stable, and it keeps growing: new features and fixes arrive in regular updates. If something goes wrong, please report it on GitHub."
       }
     },
     {
@@ -495,7 +495,7 @@
       "name": "How do I report a bug or ask for a feature?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Open an issue on GitHub. Say what you did, what you expected and what happened, and include your Android version and phone model."
+        "text": "Open an issue on GitHub, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
       }
     }
   ]
@@ -534,14 +534,14 @@
     <div class="hero-copy">
       <p class="wordmark"><img src="/maglev/assets/wordmark.svg" width="280" height="56" alt="Maglev"></p>
       <h1 id="hero-title">Download videos, files and torrents on Android</h1>
-      <p class="lede">Paste or share a YouTube, Instagram or X video link, a file, a magnet or a torrent. Maglev downloads it, with pause, resume and a quality picker for videos. Free, open source, no ads.</p>
+      <p class="lede">Paste, share or select a link from YouTube, Instagram, X, Reddit, Vimeo or TikTok, a web file, a magnet or a torrent. Maglev downloads it in the background with pause, resume, a quality picker for videos, an ad-blocking browser and subtitles. Free, open source, no ads.</p>
       <div class="ctas">
         <a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-universal.apk" data-dl="main" title="Download Maglev 1.3" aria-label="Download Maglev 1.3" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Download latest</span></a>
         <a class="btn" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg><span>Get updates with Obtainium</span></a>
       </div>
       <p class="cta-note" data-dl-note>The button picks the right file for your phone, and you can choose another one after you tap it.</p>
       <p class="cta-note" data-dl-note-desktop hidden>Maglev is an Android app. Click Download, then scan the code that appears with your phone.</p>
-      <p class="meta">v1.3 · updated <time datetime="2026-12-02">2 December 2026</time> · by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+      <p class="meta">v1.3 · updated <time datetime="2026-12-03">3 December 2026</time> · by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
       <ul class="facts" aria-label="At a glance">
         <li>Free</li><li>No ads</li><li>Open source, GPL-3.0</li><li>Android 7 and up</li>
       </ul>
@@ -555,25 +555,40 @@
 
 <section id="features" class="features" aria-labelledby="features-title">
   <div class="wrap">
-    <h2 id="features-title" class="h2">What Maglev can download</h2>
-    <p class="section-lede">One app for video pages, files, magnets and torrents. Here is what each part does.</p>
+    <h2 id="features-title" class="h2">What Maglev does</h2>
+    <p class="section-lede">One Android app for video sites, multi-part web files, browser streams, torrents, subtitles and feeds.</p>
     <div class="ft-list">
-    <article class="ft" id="transfers">
+    <article class="ft plain" id="video-sites">
       <div class="ft-text">
-        <h3>Every download in one list</h3>
-        <p>Torrents, files and videos sit in the same list, each with its size, progress, speed and time left, such as 412 MB of 1.2 GB. A queue decides how many run at once. Pause, resume and retry survive a restart, and downloads keep going with the screen off.</p>
+        <h3>Video links from YouTube, Instagram, X and more</h3>
+        <p>Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, MP3, the sound language and subtitles. A playlist link lets you tick the videos you want.</p>
+      </div>
+      <ul class="specs cols">
+        <li>Pick a video quality up to 4K, or save Audio only as M4A or MP3 (Normal, about 190 kbps, or Small, about 130 kbps)</li>
+        <li>Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones</li>
+        <li>An MP3 gets title, uploader and cover art, and the site's subtitles can save next to the video</li>
+        <li>A link from any site yt-dlp can read is tried, not only the big ones</li>
+        <li>Pick the sound language when a video has dubs, in its original language or your phone's</li>
+        <li>Joins separate video and sound files automatically on your phone</li>
+        <li>Long-press a video in Maglev's browser and tap Download this video</li>
+        <li>Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails</li>
+        <li>Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list</li>
+      </ul>
+    </article>
+    <article class="ft flip" id="transfers">
+      <div class="ft-text">
+        <h3>Files and torrents in one list</h3>
+        <p>Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 8 connections, and pause, resume and auto-retry survive an app or phone restart.</p>
         <ul class="specs">
-          <li>One + button for a link you paste or type, a .torrent file, Search or the browser</li>
-          <li>Paste or share a YouTube, X, Instagram or other video link, then pick a quality (Video sites)</li>
-          <li>Share a magnet, a .torrent file or a file link to Maglev from any app, or open .torrent files from your file manager</li>
-          <li>Transfers says why a download is held (Wi-Fi only, battery, schedule, storage full and more), with a button to change that setting</li>
-          <li>Swipe a row right to pause or resume it, or left to remove it from the list (files are kept). You can turn this off</li>
-          <li>A file type icon on each card (a torrent's comes from its biggest file), which you can turn off</li>
-          <li>Play a video while it downloads, from its card or its screen</li>
-          <li>Open any download's folder in one tap, and share a finished file</li>
-          <li>On mobile data, the add screen shows the size before you start</li>
-          <li>Pause all, Resume all and Shut down from the notification</li>
-          <li>A live chip in the status bar on Android 16 and later</li>
+          <li>One + button to paste a link, pick a .torrent file, search or open the browser</li>
+          <li>Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first</li>
+          <li>Multi-part link downloads (1 to 8 parts), stepping down automatically when a server limits connections</li>
+          <li>Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule</li>
+          <li>Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish</li>
+          <li>Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting</li>
+          <li>Checks free space the same way everywhere, and tells you if a file was deleted or changed outside Maglev</li>
+          <li>Swipe right to pause or resume, left to remove from the list with Undo; choose Compact or Detailed pages and 1 to 3 or Full name lines</li>
+          <li>Runs in the background with Pause all, Resume all and Shut down in the notification, plus a live chip on Android 16 and later</li>
           <li>Unknown times show as unknown, never guessed</li>
         </ul>
       </div>
@@ -585,19 +600,17 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="browser">
+    <article class="ft" id="browser">
       <div class="ft-text">
-        <h3>A browser that blocks ads and finds the files on a page</h3>
-        <p>Open any page inside Maglev. Ads and trackers are blocked before they load. Play a video and Maglev lists it, together with the page's other files, in a tray you can filter by type. Tap one to download it with the page's cookies, so files behind a sign-in still work.</p>
+        <h3>A browser that blocks ads and finds page files</h3>
+        <p>Open any page inside Maglev. Ads, trackers and crypto-mining scripts are blocked before they load. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.</p>
         <ul class="specs">
-          <li>Over 42,000 blocked domains from <a href="https://github.com/StevenBlack/hosts" rel="noopener">StevenBlack/hosts</a>, refreshed once a day on its own. Add your own lists and they refresh too</li>
-          <li>Tabs with a long-press menu on links and images: new tab, background tab, copy, share or download</li>
-          <li>Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site</li>
-          <li>Find in page and text size</li>
-          <li>A history you can search, with suggestions as you type and recent pages on every new tab. It can clear itself when you close Maglev</li>
-          <li>App installers come with a warning</li>
-          <li>Swipe the address bar left or right to switch tabs, or down to see all tabs</li>
-          <li>Downloads that start without a tap go to the found-files tray instead, pages can't fill your Back history to keep you on them, known crypto-mining scripts are blocked, and pages open over HTTPS when the site supports it</li>
+          <li>Over 42,000 blocked domains from <a href="https://github.com/StevenBlack/hosts" rel="noopener">StevenBlack/hosts</a>, refreshed daily on Wi-Fi (with jsDelivr fallback), plus custom blocklists and per-site exceptions</li>
+          <li>Pop-ups and redirects you didn't tap for wait for Open, Block or Always allow, with a log of blocked pop-ups</li>
+          <li>Upgrades pages to HTTPS when supported, stops pages from filling your Back history, and warns on app installers</li>
+          <li>Bookmarks, recent pages and most-visited sites on every new tab, plus searchable history and Private browsing</li>
+          <li>Dark pages mode, text size control, Find in page, Desktop site, and per-site data clearing from the address bar padlock</li>
+          <li>Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, and choose DuckDuckGo, Google, Bing or Brave</li>
         </ul>
       </div>
       <figure class="phone">
@@ -608,14 +621,15 @@
         </picture>
       </figure>
     </article>
-    <article class="ft" id="streams">
+    <article class="ft flip" id="streams">
       <div class="ft-text">
         <h3>Streaming video, saved as one file</h3>
-        <p>Many sites play video as hundreds of small pieces listed in a playlist: <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a> (.m3u8) or DASH. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.</p>
+        <p>Many sites play video as small pieces listed in an <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a> (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.</p>
         <ul class="specs">
-          <li>On-demand HLS and DASH, including HLS with standard AES-128 encryption</li>
-          <li>DRM-protected video and live streams are refused, and Maglev says why</li>
-          <li>Separate video and audio are joined without re-encoding</li>
+          <li>Saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption</li>
+          <li>Captures videos inside third-party embedded players using the player's referrer, cookies and User-Agent</li>
+          <li>Unwraps stream segments disguised with image headers so they play normally</li>
+          <li>Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason</li>
         </ul>
       </div>
       <figure class="phone">
@@ -628,29 +642,27 @@
     </article>
     <article class="ft plain" id="subtitles">
       <div class="ft-text">
-        <h3>Subtitles for the videos you download</h3>
-        <p>Open a finished download, or a video inside a torrent, and tap Find subtitles. Maglev has 21 free sources, with no account. The two broadest are on by default and you can switch on regional ones. It groups what it finds as Fits this file, Probably fits and May be out of sync. The subtitle is saved next to the video, so your player picks it up.</p>
+        <h3>Subtitles for single videos or whole seasons</h3>
+        <p>Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account and saves the subtitle next to the video so your player picks it up.</p>
       </div>
       <ul class="specs cols">
-        <li>Open a finished link download's menu in Transfers, a torrent's options, or the ⋯ next to a video in its Files tab</li>
-        <li>Saved as &lt;video name&gt;.&lt;lang&gt;.srt (or .ass or .vtt). If that name exists, you choose Replace or Keep both</li>
-        <li>Pick and order languages, set a hearing-impaired preference and turn each source on or off in Settings &gt; Finding things &gt; Subtitle sources</li>
-        <li>Two sources match by file fingerprint: Subtis for Spanish and Napisy24 for Polish. The rest match by name, so check the fit</li>
-        <li>The source list updates itself from Maglev's signed list</li>
-        <li>Nothing is looked up until you tap Find subtitles</li>
+        <li>Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings</li>
+        <li>Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching</li>
+        <li>Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback</li>
+        <li>For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap</li>
+        <li>Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name</li>
+        <li>Saved as &lt;video name&gt;.&lt;lang&gt;.srt (or .ass or .vtt), with Replace or Keep both if a file already exists</li>
       </ul>
     </article>
-    <article class="ft" id="search">
+    <article class="ft flip" id="search">
       <div class="ft-text">
-        <h3>One search, many sources, one list</h3>
-        <p>Type once and Maglev asks up to 40 built-in public torrent indexes at the same time, including ones you can switch off by category. Results that point to the same torrent are merged, so you see one row with every source that has it.</p>
+        <h3>One search across 40+ torrent sources</h3>
+        <p>Type once and Maglev asks over 40 built-in public torrent sources at the same time. Duplicate torrents are merged into one row showing every source that has it, sorted by Best match by default.</p>
         <ul class="specs">
-          <li>Filter results by category, and sort by seeders, size or date</li>
-          <li>A size range slider hides results that are too small or too big</li>
-          <li>40 built-in sources; choose which answer each category</li>
-          <li>Source addresses update once a day from a signed list, so a source that moves keeps working without an app update</li>
-          <li>Add your own Jackett or Prowlarr indexer</li>
-          <li>Sources known for fake uploads carry a warning</li>
+          <li>Filter by category, sort by Best match, most shared, size or date, and filter by slider or exact KB, MB, GB or TB size range</li>
+          <li>Sources known for fake uploads carry a warning, and adult results stay out of All unless you opt in</li>
+          <li>Add your own Jackett or Prowlarr indexer (API key kept in Android secure storage)</li>
+          <li>Source addresses update once a day from a signed list, so moved sites keep working without an app update</li>
         </ul>
       </div>
       <figure class="phone">
@@ -661,14 +673,13 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="feeds">
+    <article class="ft" id="feeds">
       <div class="ft-text">
-        <h3>Feeds that download new episodes for you</h3>
-        <p>Follow a show from Search, or add any RSS feed. When a new item matches your rule, Maglev adds it to your downloads. Items that don't match are left alone.</p>
+        <h3>Feeds and watched searches</h3>
+        <p>Subscribe to any RSS feed or watch a search query from Search. When a new item matches your rules, Maglev adds it to your downloads or notifies you automatically.</p>
         <ul class="specs">
-          <li>Works with any RSS feed</li>
-          <li>Rules decide what gets added</li>
-          <li>Watch for a title: Maglev checks every 1, 6 or 24 hours (Wi-Fi only unless you allow mobile data) and tells you when something new turns up</li>
+          <li>Works with any RSS feed, with include/exclude rules and duplicate-episode protection</li>
+          <li>Watches check every 1, 6 or 24 hours (Wi-Fi by default, or mobile data per watch) and notify without downloading from risky sources unless allowed</li>
         </ul>
       </div>
       <figure class="phone">
@@ -679,16 +690,14 @@
         </picture>
       </figure>
     </article>
-    <article class="ft" id="assistant">
+    <article class="ft flip" id="assistant">
       <div class="ft-text">
-        <h3>An assistant that asks first (optional)</h3>
-        <p>Ask in plain words, like &quot;find the latest season of this show in 1080p&quot; or &quot;what's eating my storage?&quot;. It searches, compares results, checks size and free space, and shows what it wants to add. Nothing is added or changed until you confirm.</p>
+        <h3>An optional assistant that asks first</h3>
+        <p>Ask in plain words, like &quot;find the latest season of this show in 1080p&quot; or &quot;what's eating my storage?&quot;. It searches, compares results, checks size and free space, and waits until you tap Add or Confirm.</p>
         <ul class="specs">
-          <li>Runs on your own <a href="https://openrouter.ai" rel="noopener">OpenRouter</a> key, kept in the phone's secure storage</li>
-          <li>Can use free models</li>
-          <li>Keeps working when you switch tabs or leave the app</li>
-          <li>Chats are saved and come back after a restart</li>
-          <li>Turn it off and its tab disappears</li>
+          <li>Works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server</li>
+          <li>Free models are available through OpenRouter, Groq and Gemini; keys stay in Android's encrypted storage</li>
+          <li>Keeps running when you switch tabs, saves chats across restarts, and disappears completely when turned off</li>
         </ul>
       </div>
       <figure class="phone">
@@ -701,23 +710,17 @@
     </article>
     <article class="ft plain" id="control">
       <div class="ft-text">
-        <h3>You stay in control</h3>
-        <p>Rules for when and how Maglev downloads, so it fits your data plan, your battery and your storage.</p>
+        <h3>Control, appearance and verified updates</h3>
+        <p>Rules, backups, stats and themes built around your data plan, battery, storage and taste, with no ads and no analytics.</p>
       </div>
       <ul class="specs cols">
-        <li>Maglev updates itself: a daily check and Check for updates in About. It downloads on Wi-Fi and asks before installing, or installs on its own if you choose. F-Droid and Obtainium installs keep their own updates</li>
-        <li>The ad block list, search sources and default trackers refresh once a day without an app update, or when you tap Check now</li>
-        <li>Download only on Wi-Fi, only over a VPN, or only while charging</li>
-        <li>Pause when the battery runs low</li>
-        <li>Speed limits for everything or for one download</li>
-        <li>A schedule for when downloads run or slow down</li>
-        <li>Pick the files in a torrent and mark one to download first</li>
-        <li>Pause all, Resume all and Shut down from the notification, and a Quick Settings tile</li>
-        <li>Files land in Download/Maglev, where any file manager finds them, or in any folder you choose</li>
-        <li>Move a torrent's files mid-download, and stream video before it finishes</li>
-        <li>Pauses before the phone runs out of space, keeping 500 MB to 1 GB free, and resumes when space comes back</li>
-        <li>Backup and restore in Settings: your settings, search sources, torrents and downloads in one file, and your stats if you tick Include stats. API keys are never included</li>
-        <li>Search your settings from the top of Settings. After an update, a short sheet shows the main new feature, and you can turn it off in Settings &gt; Updates</li>
+        <li>Wi-Fi only, allowed Wi-Fi network names, VPN only, charging only, low-battery pause, speed limits and schedules</li>
+        <li>Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback</li>
+        <li>Search sources, subtitle sources, trackers and the ad list update once a day on Wi-Fi without an app update</li>
+        <li>OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs</li>
+        <li>Local-only Stats with a Pixel City view by week, month or year, plus 54 built-in Tips in Settings</li>
+        <li>Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)</li>
+        <li>Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About</li>
         <li>No analytics or ads SDKs</li>
       </ul>
     </article>
@@ -732,8 +735,8 @@
     <p class="section-lede">For the curious. Every engine build is compiled by GitHub Actions, which checks it for librqbit symbols and 16 KB page alignment.</p>
     <div class="how-grid">
       <div class="how-item"><h3>Torrents</h3><p>A modified copy of <a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a>, written in Rust, with DHT, trackers, local peer discovery and web seeds.</p></div>
-      <div class="how-item"><h3>Links and streams</h3><p>The same Rust engine downloads links and stream pieces, keeps resume data next to the file, and checks free space before it starts.</p></div>
-      <div class="how-item"><h3>Browser</h3><p>Android's own WebView inside a native view that sees every request, so it can block ads and notice the video a player loads. No browser engine is bundled.</p></div>
+      <div class="how-item"><h3>Links and streams</h3><p>The same Rust engine runs multi-part HTTP downloads and stream pieces, keeps resume data next to the file, joins video and sound parts, and checks free space before it starts.</p></div>
+      <div class="how-item"><h3>Browser and video sites</h3><p>Android's own WebView inside a native view that inspects requests to block ads and capture streams, paired with on-device yt-dlp for supported video pages.</p></div>
     </div>
   </div>
 </section>
@@ -741,26 +744,26 @@
 <section id="compare" class="compare" aria-labelledby="compare-title">
   <div class="wrap">
     <h2 id="compare-title" class="h2">How Maglev compares</h2>
-    <p class="section-lede">As listed on each app's own pages, checked 13 November 2026. Anything an app's pages don't list counts as No.</p>
+    <p class="section-lede">As listed on each app's own pages, checked 2 December 2026. Anything an app's pages don't list counts as No.</p>
     <div class="table-scroll" role="region" aria-label="Maglev compared with Flud, LibreTorrent, 1DM+, Seal" tabindex="0">
       <table class="cmp">
         <caption class="vh">Maglev compared with Flud, LibreTorrent, 1DM+, Seal</caption>
         <thead><tr><th scope="col"><span class="vh">Feature</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">Open source</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=com.delphicoder.flud" rel="noopener">Flud</a><span class="kind">Closed source</span></th><th scope="col"><a href="https://f-droid.org/packages/org.proninyaroslav.libretorrent/" rel="noopener">Libre&shy;Torrent</a><span class="kind">Open source</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=idm.internet.download.manager.plus" rel="noopener">1DM+</a><span class="kind">Closed source</span></th><th scope="col"><a href="https://github.com/JunkFood02/Seal" rel="noopener">Seal</a><span class="kind">Open source</span></th></tr></thead>
         <tbody>
-          <tr><th scope="row"><span class="rl">Torrents</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
+          <tr><th scope="row"><span class="rl">Video pages from YouTube, Instagram, X, TikTok and many more sites</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td></tr>
           <tr><th scope="row"><span class="rl">Plain file links (http/https)</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
-          <tr><th scope="row"><span class="rl">Search many torrent sources</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
+          <tr><th scope="row"><span class="rl">Torrents</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
           <tr><th scope="row"><span class="rl">Built-in browser</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>Partial</span></td></tr>
           <tr><th scope="row"><span class="rl">Saves HLS (m3u8) streams</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>Partial</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
-          <tr><th scope="row"><span class="rl">RSS feeds with auto-download rules</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
-          <tr><th scope="row"><span class="rl">Optional AI assistant</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
+          <tr><th scope="row"><span class="rl">Finds subtitles for saved videos</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
+          <tr><th scope="row"><span class="rl">Search many torrent sources</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td></tr>
           <tr><th scope="row"><span class="rl">No ads</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td></tr>
           <tr><th scope="row"><span class="rl">Open source</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>No</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Yes</span></td></tr>
         </tbody>
       </table>
     </div>
     <p class="more-link"><a class="btn" href="/maglev/compare"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg><span>See the full comparison</span></a></p>
-    <p class="switch-links">Switching from another app? <a href="/maglev/1dm-alternative">Maglev vs 1DM+</a> · <a href="/maglev/adm-alternative">Maglev vs Advanced Download Manager (ADM)</a> · <a href="/maglev/libretorrent-alternative">Maglev vs LibreTorrent</a> · <a href="/maglev/flud-alternative">Maglev vs Flud</a> · <a href="/maglev/seal-alternative">Maglev vs Seal</a> · <a href="/maglev/ytdlnis-alternative">Maglev vs YTDLnis</a></p>
+    <p class="switch-links">Switching from another app? <a href="/maglev/seal-alternative">Maglev vs Seal</a> · <a href="/maglev/ytdlnis-alternative">Maglev vs YTDLnis</a> · <a href="/maglev/libretorrent-alternative">Maglev vs LibreTorrent</a> · <a href="/maglev/flud-alternative">Maglev vs Flud</a> · <a href="/maglev/1dm-alternative">Maglev vs 1DM+</a> · <a href="/maglev/adm-alternative">Maglev vs Advanced Download Manager (ADM)</a></p>
   </div>
 </section>
 
@@ -810,7 +813,7 @@
     </details>
     <details>
       <summary><span class="q">Does Maglev have ads?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com, with no cookies and no identifiers. You can replace the list or turn the updates off in Settings.</p></div>
+      <div class="a"><p>No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com (with jsDelivr fallback), with no cookies and no identifiers. You can replace the list or turn the updates off in Settings.</p></div>
     </details>
     <details>
       <summary><span class="q">Is Maglev safe to install?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -822,11 +825,11 @@
     </details>
     <details>
       <summary><span class="q">Does Maglev collect my data or use analytics?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and OpenRouter when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does.</p></div>
+      <div class="a"><p>No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does.</p></div>
     </details>
     <details>
       <summary><span class="q">Why isn't Maglev on the Google Play Store?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Not yet. A Google Play build is planned. Until then, install the APK from <a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>, or add Maglev to <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a>, which installs new versions from GitHub as they come out.</p></div>
+      <div class="a"><p>Not yet. A Google Play build is planned. Until then, install the APK from <a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>, add Maglev to <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a>, or get it from the Orion Store.</p></div>
     </details>
     <details>
       <summary><span class="q">Is Maglev available for iPhone?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -838,7 +841,7 @@
     </details>
     <details>
       <summary><span class="q">How do I download videos from websites on Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Paste or share the page's link to Maglev, pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download. Files that need the site's session still work, because Maglev uses the page's cookies for that download.</p></div>
+      <div class="a"><p>Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download with the page's cookies and referrer.</p></div>
     </details>
     <details>
       <summary><span class="q">How do I save an HLS or m3u8 stream on Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -854,31 +857,31 @@
     </details>
     <details>
       <summary><span class="q">Can Maglev download YouTube videos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. Paste or share the link, pick a quality, and Maglev saves the video. Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. It updates yt-dlp by itself once a day on Wi-Fi (Settings &gt; Updates &gt; Video sites). Live streams and Netflix-style protected video can't be saved. A video behind a sign-in may not download, and Maglev says so. See the <a href="/maglev/youtube-downloader-android" rel="noopener">YouTube downloader guide</a>.</p></div>
+      <div class="a"><p>Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only or MP3. Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings &gt; Updates &gt; Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the <a href="/maglev/youtube-downloader-android" rel="noopener">YouTube downloader guide</a>.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev download subtitles?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev has 21 free sources with no account (the two broadest are on by default, regional ones are a switch away) and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes.</p></div>
+      <div class="a"><p>Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings &gt; Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev download Instagram Reels?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Public Reels and posts, often yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. Instagram asks many posts for a sign-in, and those may not download. Maglev says &quot;needs sign-in&quot; when that happens. See the <a href="/maglev/instagram-reels-downloader" rel="noopener">Instagram Reels downloader guide</a>.</p></div>
+      <div class="a"><p>Yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. See the <a href="/maglev/instagram-reels-downloader" rel="noopener">Instagram Reels downloader guide</a>.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev download X (Twitter) videos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Public videos, often yes. Paste or share the post's link, pick a quality, and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so. See the <a href="/maglev/twitter-video-downloader" rel="noopener">X (Twitter) video downloader guide</a>.</p></div>
+      <div class="a"><p>Yes. Paste or share the post's link, pick a quality, and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again. See the <a href="/maglev/twitter-video-downloader" rel="noopener">X (Twitter) video downloader guide</a>.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev download YouTube Shorts?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Yes. Paste or share a Shorts link like any YouTube link and pick a quality. See the <a href="/maglev/youtube-downloader-android" rel="noopener">YouTube downloader guide</a>.</p></div>
     </details>
     <details>
-      <summary><span class="q">Can Maglev save Instagram or X videos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes, for most public videos. Paste or share the link from Instagram, X or another video site and pick a quality. A video behind a sign-in may not download, and Maglev says so. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads. Protected video never saves, so results vary by site and by video.</p></div>
+      <summary><span class="q">Can Maglev save Instagram, X, Reddit, Vimeo or TikTok videos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Yes, for most videos. Paste or share the link and pick a quality. For a video that needs your account, sign in to the site in Maglev's browser and try again. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads.</p></div>
     </details>
     <details>
       <summary><span class="q">Is there an ad-free browser for Android that downloads videos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes, Maglev's built-in browser is one. It blocks ads and trackers before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site.</p></div>
+      <div class="a"><p>Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing.</p></div>
     </details>
     <details>
       <summary><span class="q">What is a torrent, in plain words?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -886,15 +889,15 @@
     </details>
     <details>
       <summary><span class="q">Is Maglev a good LibreTorrent or Flud alternative?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links and follows RSS feeds. It also downloads video links and files with resume, finds videos on web pages through an ad-free browser, and searches 40 built-in sources. The <a href="/maglev/compare" rel="noopener">comparison page</a> lists what each app's own page says.</p></div>
+      <div class="a"><p>It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, and 40+ source torrent search. The <a href="/maglev/compare" rel="noopener">comparison page</a> lists what each app's own page says.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev open magnet links and .torrent files?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. Open them from your browser, a chat app, the clipboard or a share. You see every file in the torrent before it starts, and you can pick only the ones you want.</p></div>
+      <div class="a"><p>Yes. Open them from your browser, a chat app, the clipboard or a share (including multiple .torrent files at once). You see every file in the torrent before it starts, and you can pick only the ones you want.</p></div>
     </details>
     <details>
       <summary><span class="q">Where can I find torrents to download?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>In Maglev's Search tab. One search asks up to 40 built-in public torrent indexes, and merges results that point to the same torrent. Results from sources known for fake uploads carry a warning. You can also add your own Jackett or Prowlarr indexer.</p></div>
+      <div class="a"><p>In Maglev's Search tab. One search asks over 40 built-in public torrent indexes, merges duplicates into one row and sorts by Best match. Sources known for fake uploads carry a warning, and you can filter by category, slider or exact size range, or add your own Jackett or Prowlarr indexer.</p></div>
     </details>
     <details>
       <summary><span class="q">Which APK file should I download?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -910,7 +913,7 @@
     </details>
     <details>
       <summary><span class="q">Can I back up Maglev and restore it on a new phone?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. In Settings &gt; Backup, export one file with your settings, search sources, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings &gt; Backup and choose what to restore.</p></div>
+      <div class="a"><p>Yes. In Settings &gt; Backup, export one file with your settings, search sources, feeds, bookmarks, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings &gt; Backup and choose what to restore.</p></div>
     </details>
     <details>
       <summary><span class="q">Where does Maglev save downloaded files?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -918,11 +921,11 @@
     </details>
     <details>
       <summary><span class="q">Can I save downloads to a different folder?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. You can choose any folder for your downloads. You can even move a torrent's files to another folder while it is still downloading.</p></div>
+      <div class="a"><p>Yes. You can choose a default folder in Settings, override the folder for one download on the Add screen, or move a torrent's files to another folder while it is still downloading.</p></div>
     </details>
     <details>
       <summary><span class="q">Can I pause and resume downloads?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. Pause, resume and retry work for torrents and for links, and they survive a restart. If a link has expired, Maglev asks for a fresh one and continues where it stopped.</p></div>
+      <div class="a"><p>Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, tap Update link on its page to continue where it stopped.</p></div>
     </details>
     <details>
       <summary><span class="q">Do downloads keep going in the background?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -930,7 +933,7 @@
     </details>
     <details>
       <summary><span class="q">Can I download only on Wi-Fi?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes. You can set Maglev to download only on Wi-Fi, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down.</p></div>
+      <div class="a"><p>Yes. You can set Maglev to download only on Wi-Fi, only on specific Wi-Fi network names, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down.</p></div>
     </details>
     <details>
       <summary><span class="q">Does Maglev drain the battery?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -938,15 +941,15 @@
     </details>
     <details>
       <summary><span class="q">How do I get updates?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Add Maglev to <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a> and new versions install as they come out. Or download the new APK from GitHub Releases and install it over the old one; your downloads and settings stay.</p></div>
+      <div class="a"><p>Maglev checks for updates itself once a day (with signed release info and file verification), downloads on Wi-Fi and waits for you to tap Install, or notifies you in Tell me mode. You can also add Maglev to <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a> or install from GitHub Releases; your downloads and settings stay.</p></div>
     </details>
     <details>
       <summary><span class="q">Does Maglev check for updates, and what does that send?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Once a day, and when you tap Check for updates, Maglev asks api.github.com for the latest release. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → About stops the daily request. The update file downloads from GitHub's release file servers. By default Maglev downloads updates on Wi-Fi and asks before installing. Pick 'Tell me' to decide each time.</p></div>
+      <div class="a"><p>Once a day, and when you tap Check now, Maglev asks api.github.com (or github.com if the API is rate-limited) for the latest signed release info. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → Updates stops the daily request. The update file downloads from GitHub's release file servers.</p></div>
     </details>
     <details>
       <summary><span class="q">What does the AI assistant do, and do I need it?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It runs on your own OpenRouter key, kept in secure storage, and can use free models. Turn it off and its tab disappears.</p></div>
+      <div class="a"><p>You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server, with free models available. Keys stay in Android's encrypted storage. Turn it off and its tab disappears.</p></div>
     </details>
     <details>
       <summary><span class="q">Is Maglev open source?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -954,7 +957,7 @@
     </details>
     <details>
       <summary><span class="q">Is Maglev finished?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Maglev is stable, and it keeps growing: new search sources and features arrive in regular updates. If something goes wrong, please report it on GitHub.</p></div>
+      <div class="a"><p>Maglev is stable, and it keeps growing: new features and fixes arrive in regular updates. If something goes wrong, please report it on GitHub.</p></div>
     </details>
     <details>
       <summary><span class="q">Who makes Maglev?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -962,7 +965,7 @@
     </details>
     <details>
       <summary><span class="q">How do I report a bug or ask for a feature?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Open an issue on <a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>. Say what you did, what you expected and what happened, and include your Android version and phone model.</p></div>
+      <div class="a"><p>Open an issue on <a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first.</p></div>
     </details>
   </div>
 </section>
@@ -990,7 +993,7 @@
       <li><a href="/maglev/brand">Brand</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 licence</a></li>
     </ul>
-    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.3, page updated 2 December 2026.</p>
+    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.3, page updated 3 December 2026.</p>
   </div>
 </footer>
 </body>
