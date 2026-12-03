@@ -855,6 +855,8 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export function languageName(code: string | null | undefined): string {
   const c = (code ?? '').trim();
   if (!c) return '';
+  const regional = regionalName(c);
+  if (regional) return regional;
   try {
     const DN = (Intl as unknown as { DisplayNames?: new (l: string[], o: { type: string }) => { of(x: string): string | undefined } }).DisplayNames;
     if (DN) {
@@ -865,6 +867,25 @@ export function languageName(code: string | null | undefined): string {
     // Fall through to the table.
   }
   return LANGUAGE_NAMES[c.toLowerCase().split('-')[0]] ?? c;
+}
+
+/**
+ * Sites dub into both written forms of Chinese (and into Brazilian and European Portuguese, Latin American and
+ * Spain Spanish). Without Intl.DisplayNames (Hermes has none) the base-language table would name both "Chinese", so
+ * the sound-language sheet showed two identical rows.
+ */
+function regionalName(code: string): string | null {
+  const parts = code.toLowerCase().replace(/_/g, '-').split('-');
+  const rest = parts.slice(1);
+  if (parts[0] === 'zh') {
+    if (rest.includes('hant') || rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo')) return 'Chinese (Traditional)';
+    if (rest.includes('hans') || rest.some((p) => p === 'cn' || p === 'sg')) return 'Chinese (Simplified)';
+  }
+  if (parts[0] === 'pt' && rest.includes('br')) return 'Portuguese (Brazil)';
+  if (parts[0] === 'pt' && rest.includes('pt')) return 'Portuguese (Portugal)';
+  if (parts[0] === 'es' && rest.includes('419')) return 'Spanish (Latin America)';
+  if (parts[0] === 'es' && rest.includes('es')) return 'Spanish (Spain)';
+  return null;
 }
 
 /** A track's name for the list: its language, or "Track 3" when it has none. */
