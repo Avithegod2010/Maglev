@@ -6,6 +6,7 @@ import { reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/b
 import { downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
 import { QUIET_MS } from './flowClock.ts';
+import { actionsFor } from '../detail/errorActions.ts';
 
 export type TransferFilter = 'all' | 'downloading' | 'seeding' | 'paused' | 'done' | 'errors';
 
@@ -328,7 +329,8 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
     case 'MOVING':
       return line('Moving files', 'accent', t.moveProgress != null ? Math.round(t.moveProgress * 100) : null, total, 'size');
     case 'ERROR':
-      return held(t.error?.message ? t.error.message : 'Something went wrong', 'danger');
+      // Words come from the code (Rust's own text can carry a path or a tracker address); an unknown code reads the fallback.
+      return held(actionsFor(t.error?.code ?? '', { pausedBy: t.pausedBy }).message.replace(/\.$/, ''), 'danger');
     case 'QUEUED':
       return held(reasonFor('queued', ctx)!.short, 'muted');
     case 'CHECKING':

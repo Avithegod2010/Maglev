@@ -78,6 +78,9 @@ interface Props {
   initial?: 'results' | 'edit-name';
 }
 
+/** The folder toast's words. The engine's own text is never shown: it can carry a path. */
+const CANT_OPEN_FOLDER = "Maglev can't open this folder.";
+
 const nameOf = (id: string): string => SUBTITLE_PROVIDERS.find((p) => p.id === id)?.name ?? id;
 
 /**
@@ -356,7 +359,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     const id = key.slice(2);
     const call = key.startsWith('d:') ? maglevEngine.openDownloadFolder(id) : maglevEngine.openFolder(id);
     void call.then((r) => {
-      if (!r.ok) showNotice({ message: r.debugMessage || "Maglev can't open this folder." });
+      if (!r.ok) showNotice({ message: CANT_OPEN_FOLDER });
     });
   };
 
