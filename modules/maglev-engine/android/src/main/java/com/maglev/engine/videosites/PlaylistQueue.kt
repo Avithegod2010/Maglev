@@ -83,12 +83,20 @@ object PlaylistQueue {
         if (useAccount && usedSite == null) return Json.failure("INVALID_ARGUMENT", "Pick the site the account is for.")
         val id = VideoWork.newId("queue")
         val arr = JSONArray()
+        // Every update finds its entry by id, so two entries sharing one (the screen numbers entries without an id per page)
+        // would have the second one's result written onto the first and the second left waiting for good.
+        val usedIds = HashSet<String>()
         for ((i, e) in entries.withIndex()) {
             val url = (e["url"] as? String)?.trim() ?: continue
             if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(url)) continue
+            var eid = (e["id"] as? String)?.ifEmpty { null } ?: "e$i"
+            if (!usedIds.add(eid)) {
+                eid = "$eid#$i"
+                usedIds.add(eid)
+            }
             arr.put(
                 JSONObject()
-                    .put("id", (e["id"] as? String)?.ifEmpty { null } ?: "e$i")
+                    .put("id", eid)
                     .put("title", (e["title"] as? String) ?: "")
                     .put("url", url)
                     .put("result", "waiting"),

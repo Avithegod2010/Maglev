@@ -40,7 +40,10 @@ object VideoWork {
         }
     }
 
-    fun load(c: Context, id: String): JSONObject? = try {
+    /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
+    private fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    fun load(c: Context, id: String): JSONObject? = if (!safeId(id)) null else try {
         File(dir(c), "$id.json").takeIf { it.isFile }?.let { JSONObject(it.readText()) }
     } catch (t: Throwable) {
         Log.w(TAG, "unreadable $id: ${t.javaClass.simpleName}")
@@ -54,6 +57,7 @@ object VideoWork {
         .sortedBy { it.optLong("createdAt") }
 
     fun delete(c: Context, id: String) {
+        if (!safeId(id)) return
         File(dir(c), "$id.json").delete()
         busyCache = null
     }

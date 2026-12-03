@@ -613,6 +613,8 @@ class QuickShareActivity : Activity() {
             }
             out.duplicate -> {
                 if (card == null) { toast(QuickShareText.ALREADY_IN); finish(); return }
+                // The card may have closed while the add ran; the worker is shut down then, and execute would throw.
+                if (isDestroyed) return
                 existing = QuickShareAdd.Existing(0)
                 render()
                 worker.execute {
