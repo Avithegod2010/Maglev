@@ -668,8 +668,8 @@ export interface DownloadSnapshot {
   muxNeeded?: boolean;
   /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
   extractAudio?: boolean;
-  /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
-  audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
+  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
   /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
   muxProgress?: number | null;
   /**

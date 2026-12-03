@@ -1469,6 +1469,9 @@ export const audioCopy = {
   soundQuality: 'Sound quality',
   format: 'Format',
   mp3Bitrate: 'MP3 bitrate',
+  /** The lead of a Transfers row while the sound is being converted. */
+  makingMp3: 'Making MP3…',
+  makingOpus: 'Making the Opus file…',
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
