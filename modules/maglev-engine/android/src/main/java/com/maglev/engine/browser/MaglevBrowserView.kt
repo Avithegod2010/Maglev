@@ -348,7 +348,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
-                PrivateProfiles.viewClosed()
+                // The name goes along so the last view out deletes the profile the failed call may have created.
+                PrivateProfiles.viewClosed(kept)
                 profileName = null
             }
         } else if (PrivateProfiles.supported()) {
@@ -360,7 +361,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             } catch (t: Throwable) {
                 // Not private through a profile: the marker keeps the Default jar's reads honest instead.
                 Log.w(PRIVACY_TAG, "setProfile failed: ${t.javaClass.simpleName}")
-                PrivateProfiles.viewClosed()
+                PrivateProfiles.viewClosed(name)
             }
         }
         if (!markedFallback) {
