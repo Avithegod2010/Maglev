@@ -93,12 +93,23 @@ object QuickShareText {
 
     /** The quality line before the read, in Audio: the format, never a claim about the video. */
     const val M4A_AUDIO = "M4A audio"
+    const val MP3_AUDIO = "MP3 audio"
+
+    /** The Audio format setting as the line before the read says it: what will be saved, not a claim about the video. */
+    fun audioBeforeRead(format: String) = when (format) {
+        "original" -> "Original audio"
+        "opus" -> "Opus audio"
+        "mp3" -> MP3_AUDIO
+        else -> M4A_AUDIO
+    }
     const val NO_AUDIO = "This video has no sound Maglev can save."
     const val TALLEST = "The tallest this video has"
 
     /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
     /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
     fun youllGet(what: String, size: String?) = "You'll get $what · ${size ?: "size unknown"}"
+    /** [line] is the Audio plan's own line ("Opus audio, 160 kbps · ~4.1 MB"): the kind, the bitrate and the size in one. */
+    fun youllGetLine(line: String) = "You'll get $line"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
     fun playlistMeta(n: Int) = if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
     fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"

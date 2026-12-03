@@ -13,6 +13,19 @@ object QuickSharePrefs {
     const val KEY_VIDEO_QUALITY = "video_quality"
     const val KEY_VIDEO_TYPE = "video_type"
     const val KEY_SOUND_LANGUAGE = "sound_language"
+    const val KEY_AUDIO_QUALITY = "audio_quality"
+    const val KEY_AUDIO_FORMAT = "audio_format"
+    const val KEY_MP3_BITRATE = "mp3_bitrate"
+
+    /** What the Audio settings say: the format to save, the sound quality to take, and the MP3 bitrate. */
+    data class AudioPrefs(val format: String, val quality: String, val mp3: String)
+
+    val AUDIO_FORMATS = setOf("original", "opus", "m4a", "mp3")
+    val AUDIO_QUALITIES = setOf("best", "160", "128", "96", "64", "smallest")
+    val MP3_BITRATES = setOf("variable", "320", "256", "192", "128", "96")
+    const val DEFAULT_AUDIO_FORMAT = "m4a"
+    const val DEFAULT_AUDIO_QUALITY = "best"
+    const val DEFAULT_MP3_BITRATE = "variable"
 
     /** Called from the module's setGovernance. Keys that are missing leave the saved value alone. */
     fun save(c: Context, rules: Map<String, Any?>) {
@@ -22,6 +35,9 @@ object QuickSharePrefs {
         (rules["videoQuality"] as? String)?.let { if (it in VIDEO_QUALITIES) e.putString(KEY_VIDEO_QUALITY, it) }
         (rules["videoType"] as? String)?.let { if (it in VIDEO_TYPES) e.putString(KEY_VIDEO_TYPE, it) }
         (rules["soundLanguage"] as? String)?.let { if (it in SOUND_LANGUAGES) e.putString(KEY_SOUND_LANGUAGE, it) }
+        (rules["audioQuality"] as? String)?.let { if (it in AUDIO_QUALITIES) e.putString(KEY_AUDIO_QUALITY, it) }
+        (rules["audioFormat"] as? String)?.let { if (it in AUDIO_FORMATS) e.putString(KEY_AUDIO_FORMAT, it) }
+        (rules["mp3Bitrate"] as? String)?.let { if (it in MP3_BITRATES) e.putString(KEY_MP3_BITRATE, it) }
         e.apply()
     }
 
@@ -53,6 +69,20 @@ object QuickSharePrefs {
     fun soundLanguage(c: Context): String? {
         val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SOUND_LANGUAGE, "original")
         return if (v == "phone") java.util.Locale.getDefault().language.takeIf { it.isNotEmpty() } else null
+    }
+
+    /**
+     * The Audio settings: format, sound quality and MP3 bitrate. Before the app ever pushed them, or when a saved value
+     * isn't one of the known ones, each reads as its default (M4A, Best, Variable), which is what Audio did before.
+     */
+    fun audio(c: Context): AudioPrefs {
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fun pick(key: String, allowed: Set<String>, default: String): String = p.getString(key, default)?.takeIf { it in allowed } ?: default
+        return AudioPrefs(
+            pick(KEY_AUDIO_FORMAT, AUDIO_FORMATS, DEFAULT_AUDIO_FORMAT),
+            pick(KEY_AUDIO_QUALITY, AUDIO_QUALITIES, DEFAULT_AUDIO_QUALITY),
+            pick(KEY_MP3_BITRATE, MP3_BITRATES, DEFAULT_MP3_BITRATE),
+        )
     }
 
     private const val DEFAULT_QUALITY = "1080p"

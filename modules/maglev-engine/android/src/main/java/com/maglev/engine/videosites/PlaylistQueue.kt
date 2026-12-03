@@ -69,7 +69,7 @@ object PlaylistQueue {
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -114,6 +114,19 @@ object PlaylistQueue {
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
         if (usedSite != null) q.put("usedSite", usedSite)
+        // The Audio settings at the moment the queue starts, so changing them later doesn't change a running queue. An
+        // `audio` object in the spec wins; a value missing from it or not known takes the current setting.
+        if (quality == "audio") {
+            val given = spec["audio"] as? Map<*, *>
+            val now = QuickSharePrefs.audio(c)
+            q.put(
+                "audio",
+                JSONObject()
+                    .put("audioFormat", (given?.get("audioFormat") as? String)?.takeIf { it in QuickSharePrefs.AUDIO_FORMATS } ?: now.format)
+                    .put("audioQuality", (given?.get("audioQuality") as? String)?.takeIf { it in QuickSharePrefs.AUDIO_QUALITIES } ?: now.quality)
+                    .put("mp3Bitrate", (given?.get("mp3Bitrate") as? String)?.takeIf { it in QuickSharePrefs.MP3_BITRATES } ?: now.mp3),
+            )
+        }
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
         // The grant first, then the queue (a grant after it could be lost to Android closing Maglev in between, and the queue
         // would run again with no yes). A grant that can't be written means no queue: never one that silently has no yes.
@@ -367,6 +380,17 @@ object PlaylistQueue {
         }
     }
 
+    /** The Audio settings a queue was started with, or the current ones for a queue saved without them. */
+    private fun audioPrefsOf(c: Context, q: JSONObject): QuickSharePrefs.AudioPrefs {
+        val a = q.optJSONObject("audio") ?: return QuickSharePrefs.audio(c)
+        val now = QuickSharePrefs.audio(c)
+        return QuickSharePrefs.AudioPrefs(
+            a.optString("audioFormat").takeIf { it in QuickSharePrefs.AUDIO_FORMATS } ?: now.format,
+            a.optString("audioQuality").takeIf { it in QuickSharePrefs.AUDIO_QUALITIES } ?: now.quality,
+            a.optString("mp3Bitrate").takeIf { it in QuickSharePrefs.MP3_BITRATES } ?: now.mp3,
+        )
+    }
+
     private fun runEntry(c: Context, q: JSONObject, e: JSONObject) {
         val qid = q.getString("id")
         val eid = e.getString("id")
@@ -406,29 +430,44 @@ object PlaylistQueue {
         }
         if (json == null) return
         val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
-        val option = info?.let { VideoSiteInfo.pick(it, q.optString("quality", "720p")) }
-        if (info == null || option == null) {
+        val quality = q.optString("quality", "720p")
+        // Audio follows the Audio settings the queue was started with; a queue saved without them uses the current ones.
+        val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, audioPrefsOf(c, q)) else null
+        val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
+        if (info == null || (audio == null && option == null)) {
             update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", "SITE_NO_FORMAT") }
             return
         }
         if (e.optString("title").isEmpty() && info.title.isNotEmpty()) update(c, qid, eid) { _, y -> y.put("title", info.title) }
-        if (option.estBytes != null && QuickShareAdd.lowSpace(option.estBytes) != null) { storageFull(c, qid); return }
+        val need = audio?.needBytes ?: option?.estBytes
+        if (need != null && QuickShareAdd.lowSpace(need) != null) { storageFull(c, qid); return }
         if (!update(c, qid, eid) { _, y -> y.put("result", "adding") }) return
+        // The picture is fetched before the lock Stop takes, so a slow thumbnail never delays a Stop.
+        val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         // The add happens under the lock Stop takes, after checking the queue still runs: nothing is added after Stop.
         var full = false
-        synchronized(VideoWork.lock) {
-            val fresh = VideoWork.load(c, qid) ?: return
-            if (fresh.optString("state") != "running") return
-            val folder = q.optString("folder").ifEmpty { null }
-            val res = if (option.stream != null) VideoStreams.add(info, option, url, folder) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, folder))
-            val x = entries(fresh).first { it.optString("id") == eid }
-            when {
-                res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
-                res["code"] == "DUPLICATE" -> x.put("result", "duplicate")
-                res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
-                else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")
+        try {
+            synchronized(VideoWork.lock) {
+                val fresh = VideoWork.load(c, qid) ?: return
+                if (fresh.optString("state") != "running") return
+                val folder = q.optString("folder").ifEmpty { null }
+                val res = if (audio != null) {
+                    AudioAdd.add(info, audio, url, folder, cover)
+                } else {
+                    val row = option!!
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder))
+                }
+                val x = entries(fresh).first { it.optString("id") == eid }
+                when {
+                    res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
+                    res["code"] == "DUPLICATE" -> x.put("result", "duplicate")
+                    res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
+                    else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")
+                }
+                VideoWork.save(c, fresh)
             }
-            VideoWork.save(c, fresh)
+        } finally {
+            CoverFetch.delete(c, cover)
         }
         if (full || diskFull()) storageFull(c, qid)
     }
@@ -463,6 +502,8 @@ object PlaylistQueue {
             "quality" to q.optString("quality", "720p"),
             "signIn" to q.optString("signIn", VideoSites.SIGN_IN_AUTO),
             "folder" to (if (q.has("folder")) q.optString("folder") else null),
+            // The Audio settings the queue runs with, kept so a Try again keeps them.
+            "audio" to q.optJSONObject("audio")?.let { a -> linkedMapOf("audioFormat" to a.optString("audioFormat"), "audioQuality" to a.optString("audioQuality"), "mp3Bitrate" to a.optString("mp3Bitrate")) },
         )
     }
 }

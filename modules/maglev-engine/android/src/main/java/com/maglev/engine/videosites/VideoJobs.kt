@@ -239,24 +239,38 @@ object VideoJobs {
             return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
         }
         val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
-        val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
-        if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
-        if (!j.optBoolean("anyway")) option.estBytes?.let { need ->
+        val quality = j.optString("quality", "best")
+        // Audio follows the Audio settings (format, sound quality, MP3 bitrate); every other quality is a picture row.
+        val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, QuickSharePrefs.audio(c)) else null
+        val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
+        if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
+        if (!j.optBoolean("anyway")) (audio?.needBytes ?: option?.estBytes)?.let { need ->
             QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
         }
+        // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
+        val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         var ended: String? = null
-        synchronized(VideoWork.lock) {
-            val fresh = VideoWork.load(c, id) ?: return false
-            if (fresh.optString("state") != "adding") return false
-            val res = if (option.stream != null) VideoStreams.add(info, option, url, null) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
-            when {
-                res["ok"] == true -> VideoWork.delete(c, id)
-                else -> {
-                    ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
-                    markFailed(fresh, ended!!)
-                    VideoWork.save(c, fresh)
+        try {
+            synchronized(VideoWork.lock) {
+                val fresh = VideoWork.load(c, id) ?: return false
+                if (fresh.optString("state") != "adding") return false
+                val res = if (audio != null) {
+                    AudioAdd.add(info, audio, url, null, cover)
+                } else {
+                    val row = option!!
+                    if (row.stream != null) VideoStreams.add(info, row, url, null) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, null))
+                }
+                when {
+                    res["ok"] == true -> VideoWork.delete(c, id)
+                    else -> {
+                        ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
+                        markFailed(fresh, ended!!)
+                        VideoWork.save(c, fresh)
+                    }
                 }
             }
+        } finally {
+            CoverFetch.delete(c, cover)
         }
         ended?.let { notify(c, j, it, null) }
         return false
