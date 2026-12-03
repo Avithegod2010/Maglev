@@ -32,8 +32,12 @@ export const DEFAULT_SORT_FOLDERS: SortByTypeFolders = {
   other: 'Other',
 };
 
+/**
+ * On for a new install. Saved settings without the field (an update from 1.2, or an older backup) load it off in
+ * `sanitizeSortByType`, so nobody's downloads start landing in new folders without them choosing it.
+ */
 export const DEFAULT_SORT_BY_TYPE: SortByTypeSettings = {
-  enabled: false,
+  enabled: true,
   folders: { ...DEFAULT_SORT_FOLDERS },
 };
 

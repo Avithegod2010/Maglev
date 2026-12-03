@@ -55,7 +55,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `init(config)` | `nativeInit` | Idempotent. Result carries `streamPort`, `torrents` (how many torrents were loaded, a count) and, when the config was bad or the port was busy, `configWarning`. |
 | `shutdown()` | `nativeShutdown` | Flushes persistence, stops the session. |
 | `restartEngine()` | `nativeShutdown` + `nativeInit` | `INVALID_STATE` while a restart is already running. |
-| `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL or path. Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
+| `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
 | `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. |

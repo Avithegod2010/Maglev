@@ -45,6 +45,11 @@ export interface BrowserPrefs {
    * wiped when the browser is left (utils/browser/privateSession.ts). UI only; never reaches the engine.
    */
   privateBrowsing: boolean;
+  /**
+   * Keep pop-up and ad choices made for a site in a private tab. Off: they are put back as they were when the private
+   * session ends (utils/browser/privateSiteChoices.ts). UI only.
+   */
+  keepPrivateSiteChoices: boolean;
   /** Darken pages that only have a light look while Maglev is dark. UI only; the view gets it as a prop. */
   darkPages: boolean;
   /** Start page: the frequent sites section (read from history). */
@@ -113,6 +118,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
+    keepPrivateSiteChoices: false,
     darkPages: true,
     showFrequentSites: true,
     showBookmarksOnStart: true,
@@ -153,6 +159,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
+    keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,
     darkPages: o.darkPages !== false,
     showFrequentSites: o.showFrequentSites !== false,
     showBookmarksOnStart: o.showBookmarksOnStart !== false,

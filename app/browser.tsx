@@ -54,7 +54,7 @@ import { isInstaller, mergeFound, pruneToPage } from '../components/browser/foun
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
-import { keepHosts, privateSession } from '../utils/browser/privateSession';
+import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
@@ -552,6 +552,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
     const host = r.host;
     if (!host) return;
+    beforeSiteChoice(host, bp.privateBrowsing);
     updateBrowserPrefs((p) => ({ popupBlockHosts: popupsApi.addSiteHost(p.popupBlockHosts, host) }));
     showNotice(
       {
@@ -633,7 +634,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.
   const prevPrivateRef = useRef(prefs.privateBrowsing);
   useEffect(() => {
-    if (prevPrivateRef.current && !prefs.privateBrowsing) void privateSession.wipe();
+    if (prevPrivateRef.current && !prefs.privateBrowsing) {
+      void privateSession.wipe();
+      endPrivateSiteChoices();
+    }
     prevPrivateRef.current = prefs.privateBrowsing;
   }, [prefs.privateBrowsing]);
 
@@ -646,7 +650,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     return () => {
       mountedScreens -= 1;
       setTimeout(() => {
-        if (mountedScreens === 0) void privateSession.wipe();
+        if (mountedScreens === 0) {
+          void privateSession.wipe();
+          endPrivateSiteChoices();
+        }
       }, 300);
     };
   }, []);
@@ -989,6 +996,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
+    beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
     setMenuOpen(false);
@@ -1016,6 +1024,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (mode === popupSiteMode || !pageHost) return;
     // Drop every entry that covers this page (a parent site too), then add this site to the chosen list.
     const elsewhere = (list: string[]) => list.filter((e) => !popupsApi.hostAllowed(pageHost, [e]));
+    beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({
       popupAllowHosts: mode === 'allow' ? popupsApi.addSiteHost(elsewhere(p.popupAllowHosts), pageHost) : elsewhere(p.popupAllowHosts),
       popupBlockHosts: mode === 'block' ? popupsApi.addSiteHost(elsewhere(p.popupBlockHosts), pageHost) : elsewhere(p.popupBlockHosts),

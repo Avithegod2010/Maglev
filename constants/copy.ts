@@ -342,6 +342,9 @@ export const historyCopy = {
     private: 'Private browsing',
     privateSubtitle: "Don't keep history or open tabs, and clear cookies and cached pages from sites you visit when you leave the browser. Site storage and third-party cookies can stay.",
     privateIndicator: 'Private browsing is on',
+    keepSiteChoices: 'Keep site choices from private tabs',
+    keepSiteChoicesSubtitle:
+      'Pop-ups and ads you allow or block for a site in a private tab. When off, those sites go back to how they were when you leave private browsing.',
     save: 'Save history',
     saveSubtitle: 'Keeps the pages you open on this phone.',
     suggest: 'Suggest from history',
