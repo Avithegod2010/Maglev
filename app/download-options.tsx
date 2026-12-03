@@ -11,7 +11,7 @@ import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '..
 import { hostOf } from '../utils/browserUrl';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
-import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
+import { ChipGroup } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview } from '../utils/sortDestination';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
