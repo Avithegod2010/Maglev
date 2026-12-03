@@ -33,7 +33,8 @@ stateDiagram-v2
   Reading --> Video: the read finds a video
   Reading --> Playlist: the read finds a playlist
   Reading --> Error: the read fails
-  Reading --> Slow: 60 s pass
+  Reading --> Slow: 60 s pass (a known site)
+  Reading --> Error: 20 s pass on a page the server check called a page or 403 (the read is killed)
   Slow --> Video: the late answer lands
   Slow --> Error: 3 minutes pass (the read is killed)
   Slow --> Reading: you tap Try again (the old read is killed)
@@ -67,6 +68,7 @@ stateDiagram-v2
   Waiting --> Full: a download paused with storage_full (every entry left: "not added: storage full")
   Waiting --> Stopped: you tap Stop adding (the read is killed)
   Waiting --> Done: every picked entry has a result
+  Done --> Waiting: Try these with my account (the entries that need your account run again)
   Adding --> Adding: Android closes Maglev; on restart, look in Transfers first
 ```
 
@@ -92,6 +94,7 @@ Card (`QuickCard.tla`):
 | `NoBrowserLoop` | The stream-only error's way out (Maglev's browser, then the found stream) never leads back to the same error. |
 | `ErrorMapping` | Every answer maps to one card, an unknown code to "Couldn't read this video", and a read never closes the card by itself. |
 | `ErrorHasWayOut` | Every error card offers something besides Close. |
+| `PageReadEnds` (liveness) | A guess on a page that isn't a known video site never reads for ever: it answers, fails, or gives up at about 20 s. |
 | `SlowSiteStillShown` (liveness) | A slow site's answer reaches the card after 60 s, unless you leave. |
 | `DownloadTapEnds` (liveness) | A Download tap ends: added, or a notification says why not, even after Android closed Maglev. |
 | `OptionsReadEnds` (liveness) | Download options never waits for ever: its read answers, or the 3-minute limit ends it. |
@@ -107,6 +110,7 @@ Queue (`PlaylistQueue.tla`):
 | `StorageFullStopsQueue` | A full disk costs at most the one entry already past its checks (it waits in Transfers as "Storage full"). Then the queue stops, adds nothing more, and says "not added: storage full" for the rest. |
 | `ProcessDeathMidAdd` | Android closing Maglev between "adding" and the engine's answer never adds an entry twice. |
 | `AllPickedAccountedFor` | When the queue ends, every picked entry has a result. |
+| `ListStoppedNeverAdded` | An entry the list stopped itself before was never added. |
 | `QueueFinishes` (liveness) | A running queue always ends: done, stopped or full. Each entry's read has a 90 s limit, so one stuck site can't hold it. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -136,8 +140,8 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `JobResumeBlind.cfg` | After a restart, a job left at "adding" adds again (the first draft had no step for this). | `JobAddedOnce` breaks in 7 steps: the add reached the engine just before Android closed Maglev. |
 | `StreamToPageRead.cfg` | Today's `pickFile`: a found stream on a video-site page goes back to a read of the page. | `NoBrowserLoop` breaks in 7 steps: stream-only error, browser, play, tap the stream, the same error. |
 | `UnknownCloses.cfg` | An unknown error code closes the card. | `ErrorMapping` breaks in 3 steps. |
-| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 3,696 states (three entries, one unavailable). |
-| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 3,696 states. |
+| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 4,318 states (three entries, one unavailable). |
+| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 4,318 states. |
 | `MemoryQueue.cfg` | #367's loop inside a screen. | `AllPickedAccountedFor` breaks in 3 steps: you start the queue and Android closes Maglev. |
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 9 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 15 steps: two entries are added onto a full disk. |
@@ -154,12 +158,14 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 |---|---|
 | `YouOpenPicker`, `YouToggle` | Choose videos (Select all, Clear and Pick a range are several toggles). |
 | `YouTapDownload` | `PlaylistQueue.start`: the queue saved under the lock. |
+| `YouRetryWithAccount` | `PlaylistQueue.retryWithAccount` (bridge `videoQueueRetryWithAccount`): under the lock, on a done queue, the queue's `signIn` becomes `auto`, the entries that ended on `SITE_NEEDS_LOGIN` or `SIGN_IN_MISSING` and the ones the list stopped go back to waiting, and the queue runs again. Not offered when the list stopped itself for another reason (a rate limit, private browsing, the cookies file, a browser that can't share its sign-in). The account's grant is modelled in [`specs/video-sites-cookies/QueueAccount.tla`](../video-sites-cookies/QueueAccount.tla). |
 | `YouStop` | `PlaylistQueue.stop`: under the lock, every entry left `stopped`; then `VideoSites.cancel` on the read. |
 | `KillLands` | The read throws CANCELLED; `runEntry` returns. |
 | `QueueChecksPause` | `loop`: `diskFull()` (a download paused with `storage_full`), then `storageFull` under the lock. |
 | `NextEntry` | `runEntry`: `update(reading)` under the lock. |
 | `ResumeAdding` | `runEntry`: an entry at `adding` is looked up in `nativeListTorrents` by its page link (compared as the engine saves it), then `update(added)` or `update(reading)`. Only this runner adds that entry, so nothing changes between the look and the write. |
 | `EntryReadAnswers`, `EntryTimeLimit` | `VideoSites.resolve` returning or throwing (the 90 s timer cancels it), then `update(failed / timeout)` under the lock. |
+| `ListStopsItself(why)` | `VideoSites.resolve` throwing a code every later entry would get too (`SITE_RATE_LIMITED`, `SIGN_IN_PRIVATE`, `SIGN_IN_MISSING`, `SIGN_IN_FILE_UNREADABLE`, `SIGN_IN_BROWSER_UNSUPPORTED`), then `PlaylistQueue.stopItself` under the lock while the queue runs: the entry's failure, `listStopped` for every entry left, the reason saved, `state = done`. `why` is `account` for `SIGN_IN_MISSING`, else `other`. |
 | `SpaceCheck` | `QuickShareAdd.lowSpace(estBytes)` when the size is known, then `storageFull` under the lock. |
 | `MarkAdding` | `update(adding)` under the lock. |
 | `EngineAdds` | Under the lock: the queue still runs, `EngineHost.addDownload`, the result saved. |
@@ -176,6 +182,7 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `YouClose`, `YouTryAgain` | `QuickShareActivity.onDestroy` calls `QuickVideoFlow.kill`; `QuickVideoFlow.tryAgain` kills the old read and starts a fresh one. |
 | `ProcessStarts`, `KillerTries` | `KT/videosites/VideoSites.resolve`: `YoutubeDL.execute(request, processId, null)`; the kill calls `YoutubeDL.destroyProcessById(processId)` and repeats every 200 ms until `execute` returns. |
 | `ReadAnswers` | `execute` returning, or throwing `YoutubeDL.CanceledException` after a kill (no card for that). The built info comes from `KT/videosites/VideoSiteInfo.kt`. |
+| `PageGiveUp` | `QuickVideoFlow.pageGiveUp`, the timer a read of an unlisted page (`via` "page") gets in place of the 60 s and 3-minute ones. The card's wait ends at the deadline even when another caller shares the read (the card drops only its own hold, and a late answer is ignored because `readId` is 0); the Add a link screen races its wait against the same deadline. The error also names the site: a listed one by its own name, any other from the page address the read settled on (`VideoHosts.displayName`). |
 | `SixtySecondsPass`, `HardLimit`, `OptionsHardLimit` | `QuickVideoFlow.sixtySeconds` and `hardLimit`, timers started after `VideoSites.prepare` (yt-dlp's init) returns; Download options' timer comes with that screen. |
 | `ServerAnswers` | `QuickShareAdd.askServer` (`EngineHost.probeUrl`). A page or a 403 comes back as an error with no final URL, so the quiet read reads the shared link; busy shows the busy card. |
 | `YouPickQuality`, `YouTapDownload` | `QuickVideoFlow.pickQuality` and `download`. Download calls `VideoJobs.create` (fsync, then `VideoSites.handOver` of a running read) before the card closes; a card answer 10 minutes old is written as a job with no answer (`waiting`), so the job reads again. |
@@ -189,7 +196,7 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 
 ## What the model leaves out
 
-- **Seconds.** 8 s, 60 s, 3 minutes, 90 s and 10 minutes are events, not clocks: "Still reading" at 8 s, "This site is taking too long" at 60 s, the hard limit at 3 minutes, 90 s per queue entry, and a read result goes stale after 10 minutes.
+- **Seconds.** 8 s, 20 s (an unlisted page), 60 s, 3 minutes, 90 s and 10 minutes are events, not clocks: "Still reading" at 8 s, "This site is taking too long" at 60 s, the hard limit at 3 minutes, 90 s per queue entry, and a read result goes stale after 10 minutes.
 - **The format pick.** Which quality, sound language and sound tier a video gets is a pure function (`VideoSiteInfo`), checked against format lists, not here.
 - **yt-dlp's own redirects and embeds.** The host is checked against private addresses before a read. `probe_url` gives no final URL for a page or a 403, so the quiet read reads the shared link, and redirects yt-dlp follows aren't guarded. A known gap.
 - **What the engine does, as `dev` has it.** `addDownload` on a full disk answers Ok and the download waits paused with `storage_full` (so the queue and the job check before they add). A page link with a secret-looking query is saved without that query, so a lookup by page link compares the link the same way. No engine change is assumed.

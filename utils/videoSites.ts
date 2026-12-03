@@ -1,6 +1,6 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
-import { formatBytes } from '../constants/format.ts';
+import { sizeLabel } from '../constants/format.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 
 /**
@@ -34,6 +34,34 @@ export function videoSiteName(url: string): string | null {
 
 export function isVideoSiteUrl(url: string): boolean {
   return videoSiteHost(url) !== null;
+}
+
+/** Second-level names that sit under a country code ("bbc.co.uk"), so the brand is the label before them. */
+const SHARED_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+
+/** "https://www.snapchat.com/spotlight/x" is "Snapchat": the brand label of the host, capitalised. Empty when there is no host. */
+function brandOfHost(host: string): string {
+  const labels = host.replace(/^www\./, '').split('.').filter(Boolean);
+  if (labels.length === 0) return '';
+  if (labels.length === 1) return labels[0];
+  let i = labels.length - 2;
+  if (labels[labels.length - 1].length === 2 && SHARED_SECOND_LEVEL.has(labels[i]) && labels.length > 2) i -= 1;
+  const brand = labels[i];
+  return brand.charAt(0).toUpperCase() + brand.slice(1);
+}
+
+/**
+ * The site's name for a card or sheet. A listed site keeps its own name. Any other site is named from the page address
+ * yt-dlp settled on ("Snapchat"), or from the link when it gave none. The generic reader, which found a video on a page
+ * no site-specific reader knows, has no site to name, so the host stands in ("example.com").
+ */
+export function siteDisplayName(url: string, info?: { site: string; webpageUrl?: string | null } | null): string {
+  const listed = videoSiteName(url);
+  if (listed) return listed;
+  const plain = hostOf(url).replace(/^www\./, '');
+  if (!info || !info.site || /^generic/i.test(info.site)) return plain;
+  const host = hostOf(info.webpageUrl ?? '') || hostOf(url);
+  return brandOfHost(host) || plain || info.site;
 }
 
 function pathOf(url: string): string {
@@ -73,6 +101,8 @@ export interface VideoSiteAudioOption {
   label: string;
   abrKbps: number | null;
   estBytes: number | null;
+  /** True when `estBytes` is the file's real length, false when it is an estimate. */
+  sizeExact: boolean;
   part: VideoSitePart;
 }
 
@@ -110,7 +140,7 @@ export interface SoundPick {
 
 export interface VideoSiteOption {
   id: string;
-  /** "1080p · about 240 MB", "Audio only · 8 MB". */
+  /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate or joined), "Audio only · downloads ~4.8 MB" (taken out of a video), "Audio only · —" (unknown). */
   label: string;
   /** The short edge of the picture, which is what the label shows (a 720x1280 phone video is 720p). Null for audio and unknown sizes. */
   height: number | null;
@@ -120,11 +150,17 @@ export interface VideoSiteOption {
   extractAudio?: boolean;
   /** The video part's size when the sound comes separately, so a sound change updates the total. */
   videoEstBytes?: number | null;
+  /** Whether `videoEstBytes` is exact. */
+  videoSizeExact?: boolean;
   ext: string;
   estBytes: number | null;
+  /** True only when the file Maglev writes is exactly this size: every part has the site's real length (a joined row is the sum of its parts). Never true for Audio only taken out of a video, nor for any size from a site off the list. */
+  sizeExact: boolean;
   video: VideoSitePart;
   /** Set when the video file has no sound: the engine fetches both and joins them. */
   audio: VideoSitePart | null;
+  /** Set when `video.url` is a playlist (a site that only streams, such as SoundCloud): the row starts the stream download instead of a file one. */
+  stream?: 'hls' | 'dash';
   /** The sound quality this row uses, when the sound comes as its own file. */
   sound?: SoundQuality | null;
 }
@@ -149,17 +185,37 @@ export interface VideoSiteInfo {
   subtitles: VideoSiteSubtitle[];
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
+  /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
+  webpageUrl: string | null;
 }
 
 export type VideoSiteErrorCode =
   | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE'
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
-  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS';
+  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS'
+  | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
 
-/** Plain-English messages. The native side sends the same ones; these cover a missing or unknown message. */
+/** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
+export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
+  'SITE_NEEDS_LOGIN', 'SITE_SIGN_IN_REFUSED', 'SITE_BLOCKED_WITH_SIGN_IN', 'SITE_RATE_LIMITED', 'SIGN_IN_PRIVATE',
+  'SIGN_IN_BROWSER_UNSUPPORTED', 'SIGN_IN_MISSING', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_UNAVAILABLE',
+];
+
+/** What a failed read says beside its code (`EngineResult.details`, a failed job's or queue entry's `site` and `source`). */
+export interface VideoSiteErrorDetails {
+  site?: string | null;
+  source?: 'browser' | 'file' | null;
+}
+
+/**
+ * Plain-English bodies by code (decision: copy only from codes). Kotlin's `QuickShareText.errorBody` holds the same
+ * words; `scripts/test-video-sites.js` keeps them equal. Where a site is named, this is the text for "no site named"
+ * and `videoSiteErrorMessage` puts the site in.
+ */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SITE_NOT_SUPPORTED: "No video Maglev can read here. Open it in Maglev's browser to find the video.",
-  SITE_NEEDS_LOGIN: "This site only shows the video to signed-in people. Open it in Maglev's browser, sign in and play it.",
+  SITE_NEEDS_LOGIN: 'This site only shows this video to people who are signed in.',
   SITE_FAILED: "Couldn't read this video. Try again.",
   /** The page has no video at all (a text or picture post). Nothing to retry and nothing to find in the browser. */
   SITE_NO_VIDEO: "There's nothing here to download.",
@@ -181,6 +237,15 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
   READ_TIMEOUT: "The site didn't answer in time. Try again.",
   LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
+  SITE_SIGN_IN_REFUSED: "Your account can't watch this video. It may be for members only or private.",
+  SITE_BLOCKED_WITH_SIGN_IN: "YouTube blocked this video even with your account. Signing in again won't help. Try again later.",
+  SITE_RATE_LIMITED: 'YouTube is limiting your account or connection for up to an hour. Try again later.',
+  SIGN_IN_PRIVATE:
+    "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser.",
+  SIGN_IN_BROWSER_UNSUPPORTED: "Maglev's browser can't share its sign-in on this phone.",
+  SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
+  SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
+  SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -189,7 +254,7 @@ export function offersReaderUpdate(code: string | undefined): boolean {
 }
 
 /** What an error screen offers: open the page in Maglev's browser, read again, close, or update video support. */
-export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update';
+export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update' | 'open';
 
 /**
  * The main action and the second one for each read error. Try again only where a second read can work (a failed or
@@ -199,8 +264,19 @@ export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update';
  */
 export function videoSiteErrorAction(code: string | undefined): { primary: VideoSiteErrorStep; secondary: VideoSiteErrorStep | null } {
   switch (code) {
-    case 'SITE_NOT_SUPPORTED':
+    // A sign-in code is answered on Download options, which reads again and shows the code's block (`signInBlock`).
     case 'SITE_NEEDS_LOGIN':
+    case 'SITE_SIGN_IN_REFUSED':
+    case 'SITE_BLOCKED_WITH_SIGN_IN':
+    case 'SIGN_IN_PRIVATE':
+    case 'SIGN_IN_MISSING':
+    case 'SIGN_IN_FILE_UNREADABLE':
+    case 'SIGN_IN_BROWSER_UNSUPPORTED':
+    case 'SIGN_IN_UNAVAILABLE':
+      return { primary: 'open', secondary: 'close' };
+    case 'SITE_RATE_LIMITED':
+      return { primary: 'close', secondary: null };
+    case 'SITE_NOT_SUPPORTED':
     case 'SITE_NO_FORMAT':
     case 'SITE_STREAM_ONLY':
     case 'SITE_UNAVAILABLE':
@@ -238,9 +314,31 @@ export function isNoVideoError(code: string | undefined): boolean {
   return code === 'SITE_NO_VIDEO';
 }
 
-export function videoSiteErrorMessage(code: string | undefined, message?: string | null): string {
-  if (message && message.trim()) return message;
-  return VIDEO_SITE_MESSAGES[(code ?? '') as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+/** True for a code Maglev holds copy for. Any other code reads as the fixed fallback, so a screen can pick its own. */
+export function isVideoSiteErrorCode(code: string | undefined | null): code is VideoSiteErrorCode {
+  return !!code && Object.prototype.hasOwnProperty.call(VIDEO_SITE_MESSAGES, code);
+}
+
+/**
+ * What a person reads for an error: the copy Maglev holds for its code, with the site named where the code needs
+ * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
+ * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
+ */
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null): string {
+  const known = (code ?? '') as VideoSiteErrorCode;
+  const site = details?.site?.trim() || null;
+  switch (known) {
+    case 'SITE_NEEDS_LOGIN':
+      return `${site ?? 'This site'} only shows this video to people who are signed in.`;
+    case 'SITE_SIGN_IN_REFUSED':
+      return `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+    case 'SIGN_IN_MISSING':
+      return details?.source === 'file'
+        ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
+        : `${site ?? 'This site'} only shows this video to people who are signed in.`;
+    default:
+      return VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+  }
 }
 
 interface RawFormat {
@@ -262,6 +360,9 @@ interface RawFormat {
   protocol?: string;
   http_headers?: Record<string, string>;
   dynamic_range?: string | null;
+  has_drm?: boolean | null;
+  /** The playlist of a DASH format: its own `url` is a fragment base, not something the stream path can read. */
+  manifest_url?: string | null;
 }
 
 interface Cand {
@@ -281,6 +382,24 @@ function shortEdge(f: RawFormat): number | null {
 /** Plain files only: a playlist (m3u8, DASH manifest) or a storyboard is not one. */
 function isFile(f: RawFormat): boolean {
   return typeof f.url === 'string' && /^https:\/\//i.test(f.url) && f.protocol === 'https';
+}
+
+/** Which playlist kind a format is, for the stream path: HLS (`m3u8`, `m3u8_native`) or DASH. Null for anything else. */
+function streamKindOf(f: RawFormat): 'hls' | 'dash' | null {
+  const p = f.protocol ?? '';
+  if (p === 'm3u8' || p === 'm3u8_native') return 'hls';
+  return p === 'http_dash_segments' ? 'dash' : null;
+}
+
+/** The playlist address of a stream format: its `url` for HLS, its `manifest_url` for DASH (the `url` there is a fragment base). */
+function streamUrlOf(f: RawFormat): string | null {
+  const u = streamKindOf(f) === 'dash' ? f.manifest_url : f.url;
+  return typeof u === 'string' && /^https:\/\//i.test(u) ? u : null;
+}
+
+/** A stream Maglev's stream path can save as one track: a playlist that is not locked. Whether it carries a picture is `kindOf`'s question. */
+function isStream(f: RawFormat): boolean {
+  return streamKindOf(f) !== null && streamUrlOf(f) !== null && f.has_drm !== true;
 }
 
 type Kind = 'audio' | 'video' | 'single';
@@ -375,8 +494,24 @@ function part(f: RawFormat): VideoSitePart {
   return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
 }
 
+/** The part of a stream format: its playlist, with the headers yt-dlp says the player sends. */
+function streamPart(f: RawFormat): VideoSitePart {
+  return { url: streamUrlOf(f) as string, headers: { ...(f.http_headers ?? {}) }, size: null };
+}
+
+/** A stream's size is never stated: the bitrate (audio streams give `abr`) times the length, or null when either is unknown. */
+function streamSizeOf(f: RawFormat, durationSec: number | null): number | null {
+  const kbps = num(f.tbr) ?? num(f.abr);
+  return kbps && durationSec ? Math.round((kbps * 1000 * durationSec) / 8) : null;
+}
+
 function sizeOf(f: RawFormat): number | null {
   return num(f.filesize) ?? num(f.filesize_approx);
+}
+
+/** True when the size is the file's real length (`filesize`), not yt-dlp's rough `filesize_approx` or a bitrate guess. */
+function isExactSize(f: RawFormat): boolean {
+  return num(f.filesize) !== null;
 }
 
 /** The listed size, else the bitrate times the length. Null when neither is known. */
@@ -403,13 +538,30 @@ function xSizeOf(f: RawFormat, formats: RawFormat[], durationSec: number | null)
   return kbps ? Math.round((kbps * 1000 * durationSec) / 8) : null;
 }
 
-function labelFor(prefix: string, est: number | null): string {
-  return est ? `${prefix} · about ${formatBytes(est)}` : `${prefix} · —`;
+function labelFor(prefix: string, est: number | null, exact: boolean): string {
+  return est ? `${prefix} · ${sizeLabel(est, exact)}` : `${prefix} · —`;
+}
+
+/** Audio only taken out of a video: the number is what is downloaded, the m4a that comes out is smaller. Always an estimate. */
+function extractLabel(est: number | null): string {
+  return est ? `Audio only · downloads ${sizeLabel(est, false)}` : 'Audio only · —';
+}
+
+/**
+ * Whether a read's `filesize` can be trusted as the file's real length. A site on the video list states it; a page
+ * read by the generic reader (any site, from the any-site fallback) can carry a guess in that field, so every size
+ * there is an estimate. The address yt-dlp settled on (`webpage_url`) must be on the list; a read that has none (the
+ * listed-site reads before the fallback) is judged by its extractor.
+ */
+function sizesTrusted(r: Record<string, unknown>): boolean {
+  if (typeof r.extractor_key === 'string' && /^generic/i.test(r.extractor_key)) return false;
+  const page = typeof r.webpage_url === 'string' ? r.webpage_url : '';
+  return page ? isVideoSiteUrl(page) : true;
 }
 
 /** #352's chip label: "Small (4 MB)", or the word alone when the size is unknown. */
-function audioChipLabel(word: string, est: number | null): string {
-  return est ? `${word} (${formatBytes(est)})` : word;
+function audioChipLabel(word: string, est: number | null, exact: boolean): string {
+  return est ? `${word} (${sizeLabel(est, exact)})` : word;
 }
 
 const rankOf = (c: Cand): number | null =>
@@ -441,9 +593,10 @@ function audioOption(tier: SoundQuality, c: Cand): VideoSiteAudioOption {
   return {
     tier,
     id: String(c.fmt.format_id ?? `audio-${c.index}`),
-    label: audioChipLabel(tier === 'small' ? 'Small' : 'Normal', est),
+    label: audioChipLabel(tier === 'small' ? 'Small' : 'Normal', est, isExactSize(c.fmt)),
     abrKbps: num(c.fmt.abr) ?? num(c.fmt.tbr),
     estBytes: est,
+    sizeExact: est !== null && isExactSize(c.fmt),
     part: part(c.fmt),
   };
 }
@@ -460,6 +613,7 @@ type ExtractableSingle = {
   id: string;
   height: number | null;
   estBytes: number | null;
+  sizeExact: boolean;
   tbr: number | null;
   video: VideoSitePart;
 };
@@ -495,7 +649,11 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
  */
 export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
-  const rawFormats: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  const listed: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
+  // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
+  const rawFormats: RawFormat[] = sizesTrusted(r)
+    ? listed
+    : listed.map((f) => (f && num(f.filesize) !== null ? { ...f, filesize: null, filesize_approx: num(f.filesize_approx) ?? num(f.filesize) } : f));
   const isX = r.extractor_key === 'Twitter';
   const duration = num(r.duration);
   const all: Cand[] = rawFormats
@@ -595,13 +753,15 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     const prefix = h ? `${h}p` : 'Video';
     if (single) {
       const est = singleEstimate(single.fmt);
+      const exact = est !== null && isExactSize(single.fmt);
       const opt: VideoSiteOption = {
         id: String(single.fmt.format_id ?? `single-${single.index}`),
-        label: labelFor(prefix, est),
+        label: labelFor(prefix, est, exact),
         height: h,
         audioOnly: false,
         ext: single.fmt.ext ?? 'mp4',
         estBytes: est,
+        sizeExact: exact,
         video: part(single.fmt),
         audio: null,
       };
@@ -612,14 +772,18 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
       const v = sizeOf(video.fmt);
       const a = sizeOf(sound.fmt);
       const est = v !== null && a !== null ? v + a : null;
+      const vExact = v !== null && isExactSize(video.fmt);
+      const exact = est !== null && vExact && isExactSize(sound.fmt);
       options.push({
         id: `${video.fmt.format_id ?? video.index}+${sound.fmt.format_id ?? sound.index}`,
-        label: labelFor(prefix, est),
+        label: labelFor(prefix, est, exact),
         height: h,
         audioOnly: false,
         videoEstBytes: v,
+        videoSizeExact: vExact,
         ext: 'mp4',
         estBytes: est,
+        sizeExact: exact,
         video: part(video.fmt),
         audio: part(sound.fmt),
         sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
@@ -631,11 +795,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     const est = sizeOf(sound.fmt);
     options.push({
       id: `audio-${sound.fmt.format_id ?? sound.index}`,
-      label: labelFor('Audio only', est),
+      label: labelFor('Audio only', est, est !== null && isExactSize(sound.fmt)),
       height: null,
       audioOnly: true,
       ext: 'm4a',
       estBytes: est,
+      sizeExact: est !== null && isExactSize(sound.fmt),
       video: part(sound.fmt),
       audio: null,
       sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
@@ -648,6 +813,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
         id: String(c.fmt.format_id ?? `single-${c.index}`),
         height: shortEdge(c.fmt),
         estBytes: singleEstimate(c.fmt),
+        sizeExact: singleEstimate(c.fmt) !== null && isExactSize(c.fmt),
         tbr: num(c.fmt.tbr),
         video: part(c.fmt),
       }));
@@ -655,14 +821,66 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     if (smallestSingle) {
       options.push({
         id: `audio-extract-${smallestSingle.id}`,
-        label: smallestSingle.estBytes ? `Audio only · downloads about ${formatBytes(smallestSingle.estBytes)}` : 'Audio only · —',
+        label: extractLabel(smallestSingle.estBytes),
         height: null,
         audioOnly: true,
         extractAudio: true,
         ext: 'm4a',
         estBytes: smallestSingle.estBytes,
+        sizeExact: false,
         video: smallestSingle.video,
         audio: null,
+      });
+    }
+  }
+
+  // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that kind
+  // stands in, saved by the stream path. Plain files always win, so a site with both is listed exactly as before.
+  const streams: Cand[] = rawFormats.map((fmt, index) => ({ fmt, index })).filter((c) => c.fmt && isStream(c.fmt));
+  if (!options.some((o) => !o.audioOnly)) {
+    // One track with picture and sound. A picture-only stream would need its sound joined, which the stream path does not do for a media playlist.
+    const pictures = streams.filter((c) => kindOf(c.fmt) === 'single');
+    const rows: VideoSiteOption[] = [];
+    const heights = [...new Set(pictures.map((c) => shortEdge(c.fmt)))]
+      .filter((h) => h === null || h <= MAX_VIDEO_HEIGHT)
+      .sort((a, b) => (b ?? -1) - (a ?? -1))
+      .slice(0, MAX_QUALITIES);
+    for (const h of heights) {
+      const c = best(pictures.filter((x) => shortEdge(x.fmt) === h));
+      if (!c) continue;
+      const est = streamSizeOf(c.fmt, duration);
+      rows.push({
+        id: String(c.fmt.format_id ?? `stream-${c.index}`),
+        label: labelFor(h ? `${h}p` : 'Video', est, false),
+        height: h,
+        audioOnly: false,
+        ext: 'mp4',
+        estBytes: est,
+        sizeExact: false,
+        video: streamPart(c.fmt),
+        audio: null,
+        stream: streamKindOf(c.fmt) as 'hls' | 'dash',
+      });
+    }
+    options.unshift(...rows);
+  }
+  if (!options.some((o) => o.audioOnly)) {
+    // Only AAC is taken: it is copied into an `.m4a` as it is. Others (Opus in Ogg, MP3 in a playlist) are left out rather than saved as a file that won't play.
+    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''));
+    const c = best(sounds);
+    if (c) {
+      const est = streamSizeOf(c.fmt, duration);
+      options.push({
+        id: `audio-${c.fmt.format_id ?? c.index}`,
+        label: labelFor('Audio only', est, false),
+        height: null,
+        audioOnly: true,
+        ext: 'm4a',
+        estBytes: est,
+        sizeExact: false,
+        video: streamPart(c.fmt),
+        audio: null,
+        stream: streamKindOf(c.fmt) as 'hls' | 'dash',
       });
     }
   }
@@ -682,6 +900,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     subtitles: subtitlesOf(r),
     postVideos: count,
+    webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
   };
 }
 
@@ -718,11 +937,12 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const vBytes = o.videoEstBytes ?? null;
       const aBytes = pickedAudio.estBytes;
       const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
+      const sizeExact = estBytes !== null && (o.videoSizeExact ?? false) && pickedAudio.sizeExact;
       const prefix = o.height ? `${o.height}p` : 'Video';
-      return { ...o, audio: pickedAudio.part, estBytes, label: labelFor(prefix, estBytes), sound: pickedAudio.tier };
+      return { ...o, audio: pickedAudio.part, estBytes, sizeExact, label: labelFor(prefix, estBytes, sizeExact), sound: pickedAudio.tier };
     }
     if (o.audioOnly && !o.extractAudio) {
-      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, label: labelFor('Audio only', pickedAudio.estBytes), sound: pickedAudio.tier };
+      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, sizeExact: pickedAudio.sizeExact, label: labelFor('Audio only', pickedAudio.estBytes, pickedAudio.sizeExact), sound: pickedAudio.tier };
     }
     return o;
   });
@@ -780,6 +1000,8 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export function languageName(code: string | null | undefined): string {
   const c = (code ?? '').trim();
   if (!c) return '';
+  const regional = regionalName(c);
+  if (regional) return regional;
   try {
     const DN = (Intl as unknown as { DisplayNames?: new (l: string[], o: { type: string }) => { of(x: string): string | undefined } }).DisplayNames;
     if (DN) {
@@ -790,6 +1012,25 @@ export function languageName(code: string | null | undefined): string {
     // Fall through to the table.
   }
   return LANGUAGE_NAMES[c.toLowerCase().split('-')[0]] ?? c;
+}
+
+/**
+ * Sites dub into both written forms of Chinese (and into Brazilian and European Portuguese, Latin American and
+ * Spain Spanish). Without Intl.DisplayNames (Hermes has none) the base-language table would name both "Chinese", so
+ * the sound-language sheet showed two identical rows.
+ */
+function regionalName(code: string): string | null {
+  const parts = code.toLowerCase().replace(/_/g, '-').split('-');
+  const rest = parts.slice(1);
+  if (parts[0] === 'zh') {
+    if (rest.includes('hant') || rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo')) return 'Chinese (Traditional)';
+    if (rest.includes('hans') || rest.some((p) => p === 'cn' || p === 'sg')) return 'Chinese (Simplified)';
+  }
+  if (parts[0] === 'pt' && rest.includes('br')) return 'Portuguese (Brazil)';
+  if (parts[0] === 'pt' && rest.includes('pt')) return 'Portuguese (Portugal)';
+  if (parts[0] === 'es' && rest.includes('419')) return 'Spanish (Latin America)';
+  if (parts[0] === 'es' && rest.includes('es')) return 'Spanish (Spain)';
+  return null;
 }
 
 /** A track's name for the list: its language, or "Track 3" when it has none. */

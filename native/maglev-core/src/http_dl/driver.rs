@@ -143,13 +143,13 @@ pub struct DownloadOptions {
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
-    /// Download a single video file and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `stream` or `parts`.
+    /// Download a single file, or one HLS/DASH track, and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `parts`.
     pub extract_audio: bool,
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
-    /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `stream` or `parts`.
+    /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `parts`.
     pub audio_format: Option<String>,
-    /// For MP3: constant bitrate in kbps, or 0 / none for variable bit rate at about 190 kbps (the "Normal" quality).
-    pub mp3_kbps: Option<u32>,
+    /// For MP3: the quality tier. 0 / none is Normal (variable, about 190 kbps); 128 is Small (variable, about 130 kbps).
+    pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
     pub audio_title: Option<String>,
     pub audio_artist: Option<String>,
@@ -161,7 +161,7 @@ pub struct DownloadOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConvert {
     pub format: String,
-    /// Constant bitrate in kbps; 0 is variable bit rate (about 190 kbps).
+    /// Quality tier: 0 is Normal (variable, about 190 kbps), 128 is Small (variable, about 130 kbps).
     pub kbps: u32,
     pub title: String,
     pub artist: String,
@@ -208,7 +208,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     match o.audio_format.as_deref() {
         None | Some("m4a") => {}
         Some("mp3") => {
-            if !crate::mp3::kbps_allowed(o.mp3_kbps.unwrap_or(0)) {
+            if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
             }
             // The conversion reads the one downloaded file, exactly like extracting audio does.
@@ -1517,6 +1517,7 @@ impl Downloads {
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
+            rec.mux_progress = None;
         }
         let live = inner.live.entry(id.to_string()).or_default();
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
@@ -1655,7 +1656,9 @@ impl Downloads {
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
         let two_files = opts.parts.take();
-        if opts.extract_audio && (two_files.is_some() || opts.stream.is_some()) {
+        // The sound of a stream is taken out of its one saved track, so a stream may extract. Two plain files may not:
+        // they are joined, which is a different post-step.
+        if opts.extract_audio && two_files.is_some() {
             return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
         }
         if let Some(p) = two_files.as_ref() {
@@ -1723,7 +1726,7 @@ impl Downloads {
                 extract_audio: opts.extract_audio,
                 audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
                     format: "mp3".to_string(),
-                    kbps: opts.mp3_kbps.unwrap_or(0),
+                    kbps: opts.mp3_bitrate.unwrap_or(0),
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
@@ -1876,6 +1879,7 @@ impl Downloads {
             rec.resumable = false;
             rec.split_off = false;
             rec.mux_needed = false;
+            rec.mux_progress = None;
             rec.notice = None;
             rec.status = None;
             if let Some(s) = rec.stream.as_mut() {
@@ -3169,6 +3173,7 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
+        rec.mux_progress = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
@@ -4569,13 +4574,24 @@ mod link_refused_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn extract_audio_rejects_stream_and_parts_and_allows_parallel_video_download() {
+    async fn extract_audio_rejects_parts_and_allows_a_stream_and_parallel_video_download() {
         let dir = tmpdir("extract_opts");
         let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         let bad_parts = r#"{"extract_audio":true,"parts":{"video":{"url":"https://v.test/v"},"audio":{"url":"https://a.test/a"}}}"#;
         assert_eq!(d.add("https://v.test/v", bad_parts).unwrap_err().code, ErrorCode::InvalidArgument);
-        let bad_stream = r#"{"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
-        assert_eq!(d.add("https://v.test/m.m3u8", bad_stream).unwrap_err().code, ErrorCode::InvalidArgument);
+        // Two plain files are joined, never mixed with a stream.
+        let bad_both = r#"{"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"},"parts":{"video":{"url":"https://v.test/v"},"audio":{"url":"https://a.test/a"}}}"#;
+        assert_eq!(d.add("https://v.test/v", bad_both).unwrap_err().code, ErrorCode::InvalidArgument);
+        // A stream may have its sound taken out (m4a) or converted (mp3); the two are different downloads of one link.
+        let m4a = r#"{"paused":true,"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
+        let mp3 = r#"{"paused":true,"audio_format":"mp3","name":"Song.mp3","stream":{"kind":"hls","variant_id":"v1"}}"#;
+        let plain = r#"{"paused":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
+        d.add("https://v.test/m.m3u8", m4a).unwrap();
+        d.add("https://v.test/m.m3u8", mp3).unwrap();
+        d.add("https://v.test/m.m3u8", plain).unwrap();
+        assert_eq!(d.add("https://v.test/m.m3u8", m4a).unwrap_err().code, ErrorCode::Duplicate);
+        let snaps = d.snapshots();
+        assert!(snaps.iter().any(|r| r["extract_audio"] == true && r["audio_convert"]["format"] == "mp3"));
 
         // Saving the video and extracting audio from the same combined-file URL are distinct downloads.
         d.add("https://x.test/video.mp4", r#"{"paused":true}"#).unwrap();

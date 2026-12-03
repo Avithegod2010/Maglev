@@ -94,10 +94,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       }
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (known) {
-        setMessage(res.message || known);
+        setMessage(res.debugMessage || known);
         setCanRetry(false);
       } else {
-        setMessage(res.message || probeErrorView(res.code, res.message, res.httpStatus).body);
+        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
         setCanRetry(true);
       }
       setPhase('error');
@@ -111,7 +111,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   if (!it) return null;
   const adding = phase === 'adding';
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {
@@ -141,7 +141,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       return;
     }
     haptic('fail');
-    setMessage(res.message || notices.inline.startDownloadFailed);
+    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
     setPhase('ready');
   };
 

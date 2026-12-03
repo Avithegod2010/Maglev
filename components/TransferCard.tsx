@@ -272,7 +272,7 @@ function TransferCardImpl({
           progress={pct / 100}
           tone={toneFor(t)}
           indeterminate={indeterminate}
-          accessibilityLabel={`${t.name} progress`}
+          decorative
           resetKey={t.id}
         />
         <StatusLine

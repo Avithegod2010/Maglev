@@ -53,9 +53,13 @@ object VideoJobs {
     /**
      * `YouTapDownload`. Writes the job (synced) and starts it; the card closes after this returns. [cardHolder] is the
      * card's read when it still runs, [answer] and [readAt] the card's answer when it has one. Null when the job
-     * couldn't be saved, so the card stays and says so.
+     * couldn't be saved, so the card stays and says so. [signIn] is `auto` or `off` (a job keeps nothing else: a card read
+     * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks).
      */
-    fun create(c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?): String? {
+    fun create(
+        c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
+        signIn: String? = null,
+    ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
         val fresh = answer != null && readAt != null && now - readAt in 0 until VideoSites.FRESH_MS
@@ -70,6 +74,7 @@ object VideoJobs {
             .put("url", url)
             .put("title", title ?: "")
             .put("quality", quality.takeIf { it in QUALITIES } ?: "best")
+            .put("signIn", if (signIn == VideoSites.SIGN_IN_OFF) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO)
             .put("state", state)
             .put("proc", PROC)
             .put("createdAt", now)
@@ -79,7 +84,7 @@ object VideoJobs {
         try {
             synchronized(VideoWork.lock) { VideoWork.save(c, j) }
         } catch (t: Throwable) {
-            Log.w(TAG, "couldn't save the job: ${t.message}")
+            Log.w(TAG, "couldn't save the job: ${t.javaClass.simpleName}")
             return null
         }
         // The card's read now belongs to the job: closing the card no longer kills it.
@@ -103,7 +108,7 @@ object VideoJobs {
             val j = VideoWork.load(c, id) ?: return@synchronized false
             if (j.optString("state") != "failed") return@synchronized false
             j.put("state", "waiting").put("fresh", true).put("proc", PROC)
-            j.remove("code"); j.remove("message"); j.remove("action")
+            j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
             VideoWork.save(c, j)
             true
         }
@@ -123,7 +128,8 @@ object VideoJobs {
                 run(c.applicationContext, id)
             } catch (t: Throwable) {
                 // Something unexpected still ends on a notification, never on a silent stop.
-                Log.w(TAG, "job failed: ${t.message}")
+                // The class only: a read's own text can be yt-dlp's, which can hold the account's cookies.
+                Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
                 fail(c, id, VideoSites.FAILED)
             } finally {
                 running.remove(id)
@@ -176,13 +182,15 @@ object VideoJobs {
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
         val json = try {
-            VideoSites.resolve(c, url, holder, fresh)
+            // `auto`: the read starts without your account and uses it only when the site asks and is listed (re-checked
+            // where its cookies file is written); `off` never does.
+            VideoSites.read(c, url, holder, fresh, null, j.optString("signIn", VideoSites.SIGN_IN_AUTO)).json
         } catch (e: VideoSites.VideoSitesException) {
             when {
                 timedOut.get() -> fail(c, id, VideoSites.READ_TIMEOUT)
                 // Nothing else kills a job's read, so a kill here is a read that went wrong: it still ends visibly.
                 e.code == VideoSites.CANCELLED -> fail(c, id, VideoSites.FAILED)
-                else -> fail(c, id, e.code)
+                else -> fail(c, id, e.code, site = e.site, source = e.source)
             }
             return false
         } finally {
@@ -227,7 +235,7 @@ object VideoJobs {
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
             return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
         }
-        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) } catch (t: Throwable) { null }
+        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
         if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
         option.estBytes?.let { need ->
@@ -237,7 +245,7 @@ object VideoJobs {
         synchronized(VideoWork.lock) {
             val fresh = VideoWork.load(c, id) ?: return false
             if (fresh.optString("state") != "adding") return false
-            val res = EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
+            val res = if (option.stream != null) VideoStreams.add(info, option, url, null) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
             when {
                 res["ok"] == true -> VideoWork.delete(c, id)
                 else -> {
@@ -267,41 +275,45 @@ object VideoJobs {
             ErrorStep.BROWSER -> "open_browser"
             ErrorStep.RETRY -> "try_again"
             ErrorStep.UPDATE -> "update"
+            ErrorStep.OPEN -> "open"
             else -> null
         }
     }
 
-    private fun titleOf(code: String, url: String): String = when (code) {
+    private fun titleOf(code: String, url: String, source: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_TITLE
         NO_SPACE -> QuickShareText.NO_SPACE_TITLE
         DUPLICATE -> QuickShareText.ALREADY_IN
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
-        else -> QuickShareText.errorTitle(code)
+        else -> QuickShareText.errorTitle(code, source)
     }
 
-    private fun bodyOf(code: String, extra: String?): String = when (code) {
+    private fun bodyOf(code: String, extra: String?, site: String?, source: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_BODY
         NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
-        else -> QuickShareText.errorBody(code)
+        else -> QuickShareText.errorBody(code, site, source)
     }
 
-    private fun markFailed(j: JSONObject, code: String, extra: String? = null) {
-        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra))
+    private fun markFailed(j: JSONObject, code: String, extra: String? = null, site: String? = null, source: String? = null) {
+        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source))
+        // The site that asked for an account and where it would have come from (`details` on the bridge's errors).
+        if (site != null) j.put("site", site) else j.remove("site")
+        if (source != null) j.put("source", source) else j.remove("source")
         actionOf(code)?.let { j.put("action", it) } ?: j.remove("action")
         j.remove("answer")
         j.remove("readAt")
     }
 
     /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
-    private fun fail(c: Context, id: String, code: String, extra: String? = null) {
+    private fun fail(c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null) {
         val j = synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
             if (j.optString("state") == "failed") return
-            markFailed(j, code, extra)
+            markFailed(j, code, extra, site, source)
             VideoWork.save(c, j)
             j
         }
@@ -309,6 +321,8 @@ object VideoJobs {
     }
 
     private fun notify(c: Context, j: JSONObject, code: String, extra: String?) {
+        val site = j.optString("site").ifEmpty { null }
+        val source = j.optString("source").ifEmpty { null }
         val id = j.getString("id")
         val url = j.getString("url")
         val step = actionOf(code)
@@ -317,11 +331,12 @@ object VideoJobs {
             "open_browser" -> QuickShareText.OPEN_IN_BROWSER to "browser?url=" + Uri.encode(url)
             "free_space" -> QuickShareText.FREE_UP_SPACE to "free-space"
             "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
+            "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url)
             "try_again" -> QuickShareText.TRY_AGAIN to null
             "show" -> QuickShareText.SHOW to "from/notification"
             else -> null to null
         }
-        VideoNotices.jobFailed(c, id, titleOf(code, url), bodyOf(code, extra).ifEmpty { url }, label, route, retry = step == "try_again")
+        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source).ifEmpty { url }, label, route, retry = step == "try_again")
     }
 
     /** A job as `videoWorkList` sends it. */
@@ -333,5 +348,7 @@ object VideoJobs {
         "code" to (if (j.has("code")) j.optString("code") else null),
         "message" to (if (j.has("message")) j.optString("message") else null),
         "action" to (if (j.has("action")) j.optString("action") else null),
+        "site" to (if (j.has("site")) j.optString("site") else null),
+        "source" to (if (j.has("source")) j.optString("source") else null),
     )
 }

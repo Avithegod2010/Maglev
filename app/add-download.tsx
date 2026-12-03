@@ -4,7 +4,7 @@ import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/pref
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -13,7 +13,7 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { FoundItem } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, ExperimentalTag, RadioCard, Screen, TextField } from '../components/ui';
+import { Banner, Button, EmptyBlock, ExperimentalTag, ProgressBar, RadioCard, Screen, TextField } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
@@ -24,6 +24,8 @@ import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
+import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
+import { isSignInCode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -33,8 +35,9 @@ import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, engineHeaders, errorEndsHere, errorOffersBrowser,
   isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
-  type SoundQuality, type VideoSiteInfo,
+  type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
+import { startVideoSiteStream } from '../utils/videoSiteStream';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
@@ -45,6 +48,12 @@ function splitName(name: string): { base: string; ext: string } {
   if (i <= 0 || name.length - i > 9 || /\s/.test(name.slice(i))) return { base: name, ext: '' };
   return { base: name.slice(0, i), ext: name.slice(i) };
 }
+
+/** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
+const PAGE_READ_MS = 20_000;
+
+/** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING']);
 
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
@@ -68,8 +77,16 @@ export default function AddDownloadScreen() {
   const [noVideo, setNoVideo] = useState(false);
   // The read failed on the video support that came with the app: the error offers Update now.
   const [readerOld, setReaderOld] = useState(false);
+  // The read is a guess on a link that isn't on the video-site list (the check called it a page): it says so while it
+  // works and gives up after PAGE_READ_MS.
+  const [pageRead, setPageRead] = useState(false);
   // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
   const [siteCode, setSiteCode] = useState<string | null>(null);
+  // The site (and where an account would have come from) the read's error names, for the sign-in block.
+  const [siteDetails, setSiteDetails] = useState<VideoSiteErrorDetails | null>(null);
+  // What the last read said about your account: the next-time question asks only after a read that used it.
+  const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
+  const nextTime = useNextTimeQuestion(signInUse);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   const [folderLabel, setFolderLabel] = useState<string | null>(null);
@@ -113,6 +130,8 @@ export default function AddDownloadScreen() {
     token.current++;
     cancelRead();
     setSiteCode(null);
+    setSiteDetails(null);
+    setSignInUse(null);
     startingRef.current = false;
     setMessage(null);
     setErrorView(null);
@@ -124,6 +143,7 @@ export default function AddDownloadScreen() {
     setNotAFile(false);
     setNoVideo(false);
     setReaderOld(false);
+    setPageRead(false);
     setAddError(null);
     setAddStopped(false);
     setStreamItem(null);
@@ -134,13 +154,31 @@ export default function AddDownloadScreen() {
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false): Promise<boolean> => {
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
+    setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     readIdRef.current = readId;
-    const res = await maglevEngine.videoSitesResolve(input, readId, fresh);
+    // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
+    // The cancel only lets go of this screen's hold on the read. When another caller (a background job) is reading
+    // the same link the read joins that one and keeps running for it, so the wait must end here, not on the answer.
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const deadline = quiet
+      ? new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            if (readIdRef.current === readId) void maglevEngine.videoSitesCancel(readId);
+            resolve(null);
+          }, PAGE_READ_MS);
+        })
+      : null;
+    const answer = maglevEngine.videoSitesResolve(input, readId, fresh, signIn);
+    const res = deadline ? await Promise.race([answer, deadline]) : await answer;
+    if (timer) clearTimeout(timer);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return true;
+    if (!res || (quiet && timedOut)) return false;
     if (res.ok) {
       let raw: { formats?: unknown } | null = null;
       let info: VideoSiteInfo | null = null;
@@ -151,6 +189,7 @@ export default function AddDownloadScreen() {
         info = null;
       }
       if (info && info.options.length > 0) {
+        setSignInUse(res.signIn ?? null);
         setSite(info);
         setOptionId(info.options[0].id);
         setSoundOverride(null);
@@ -160,6 +199,8 @@ export default function AddDownloadScreen() {
       }
       // A page that lists no format at all has no video. One that lists formats Maglev can't save may still play in the browser.
       const none = !Array.isArray(raw?.formats) || raw.formats.length === 0;
+      // On a page that isn't a known video site, no formats is just a page: it ends as a page link always did.
+      if (quiet && none) return false;
       setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
       setNoVideo(none);
       setNotAFile(!none);
@@ -167,18 +208,21 @@ export default function AddDownloadScreen() {
       setPhase('error');
       return true;
     }
-    if (quiet && (res.code === 'SITE_NOT_SUPPORTED' || res.code === 'VIDEO_SITES_UNAVAILABLE')) return false;
+    // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
+    // gets its own message. Every other failure is "no video here" and ends as a page link always did.
+    if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
+    setSiteDetails(res.details ?? null);
     setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.message), primary: 'retry' });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
     setPhase('error');
     return true;
   }, []);
 
   const submit = useCallback(
-    async (raw: string, allowLan = false, fresh = false) => {
+    async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
       const input = normalizeIncoming(raw);
       // A magnet or a .torrent link is a torrent: hand it to Add torrent instead of refusing it.
       if (isTorrentSource(input)) {
@@ -207,7 +251,7 @@ export default function AddDownloadScreen() {
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
       if (isVideoLink(input)) {
-        await readSite(input, mine, false, fresh);
+        await readSite(input, mine, false, fresh, signIn);
         return;
       }
       setPhase('probing');
@@ -235,11 +279,15 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
-      // A web page that isn't a known video site may still hold a video: try it before giving up.
-      if ((res.code ?? '').toUpperCase() === 'NOT_A_FILE' && (await readSite(input, mine, true))) return;
+      // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
+      // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
+      // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
+      const code = (res.code ?? '').toUpperCase();
+      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
+      if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
-      setErrorView(probeErrorView(res.code, res.message, res.httpStatus));
+      setErrorView(probeErrorView(res.code, res.debugMessage, res.httpStatus));
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState],
@@ -397,9 +445,9 @@ export default function AddDownloadScreen() {
       }
       haptic('fail');
       const stopped = isEngineStopped(res);
-      const reason = stopped ? engineStoppedBody(res) : res.message;
+      const reason = stopped ? engineStoppedBody(res) : startFailureText(res);
       if (fromError) {
-        setErrorView({ body: reason || "Couldn't start this download.", primary: 'retry' });
+        setErrorView({ body: reason, primary: 'retry' });
         setPhase('error');
         return;
       }
@@ -420,13 +468,19 @@ export default function AddDownloadScreen() {
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
-      const res = await startDownload(picked.video.url, {
+      const base = {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
-        ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-      });
+      };
+      // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
+        : await startDownload(picked.video.url, {
+            ...base,
+            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+          });
       if (res.ok) {
         haptic('commit');
         router.dismissTo('/');
@@ -440,7 +494,7 @@ export default function AddDownloadScreen() {
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.message) || notices.inline.startDownloadFailed);
+      setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       setPhase('ready');
     } finally {
       startingRef.current = false;
@@ -452,7 +506,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Reading the video…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
       </Screen>
@@ -464,7 +521,10 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading}>Checking the link…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">Checking the link…</Text>
+          <View style={styles.loadingBar}>
+            <ProgressBar indeterminate decorative />
+          </View>
           <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>
       </Screen>
@@ -497,6 +557,21 @@ export default function AddDownloadScreen() {
           body={errorView.body}
           primary={{ label: 'Allow this device', onPress: () => void submit(urlRef.current, true) }}
           secondary={{ label: 'Back', onPress: () => setPhase('input') }}
+        />
+      </Screen>
+    );
+  }
+  if (phase === 'error' && siteCode && isSignInCode(siteCode)) {
+    return (
+      <Screen title="Add a link" onBack={close} scroll>
+        <SignInErrorBlock
+          code={siteCode}
+          details={siteDetails}
+          pageUrl={urlRef.current}
+          onTryWithAccount={() => void submit(urlRef.current, false, true, 'on')}
+          onRetry={() => void submit(urlRef.current, false, true, 'auto')}
+          onClose={() => setPhase('input')}
+          below={<Button label="Paste another link" variant="ghost" fullWidth onPress={() => { setText(''); void handlePaste(); }} />}
         />
       </Screen>
     );
@@ -565,7 +640,7 @@ export default function AddDownloadScreen() {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
-    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes);
+    const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
         {alreadyNote}
@@ -591,6 +666,7 @@ export default function AddDownloadScreen() {
             />
           </View>
         ) : null}
+        {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
           <ExperimentalTag />
@@ -766,6 +842,7 @@ const makeStyles = (c: ThemeColors) =>
     captionLink: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText, marginLeft: 4 },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
+    loadingBar: { width: '70%' },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

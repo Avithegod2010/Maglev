@@ -23,6 +23,10 @@ object VideoSiteInfo {
         val estBytes: Long?,
         val video: Part,
         val audio: Part?,
+        /** True only when every part's size is the file's real length; false for an estimate, an unknown size, Audio only taken out of a video, or a page off the video list. */
+        val sizeExact: Boolean = false,
+        /** `hls` or `dash` when [video] is a playlist (a site that only streams): saved by [VideoStreams], not as a file. Null for a file. */
+        val stream: String? = null,
     )
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
@@ -54,6 +58,51 @@ object VideoSiteInfo {
     private fun isFile(f: JSONObject): Boolean {
         val url = str(f, "url") ?: return false
         return url.startsWith("https://", ignoreCase = true) && str(f, "protocol") == "https"
+    }
+
+    /** `hls` for `m3u8` and `m3u8_native`, `dash` for `http_dash_segments`, else null. As `streamKindOf` in utils/videoSites.ts. */
+    internal fun streamKindOf(f: JSONObject): String? {
+        val p = str(f, "protocol") ?: ""
+        if (p == "m3u8" || p == "m3u8_native") return "hls"
+        return if (p == "http_dash_segments") "dash" else null
+    }
+
+    /** The playlist address: `url` for HLS, `manifest_url` for DASH (its `url` is a fragment base). Null unless https. */
+    internal fun streamUrlOf(f: JSONObject): String? {
+        val u = if (streamKindOf(f) == "dash") str(f, "manifest_url") else str(f, "url")
+        return if (u != null && u.startsWith("https://", ignoreCase = true)) u else null
+    }
+
+    /** A playlist that is not locked. As `isStream` in utils/videoSites.ts. */
+    internal fun isStream(f: JSONObject): Boolean = streamKindOf(f) != null && streamUrlOf(f) != null && !f.optBoolean("has_drm", false)
+
+    /** The sound a saved stream can be copied into an `.m4a` from: AAC (the same test `buildVideoSiteInfo` uses for its Audio only row). */
+    private val PLAYABLE_SOUND = Regex("^(mp4a|aac)", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether a format is a stream the stream path can save as it is: a playlist that is not locked, carrying a picture
+     * with its sound or a sound alone. A picture-only playlist is not (its sound would have to be joined). The read
+     * check ([VideoSites.checkReadable]) uses this to tell a stream-only site it can save from one it can't.
+     */
+    internal fun streamSavable(f: JSONObject): Boolean {
+        if (!isStream(f)) return false
+        return when (kindOf(f)) {
+            Kind.AUDIO -> PLAYABLE_SOUND.containsMatchIn(str(f, "acodec") ?: "")
+            Kind.SINGLE -> true
+            Kind.VIDEO -> false
+        }
+    }
+
+    private fun streamPart(f: JSONObject): Part {
+        val headers = LinkedHashMap<String, String>()
+        f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
+        return Part(streamUrlOf(f) ?: "", headers, null)
+    }
+
+    /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
+    private fun streamSizeOf(f: JSONObject, duration: Double?): Long? {
+        val kbps = num(f, "tbr") ?: num(f, "abr") ?: return null
+        return if (duration != null) Math.round(kbps * 1000 * duration / 8) else null
     }
 
     private enum class Kind { AUDIO, VIDEO, SINGLE }
@@ -92,6 +141,9 @@ object VideoSiteInfo {
     }
 
     private fun sizeOf(f: JSONObject): Long? = (num(f, "filesize") ?: num(f, "filesize_approx"))?.toLong()
+
+    /** True when the size is the file's real length (`filesize`), not yt-dlp's rough `filesize_approx` or a bitrate guess. */
+    private fun isExactSize(f: JSONObject): Boolean = num(f, "filesize") != null
 
     private fun sizeOrRate(f: JSONObject, duration: Double?): Long? {
         sizeOf(f)?.let { return it }
@@ -143,14 +195,32 @@ object VideoSiteInfo {
     private const val JOIN_SOUND = "mp4a.40.2"
 
     /**
+     * Whether a read's `filesize` is the file's real length, as `sizesTrusted` in utils/videoSites.ts: not when the generic
+     * reader read the page, nor when the address yt-dlp settled on (`webpage_url`) is off the video list ([isListed]).
+     */
+    internal fun sizesTrusted(r: JSONObject, isListed: (String) -> Boolean): Boolean {
+        if (str(r, "extractor_key")?.startsWith("generic", ignoreCase = true) == true) return false
+        val page = str(r, "webpage_url")
+        return page.isNullOrEmpty() || isListed(page)
+    }
+
+    /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
      * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
      * the original, as `phoneTrackKey` does on the screen.
      */
-    fun build(r: JSONObject, phoneLanguage: String? = null): Info {
+    fun build(r: JSONObject, phoneLanguage: String? = null, isListed: (String) -> Boolean = { true }): Info {
         val arr = r.optJSONArray("formats")
         val raw = ArrayList<JSONObject>()
         if (arr != null) for (i in 0 until arr.length()) raw += arr.optJSONObject(i) ?: JSONObject()
+        // Off the list, a stated size is only a guess: it moves to the approximate field, so nothing there reads as exact.
+        if (!sizesTrusted(r, isListed)) {
+            for (f in raw) {
+                val stated = num(f, "filesize") ?: continue
+                f.put("filesize_approx", num(f, "filesize_approx") ?: stated)
+                f.remove("filesize")
+            }
+        }
         val isX = str(r, "extractor_key") == "Twitter"
         val all = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isFile(it.f) }
         val savableAudio = all.filter {
@@ -210,7 +280,7 @@ object VideoSiteInfo {
             val video = if (single != null) null else best(plain.ifEmpty { here })
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
-                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null)
+                val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null, est != null && isExactSize(single.f))
                 options += o
                 if (canExtractM4a(single.f)) extractable += o
             } else if (video != null && audio != null) {
@@ -220,11 +290,12 @@ object VideoSiteInfo {
                 options += Option(
                     "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
                     if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
+                    v != null && a != null && isExactSize(video.f) && isExactSize(sound.f),
                 )
             }
         }
         if (audio != null) {
-            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null)
+            options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null, sizeOf(audio.f) != null && isExactSize(audio.f))
         } else if (extractable.isNotEmpty()) {
             var from: Option? = null
             for (o in extractable) {
@@ -233,7 +304,27 @@ object VideoSiteInfo {
                 if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
                 if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
             }
-            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null) }
+            from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null, false) }
+        }
+        // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that
+        // kind stands in, saved by the stream path. Plain files always win. As the same step in buildVideoSiteInfo.
+        val streams = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isStream(it.f) }
+        if (options.none { !it.audioOnly }) {
+            val pictures = streams.filter { kindOf(it.f) == Kind.SINGLE }
+            val rows = LinkedHashSet<Int?>().also { set -> pictures.forEach { set += shortEdge(it.f) } }
+                .filter { it == null || it <= MAX_VIDEO_HEIGHT }.sortedByDescending { it ?: -1 }.take(MAX_QUALITIES)
+                .mapNotNull { h ->
+                    val c = best(pictures.filter { shortEdge(it.f) == h }) ?: return@mapNotNull null
+                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+                }
+            options.addAll(0, rows)
+        }
+        if (options.none { it.audioOnly }) {
+            // AAC and MP3 tracks play as saved; others (Opus in Ogg) are left out rather than saved as a file that won't play.
+            val sounds = streams.filter { kindOf(it.f) == Kind.AUDIO && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }
+            best(sounds)?.let { c ->
+                options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+            }
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
         return Info(
@@ -305,15 +396,23 @@ object VideoSiteInfo {
         return opts
     }
 
-    /** "1080p · about 240 MB", "1080p" when the size is unknown: the Quick card's quality line. */
+    /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p · —" when the size is unknown, "Audio only · downloads ~4.8 MB" when taken out of a video: the Quick card's quality line. */
     fun line(o: Option): String {
         val prefix = when {
             o.audioOnly -> "Audio only"
             o.height != null -> "${o.height}p"
             else -> "Video"
         }
-        return if (o.estBytes != null) "$prefix · about ${bytes(o.estBytes)}" else prefix
+        return when {
+            o.estBytes == null -> "$prefix · —"
+            // Taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
+            o.extractAudio -> "$prefix · downloads ${sizeLabel(o.estBytes, false)}"
+            else -> "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}"
+        }
     }
+
+    /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */
+    fun sizeLabel(n: Long, exact: Boolean): String = (if (exact) "" else "~") + bytes(n)
 
     /** As `formatBytes` in constants/format.ts. */
     fun bytes(n: Long): String {

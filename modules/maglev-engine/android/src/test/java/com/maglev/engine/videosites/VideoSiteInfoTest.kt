@@ -18,13 +18,67 @@ class VideoSiteInfoTest {
         assertEquals("299+140", p1080.id)
         assertEquals("audio-140", info.options.last().id)
         assertEquals(9, info.options.size)
-        assertEquals("1080p · about 255 MB", VideoSiteInfo.line(p1080))
+        assertEquals("1080p · 255 MB", VideoSiteInfo.line(p1080))
+        assertEquals("Audio only · 9.8 MB", VideoSiteInfo.line(info.options.last()))
+        assertTrue(info.options.all { it.audioOnly || it.sizeExact })
         assertEquals(1080, VideoSiteInfo.pick(info, "1080p")?.height)
         assertEquals(2160, VideoSiteInfo.pick(info, "2160p")?.height)
         assertEquals(720, VideoSiteInfo.pick(info, "720p")?.height)
         assertTrue(VideoSiteInfo.pick(info, "audio")?.audioOnly == true)
         val opts = VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null)
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
+    }
+
+    @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {
+        val info = VideoSiteInfo.build(fixture("soundcloud"))
+        assertEquals(1, info.options.size)
+        val o = info.options.single()
+        assertEquals("audio-hls_aac_160k", o.id)
+        assertEquals("hls", o.stream)
+        assertTrue(o.audioOnly)
+        assertEquals(4_800_000L, o.estBytes)
+        assertEquals("Audio only · ~4.6 MB", VideoSiteInfo.line(o))
+        val opts = VideoSiteInfo.addOptions(info, o, "https://soundcloud.com/forss/flickermood", null)
+        assertEquals("https://soundcloud.com/", (opts["headers"] as Map<*, *>)["Referer"])
+        assertTrue(opts["parts"] == null && opts["extractAudio"] == null)
+    }
+
+    @Test fun anMp3PlaylistIsNotAnAudioRow() {
+        // Only AAC is copied into an .m4a; an MP3 playlist would be saved as something no player opens.
+        val raw = JSONObject("""{"title":"x","formats":[{"format_id":"m","url":"https://s.test/m.m3u8","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128,"protocol":"m3u8_native"}]}""")
+        assertEquals(0, VideoSiteInfo.build(raw).options.size)
+    }
+
+    @Test fun plainFilesWinOverPlaylists() {
+        val f = org.json.JSONArray(
+            listOf(
+                JSONObject("{\"format_id\":\"hls-a\",\"url\":\"https://s.test/a.m3u8\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":256,\"tbr\":256,\"protocol\":\"m3u8_native\"}"),
+                JSONObject("{\"format_id\":\"a\",\"url\":\"https://s.test/a.m4a\",\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":128,\"tbr\":128,\"filesize\":1600000,\"protocol\":\"https\"}"),
+                JSONObject("{\"format_id\":\"hls-720\",\"url\":\"https://s.test/720.m3u8\",\"ext\":\"mp4\",\"vcodec\":\"avc1.4D401F\",\"acodec\":\"mp4a.40.2\",\"height\":720,\"tbr\":3000,\"protocol\":\"m3u8_native\"}"),
+                JSONObject("{\"format_id\":\"p360\",\"url\":\"https://s.test/360.mp4\",\"ext\":\"mp4\",\"vcodec\":\"avc1.4D401E\",\"acodec\":\"mp4a.40.2\",\"height\":360,\"tbr\":500,\"filesize\":6000000,\"protocol\":\"https\"}"),
+            ),
+        )
+        val info = VideoSiteInfo.build(JSONObject().put("title", "mixed").put("duration", 100).put("formats", f))
+        assertEquals("p360,audio-a", info.options.joinToString(",") { it.id })
+        assertTrue(info.options.all { it.stream == null })
+    }
+
+    @Test fun streamVariantChoiceMatchesTheApp() {
+        fun v(id: String, h: Int?, bw: Int, codecs: String, audio: String) = mapOf("id" to id, "height" to h, "bandwidth" to bw, "codecs" to codecs, "audio" to audio)
+        val master = mapOf(
+            "kind" to "hls",
+            "variants" to listOf(v("v1", 1080, 3000000, "avc1.640028,mp4a.40.2", "separate"), v("v2", 720, 1500000, "avc1.64001f,mp4a.40.2", "muxed"), v("v3", null, 128000, "mp4a.40.2", "muxed")),
+            "audio_tracks" to listOf(mapOf("id" to "a0")),
+        )
+        assertEquals("v2", VideoStreams.selection(master, 720, false)?.get("variantId"))
+        assertEquals("v1", VideoStreams.selection(master, 1440, false)?.get("variantId"))
+        assertEquals("v2", VideoStreams.selection(master, 480, false)?.get("variantId"))
+        assertEquals("v3", VideoStreams.selection(master, null, true)?.get("variantId"))
+        assertEquals("a0", VideoStreams.selection(master, 1080, false)?.get("audioId"))
+        val media = mapOf("kind" to "hls", "variants" to listOf(v("v0", null, 0, "", "muxed")))
+        assertEquals("v0", VideoStreams.selection(media, null, true)?.get("variantId"))
+        assertEquals("v0", VideoStreams.selection(media, 720, false)?.get("variantId"))
+        assertEquals(null, VideoStreams.selection(mapOf("kind" to "hls", "variants" to emptyList<Any>()), null, true))
     }
 
     @Test fun hdrPicturesAreNeverOffered() {
@@ -40,8 +94,26 @@ class VideoSiteInfoTest {
         val x = VideoSiteInfo.build(fixture("x"))
         assertEquals("360:http-832,180:http-256,null:audio-extract-http-256", x.options.joinToString(",") { "${it.height}:${it.id}" })
         assertEquals(4843570L, x.options.first().estBytes)
+        assertEquals("360p · ~4.6 MB", VideoSiteInfo.line(x.options.first()))
+        // Taken out of a video: the number is the download, never plain.
+        assertEquals("Audio only · downloads ~1.7 MB", VideoSiteInfo.line(x.options.last()))
+        assertEquals(false, x.options.last().sizeExact)
         val ig = VideoSiteInfo.build(fixture("instagram"))
+        // Unknown size is a dash, as the app shows it.
+        assertEquals("Video · —", VideoSiteInfo.line(ig.options.first()))
         assertEquals("2,audio-extract-2", ig.options.joinToString(",") { it.id })
         assertEquals(true, VideoSiteInfo.addOptions(ig, ig.options.last(), "https://www.instagram.com/reel/a/", null)["extractAudio"])
+    }
+
+    @Test fun aSizeFromAPageOffTheListIsAGuess() {
+        val generic = fixture("youtube").put("extractor_key", "Generic").put("webpage_url", "https://blog.example.net/post")
+        val info = VideoSiteInfo.build(generic)
+        assertTrue(info.options.none { it.sizeExact })
+        assertTrue(info.options.none { it.video.size != null })
+        assertEquals("1080p · ~255 MB", VideoSiteInfo.line(info.options.first { it.height == 1080 }))
+        val offList = VideoSiteInfo.build(fixture("youtube").put("webpage_url", "https://blog.example.net/post")) { false }
+        assertTrue(offList.options.none { it.sizeExact })
+        val listed = VideoSiteInfo.build(fixture("youtube").put("webpage_url", "https://www.youtube.com/watch?v=x")) { true }
+        assertTrue(listed.options.last().sizeExact)
     }
 }

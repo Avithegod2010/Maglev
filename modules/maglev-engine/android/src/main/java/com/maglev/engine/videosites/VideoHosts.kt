@@ -24,7 +24,7 @@ object VideoHosts {
         val list = try {
             context.assets.open(ASSET).use { parse(it.readBytes().toString(Charsets.UTF_8)) }
         } catch (t: Throwable) {
-            Log.w(TAG, "couldn't read $ASSET: ${t.message}")
+            Log.w(TAG, "couldn't read $ASSET: ${t.javaClass.simpleName}")
             emptyList()
         }
         cached = list
@@ -62,6 +62,26 @@ object VideoHosts {
     fun siteOf(list: List<Host>, url: String?): Host? {
         val h = hostOf(url) ?: return null
         return list.firstOrNull { h == it.host || h.endsWith(".${it.host}") }
+    }
+
+    /** Second-level names that sit under a country code ("bbc.co.uk"), so the brand is the label before them. */
+    private val SHARED_SECOND_LEVEL = setOf("co", "com", "org", "net", "gov", "edu", "ac")
+
+    /**
+     * The name of a site that isn't on the list, for the card. It comes from the page address the read settled on
+     * ([webpageUrl]: "https://www.snapchat.com/spotlight/x" is "Snapchat"), else from [url]. When the generic reader found
+     * the video ([extractorKey] "Generic"), or the read has not answered, no site-specific reader names it, so the host
+     * stands in. Mirrors `siteDisplayName` in utils/videoSites.ts.
+     */
+    fun displayName(url: String, webpageUrl: String?, extractorKey: String?): String {
+        val plain = hostOf(url)?.removePrefix("www.") ?: ""
+        if (extractorKey.isNullOrEmpty() || extractorKey.startsWith("Generic", ignoreCase = true)) return plain
+        val host = (hostOf(webpageUrl) ?: hostOf(url))?.removePrefix("www.") ?: return plain
+        val labels = host.split('.').filter { it.isNotEmpty() }
+        if (labels.isEmpty()) return plain
+        var i = if (labels.size == 1) 0 else labels.size - 2
+        if (labels.size > 2 && labels.last().length == 2 && labels[i] in SHARED_SECOND_LEVEL) i -= 1
+        return labels[i].replaceFirstChar { it.uppercase() }
     }
 
     /** The site when [url] is one video's page on it (its path rule matches), else null. */

@@ -18,6 +18,7 @@ import {
   downloadProgress,
   downloadProgressLabel,
   downloadStatus,
+  isIndeterminate,
   isSizeUnknown,
   linkSituation,
   linkWhy,
@@ -128,7 +129,7 @@ export default function DownloadScreen() {
       const res = await actions.newLink(d.id, text);
       setBusy(false);
       if (res.ok) setLink('');
-      else setLinkError(res.code === 'FILE_CHANGED' ? 'That link is a different file.' : res.message || "Couldn't use that link.");
+      else setLinkError(res.code === 'FILE_CHANGED' ? 'That link is a different file.' : res.debugMessage || "Couldn't use that link.");
     },
     [d, actions],
   );
@@ -249,6 +250,7 @@ export default function DownloadScreen() {
         badge={<ProgressBadge label={status.lead} tint={tint} />}
         percent={percent}
         progress={frac}
+        indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
         barLabel="Download progress"
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}

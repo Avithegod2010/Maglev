@@ -110,7 +110,7 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
         setPhase('ready');
         return;
       }
-      setMessage(probeErrorView(res.code, res.message, res.httpStatus).body);
+      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
       setPhase('error');
     })();
     // The target object changes with every render of the parent; the link and a retry decide a new probe.
@@ -147,7 +147,7 @@ export function FoundDownloadSheet({ target, onClose, onView }: { target: Downlo
       return;
     }
     haptic('fail');
-    setMessage(res.message || notices.inline.startDownloadFailed);
+    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
     setPhase('ready');
   };
 

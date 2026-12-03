@@ -64,8 +64,6 @@ const LIST_END = 96;
 
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
-/** Indeterminate bars sweep this many times, then rest (an endless sweep keeps Android from going idle). */
-const LIST_SWEEPS = 3;
 
 /**
  * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
@@ -303,7 +301,7 @@ export default function TransfersScreen() {
   const onResumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],
@@ -318,7 +316,7 @@ export default function TransfersScreen() {
           const main = res.ok ? pickMainFile(res.files).main : null;
           if (!main) return toDetail();
           return maglevEngine.openFile(id, main.index).then((opened) => {
-            if (!opened.ok) showNotice({ message: opened.message || 'No app can open this file.' });
+            if (!opened.ok) showNotice({ message: opened.debugMessage || 'No app can open this file.' });
           });
         })
         .catch(toDetail);
@@ -351,7 +349,7 @@ export default function TransfersScreen() {
   const onKeepTrying = useCallback(
     (id: string) => {
       void maglevEngine.setHealth(id, '').then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],
@@ -517,7 +515,7 @@ export default function TransfersScreen() {
     // A new nameLines re-renders the list, so FlashList measures the new card heights in the same pass.
     [renderTorrent, onDownloadPress, onDownloadAction, selectionMode, selectedIds, startDownloadSelection, onSwipeRemoveDownload, swipeEnabled, subtitleIcon, onDownloadSubtitles, showFileIcons, nameLines],
   );
-  const progressMotion = useMemo<ProgressMotion>(() => ({ active: focused, sweeps: LIST_SWEEPS }), [focused]);
+  const progressMotion = useMemo<ProgressMotion>(() => ({ active: focused, sweeps: null }), [focused]);
 
   const filtering = filter !== 'all' || query.trim().length > 0;
   const filterLabel = FILTERS.find((f) => f.id === filter)?.label ?? '';

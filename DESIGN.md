@@ -166,7 +166,7 @@ Motion tokens live in one place: `motion` in `constants/theme.ts`. `components/m
 | `motion.duration.base` | 220 | Bar fill, sheet in and out, spring back, one-shot entrance (empty states), loading dots. |
 | `motion.duration.exit` | 120 | Anything leaving (dialog close, dismissed tray, fade-out). Exits are quicker than entrances. |
 | `motion.duration.max` | 250 | Ceiling for any single animation. |
-| `motion.loop.sweep` | 1400 | One pass of an indeterminate bar. |
+| `motion.loop.sweep` | 2000 | One cycle of an indeterminate bar (two segments, like Material 3). It loops for as long as the bar is shown. |
 | `motion.loop.shimmer` | 900 | One fade of a shimmer. |
 | `motion.loop.bob` | 450 | One leg of the "more below" hint. |
 | `motion.loop.dotStep` | 160 | Stagger between loading dots. |
@@ -215,7 +215,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `SectionHeader` | The label above a group of rows, with an optional action or trailing tag. | A screen title (use `Screen`). | `title`, `actionLabel`, `onAction`, `trailing` |
 | `ExperimentalTag` | A small pill that marks a feature as experimental (Assistant, video links). | Status or counts; use `Chip`. | none |
 | `EmptyBlock` | An empty or error state: icon, title, one line, at most one primary action. | A loading state. | `icon`, `title`, `body`, `primary`, `secondary`, `error` |
-| `ProgressBar` | Progress of a transfer. | A percentage readout on its own. | `progress` (0 to 1), `tone` (`download`, `seed`, `paused`, `error`), `indeterminate`, `resetKey` |
+| `ProgressBar` | Progress of a transfer, or `indeterminate` while Maglev reads a page, probes a link or waits and has no amount to show: it sweeps without stopping, and with reduce motion on it is a still faint fill. Never feed it stepped or made-up percentages; switch to a real `progress` once one exists. | A percentage readout on its own. | `progress` (0 to 1), `tone` (`download`, `seed`, `paused`, `error`), `indeterminate`, `resetKey` |
 | `Screen` | The safe-area container with an optional header, back button and actions. Leave out `title` when the screen draws its own heading (the detail screens show the name under the header). | Nested inside another `Screen`. | `title`, `onBack`, `actions`, `scroll`, `edges`, `contentStyle` |
 | `LongName` | A transfer's whole name: up to 3 lines, then a "Show more" text button that opens the rest in place. The top of a detail screen (`size="title"`, `heading`) and the selection bar (`size="line"`). | A name in a list row (use `numberOfLines`). | `name`, `maxLines`, `size` (`title`, `line`), `heading`, `accessibilityLabel` |
 | `TextField` | Any text input: search box, link, file name, rule editor, address. Optional `label`, `help`, `error`, `leadingIcon`, a "Clear" button. | A choice among fixed options (use `SegmentedControl` or `Chip`). | `label`, `help`, `error`, `leadingIcon`, `clearable`, `clearLabel`, `mono`, `size` (`md`, `lg`), `trailing`, `bare`, `onSurface`, `multiline`, `minLines`, `maxLines`, plus every `TextInput` prop |

@@ -118,7 +118,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
           {d.name}
         </Text>
-        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} accessibilityLabel={`${d.name} progress`} />
+        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} />
         <StatusLine status={status} />
         </View>
       </PressableScale>
