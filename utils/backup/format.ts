@@ -72,6 +72,8 @@ export interface Backup {
   downloads: BackupDownload[];
   /** Local stats. Present only when the user ticked it at backup time. */
   stats?: StatsSection;
+  /** Runtime parse note when custom type-folder names failed validation and reverted to defaults. Never exported. */
+  resetSortFolders?: import('../../modules/maglev-engine/src/MaglevSettings.types.ts').SortCategoryId[];
 }
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {

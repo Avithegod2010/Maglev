@@ -61,14 +61,14 @@ const row = (o = {}) => ({
   check('Resume all and bulk Resume skip held torrents', rules.resumableIds(list, (id) => id === 'p').join() === 'u,n', rules.resumableIds(list).join());
 
   console.log('[the refused resume]');
-  const refused = { ok: false, code: 'UNSUPPORTED', message: 'Files were changed after downloading. Recheck them first.' };
+  const refused = { ok: false, code: 'UNSUPPORTED', debugMessage: 'Files were changed after downloading. Recheck them first.' };
   let n = rules.resumeFailureNotice(refused, row(), 'Season');
-  check('held + UNSUPPORTED: the engine message and an Open action', n.message === refused.message && n.openTorrent && rules.OPEN_TORRENT_LABEL === 'Open', JSON.stringify(n));
-  n = rules.resumeFailureNotice({ ...refused, message: 'Some files are missing. Choose what to do with them first.', code: 'FILES_MISSING' }, row({ pausedBy: 'files_missing', health: 'files_missing' }), 'Season');
+  check('held + UNSUPPORTED: the engine message and an Open action', n.message === refused.debugMessage && n.openTorrent && rules.OPEN_TORRENT_LABEL === 'Open', JSON.stringify(n));
+  n = rules.resumeFailureNotice({ ...refused, debugMessage: 'Some files are missing. Choose what to do with them first.', code: 'FILES_MISSING' }, row({ pausedBy: 'files_missing', health: 'files_missing' }), 'Season');
   check('held by files_missing: the engine message and Open', /missing/.test(n.message) && n.openTorrent);
   n = rules.resumeFailureNotice(refused, row({ pausedBy: 'user', health: null }), 'Season');
   check('UNSUPPORTED without a file hold keeps the generic text', n.message === "Couldn't resume Season. Try again." && !n.openTorrent, JSON.stringify(n));
-  n = rules.resumeFailureNotice({ ok: false, code: 'INTERNAL', message: 'boom' }, row(), 'Season');
+  n = rules.resumeFailureNotice({ ok: false, code: 'INTERNAL', debugMessage: 'boom' }, row(), 'Season');
   check('another failure keeps the generic text', n.message === "Couldn't resume Season. Try again." && !n.openTorrent);
   n = rules.resumeFailureNotice(refused, undefined, 'Season');
   check('an unknown torrent keeps the generic text', !n.openTorrent);

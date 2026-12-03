@@ -22,6 +22,8 @@ import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
 import { sameCardIcon, type CardIconModel } from "./subtitles/flow";
 import { torrentCardGlyph } from "../utils/cardIcon";
 import { DEFAULT_NAME_LINES, type NameLines } from "../utils/prefs/transfers";
+import { useSettings } from "../context/SettingsContext";
+import { friendlySavePath, rootFolderLeaf } from "../utils/sortDestination";
 
 const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: "Pause", kind: "pause" };
 
@@ -147,6 +149,8 @@ function TransferCardImpl({
 }: TransferCardProps) {
   const router = useRouter();
   const { colors } = useTheme();
+  const { settings } = useSettings();
+  const rootName = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(t.outputFolder ?? ''));
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
   // The time left only changes label when it moves more than 10% or crosses a step.
@@ -166,7 +170,7 @@ function TransferCardImpl({
     hasPlay: showPlay,
     hasAction: !!action && !selectionMode,
   }, t.state === "DOWNLOADING" && !t.lastKnown);
-  const status = torrentStatus(t, etaLabel, blockCtx, statusOpts);
+  const status = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
   const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(
@@ -272,7 +276,7 @@ function TransferCardImpl({
           progress={pct / 100}
           tone={toneFor(t)}
           indeterminate={indeterminate}
-          accessibilityLabel={`${t.name} progress`}
+          decorative
           resetKey={t.id}
         />
         <StatusLine
@@ -368,7 +372,15 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.etaSeconds === y.etaSeconds &&
     x.pending === y.pending &&
     x.pendingAction === y.pendingAction &&
-    x.lastKnown === y.lastKnown
+    x.lastKnown === y.lastKnown &&
+    // The rest of what the row's text reads (components/transfers/model.ts): the held line comes from the error code,
+    // the seeding line from the ratio, and "Done in …" from the timing fields.
+    x.error?.code === y.error?.code &&
+    x.ratio === y.ratio &&
+    x.finished === y.finished &&
+    x.addedAt === y.addedAt &&
+    x.activeSecs === y.activeSecs &&
+    x.finishedAt === y.finishedAt
   );
 }
 

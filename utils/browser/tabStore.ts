@@ -36,6 +36,8 @@ export type TabStoreDeps = {
    * tabs, and turning it off drops the private tabs for one blank tab, so nothing from the session is written later.
    */
   isPrivate?(): boolean;
+  /** True for a tab that must never be saved (a sign-in tab: restored, it would have no bar and no cookie note). Optional. */
+  isEphemeral?(id: string): boolean;
   /** Calls `fn` after every change to the browser prefs. */
   subscribePrefs(fn: () => void): () => void;
   /** How many times native emptied the history on close. */
@@ -68,7 +70,9 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
 
   function persist(next: TabsState): void {
     if (!deps.saveHistory() || isPriv()) return; // memory-only while "Save history" is off or private browsing is on
-    const { rows, activeId } = toRows(next);
+    const all = toRows(next);
+    const rows = deps.isEphemeral ? all.rows.filter((r) => !deps.isEphemeral!(r.id)) : all.rows;
+    const activeId = rows.some((r) => r.id === all.activeId) ? all.activeId : rows[0]?.id ?? null;
     deps.scheduleSave(rows, activeId);
   }
 
@@ -113,6 +117,11 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     },
 
     getState: (): TabsState | null => state,
+
+    /** Saves the current tabs again. Used after a tab becomes ephemeral, so the row written when it opened is replaced. */
+    resave(): void {
+      if (state) persist(state);
+    },
 
     subscribe(fn: () => void): () => void {
       listeners.add(fn);

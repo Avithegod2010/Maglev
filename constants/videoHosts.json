@@ -1,0 +1,23 @@
+{
+  "comment": "Video sites Maglev reads with yt-dlp. TypeScript imports this file; plugins/withShareIntents.js copies it into the APK's assets at prebuild for Kotlin (videosites/VideoHosts.kt), so the two can't drift. A host matches itself and its subdomains, the longest name first. A link on a host whose path doesn't match `path` (a channel, a profile, a feed) is not a video page: it takes the server check like any other link. `path` is a regular expression on the path only (no query), written so JavaScript and Java read it the same way.",
+  "hosts": [
+    { "host": "youtube.com", "name": "YouTube", "path": "^/(?:watch/?$|shorts/[\\w-]+|live/[\\w-]+|playlist/?$)" },
+    { "host": "youtu.be", "name": "YouTube", "path": "^/[\\w-]{6,}" },
+    { "host": "x.com", "name": "X", "path": "^/[^/]+/status/\\d+" },
+    { "host": "twitter.com", "name": "X", "path": "^/[^/]+/status/\\d+" },
+    { "host": "instagram.com", "name": "Instagram", "path": "^/(?:[^/]+/)?(?:reels?|p|tv)/[\\w-]+" },
+    { "host": "reddit.com", "name": "Reddit", "path": "^/r/[^/]+/comments/\\w+" },
+    { "host": "vimeo.com", "name": "Vimeo", "path": "^/(?:[^/]+/)*\\d{5,}" },
+    { "host": "tiktok.com", "name": "TikTok", "path": "^/@[^/]+/video/\\d+" },
+    { "host": "facebook.com", "name": "Facebook", "path": "^/(?:watch/?$|reel/\\d+|share/[vr]/[\\w-]+|[^/]+/videos/(?:[^/]+/)?\\d+|video\\.php$)" },
+    { "host": "fb.watch", "name": "Facebook", "path": "^/[\\w-]+" },
+    { "host": "clips.twitch.tv", "name": "Twitch", "path": "^/[\\w-]+" },
+    { "host": "twitch.tv", "name": "Twitch", "path": "^/[^/]+/clip/[\\w-]+" },
+    { "host": "streamable.com", "name": "Streamable", "path": "^/(?:e/)?[A-Za-z0-9]+/?$" },
+    { "host": "tumblr.com", "name": "Tumblr", "path": "^/(?:post/\\d+|[\\w-]+/\\d+)" },
+    { "host": "linkedin.com", "name": "LinkedIn", "path": "^/(?:posts/[^/]+|feed/update/[^/]+)" },
+    { "host": "rumble.com", "name": "Rumble", "path": "^/(?:v[A-Za-z0-9]+-[^/]*\\.html$|embed/[\\w.-]+)" },
+    { "host": "bilibili.com", "name": "Bilibili", "path": "^/video/(?:BV\\w+|av\\d+)" },
+    { "host": "b23.tv", "name": "Bilibili", "path": "^/[\\w-]+" }
+  ]
+}

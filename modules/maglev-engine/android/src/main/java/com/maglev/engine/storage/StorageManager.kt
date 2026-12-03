@@ -30,6 +30,7 @@ object StorageManager {
     private const val KEY_MODE = "tree_mode"
     private const val KEY_NAME = "tree_name"
     private const val KEY_COPIED = "copied_ids"
+    private const val KEY_SORT_FALLBACK = "saf_sort_fallback_ids"
     private const val PROBE = ".maglev_probe"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -137,11 +138,13 @@ object StorageManager {
      * staging, so call this only when the torrent is removed with its files kept in
      * the tree, or has stopped seeding for good. Returns bytes freed. Blocking, call from IO.
      */
-    fun freeStagedFiles(context: Context, outputFolder: String, relPaths: List<String>): Long {
+    fun freeStagedFiles(context: Context, outputFolder: String, relPaths: List<String>, id: String? = null): Long {
         val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
         if (!isStagingPath(context, outputFolder)) return 0L
+        val prefix = id?.let { copiedPrefix(context, it) }?.takeIf { it.isNotEmpty() }
         return StagingCleanup.free(stagingDir(context), File(outputFolder), relPaths) { rel, f ->
-            SafStorageManager.copyMatches(context, tree, rel, f)
+            val destRel = if (prefix != null) "$prefix/$rel" else rel
+            SafStorageManager.copyMatches(context, tree, destRel, f)
         }
     }
 
@@ -174,6 +177,7 @@ object StorageManager {
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"
+    private fun copiedPrefixKey(id: String) = "copied_prefix:$id"
 
     /** The document Maglev created in the user's tree for a link download, so Delete file removes exactly it. */
     fun markCopiedUri(context: Context, id: String, uri: String) {
@@ -223,12 +227,36 @@ object StorageManager {
         if (p.contains(pendingFinalKey(id))) p.edit().remove(pendingFinalKey(id)).apply()
     }
 
+    fun markCopiedPrefix(context: Context, id: String, prefix: String) {
+        prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
+    }
+
+    fun copiedPrefix(context: Context, id: String): String? = prefs(context).getString(copiedPrefixKey(id), null)
+
+    fun markSortFallback(context: Context, id: String) {
+        val p = prefs(context)
+        val next = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
+        if (next.add(id)) p.edit().putStringSet(KEY_SORT_FALLBACK, next).apply()
+    }
+
+    fun hasSortFallback(context: Context, id: String): Boolean =
+        prefs(context).getStringSet(KEY_SORT_FALLBACK, emptySet())?.contains(id) == true
+
+    fun hasAnySortFallback(context: Context): Boolean =
+        prefs(context).getStringSet(KEY_SORT_FALLBACK, emptySet())?.isNotEmpty() == true
+
     /** Forget every marker of a torrent, used when it is deleted. */
     fun clearCopied(context: Context, id: String) {
         val p = prefs(context)
         clearPendingFinal(context, id)
-        if (p.contains(copiedUriKey(id))) p.edit().remove(copiedUriKey(id)).apply()
+        val ed = p.edit()
+        var touched = false
+        if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
+        if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
-        if (next.removeAll { it.startsWith("$id|") }) p.edit().putStringSet(KEY_COPIED, next).apply()
+        if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true }
+        val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
+        if (fb.remove(id)) { ed.putStringSet(KEY_SORT_FALLBACK, fb); touched = true }
+        if (touched) ed.apply()
     }
 }

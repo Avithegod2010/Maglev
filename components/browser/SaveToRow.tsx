@@ -3,21 +3,30 @@ import { StyleSheet, Text, View } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
+import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { notices } from '../../constants/copy';
+import { buildSavePreview } from '../../utils/sortDestination';
 import { Button } from '../ui';
-import { friendlyPath } from '../settings/SettingsParts';
 
 /**
- * "Save to · Change" for the browser's download sheets, same as Add download. The picked folder is
- * stored by the engine as the active target, so nothing is passed to startDownload.
- * `onError` receives a plain-English message when the picker fails.
+ * "Save to · Change" for the browser's stream sheet, same picker as Settings -> Storage (`pickDownloadFolder`).
+ * The picked folder (including SD-card / SAF trees) is stored by the engine as the active target.
  */
-export function SaveToRow({ disabled, onError }: { disabled?: boolean; onError?: (message: string) => void }) {
+export function SaveToRow({
+  previewFolder = null,
+  disabled,
+  onError,
+}: {
+  previewFolder?: string | null;
+  disabled?: boolean;
+  onError?: (message: string) => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { defaultStoragePath } = useMaglevEngine();
+  const { defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { settings } = useSettings();
   const [label, setLabel] = useState<string | null>(null);
 
   const change = async () => {
@@ -31,14 +40,23 @@ export function SaveToRow({ disabled, onError }: { disabled?: boolean; onError?:
     }
   };
 
-  const shown = friendlyPath(label ?? defaultStoragePath);
+  const preview = buildSavePreview({
+    sortEnabled: settings.storage.sortByType.enabled,
+    customFolderLabel: null,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder,
+    storageStatus,
+    rootDisplay: label ?? settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
+  });
+
   return (
     <View style={styles.row}>
       <View style={styles.text}>
         <Text style={styles.meta}>Save to</Text>
-        <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${shown}`}>
-          {shown}
+        <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${preview.destination}`}>
+          {preview.destination}
         </Text>
+        {preview.note ? <Text style={styles.meta}>{preview.note}</Text> : null}
       </View>
       <Button label="Change" variant="secondary" disabled={disabled} onPress={() => void change()} />
     </View>

@@ -114,10 +114,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       }
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (known) {
-        setMessage(res.message || known);
+        setMessage(res.debugMessage || known);
         setCanRetry(false);
       } else {
-        setMessage(res.message || probeErrorView(res.code, res.message, res.httpStatus).body);
+        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
         setCanRetry(true);
       }
       setPhase('error');
@@ -141,10 +141,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+  const previewFolder = sortEnabled ? (variant && variant.height === null ? sortFolders.music : sortFolders.videos) : null;
 
   if (!it) return null;
   const adding = phase === 'adding';
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {
@@ -160,6 +163,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
+      sort: sortEnabled,
       stream: buildSelection(probe.kind, probe, variant, audioId),
     });
     if (res.ok) {
@@ -174,7 +178,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       return;
     }
     haptic('fail');
-    setMessage(res.message || notices.inline.startDownloadFailed);
+    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
     setPhase('ready');
   };
 
@@ -241,7 +245,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               editable={!adding}
               accessibilityLabel="File name"
             />
-            <SaveToRow disabled={adding} onError={setMessage} />
+            <SaveToRow
+              previewFolder={previewFolder}
+              disabled={adding}
+              onError={setMessage}
+            />
           </>
         ) : null}
 

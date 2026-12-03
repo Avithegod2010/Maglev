@@ -35,10 +35,13 @@ const ALLOW = {
   "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
   "feeds: r.name || 'Untitled rule'": "one row per feed rule",
   "watch: w.paused ? `${w.query} · ${watchCopy.paused}` : w.query": "one row per watched title",
+  // The imported cookies file: a status line that exists only after an import, found through its parent row.
+  "video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in",
   // Fixed choice lists whose options are each indexed (the stale check keeps them honest).
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
+  "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };

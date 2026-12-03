@@ -34,4 +34,13 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     experimental: true,
     note: 'Video links are new and some sites may fail. If one does, tell us with Report a bug in Settings › About.',
   },
+  '1.3': {
+    title: 'Videos, your way',
+    body: 'Share a video and a card opens right away, without leaving your app. Save it as MP3, download from almost any site, and sign in for videos that need your account.',
+    icon: 'play',
+    tryRoute: '/add-torrent',
+    tryLabel: 'Try a link',
+    experimental: true,
+    note: "Sign-in uses Maglev's browser and stays on your phone.",
+  },
 };

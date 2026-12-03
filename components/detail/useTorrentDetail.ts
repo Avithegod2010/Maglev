@@ -52,7 +52,7 @@ export function useTorrentDetail(id: string | undefined, wantPieces: boolean) {
           } else if (res.code === 'NOT_FOUND') {
             setStatus('missing');
           } else {
-            setError(res.message);
+            setError(res.debugMessage);
             if (!hasData.current) setStatus('error');
           }
         } catch (e) {

@@ -31,6 +31,12 @@ pub struct PendingAdd {
     /// Set when the lookup failed. Cleared on the next start.
     #[serde(default)]
     pub error: Option<ErrorInfo>,
+    /// Override sort-by-type captured when the magnet was added.
+    #[serde(default)]
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name captured when the magnet was added.
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -71,6 +77,12 @@ pub struct TorrentMeta {
     /// Not persisted: a tick never outlives the engine, so a count from before a restart is never compared.
     #[serde(skip)]
     pub user_gen: u64,
+    /// Type folder segment chosen for this torrent, or None when unsorted.
+    #[serde(default)]
+    pub sorted_into: Option<String>,
+    /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
+    #[serde(default)]
+    pub sort_fallback: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

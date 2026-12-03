@@ -6,9 +6,35 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Storage Access Framework helpers: persisted permission, tree to path, copy into a tree. */
 object SafStorageManager {
+    private val treeLocks = ConcurrentHashMap<String, Any>()
+    private fun lockFor(treeUri: Uri): Any = treeLocks.computeIfAbsent(treeUri.toString()) { Any() }
+
+    /** Looks up a child ignoring ASCII/Unicode case so existing `videos` matches `Videos`. */
+    private fun findChildIgnoreCase(dir: DocumentFile, name: String): DocumentFile? {
+        val children = try { dir.listFiles() } catch (_: Exception) { return dir.findFile(name) }
+        var fallback: DocumentFile? = null
+        for (child in children) {
+            val cname = child.name ?: continue
+            if (cname == name) return child
+            if (fallback == null && cname.equals(name, ignoreCase = true)) fallback = child
+        }
+        return fallback
+    }
+
+    /** Finds or creates a direct child directory under [treeUri], serialized per tree. */
+    private fun findOrCreateSubdir(treeUri: Uri, parent: DocumentFile, name: String): DocumentFile? =
+        synchronized(lockFor(treeUri)) {
+            val existing = findChildIgnoreCase(parent, name)
+            when {
+                existing != null && existing.isDirectory && existing.canWrite() -> existing
+                existing == null -> parent.createDirectory(name)?.takeIf { it.isDirectory && it.canWrite() }
+                else -> null
+            }
+        }
 
     fun takePersistablePermission(context: Context, treeUri: Uri): Boolean {
         return try {
@@ -47,6 +73,20 @@ object SafStorageManager {
     /** Shown when the picked folder can't be opened at all. The export maps this one to "pick the folder again". */
     const val FOLDER_GONE = "Folder is no longer available"
 
+    /** True when the tree root itself can be read/created under [treeUri]. */
+    fun isRootWritable(context: Context, treeUri: Uri): Boolean {
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return false
+        return root.exists() && root.isDirectory && root.canWrite()
+    }
+
+    /** True when [name] is absent (can be created on demand) or is a writable directory under [treeUri]. */
+    fun isTypeFolderUsable(context: Context, treeUri: Uri, name: String): Boolean {
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return true
+        if (!root.exists() || !root.isDirectory || !root.canWrite()) return true
+        val existing = findChildIgnoreCase(root, name) ?: return true
+        return existing.isDirectory && existing.canWrite()
+    }
+
     /**
      * Copies [source] into the tree at [relativePath] (segments separated by `/`).
      * Skips files that already exist with the same size unless [replace] is set. Blocking, call from IO.
@@ -60,42 +100,76 @@ object SafStorageManager {
         if (parts.isEmpty()) return null
         var dir: DocumentFile = root
         for (seg in parts.dropLast(1)) {
-            val existing = dir.findFile(seg)
-            dir = when {
-                existing != null && existing.isDirectory -> existing
-                else -> dir.createDirectory(seg) ?: return "Could not create folder $seg"
-            }
+            dir = findOrCreateSubdir(treeUri, dir, seg) ?: return "Could not create folder $seg"
         }
         val name = parts.last()
-        val existing = dir.findFile(name)
+        val existing = findChildIgnoreCase(dir, name)
         if (!replace && existing != null && existing.isFile && existing.length() == source.length() && source.length() > 0) return null
         return placeCopy(context, dir, name, source, replaceExisting = true, pendingKey = null).error
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */
-    data class CopyOutcome(val error: String?, val uri: Uri?, val name: String?)
+    data class CopyOutcome(
+        val error: String?,
+        val uri: Uri?,
+        val name: String?,
+        val fellBackToRoot: Boolean = false,
+        val resolvedSubfolder: String? = null,
+    )
+
+    /** Resolves `<tree>/<subfolder>` when writable, or returns `"" to true` (fall back to tree root) if blocked. */
+    fun prepareSubfolderInTree(context: Context, treeUri: Uri, subfolder: String?): Pair<String, Boolean> {
+        val clean = subfolder?.trim() ?: ""
+        if (clean.isEmpty()) return "" to false
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return "" to false
+        if (!root.exists() || !root.isDirectory || !root.canWrite()) return "" to false
+        val dir = findOrCreateSubdir(treeUri, root, clean)
+        return if (dir != null) ((dir.name ?: clean) to false) else ("" to true)
+    }
 
     /**
-     * Copies [source] into the root of the tree as a NEW file. It never overwrites an existing file: when [name] is
-     * taken the copy gets a free name (`a (1).zip`). The bytes go to a temp document first and the rename to the final
-     * name happens only once every byte matches [source], so a stopped copy never leaves a half file under a real name.
-     * [pendingKey] lets a retry after process death adopt the file an earlier run already renamed. Blocking, call from IO.
+     * Copies [source] into `<tree>/<subfolder>` when usable, or the root of the tree otherwise if that subfolder is
+     * missing/blocked. Never falls back on write errors inside a usable subfolder so storage-full and transient errors
+     * surface directly.
      */
-    fun copyNewFileIntoTree(context: Context, treeUri: Uri, name: String, source: File, pendingKey: String? = null): CopyOutcome {
+    fun copyNewFileIntoTree(
+        context: Context,
+        treeUri: Uri,
+        name: String,
+        source: File,
+        pendingKey: String? = null,
+        subfolder: String? = null,
+    ): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome(FOLDER_GONE, null, null)
+        val cleanSub = subfolder?.trim().orEmpty()
+        var fellBack = false
+        var actualSub: String? = null
+        var dir: DocumentFile = root
+        if (cleanSub.isNotEmpty()) {
+            val resolvedSub = findOrCreateSubdir(treeUri, root, cleanSub)
+            if (resolvedSub != null) {
+                dir = resolvedSub
+                actualSub = resolvedSub.name ?: cleanSub
+            } else {
+                fellBack = true
+            }
+        }
         if (pendingKey != null) {
             // The earlier run renamed its verified temp and died before it was marked copied: the file is ours.
             val pending = StorageManager.pendingFinal(context, pendingKey)
             if (pending != null) {
-                val done = root.findFile(pending)
+                val doneSub = dir.findFile(pending)
+                val doneRoot = if (doneSub == null && dir != root) root.findFile(pending) else null
+                val done = doneSub ?: doneRoot
                 if (done != null && done.isFile && done.length() == source.length()) {
-                    return CopyOutcome(null, done.uri, done.name ?: pending)
+                    return CopyOutcome(null, done.uri, done.name ?: pending, fellBack || doneRoot != null, if (doneRoot != null) null else actualSub)
                 }
                 StorageManager.clearPendingFinal(context, pendingKey)
             }
         }
-        return placeCopy(context, root, name, source, replaceExisting = false, pendingKey = pendingKey)
+        val first = placeCopy(context, dir, name, source, replaceExisting = false, pendingKey = pendingKey)
+        return first.copy(fellBackToRoot = fellBack, resolvedSubfolder = actualSub)
     }
 
     /** True when the provider lets Maglev rename the document at [uri] (some SD cards and cloud providers don't). */
@@ -254,11 +328,11 @@ object SafStorageManager {
         return doc.isFile && source.isFile && doc.length() == source.length()
     }
 
-    /** Finds a document in the tree by relative path, or null. */
+    /** Finds a document in the tree by relative path (case-insensitively on folder/file names), or null. */
     fun findInTree(context: Context, treeUri: Uri, relativePath: String): DocumentFile? {
         var cur: DocumentFile = DocumentFile.fromTreeUri(context, treeUri) ?: return null
         for (seg in relativePath.split('/').filter { it.isNotEmpty() }) {
-            cur = cur.findFile(seg) ?: return null
+            cur = findChildIgnoreCase(cur, seg) ?: return null
         }
         return cur
     }

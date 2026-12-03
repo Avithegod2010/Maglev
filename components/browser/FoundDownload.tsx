@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
+import { getCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -17,6 +17,7 @@ import { SaveToChoice } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
 import { preferredFoundFileName } from './defaultName';
+import { categoryIdForFolder } from '../../utils/sortDestination';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 
@@ -119,6 +120,7 @@ export function FoundDownloadSheet({
   const [tries, setTries] = useState(0);
   // null = the default folder. Else the subfolder name typed for this download only.
   const [sub, setSub] = useState<string | null>(null);
+  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   // The engine refused the link for the paused download: Keep the old link or Start over.
   const [choice, setChoice] = useState<string | null>(null);
   const [relinking, setRelinking] = useState(false);
@@ -155,7 +157,7 @@ export function FoundDownloadSheet({
         setPhase('ready');
         return;
       }
-      setMessage(probeErrorView(res.code, res.message, res.httpStatus).body);
+      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
       setPhase('error');
     })();
     // The target object changes with every render of the parent; the link and a retry decide a new probe.
@@ -164,6 +166,28 @@ export function FoundDownloadSheet({
 
   const size = probe?.size ?? t?.size ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(size, phase === 'ready');
+  const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+
+  useEffect(() => {
+    if (!target || !sortEnabled || sub != null) {
+      setPreviewFolder(null);
+      return;
+    }
+    let alive = true;
+    maglevEngine
+      .sortPreview({ name: effectiveName || null })
+      .then((r) => {
+        if (alive) setPreviewFolder(r.known ? r.folder : null);
+      })
+      .catch(() => {
+        if (alive) setPreviewFolder(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [target, sortEnabled, sortFolders, sub, effectiveName]);
 
   if (!t) return null;
   const offerRelink = relink != null && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
@@ -215,7 +239,16 @@ export function FoundDownloadSheet({
     const clean = sanitizeFileName(name.trim());
     const edited = name.trim() !== '' && clean !== (probe?.name ?? t.name);
     const headers = await downloadHeaders(t);
-    const res = await startDownload(t.url, { headers, ...pageUrlOption(t.pageUrl), ...(edited ? { name: clean } : {}), ...(folder ? { folder } : {}) });
+    const categoryId = !folder && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
+    const explicitCategoryId = categoryId && categoryId !== 'other' ? categoryId : null;
+    const res = await startDownload(t.url, {
+      headers,
+      ...pageUrlOption(t.pageUrl),
+      ...(edited ? { name: clean } : {}),
+      ...(folder ? { folder } : {}),
+      sort: !folder && sortEnabled,
+      ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
+    });
     if (res.ok) {
       haptic('commit');
       // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
@@ -229,7 +262,7 @@ export function FoundDownloadSheet({
       return;
     }
     haptic('fail');
-    setMessage(res.message || notices.inline.startDownloadFailed);
+    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
     setPhase('ready');
   };
 
@@ -272,7 +305,7 @@ export function FoundDownloadSheet({
           accessibilityLabel="File name"
         />
         <Text style={styles.meta}>{phase === 'probing' ? 'Checking the file' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
-        <SaveToChoice value={sub} onChange={setSub} root={root} disabled={adding} />
+        <SaveToChoice value={sub} onChange={setSub} root={root} previewFolder={previewFolder} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}

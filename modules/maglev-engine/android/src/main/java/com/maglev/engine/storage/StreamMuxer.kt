@@ -511,6 +511,9 @@ object StreamMuxer {
             // Samples are written in batches: a few large writes, not one tiny write per frame.
             .setSampleBatchingEnabled(true)
             .setSampleCopyingEnabled(true)
+            // The default reserves about 380 KB of `free` space at the front for metadata, so a small join came out far
+            // larger than the sum of its parts. Off, the file is the parts plus well under 1%, and the size shown is true.
+            .setAttemptStreamableOutputEnabled(false)
             .build()
 
     /**

@@ -1,0 +1,354 @@
+package com.maglev.engine.videosites
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.maglev.engine.EngineHost
+import com.maglev.engine.NativeCore
+import com.maglev.engine.service.BackgroundStart
+import com.maglev.engine.service.MaglevTorrentService
+import com.maglev.engine.share.ErrorStep
+import com.maglev.engine.share.QuickShareAdd
+import com.maglev.engine.share.QuickSharePrefs
+import com.maglev.engine.share.QuickShareText
+import com.maglev.engine.share.VideoErrorSteps
+import com.maglev.engine.util.Json
+import org.json.JSONObject
+import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The Quick card's background job ([model](../../../../../../../../../../specs/video-sites-quick/QuickCard.tla)): a
+ * Download tapped on the card, written to disk before the card closes and run under the foreground service until the
+ * video is added or a notification says why not. Each model action is one function here, each write under
+ * [VideoWork.lock]:
+ *
+ * - [create] is `YouTapDownload`: the job is saved as `reading` when the card's read still runs (the read is handed
+ *   over, so it isn't read twice), `adding` with the card's answer when that answer is fresh, or `waiting` when it is
+ *   10 minutes old or older (its file links may have expired).
+ * - [startRead] is `JobStartsRead`, [read] is the job's `ReadAnswers` or `JobHardLimit` (3 minutes), [add] is
+ *   `JobAdds` (the add and its result written under one lock) and [lookUp] is `JobLooksUp`.
+ * - A job is `added` by deleting its file; `failed` keeps a line on Transfers and posts a notification with the reason
+ *   and one action, so a muted channel can't hide it.
+ * - After Android closed Maglev, a job saved by another process ([PROC]) at `reading` reads again, and one at `adding`
+ *   looks in Transfers by its page link first, compared the way the engine saves it, so the video is never added twice.
+ */
+object VideoJobs {
+    private const val TAG = "MaglevVideoJob"
+    /** The job's read limit, as the card's: a site that never answers ends on "took too long". */
+    const val READ_LIMIT_MS = 3 * 60 * 1000L
+
+    /** This process. A job saved by another one was cut off when Android closed Maglev. */
+    private val PROC = VideoWork.newId("proc")
+
+    private val running: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-job-timer").apply { isDaemon = true } }
+
+    private val QUALITIES = setOf("best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio")
+
+    private fun holderOf(id: String) = "job-$id"
+
+    /**
+     * `YouTapDownload`. Writes the job (synced) and starts it; the card closes after this returns. [cardHolder] is the
+     * card's read when it still runs, [answer] and [readAt] the card's answer when it has one. Null when the job
+     * couldn't be saved, so the card stays and says so. [signIn] is `auto` or `off` (a job keeps nothing else: a card read
+     * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks).
+     */
+    fun create(
+        c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
+        signIn: String? = null,
+    ): String? {
+        val id = VideoWork.newId("job")
+        val now = System.currentTimeMillis()
+        val fresh = answer != null && readAt != null && now - readAt in 0 until VideoSites.FRESH_MS
+        val state = when {
+            cardHolder != null -> "reading"
+            fresh -> "adding"
+            else -> "waiting"
+        }
+        val j = JSONObject()
+            .put("id", id)
+            .put("kind", "job")
+            .put("url", url)
+            .put("title", title ?: "")
+            .put("quality", quality.takeIf { it in QUALITIES } ?: "best")
+            .put("signIn", if (signIn == VideoSites.SIGN_IN_OFF) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO)
+            .put("state", state)
+            .put("proc", PROC)
+            .put("createdAt", now)
+        if (state == "adding") j.put("answer", answer).put("readAt", readAt)
+        // A stale answer is read again past the 10-minute read cache.
+        if (state == "waiting") j.put("fresh", true)
+        try {
+            synchronized(VideoWork.lock) { VideoWork.save(c, j) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't save the job: ${t.javaClass.simpleName}")
+            return null
+        }
+        // The card's read now belongs to the job: closing the card no longer kills it.
+        if (cardHolder != null) VideoSites.handOver(cardHolder, holderOf(id))
+        BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
+        kick(c, id)
+        return id
+    }
+
+    /** Runs every job on disk that still has work. Safe to call any number of times. */
+    fun resume(c: Context) {
+        val ids = synchronized(VideoWork.lock) {
+            VideoWork.all(c).filter { it.optString("kind") == "job" && it.optString("state") in BUSY }.map { it.optString("id") }
+        }
+        ids.forEach { kick(c, it) }
+    }
+
+    /** The notification's Try again: a failed job reads again (past the read cache). */
+    fun retry(c: Context, id: String) {
+        val ok = synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id) ?: return@synchronized false
+            if (j.optString("state") != "failed") return@synchronized false
+            j.put("state", "waiting").put("fresh", true).put("proc", PROC)
+            j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
+            VideoWork.save(c, j)
+            true
+        }
+        if (!ok) return
+        VideoNotices.cancel(c, id)
+        BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
+        kick(c, id)
+    }
+
+    private val BUSY = setOf("waiting", "reading", "adding")
+
+    /** One runner thread per job; a job already running here isn't started twice. */
+    private fun kick(c: Context, id: String) {
+        if (!running.add(id)) return
+        Thread({
+            try {
+                run(c.applicationContext, id)
+            } catch (t: Throwable) {
+                // Something unexpected still ends on a notification, never on a silent stop.
+                // The class only: a read's own text can be yt-dlp's, which can hold the account's cookies.
+                Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
+                fail(c, id, VideoSites.FAILED)
+            } finally {
+                running.remove(id)
+                EngineHost.pollNow()
+            }
+        }, "maglev-job").start()
+    }
+
+    private fun run(c: Context, id: String) {
+        if (!QuickShareAdd.startEngine(c)) {
+            fail(c, id, "ENGINE_UNAVAILABLE")
+            return
+        }
+        while (true) {
+            val j = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return
+            val cutOff = j.optString("proc") != PROC
+            when (j.optString("state")) {
+                "waiting" -> if (!startRead(c, id)) return
+                // A read cut off by Android closing Maglev died with it: read again.
+                "reading" -> if (!read(c, j, fresh = cutOff || j.optBoolean("fresh"))) return
+                "adding" -> if (cutOff) { if (!lookUp(c, j)) return } else if (!add(c, id)) return
+                else -> return
+            }
+        }
+    }
+
+    /** Applies [change] to job [id] on disk while it is at [from]. False when it moved on (or is gone). */
+    private fun step(c: Context, id: String, from: String, change: (JSONObject) -> Unit): Boolean = synchronized(VideoWork.lock) {
+        val j = VideoWork.load(c, id) ?: return false
+        if (j.optString("state") != from) return false
+        change(j)
+        j.put("proc", PROC)
+        VideoWork.save(c, j)
+        true
+    }
+
+    /** `JobStartsRead`: a job with no read (a stale card, or a Try again) starts its own, past the read cache. */
+    private fun startRead(c: Context, id: String): Boolean = step(c, id, "waiting") { it.put("state", "reading").put("fresh", true) }
+
+    /**
+     * The job's read: joins the card's read it took over, or reads. A video becomes `adding` with its answer; a playlist
+     * or an error ends on a notification; the 3-minute limit kills the read and ends on "took too long".
+     */
+    private fun read(c: Context, j: JSONObject, fresh: Boolean): Boolean {
+        val id = j.getString("id")
+        val url = j.getString("url")
+        if (VideoHosts.isYouTubePlaylist(url)) { playlist(c, id); return false }
+        val holder = holderOf(id)
+        VideoSites.reserve(holder)
+        val timedOut = AtomicBoolean(false)
+        val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
+        val json = try {
+            // `auto`: the read starts without your account and uses it only when the site asks and is listed (re-checked
+            // where its cookies file is written); `off` never does.
+            VideoSites.read(c, url, holder, fresh, null, j.optString("signIn", VideoSites.SIGN_IN_AUTO)).json
+        } catch (e: VideoSites.VideoSitesException) {
+            when {
+                timedOut.get() -> fail(c, id, VideoSites.READ_TIMEOUT)
+                // Nothing else kills a job's read, so a kill here is a read that went wrong: it still ends visibly.
+                e.code == VideoSites.CANCELLED -> fail(c, id, VideoSites.FAILED)
+                else -> fail(c, id, e.code, site = e.site, source = e.source)
+            }
+            return false
+        } finally {
+            limit.cancel(false)
+        }
+        val trimmed = try { JSONObject(json) } catch (t: Throwable) { fail(c, id, VideoSites.FAILED); return false }
+        if (trimmed.optString("_type") == "playlist") { playlist(c, id); return false }
+        val title = trimmed.optString("title").trim()
+        return step(c, id, "reading") {
+            it.put("state", "adding").put("answer", json).put("readAt", System.currentTimeMillis())
+            it.remove("fresh")
+            if (title.isNotEmpty()) it.put("title", title)
+        }
+    }
+
+    /**
+     * `JobLooksUp`: a job at `adding` when Android closed Maglev may have reached the engine just before. Found in
+     * Transfers by its page link, it's added; otherwise this process adds it now.
+     */
+    private fun lookUp(c: Context, j: JSONObject): Boolean {
+        val id = j.getString("id")
+        val url = j.getString("url")
+        val list = EngineHost.call { NativeCore.nativeListTorrents() }
+        val downloads = if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
+        if (downloads.any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) {
+            synchronized(VideoWork.lock) { VideoWork.delete(c, id) }
+            return false
+        }
+        return step(c, id, "adding") { }
+    }
+
+    /**
+     * `JobAdds`: picks the quality in Kotlin and adds the download; the add and its result are written under one lock.
+     * An answer 10 minutes old (the job sat on disk across a restart) is read again first, since its file links may
+     * have expired.
+     */
+    private fun add(c: Context, id: String): Boolean {
+        val j = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return false
+        val url = j.getString("url")
+        val readAt = j.optLong("readAt", 0L)
+        val answer = j.optString("answer").ifEmpty { null }
+        if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
+            return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
+        }
+        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
+        if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
+        option.estBytes?.let { need ->
+            QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
+        }
+        var ended: String? = null
+        synchronized(VideoWork.lock) {
+            val fresh = VideoWork.load(c, id) ?: return false
+            if (fresh.optString("state") != "adding") return false
+            val res = if (option.stream != null) VideoStreams.add(info, option, url, null) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, null))
+            when {
+                res["ok"] == true -> VideoWork.delete(c, id)
+                else -> {
+                    ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
+                    markFailed(fresh, ended!!)
+                    VideoWork.save(c, fresh)
+                }
+            }
+        }
+        ended?.let { notify(c, j, it, null) }
+        return false
+    }
+
+    private const val PLAYLIST = "PLAYLIST"
+    private const val NO_SPACE = "NO_SPACE"
+    private const val DUPLICATE = "DUPLICATE"
+
+    private fun playlist(c: Context, id: String) = fail(c, id, PLAYLIST)
+
+    /** The step a code's notification offers, as the Transfers line names it (`VideoJob.action`). */
+    private fun actionOf(code: String): String? = when (code) {
+        PLAYLIST -> "choose_videos"
+        NO_SPACE -> "free_space"
+        DUPLICATE, "ENGINE_UNAVAILABLE" -> "show"
+        VideoSites.READ_TIMEOUT -> "try_again"
+        else -> when (VideoErrorSteps.jobAction(code)) {
+            ErrorStep.BROWSER -> "open_browser"
+            ErrorStep.RETRY -> "try_again"
+            ErrorStep.UPDATE -> "update"
+            ErrorStep.OPEN -> "open"
+            else -> null
+        }
+    }
+
+    private fun titleOf(code: String, url: String, source: String?): String = when (code) {
+        PLAYLIST -> QuickShareText.PLAYLIST_TITLE
+        NO_SPACE -> QuickShareText.NO_SPACE_TITLE
+        DUPLICATE -> QuickShareText.ALREADY_IN
+        "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
+        VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
+        else -> QuickShareText.errorTitle(code, source)
+    }
+
+    private fun bodyOf(code: String, extra: String?, site: String?, source: String?): String = when (code) {
+        PLAYLIST -> QuickShareText.PLAYLIST_BODY
+        NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
+        DUPLICATE -> QuickShareText.ALREADY_BODY
+        "ENGINE_UNAVAILABLE" -> ""
+        VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
+        else -> QuickShareText.errorBody(code, site, source)
+    }
+
+    private fun markFailed(j: JSONObject, code: String, extra: String? = null, site: String? = null, source: String? = null) {
+        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source))
+        // The site that asked for an account and where it would have come from (`details` on the bridge's errors).
+        if (site != null) j.put("site", site) else j.remove("site")
+        if (source != null) j.put("source", source) else j.remove("source")
+        actionOf(code)?.let { j.put("action", it) } ?: j.remove("action")
+        j.remove("answer")
+        j.remove("readAt")
+    }
+
+    /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
+    private fun fail(c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null) {
+        val j = synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id) ?: return
+            if (j.optString("state") == "failed") return
+            markFailed(j, code, extra, site, source)
+            VideoWork.save(c, j)
+            j
+        }
+        notify(c, j, code, extra)
+    }
+
+    private fun notify(c: Context, j: JSONObject, code: String, extra: String?) {
+        val site = j.optString("site").ifEmpty { null }
+        val source = j.optString("source").ifEmpty { null }
+        val id = j.getString("id")
+        val url = j.getString("url")
+        val step = actionOf(code)
+        val (label, route) = when (step) {
+            "choose_videos" -> QuickShareText.CHOOSE_VIDEOS to "choose-videos?url=" + Uri.encode(url)
+            "open_browser" -> QuickShareText.OPEN_IN_BROWSER to "browser?url=" + Uri.encode(url)
+            "free_space" -> QuickShareText.FREE_UP_SPACE to "free-space"
+            "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
+            "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url)
+            "try_again" -> QuickShareText.TRY_AGAIN to null
+            "show" -> QuickShareText.SHOW to "from/notification"
+            else -> null to null
+        }
+        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source).ifEmpty { url }, label, route, retry = step == "try_again")
+    }
+
+    /** A job as `videoWorkList` sends it. */
+    fun toMap(j: JSONObject): Map<String, Any?> = linkedMapOf(
+        "id" to j.optString("id"),
+        "url" to j.optString("url"),
+        "title" to j.optString("title"),
+        "state" to j.optString("state"),
+        "code" to (if (j.has("code")) j.optString("code") else null),
+        "message" to (if (j.has("message")) j.optString("message") else null),
+        "action" to (if (j.has("action")) j.optString("action") else null),
+        "site" to (if (j.has("site")) j.optString("site") else null),
+        "source" to (if (j.has("source")) j.optString("source") else null),
+    )
+}

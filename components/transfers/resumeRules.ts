@@ -22,12 +22,12 @@ export interface ResumeNotice {
  * downloading. Recheck them first.") with Open. Any other failure keeps the generic text.
  */
 export function resumeFailureNotice(
-  res: { code?: string; message?: string },
+  res: { code?: string; debugMessage?: string },
   torrent: { pausedBy?: string | null; health?: string | null } | undefined,
   label: string,
 ): ResumeNotice {
   const refused = res.code === 'UNSUPPORTED' || res.code === 'FILES_MISSING';
-  if (refused && torrent && isHeldByFiles(torrent) && res.message) return { message: res.message, openTorrent: true };
+  if (refused && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
   return { message: notices.engine.resumeFailed(label), openTorrent: false };
 }
 

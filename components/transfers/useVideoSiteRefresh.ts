@@ -5,7 +5,8 @@ import { useEngineActions, useEngineState, useEngineTelemetry } from '../../cont
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { buildVideoSiteInfo, engineHeaders, partsOption } from '../../utils/videoSites';
-import { pickSameOption, shouldRefresh } from '../../utils/videoSiteRefresh';
+import { isVideoSiteUrl } from '../../utils/videoSites';
+import { noteRefreshFailed, noteRefreshWorked, pickSameOption, shouldRefresh } from '../../utils/videoSiteRefresh';
 
 type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').DownloadOptions) => Promise<EngineResult>;
 
@@ -17,14 +18,37 @@ type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').Do
  * card says "Video sites need an update"; its Update button passes `updateFirst` and does the update, then this again.
  */
 export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false): Promise<boolean> {
+  const ok = await readAgain(d, refreshDownloadUrl, updateFirst);
+  if (ok) noteRefreshWorked(d.id);
+  else noteRefreshFailed(d);
+  return ok;
+}
+
+async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean): Promise<boolean> {
   const pageUrl = d.pageUrl;
   if (!pageUrl) return false;
+  // The default sign-in mode uses your account only for a site on your sign-in list that asks for it, the same rule
+  // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host
+  // list can be on the sign-in list too (the any-site path asks for an account), so they get the same default.
+  const listed = isVideoSiteUrl(pageUrl);
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
-    const res = await maglevEngine.videoSitesResolve(pageUrl);
+    // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
+    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
     if (!res.ok) return false;
-    const option = pickSameOption(buildVideoSiteInfo(JSON.parse(res.json)), d.name);
-    if (!option) return false;
+    const raw = JSON.parse(res.json);
+    // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
+    if (!listed && (raw?._type === 'playlist' || Number(raw?.playlist_count) > 1)) return false;
+    const option = pickSameOption(buildVideoSiteInfo(raw), d.name);
+    // The row must be the same kind as the download: a playlist row for a stream download, a file row for a file one,
+    // since the engine reads the new link as the kind it already saved.
+    if (!option || Boolean(option.stream) !== Boolean(d.stream)) return false;
+    if (option.stream) {
+      // A stream download keeps its quality, sound track and audio choice in the engine; it only needs the new
+      // playlist. Same segment count goes on from the next missing segment, otherwise the engine starts it over.
+      const out = await refreshDownloadUrl(d.id, option.video.url, { headers: engineHeaders(option.video), pageUrl });
+      return out.ok;
+    }
     const parts = partsOption(option);
     const out = await refreshDownloadUrl(d.id, option.video.url, {
       headers: engineHeaders(option.video),

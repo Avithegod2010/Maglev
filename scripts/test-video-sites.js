@@ -17,10 +17,23 @@ function check(name, cond, extra) {
 }
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+/** Every .kt file under a folder of the engine module, joined. */
+const ktUnder = (rel) => {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+      if (e.isDirectory()) walk(`${d}/${e.name}`);
+      else if (e.name.endsWith('.kt')) out.push(read(`${d}/${e.name}`));
+    }
+  };
+  walk(rel);
+  return out.join('\n');
+};
 const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`));
 
 (async () => {
   const V = await import('../utils/videoSites.ts');
+  const { defaultVideoOption } = V;
 
   // ---- host detection
   for (const u of [
@@ -37,21 +50,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const yt = V.buildVideoSiteInfo(fixture('youtube'));
   check('youtube: title and duration', yt.title.startsWith('Big Buck Bunny') && yt.durationSec === 635 && yt.site === 'Youtube');
   const ytVideo = yt.options.filter((o) => o.audio);
-  check('youtube: six heights, tallest first', ytVideo.map((o) => o.height).join() === '1080,720,480,360,240,144', ytVideo.map((o) => o.height));
-  check('youtube: avc1 only (no 1440p or 2160p, which have no avc1)', !yt.options.some((o) => (o.height ?? 0) > 1080));
-  const top = ytVideo[0];
+  check('youtube: eight heights, tallest first, with 1440p and 2160p', ytVideo.map((o) => o.height).join() === '2160,1440,1080,720,480,360,240,144', ytVideo.map((o) => o.height));
+  check('youtube: 1440p and 2160p are VP9 (webm 308, 315): no H.264 reaches them', yt.options[0].id === '315+140' && yt.options[1].id === '308+140', yt.options.slice(0, 2).map((o) => o.id));
+  const top = ytVideo.find((o) => o.height === 1080);
   check('youtube: 1080p is the avc1 file 299 with audio 140', top.id === '299+140', top.id);
   check('youtube: both parts are plain https files', top.video.url.startsWith('https://') && top.audio.url.startsWith('https://') && top.video.url !== top.audio.url);
   check('youtube: exact sizes are kept for the engine', top.video.size === 257619653 && top.audio.size === 10271496, [top.video.size, top.audio.size]);
   check('youtube: estimate is video + audio', top.estBytes === 257619653 + 10271496);
-  check('youtube: label has the height and an approximate size', top.label === '1080p · about 255 MB', top.label);
+  check('youtube: an exact size reads plainly, with no "~"', top.label === '1080p · 255 MB' && top.sizeExact === true, top.label);
   check('youtube: video-only formats come with an mp4 name', top.ext === 'mp4');
   check('youtube: never picks the dynamic-range-compressed audio', !yt.options.some((o) => (o.audio?.url ?? '').includes('140-drc')));
   const aud = yt.options[yt.options.length - 1];
   check('youtube: last option is Audio only (m4a)', aud.id === 'audio-140' && aud.ext === 'm4a' && aud.audio === null && aud.height === null);
-  check('youtube: Audio only label', aud.label === 'Audio only · about 9.8 MB', aud.label);
+  check('youtube: Audio only (the m4a itself, an exact length) reads plainly', aud.label === 'Audio only · 9.8 MB' && aud.sizeExact === true, aud.label);
   check('youtube: playlists and storyboards are never offered', yt.options.every((o) => /^https:\/\//.test(o.video.url) && !/sb\d|233|234|m3u8/.test(o.id)));
-  check('youtube: at most six qualities plus audio', yt.options.length === 7);
+  check('youtube: at most eight qualities plus audio', yt.options.length === 9);
 
   // ---- YouTube with 5.1 surround audio (258) + muxed 360p (18): prefers stereo (140) so sizes stay monotonic (#217)
   const ytSurround = V.buildVideoSiteInfo({
@@ -76,8 +89,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('x: size is an estimate only (no exact size to range on), from the playlist average bitrate', x.options[0].video.size === null && x.options[0].estBytes === 4843570);
   check('x: HLS formats are skipped', !x.options.some((o) => o.id.startsWith('hls')));
   const xAud = x.options[x.options.length - 1];
-  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label.startsWith('Audio only · downloads about '));
-  check('x: label', x.options[0].label === '360p · about 4.6 MB', x.options[0].label);
+  check('x: Audio only extracts from the smallest video into .m4a and clarifies download size', xAud.audioOnly && xAud.extractAudio === true && xAud.ext === 'm4a' && xAud.video.url === x.options[1].video.url && xAud.estBytes === x.options[1].estBytes && xAud.label === 'Audio only · downloads ~1.7 MB' && xAud.sizeExact === false, xAud.label);
+  check('x: label', x.options[0].label === '360p · ~4.6 MB' && x.options[0].sizeExact === false, x.options[0].label);
 
   // ---- WebM / non-M4A single sources are never picked for .m4a extraction
   const webmMix = V.buildVideoSiteInfo({
@@ -138,6 +151,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       && small1080?.audio?.url === ytSmallAud?.part.url
       && small1080?.estBytes === top.video.size + ytSmallAud.estBytes
       && small1080?.label !== top.label
+      && small1080?.sizeExact === true && !small1080?.label.includes('~')
+      && smallAudioOnly?.sizeExact === true && !smallAudioOnly?.label.includes('~')
       && smallAudioOnly?.id === aud.id
       && smallAudioOnly?.video.url === ytSmallAud?.part.url
       && smallAudioOnly?.estBytes === ytSmallAud?.estBytes
@@ -146,7 +161,94 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const withNormSound = V.applySoundQuality(yt, 'normal');
   const norm240 = withNormSound.find((o) => o.height === 240);
   check('applySoundQuality normal upgrades 240p audio and updates its size', norm240?.audio?.url === ytNormAud?.part.url && norm240?.estBytes > yt240?.estBytes);
+  // ---- an exact single file that is taken out as audio: the download is that size, the m4a is smaller, so never plain
+  const exactSingle = V.buildVideoSiteInfo({
+    title: 'Clip', id: 'c', duration: 60, extractor_key: 'Youtube',
+    formats: [{ format_id: 's1', url: 'https://a.test/s1.mp4', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 360, width: 640, tbr: 500, filesize: 5000000, protocol: 'https' }],
+  });
+  check('exact single: the picture row is plain and exact', exactSingle.options[0].label === '360p · 4.8 MB' && exactSingle.options[0].sizeExact === true, exactSingle.options[0].label);
+  check('exact single: Audio only taken out of it says "downloads ~" and is never exact', exactSingle.options[1].extractAudio === true && exactSingle.options[1].sizeExact === false && exactSingle.options[1].label === 'Audio only · downloads ~4.8 MB', exactSingle.options[1].label);
+  const unknownExtract = V.buildVideoSiteInfo({
+    title: 'Clip', id: 'c', extractor_key: 'Youtube',
+    formats: [{ format_id: 's1', url: 'https://a.test/s1.mp4', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 360, width: 640, protocol: 'https' }],
+  });
+  check('exact single: Audio only with no size is a dash', unknownExtract.options[1].label === 'Audio only · —', unknownExtract.options[1].label);
+
+  // ---- a size from a page off the list (the generic reader) is a guess: every label gets "~", nothing is ranged on it
+  const generic = V.buildVideoSiteInfo({ ...fixture('youtube'), extractor_key: 'Generic', webpage_url: 'https://blog.example.net/post' });
+  check('generic page: no size is exact, so every row reads "~" or a dash', generic.options.every((o) => o.sizeExact === false && !/· \d/.test(o.label)) && generic.audioOptions.every((o) => o.sizeExact === false && !/\(\d/.test(o.label)), generic.options.map((o) => o.label));
+  check('generic page: the guess is not handed to the engine as a size', generic.options.every((o) => o.video.size === null && (o.audio?.size ?? null) === null));
+  const offList = V.buildVideoSiteInfo({ ...fixture('youtube'), webpage_url: 'https://blog.example.net/post' });
+  check('a page address off the list is never exact either', offList.options.every((o) => o.sizeExact === false));
+  const onList = V.buildVideoSiteInfo({ ...fixture('youtube'), webpage_url: 'https://www.youtube.com/watch?v=x' });
+  check('a listed page address keeps exact sizes', onList.options.find((o) => o.audioOnly).sizeExact === true);
+
+  // ---- You'll get and the mobile-data line follow the same rule, and MP3 is always an estimate
+  const DO = await import('../utils/downloadOptions.ts');
+  const CP = await import('../constants/copy.ts');
+  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, extractAudio: o.extractAudio });
+  check('youllGet: exact single video is plain', DO.youllGet({ mode: 'video', picked: pickOf(exactSingle.options[0]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === '360p video · 4.8 MB');
+  check('youllGet: a joined video of two exact parts is plain', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('· 255 MB'));
+  check('youllGet: M4A taken out of a video says downloads ~', DO.youllGet({ mode: 'audio', picked: pickOf(exactSingle.options[1]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === 'M4A audio · downloads ~4.8 MB');
+  check('youllGet: the m4a stream itself is plain', DO.youllGet({ mode: 'audio', picked: pickOf(aud), soundLanguage: null, soundQuality: 'normal', subtitleCount: 0 }) === 'M4A audio, Normal quality · 9.8 MB');
+  const mp3Est = DO.mp3EstBytes('small', 600);
+  check('youllGet: MP3 is an estimate with "~", and a dash row when the length is unknown', DO.youllGet({ mode: 'audio', picked: { height: null, estBytes: mp3Est, sizeExact: false }, soundLanguage: null, soundQuality: null, subtitleCount: 0, mp3: 'small' }) === 'MP3 audio, Small quality · ~9.3 MB' && DO.mp3RowLabel(mp3Est) === 'Audio only · ~9.3 MB' && DO.mp3RowLabel(null) === 'Audio only · —');
+  check('mobileDataLine: an estimate has "~", an exact size does not', CP.mobileDataLine(true, false, 5000000, false) === "You're on mobile data. This is ~4.8 MB." && CP.mobileDataLine(true, false, 5000000) === "You're on mobile data. This is 4.8 MB.");
+  check('download options: MP3 mode shows the MP3 estimate on the card and no size on the sound chips', /mp3Mode \? mp3RowLabel\(mp3Est\)/.test(read('app/download-options.tsx')) && /mp3Mode \? \(a\.tier === 'small'/.test(read('app/download-options.tsx')));
   check('combined-site audioOptions is empty', x.audioOptions.length === 0 && ig.audioOptions.length === 0);
+
+  // ---- dubbed video: every language kept, original first, sound quality follows the language
+  const dub = (id, lang, pref, abr, note) => ({ format_id: id, url: `https://a.test/${id}.m4a`, ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', audio_channels: 2, abr, tbr: abr, filesize: abr * 1000, language: lang, language_preference: pref, format_note: note ?? '', protocol: 'https' });
+  const dubbed = {
+    title: 'Dubbed', id: 'd', duration: 60, extractor_key: 'Youtube',
+    formats: [
+      dub('139-es', 'es', -1, 48), dub('140-es', 'es', -1, 129), dub('139-en', 'en', 10, 48), dub('140-en', 'en', 10, 129),
+      dub('140-hi', 'hi', -1, 129), dub('140-ad', 'en', -10, 129, 'English - audio description'),
+      { format_id: '137', url: 'https://a.test/137.mp4', ext: 'mp4', vcodec: 'avc1.640028', acodec: 'none', height: 1080, width: 1920, tbr: 4000, filesize: 4_000_000, protocol: 'https' },
+      { format_id: '160', url: 'https://a.test/160.mp4', ext: 'mp4', vcodec: 'avc1.4d400c', acodec: 'none', height: 144, width: 256, tbr: 80, filesize: 80_000, protocol: 'https' },
+    ],
+  };
+  const d0 = V.buildVideoSiteInfo(dubbed);
+  check('dubbed: every language is kept', d0.audioTracks.length === 4, d0.audioTracks.map((t) => t.key));
+  check('dubbed: the original comes first and is the default', d0.audioTracks[0].isOriginal && d0.trackKey === 'en' && d0.options[0].audio.url.endsWith('140-en.m4a'));
+  check('dubbed: audio description comes last', d0.audioTracks[3].isDescription && V.soundLanguageTag(d0.audioTracks[3]) === 'Audio description');
+  check('dubbed: Original only at rank 10, other ranked tracks are Dubbed', V.soundLanguageLabel(d0.audioTracks[0]) === 'English (original)' && d0.audioTracks.filter((t) => V.soundLanguageTag(t) === 'Dubbed').length === 2);
+  const dEs = V.buildVideoSiteInfo(dubbed, { track: 'es' });
+  check('dubbed: picking Spanish uses its tracks for every row', dEs.options.filter((o) => !o.audioOnly).every((o) => o.audio.url.includes('-es')) && dEs.options.find((o) => o.audioOnly).video.url.endsWith('140-es.m4a'));
+  const hi = d0.audioTracks.find((t) => t.key === 'hi');
+  check('dubbed: a language with one quality keeps the nearest level', V.soundAfterLanguageChange(hi, 'small') === 'normal' && V.soundAfterLanguageChange(d0.audioTracks[0], 'small') === 'small');
+  const dSmall = V.buildVideoSiteInfo(dubbed, { quality: 'small' });
+  check('dubbed: a picked quality applies to every row', dSmall.options.filter((o) => o.audio).every((o) => o.audio.url.endsWith('139-en.m4a')));
+  const tall = (h) => V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: h, protocol: 'https' }] }).options.map((o) => o.height).filter((x) => x !== null);
+  check('a plain file is offered up to 2160p and never above', tall(1440).join() === '1440' && tall(2160).join() === '2160' && tall(4320).length === 0, [tall(1440), tall(2160), tall(4320)]);
+  check('the default quality stays 1080p: a taller row is only taken when picked', defaultVideoOption(V.buildVideoSiteInfo({ formats: [{ format_id: 'a', url: 'https://a.test/a.mp4', ext: 'mp4', height: 2160, protocol: 'https' }, { format_id: 'b', url: 'https://a.test/b.mp4', ext: 'mp4', height: 1080, protocol: 'https' }] }).options, '1080').height === 1080);
+  // ---- the joiner's codec rule: one table in TS (canJoinCodecs) and Kotlin (StreamMuxer.canJoinCodecs)
+  const join = [
+    ['avc1.640028', 'mp4a.40.2', true], ['hvc1.1.6.L93', 'mp4a.40.2', true], ['vp09.00.40.08', 'mp4a.40.2', true], ['vp9', 'mp4a.40.2', true],
+    ['av01.0.08M.08', 'mp4a.40.5', true], ['vp09.01.40.08', 'mp4a.40.2', false], ['vp09.02.40.10', 'mp4a.40.2', false], ['vp09.03.40.08', 'mp4a.40.2', false],
+    ['vp9.2', 'mp4a.40.2', false], ['vp8', 'mp4a.40.2', false], ['dvh1.05.06', 'mp4a.40.2', false], ['avc1.640028', 'opus', false],
+    ['avc1.640028', 'vorbis', false], ['avc1.640028', 'ac-3', false], ['avc1.640028', 'none', false], ['none', 'mp4a.40.2', false], [null, 'mp4a.40.2', false],
+    ['mp4a.40.2', 'mp4a.40.2', false],
+  ];
+  for (const [v, a, want] of join) check(`join rule: ${v} + ${a} is ${want ? 'joined' : 'refused'}`, V.canJoinCodecs(v, a) === want);
+  const kJoin = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StreamMuxer.kt');
+  check('join rule: Kotlin has the same four pictures, AAC only, and the VP9 profile 0 rule', /JOINABLE_VIDEO = setOf\(MIME_H264, MIME_H265, MIME_VP9, MIME_AV1\)/.test(kJoin) && /OPUS_IN_MP4 = false/.test(kJoin) && /return profile == 0/.test(kJoin));
+  const kInfo = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt');
+  check('join rule: the Kotlin list uses StreamMuxer.canJoinCodecs and the same HDR guard', /StreamMuxer\.canJoinCodecs\(vcodec, JOIN_SOUND\)/.test(kInfo) && /parts\[3\] == "08"/.test(kInfo) && /dynamic_range/.test(kInfo));
+  const ytf = (id, v, h, tbr, extra) => ({ format_id: id, url: `https://a.test/${id}`, ext: 'mp4', vcodec: v, acodec: 'none', height: h, width: Math.round(h * 16 / 9), tbr, filesize: tbr * 1000, protocol: 'https', ...extra });
+  const m4a = { format_id: '140', url: 'https://a.test/140.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, tbr: 129, filesize: 129000, protocol: 'https' };
+  const opusOnly = { format_id: '251', url: 'https://a.test/251.webm', ext: 'webm', vcodec: 'none', acodec: 'opus', abr: 130, tbr: 130, filesize: 130000, protocol: 'https' };
+  const both = V.buildVideoSiteInfo({ formats: [m4a, opusOnly, ytf('a', 'avc1.640028', 1080, 3000), ytf('v', 'vp09.00.41.08', 1080, 2000), ytf('c', 'av01.0.09M.08', 1080, 1500)] });
+  check('H.264 wins a height that also has VP9 and AV1, even at a lower bitrate', both.options[0].id === 'a+140', both.options[0].id);
+  const onlyVp9 = V.buildVideoSiteInfo({ formats: [m4a, ytf('a', 'avc1.640028', 1080, 3000), ytf('v', 'vp09.00.50.08', 1440, 6000), ytf('c', 'av01.0.12M.08', 1440, 4000)] });
+  check('a height only VP9 or AV1 reach takes the best of them', onlyVp9.options[0].id === 'v+140' && onlyVp9.options[0].height === 1440, onlyVp9.options.map((o) => o.id));
+  const hdrInfo = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500)] });
+  check('HDR: 10-bit and HDR pictures are never offered, so only SDR-compatible heights show', hdrInfo.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,p+140', hdrInfo.options.map((o) => o.id));
+  check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
+  check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
+  const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
+  check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
+  check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);
 
   // ---- odd input
   const empty = V.buildVideoSiteInfo({});
@@ -171,24 +273,55 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   // ---- error copy
   const M = V.VIDEO_SITE_MESSAGES;
-  check('login error asks to sign in and offers the browser', /signed-in/.test(M.SITE_NEEDS_LOGIN) && V.errorOffersBrowser('SITE_NEEDS_LOGIN'));
-  check('unsupported site offers the browser', V.errorOffersBrowser('SITE_NOT_SUPPORTED') && /Open it in the browser/.test(M.SITE_NOT_SUPPORTED));
+  check('login error says who shows it and answers on Download options (Open), not the browser', /signed in/.test(M.SITE_NEEDS_LOGIN) && !V.errorOffersBrowser('SITE_NEEDS_LOGIN') && V.videoSiteErrorAction('SITE_NEEDS_LOGIN').primary === 'open');
+  check('unsupported site offers the browser', V.errorOffersBrowser('SITE_NOT_SUPPORTED') && /Open it in Maglev's browser/.test(M.SITE_NOT_SUPPORTED));
   check('a failed read offers Try again, not the browser', !V.errorOffersBrowser('SITE_FAILED') && M.SITE_FAILED === "Couldn't read this video. Try again.");
-  check('a native message wins, a missing one falls back', V.videoSiteErrorMessage('SITE_FAILED', 'Custom') === 'Custom' && V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', '') === M.SITE_NEEDS_LOGIN && V.videoSiteErrorMessage('???') === M.SITE_FAILED);
+  check('the words come from the code, never from a message; an unknown code falls back', V.videoSiteErrorMessage('SITE_FAILED', { message: 'Custom' }) === M.SITE_FAILED && V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', {}) === M.SITE_NEEDS_LOGIN && V.videoSiteErrorMessage('???') === M.SITE_FAILED && V.videoSiteErrorMessage(undefined) === M.SITE_FAILED && V.videoSiteErrorMessage('SIGN_IN_MISSING', { site: 'x.com', source: 'file' }) === 'The cookies file you imported has nothing for x.com.');
+  check('the site is named where the code needs one', V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', { site: 'youtube.com' }) === 'youtube.com only shows this video to people who are signed in.' && V.videoSiteErrorMessage('SITE_SIGN_IN_REFUSED', { site: 'vimeo.com' }) === "Your vimeo.com account can't watch this video. It may be for members only or private.");
+  check('every sign-in code has copy and a Close or Open step', V.SIGN_IN_ERROR_CODES.every((c) => typeof M[c] === 'string' && ['open', 'close'].includes(V.videoSiteErrorAction(c).primary)));
   check('no jargon in any message', Object.values(M).every((m) => !/yt-dlp|python|codec|format|extractor|ffmpeg/i.test(m)));
 
   // ---- wiring (source checks)
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
-  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT')) check(`kotlin has ${code}`, kt.includes(`"${code}"`));
-  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NEEDS_LOGIN', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE']) {
+  const ktAll = ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites');
+  const quickText = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt');
+  // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
+  // The sign-in codes live in videosites/signin/ (SignInCodes) and VideoSites.classify, so the whole folder is searched.
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'READ_TIMEOUT')) check(`kotlin has ${code}`, ktAll.includes(`"${code}"`) || ktAll.includes(`= "${code}"`));
+  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
+  }
+  // The card's and the notification's body is QuickShareText.errorBody. Every code's TS body is in it (a code that names the
+  // site holds the words after the site), and its titles are quickShareCopy.video.errorTitles.
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'SITE_FAILED')) {
+    // The tail of the sentence is the part Kotlin holds as plain text (it builds the site's name in front of it).
+    const tail = M[code].slice(-40).replace(/"/g, '\\"');
+    check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && quickText.includes(tail), M[code]);
+  }
+  const Q = await import('../constants/copy.ts');
+  const titles = Q.quickShareCopy.video.errorTitles;
+  for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
+  check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
+  check('the card title of a missing cookies file is its own', titles.SIGN_IN_MISSING_FILE === Q.signInCopy.notInCookiesFile && titles.SITE_NEEDS_LOGIN === Q.signInCopy.needsTitleShort);
+  // Kotlin's main step for each code is the app's (a code that no branch names is a failed read: Try again).
+  const stepsKt = quickText.slice(quickText.indexOf('object VideoErrorSteps')).replace(/\/\/[^\n]*/g, '');
+  const ktStep = {};
+  for (const m of stepsKt.matchAll(/((?:"[A-Z_]+",?\s*)+)->\s*ErrorStep\.(\w+)/g)) for (const c of m[1].matchAll(/"([A-Z_]+)"/g)) ktStep[c[1]] = m[2];
+  const appStep = { browser: 'BROWSER', retry: 'RETRY', close: 'CLOSE', update: 'UPDATE', open: 'OPEN' };
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_FAILED')) {
+    check(`the app's main step for ${code} is Kotlin's`, (ktStep[code] ?? 'RETRY') === appStep[V.videoSiteErrorAction(code).primary], ktStep[code]);
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('AsyncFunction("videoSitesResolve")') && mod.includes('AsyncFunction("videoSitesVersion")'));
-  check('module resolves off the main thread', /private fun videoSitesResolve[\s\S]*?EngineHost\.ioScope\.launch/.test(mod));
+  check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /AsyncFunction\("videoSitesResolve"\)[\s\S]{0,300}videoSitesLookup/.test(mod));
+  check('module can kill a read and list a playlist', mod.includes('AsyncFunction("videoSitesCancel")') && mod.includes('AsyncFunction("videoSitesResolvePlaylist")'));
+  check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
+  check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
+  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
+  check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
   const rsOpts = read('native/maglev-core/src/http_dl/driver.rs');
@@ -200,7 +333,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
-  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoSiteUrl'));
+  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoLink'));
   check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
@@ -212,8 +345,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u \} \}\)\}/.test(read('app/browser.tsx')));
   const share = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
-  check('shared video-site page goes straight to the add sheet', /WEB_PAGE && isVideoSite\(host\(cls\.source\)\)\)[\s\S]{0,400}maglev:\/\/add-download\?url=/.test(share));
-  check('share host list matches the app list', ['youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'instagram.com', 'reddit.com', 'vimeo.com', 'tiktok.com'].every((h) => share.includes(`"${h}"`)));
+  // 1.3: a shared video page gets the Quick card at once; its More options opens Download options with the link and the read it holds.
+  check('shared video-site page opens the Quick card', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,200}startVideo\(/.test(share));
+  check('the Quick card\'s More options opens Download options and hands its read over', /maglev:\/\/download-options\?url=/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt')));
+  check('the share card reads the shared host list, not a copy', !/VIDEO_SITE_HOSTS = listOf/.test(share) && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt').includes('"videoHosts.json"'));
   // On a phone, R8 stripped commons-compress's reflectively registered zip classes and
   // init failed with "class X is not a concrete class" ("Video sites aren't available in this build").
   const rules = read('modules/maglev-engine/android/consumer-rules.pro');
@@ -229,7 +364,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('quality: a 4-digit height in the title is not taken from the middle', R.qualityOfName('Top 720p Moments 480p.mp4').height === 480);
   check('pick: same height from a fresh page', R.pickSameOption(yt, `${yt.title} 720p.mp4`)?.height === 720);
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
-  check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 2160p.mp4') === null);
+  check('pick: a height the page no longer has gives null', R.pickSameOption(yt, 'X 4320p.mp4') === null);
   check('pick: no height (Instagram) takes the only plain video', R.pickSameOption(ig, 'Reel.mp4')?.id === '2');
   check('pick: .m4a on combined site picks its audio extraction option', R.pickSameOption(x, 'Post.m4a')?.extractAudio === true && R.pickSameOption(ig, 'Reel.m4a')?.extractAudio === true);
   check('pick: no height on a page of many qualities gives null', R.pickSameOption(yt, 'Clip.mp4') === null);
@@ -240,6 +375,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: not within the hour', !R.shouldRefresh(dl({}), t0 - 30 * 60_000, t0) && R.shouldRefresh(dl({}), t0 - 61 * 60_000, t0));
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
+  // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
+  const off = 'https://soundcloud.com/a/b';
+  check('refresh: a marked download on an unlisted site refreshes', R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), undefined, t0));
+  check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
+  check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));
+  check('refresh: a mark with no page has nothing to read', !R.shouldRefresh(dl({ pageUrl: null, fromRead: true }), undefined, t0));
+  check('refresh: a marked download still obeys the state, the code and the hour', !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, state: 'error' }), undefined, t0)
+    && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, error: { code: 'AUTH_REQUIRED' } }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), t0 - 1000, t0));
+  const gone = dl({ id: 'gone', pageUrl: off, fromRead: true });
+  check('refresh: the card offers Update for a marked unlisted download, then Paste new link once a try failed', R.offersFreshLink(gone) && (R.noteRefreshFailed(gone), !R.offersFreshLink(gone)) && (R.noteRefreshWorked('gone'), R.offersFreshLink(gone)));
+  const ytGone = dl({ id: 'ytgone' });
+  check('refresh: a failed try on a listed host keeps Update (a yt-dlp update can fix it)', (R.noteRefreshFailed(ytGone), R.offersFreshLink(ytGone)));
+  const hookSrc = read('components/transfers/useVideoSiteRefresh.ts');
+  check('refresh: the page is read with the default sign-in mode (never forced on or off) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(pageUrl, undefined, true)') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
+  const ENGINE_KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
+    && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
+    && !read('components/browser/startFound.ts').includes('fromRead') && !read('components/browser/StreamSheet.tsx').includes('fromRead'));
+  check('mark: refreshDownloadUrl never sends it', !hookSrc.includes('fromRead'));
   const DC = await import('../utils/downloadCopy.ts');
   check('card: says Video sites need an update for a refused video-site download', DC.downloadStatus(dl({})).lead === 'Video sites need an update');
   check('card: the button is Update, then Paste new link', DC.downloadActions(dl({})).map((a) => a.label).join() === 'Update,Paste new link');
@@ -271,6 +425,112 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     && uset.indexOf('<SectionHeader title="Lists" />') < uset.indexOf('<VideoSitesSection />') && uset.includes('title="Video site reader"') && uset.includes('Keep video sites working') && uset.includes('Update on mobile data') && uset.includes('videoSitesUpdate()'));
   check('settings: prefs default on / off and reach native', /videoSitesAuto: true, videoSitesMobile: false/.test(read('utils/prefs/update.ts')) && hook.includes('videoSitesConfigure(videoSitesAuto, videoSitesMobile)'));
   check('settings rows are searchable', ['video-sites-auto', 'video-sites-mobile', 'video-sites-reader'].every((id) => idx.includes(`"${id}"`)));
+
+  // ---- A site that only streams (SoundCloud): no plain m4a, so the best AAC playlist is the Audio only row
+  const sc = V.buildVideoSiteInfo(fixture('soundcloud'));
+  check('soundcloud: one row, Audio only, from the 160 kbps AAC playlist', sc.options.length === 1 && sc.options[0].id === 'audio-hls_aac_160k' && sc.options[0].audioOnly, sc.options.map((o) => o.id));
+  check('soundcloud: the row is a playlist for the stream path, with its Referer and User-Agent', sc.options[0].stream === 'hls' && sc.options[0].video.url.endsWith('aac160.m3u8') && V.engineHeaders(sc.options[0].video).Referer === 'https://soundcloud.com/' && V.engineHeaders(sc.options[0].video)['User-Agent'] === 'Mozilla/5.0');
+  check('soundcloud: size is the bitrate times the length, shown as an estimate', sc.options[0].estBytes === 4_800_000 && sc.options[0].sizeExact === false && sc.options[0].label === 'Audio only · ~4.6 MB', sc.options[0].label);
+  check('soundcloud: Opus playlists and the plain mp3 are not the pick', !sc.options.some((o) => /opus|mp3/.test(o.id)));
+  const mp3Hls = V.buildVideoSiteInfo({ title: 'x', formats: [{ format_id: 'm', url: 'https://s.test/m.m3u8', ext: 'mp3', vcodec: 'none', acodec: 'mp3', abr: 128, protocol: 'm3u8_native' }] });
+  check('stream rows: an MP3 playlist is not a row (only AAC is copied into an .m4a)', mp3Hls.options.length === 0, mp3Hls.options.map((o) => o.id));
+  check('soundcloud: no sound tiers or tracks (the stream path takes the one rendition)', sc.audioOptions.length === 0 && sc.audioTracks.length === 0);
+  const scNoRate = V.buildVideoSiteInfo({ title: 'x', formats: [{ format_id: 'a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', protocol: 'm3u8_native' }] });
+  check('stream with no bitrate or length: the size stays unknown', scNoRate.options[0].estBytes === null && scNoRate.options[0].label === 'Audio only · —', scNoRate.options[0].label);
+  // A locked playlist, a picture-only playlist and a DASH read with no manifest address are never offered.
+  const unusable = V.buildVideoSiteInfo({
+    title: 'x',
+    formats: [
+      { format_id: 'drm', url: 'https://s.test/d.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 96, protocol: 'm3u8_native', has_drm: true },
+      { format_id: 'vo', url: 'https://s.test/v.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'none', height: 720, tbr: 1500, protocol: 'm3u8_native' },
+      { format_id: 'dash', url: 'https://s.test/frag/', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 96, protocol: 'http_dash_segments' },
+    ],
+  });
+  check('stream rows: locked, picture-only and manifest-less formats give no row', unusable.options.length === 0, unusable.options.map((o) => o.id));
+  const dash = V.buildVideoSiteInfo({
+    title: 'x', duration: 100,
+    formats: [{ format_id: 'dash', url: 'https://s.test/frag/', manifest_url: 'https://s.test/m.mpd', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'http_dash_segments' }],
+  });
+  check('dash: the row points at the manifest, not the fragment base', dash.options[0].stream === 'dash' && dash.options[0].video.url === 'https://s.test/m.mpd', dash.options[0]);
+  // A site with muxed HLS only (some Twitch videos): one row per height, tallest first, plus its audio-only playlist.
+  const hlsOnly = V.buildVideoSiteInfo({
+    title: 'vod', duration: 600,
+    formats: [
+      { format_id: 'audio_only', url: 'https://s.test/a.m3u8', ext: 'mp4', vcodec: 'none', acodec: 'mp4a.40.2', tbr: 160, protocol: 'm3u8_native' },
+      { format_id: '480p', url: 'https://s.test/480.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 480, width: 852, tbr: 1000, protocol: 'm3u8_native' },
+      { format_id: '720p', url: 'https://s.test/720.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, width: 1280, tbr: 2500, protocol: 'm3u8_native' },
+    ],
+  });
+  check('hls only: pictures tallest first, then Audio only, all playlists', hlsOnly.options.map((o) => `${o.height}:${o.id}:${o.stream}`).join() === '720:720p:hls,480:480p:hls,null:audio-audio_only:hls', hlsOnly.options.map((o) => o.id));
+  check('hls only: the size is the bitrate times the length, an estimate', hlsOnly.options[0].estBytes === 187_500_000 && hlsOnly.options[0].label === '720p · ~179 MB', hlsOnly.options[0].label);
+  // A plain file for a kind always wins: this list has a plain m4a and a plain mp4 next to playlists.
+  const mixed = V.buildVideoSiteInfo({
+    title: 'mixed', duration: 100,
+    formats: [
+      { format_id: 'hls-a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 256, tbr: 256, protocol: 'm3u8_native' },
+      { format_id: 'a', url: 'https://s.test/a.m4a', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, tbr: 128, filesize: 1_600_000, protocol: 'https' },
+      { format_id: 'hls-720', url: 'https://s.test/720.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, tbr: 3000, protocol: 'm3u8_native' },
+      { format_id: 'p360', url: 'https://s.test/360.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, tbr: 500, filesize: 6_000_000, protocol: 'https' },
+    ],
+  });
+  check('mixed: plain files win for both kinds and no playlist is listed', mixed.options.map((o) => o.id).join() === 'p360,audio-a' && mixed.options.every((o) => !o.stream), mixed.options.map((o) => o.id));
+  check('plain-only reads (YouTube, X) have no playlist rows', [yt, x].every((i) => i.options.every((o) => !o.stream)));
+  // A plain picture with sound can give Audio only by extraction, so a playlist sound is not added next to it.
+  const plainPicture = V.buildVideoSiteInfo({
+    title: 'half', duration: 100,
+    formats: [
+      { format_id: 'p360', url: 'https://s.test/360.mp4', ext: 'mp4', vcodec: 'avc1.4D401E', acodec: 'mp4a.40.2', height: 360, tbr: 500, filesize: 6_000_000, protocol: 'https' },
+      { format_id: 'hls-a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', abr: 128, protocol: 'm3u8_native' },
+    ],
+  });
+  check('plain picture: Audio only stays the plain extraction, not a playlist', plainPicture.options.map((o) => `${o.id}:${o.stream ?? 'file'}`).join() === 'p360:file,audio-extract-p360:file', plainPicture.options.map((o) => o.id));
+
+  // ---- The stream start path: which variant of a probe a row takes
+  const S = await import('../utils/videoSiteStream.ts');
+  const master = {
+    kind: 'hls', title: null, durationSec: 100, audioTracks: [{ id: 'a0', lang: 'en', name: null, bandwidth: null }],
+    variants: [
+      { id: 'v1', height: 1080, width: 1920, bandwidth: 3000000, codecs: 'avc1.640028,mp4a.40.2', estBytes: null, audio: 'separate' },
+      { id: 'v2', height: 720, width: 1280, bandwidth: 1500000, codecs: 'avc1.64001f,mp4a.40.2', estBytes: null, audio: 'muxed' },
+      { id: 'v3', height: null, width: null, bandwidth: 128000, codecs: 'mp4a.40.2', estBytes: null, audio: 'muxed' },
+    ],
+  };
+  check('stream start: 720p takes the 720p variant', S.chooseStreamSelection(master, { height: 720, audioOnly: false }).variantId === 'v2');
+  check('stream start: the tallest at or below the height; when all are taller, the shortest', S.chooseStreamSelection(master, { height: 1440, audioOnly: false }).variantId === 'v1' && S.chooseStreamSelection(master, { height: 480, audioOnly: false }).variantId === 'v2');
+  check('stream start: Audio only takes the variant with no picture', S.chooseStreamSelection(master, { height: null, audioOnly: true }).variantId === 'v3');
+  check('stream start: a separate sound takes the first track', S.chooseStreamSelection(master, { height: 1080, audioOnly: false }).audioId === 'a0');
+  const media = { kind: 'hls', title: null, durationSec: 100, audioTracks: [], variants: [{ id: 'v0', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed' }] };
+  check('stream start: a media playlist has the one variant, for a picture or for sound', S.chooseStreamSelection(media, { height: null, audioOnly: true }).variantId === 'v0' && S.chooseStreamSelection(media, { height: 720, audioOnly: false }).variantId === 'v0');
+  const calls = [];
+  const deps = {
+    probeStream: async (u, o) => { calls.push(['probe', u, o.headers]); return { ok: true, ...media }; },
+    startDownload: async (u, o) => { calls.push(['add', u, o.stream, o.name, o]); return { ok: true, id: 'd1' }; },
+  };
+  const started = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.m4a', pageUrl: 'https://soundcloud.com/forss/flickermood' });
+  check('stream start: reads the playlist, then adds with the stream selection and the row\'s headers', started.ok && calls[0][0] === 'probe' && calls[1][2].variantId === 'v0' && calls[1][2].kind === 'hls' && calls[1][1] === sc.options[0].video.url, calls);
+  check('stream start: Audio only asks the engine to take the sound out, so the file is an .m4a', calls[1][4].extractAudio === true);
+  const mp3Start = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.mp3', audioFormat: 'mp3', mp3Bitrate: 0, audioTitle: 'Flickermood' });
+  check('stream start: the MP3 choice goes along with the stream and the sound request', mp3Start.ok && calls[3][4].audioFormat === 'mp3' && calls[3][4].extractAudio === true && calls[3][4].stream.kind === 'hls' && calls[3][3] === 'Flickermood.mp3', calls[3]);
+  const picRow = V.buildVideoSiteInfo({ title: 'x', duration: 60, formats: [{ format_id: 'h', url: 'https://s.test/h.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, tbr: 1500, protocol: 'm3u8_native' }] }).options.find((o) => !o.audioOnly);
+  await S.startVideoSiteStream(deps, picRow, { name: 'x.mp4' });
+  check('stream start: a picture row sends no extractAudio', calls[calls.length - 1][4].extractAudio === undefined, calls[calls.length - 1]);
+  const refused = await S.startVideoSiteStream({ ...deps, probeStream: async () => ({ ok: false, code: 'STREAM_PROTECTED', message: 'locked' }) }, sc.options[0], {});
+  check('stream start: a playlist the engine refuses comes back as its own error, with nothing added', refused.ok === false && refused.code === 'STREAM_PROTECTED');
+
+  // ---- Wiring: every add path sends a playlist row to the stream path
+  const addScreen = read('app/add-download.tsx');
+  const optsScreen = read('app/download-options.tsx');
+  check('screens: both start a playlist row through startVideoSiteStream', addScreen.includes('startVideoSiteStream(') && optsScreen.includes('startVideoSiteStream('));
+  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its MP3 options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withMp3/.test(optsScreen));
+  check('kotlin: a sound row from a playlist asks the engine to extract the audio', read(`${'modules/maglev-engine/android/src/main/java/com/maglev/engine/'}videosites/VideoStreams.kt`).includes('"extractAudio" to true'));
+  check('screens: stream-only reads on an unlisted page keep their own message instead of ending as a page link', /PAGE_READ_KEEPS[^;]*SITE_STREAM_ONLY/.test(addScreen));
+  const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  check('kotlin: the background job and the playlist queue add a playlist row through VideoStreams', read(`${ktDir}videosites/VideoJobs.kt`).includes('VideoStreams.add(') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('VideoStreams.add('));
+  check('kotlin: the trimmed read keeps manifest_url for DASH', read(`${ktDir}videosites/VideoSites.kt`).includes('"manifest_url"'));
+  const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
+  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
+  const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
+  check('refresh: a stream-only audio download picks the Audio only playlist row again, whether saved as m4a or mp3', R.pickSameOption(SC, 'Song.m4a')?.stream !== undefined && R.pickSameOption(SC, 'Song.mp3')?.id === R.pickSameOption(SC, 'Song.m4a')?.id);
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

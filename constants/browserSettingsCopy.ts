@@ -40,7 +40,6 @@ export const browserSettingsCopy = {
     cookies: 'Cookies and site data',
     blankTab: 'On a blank tab',
     foundFiles: 'Found files',
-    streams: 'Video streams',
     security: 'Security',
     blockList: 'Block list',
     listAddresses: 'List addresses',
@@ -85,9 +84,6 @@ export const browserSettingsCopy = {
   media: {
     hideSmall: 'Hide small files in Find videos',
     hideSmallSubtitle: 'Hides video and audio under 1 MB and images under 50 KB in the list of found files.',
-    streamQuality: 'Video quality for streams',
-    streamQualityCaption: 'Ask lets you pick a quality each time you start a stream.',
-    qualities: { best: 'Best', '1080': '1080p', '720': '720p', ask: 'Ask' },
   },
   sites: {
     search: 'Search sites',
@@ -134,13 +130,6 @@ export const browserSettingsCopy = {
   },
 } as const;
 
-const qualityText: Record<BrowserPrefs['streamQuality'], string> = {
-  best: 'Best quality',
-  '1080': '1080p at most',
-  '720': '720p at most',
-  ask: 'Ask for quality',
-};
-
 /** The live one-line summaries the hub shows under each section. */
 export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
   const start = [p.showFrequentSites && 'Often visited sites', p.showBookmarksOnStart && 'Bookmarks'].filter(Boolean);
@@ -149,7 +138,7 @@ export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
     startPage: start.length ? start.join(' · ') : 'Nothing shown',
     privacy: `${p.privateBrowsing ? 'Private browsing on' : 'Private browsing off'} · ${p.saveHistory ? 'History saved' : 'History not saved'}`,
     blocking: `${p.adBlock ? 'Ads blocked' : 'Ads allowed'} · Pop-ups: ${popupShort[p.popupPolicy]}`,
-    media: `${p.hideSmallFiles ? 'Hide small files' : 'Show small files'} · ${qualityText[p.streamQuality]}`,
+    media: p.hideSmallFiles ? 'Hide small files' : 'Show small files',
     advanced: p.httpsFirst ? 'HTTPS first' : 'HTTPS first off',
   };
 }

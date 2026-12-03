@@ -724,6 +724,7 @@ impl MaglevEngine {
             blocked.clone(),
         );
         downloads.set_max_active(cfg.max_active_downloads);
+        downloads.set_sort_config(cfg.sort_by_type.clone());
 
         let engine = Arc::new(MaglevEngine {
             runtime: Mutex::new(Some(runtime)),
@@ -927,6 +928,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -981,6 +984,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -1038,6 +1043,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -1458,26 +1465,7 @@ impl MaglevEngine {
         }
     }
 
-    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<(), EngineError> {
-        let output_folder = match opts.output_folder.as_deref().map(str::trim) {
-            Some(f) if !f.is_empty() => {
-                let base = PathBuf::from(f);
-                let (dir, name) = match subfolder_for(&r.name, r.file_count) {
-                    Some(s) => (base.join(&s), s),
-                    None => (base.clone(), r.name.trim().to_string()),
-                };
-                // Files left by an earlier install belong to another UID (Android 11+) and cannot be
-                // opened for writing. Download into a free "<name> (n)" folder instead of failing.
-                let rel: Vec<String> = r.files.iter().map(|f| f.path.clone()).collect();
-                let dir = if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-                    dir
-                } else {
-                    pick_writable_folder(&dir, &base, &name, &rel, &can_open_for_write)
-                };
-                Some(dir.to_string_lossy().into_owned())
-            }
-            _ => None,
-        };
+    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<(Option<String>, bool), EngineError> {
         // Per-file choices replace `only_files` when both are given.
         let planned: Option<PriorityPlan> = match &opts.file_priorities {
             Some(entries) => {
@@ -1493,6 +1481,72 @@ impl MaglevEngine {
                 .as_ref()
                 .map(|v| v.iter().map(|i| *i as usize).collect()),
         };
+        let sort_cfg = self.config.lock().sort_by_type.clone();
+        let should_sort = opts.sort.unwrap_or(sort_cfg.enabled);
+        let explicit_root = opts.output_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
+        let (base_dir, sorted_into, sort_fallback) = if should_sort {
+            let root = explicit_root.map(PathBuf::from).unwrap_or_else(|| self.default_dir.clone());
+            let chosen_type = opts
+                .category
+                .as_deref()
+                .and_then(|raw| {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else if let Some(cat) = crate::sort::Category::from_id(trimmed) {
+                        Some(sort_cfg.folders.folder_for(cat).to_string())
+                    } else {
+                        let c = crate::config::clean_folder_name(trimmed);
+                        (!c.is_empty()).then_some(c)
+                    }
+                })
+                .or_else(|| {
+                    let included_files: Vec<crate::sort::PreviewFile> = r
+                        .files
+                        .iter()
+                        .filter(|f| {
+                            only_files
+                                .as_ref()
+                                .map(|inc| inc.contains(&(f.index as usize)))
+                                .unwrap_or(true)
+                        })
+                        .map(|f| crate::sort::PreviewFile {
+                            name: f.path.clone(),
+                            size: f.length,
+                        })
+                        .collect();
+                    crate::sort::torrent_category(&included_files)
+                        .map(|c| sort_cfg.folders.folder_for(c).to_string())
+                });
+            match chosen_type {
+                Some(ref folder_name) => {
+                    let (dir, into, fb) = crate::relocate::resolve_type_subfolder(&root, folder_name)
+                        .map_err(|e| {
+                            let (code, msg) = classify_runtime_error(&format!("{e:#}"));
+                            EngineError::new(code, msg)
+                        })?;
+                    (Some(dir), into, fb)
+                }
+                None => (explicit_root.map(PathBuf::from), None, false),
+            }
+        } else {
+            (explicit_root.map(PathBuf::from), None, false)
+        };
+        let output_folder = base_dir.map(|base| {
+            let (dir, name) = match subfolder_for(&r.name, r.file_count) {
+                Some(s) => (base.join(&s), s),
+                None => (base.clone(), r.name.trim().to_string()),
+            };
+            // Files left by an earlier install belong to another UID (Android 11+) and cannot be
+            // opened for writing. Download into a free "<name> (n)" folder instead of failing.
+            let rel: Vec<String> = r.files.iter().map(|f| f.path.clone()).collect();
+            let dir = if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+                dir
+            } else {
+                pick_writable_folder(&dir, &base, &name, &rel, &can_open_for_write)
+            };
+            dir.to_string_lossy().into_owned()
+        });
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -1523,7 +1577,7 @@ impl MaglevEngine {
                 }
                 // Covers limits given with the add and limits stored while a magnet was still resolving.
                 self.apply_saved_limits(&r.info_hash, &handle);
-                Ok(())
+                Ok((sorted_into, sort_fallback))
             }
             Ok(AddTorrentResponse::AlreadyManaged(_, _)) => {
                 Err(EngineError::duplicate(r.info_hash.clone()))
@@ -1544,12 +1598,15 @@ impl MaglevEngine {
         source: &str,
         options_json: &str,
     ) -> Result<AddResult, EngineError> {
-        let opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
+        let mut opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
             AddOptions::default()
         } else {
             serde_json::from_str(options_json)
                 .map_err(|_| EngineError::internal("The download options couldn't be read"))?
         };
+        if opts.sort.is_none() {
+            opts.sort = Some(self.config.lock().sort_by_type.enabled);
+        }
         let src = parse_source(source)?;
         let now = now_secs();
 
@@ -1584,6 +1641,8 @@ impl MaglevEngine {
                     sequential: opts.sequential,
                     file_priorities: opts.file_priorities.clone(),
                     error: None,
+                    sort: opts.sort,
+                    category: opts.category.clone(),
                 };
                 self.meta.lock().insert(&id, initial_meta(Some(pending.clone())));
                 self.save_meta();
@@ -1618,10 +1677,19 @@ impl MaglevEngine {
                 let added = self
                     .run(Duration::from_secs(60), self.add_resolved(&resolved, &opts))
                     .and_then(|r| r);
-                if let Err(e) = added {
-                    self.meta.lock().remove(&id);
-                    self.save_meta();
-                    return Err(e);
+                match added {
+                    Ok((sorted_into, sort_fallback)) => {
+                        self.meta.lock().update(&id, |m| {
+                            m.sorted_into = sorted_into;
+                            m.sort_fallback = sort_fallback;
+                        });
+                        self.save_meta();
+                    }
+                    Err(e) => {
+                        self.meta.lock().remove(&id);
+                        self.save_meta();
+                        return Err(e);
+                    }
                 }
                 let _ = self.run(OP_TIMEOUT, self.tick_soon());
                 Ok(AddResult {
@@ -1642,7 +1710,7 @@ impl MaglevEngine {
     }
 
     async fn run_pending(self: Arc<Self>, id: String, pending: PendingAdd) {
-        let outcome: Result<(), EngineError> = async {
+        let outcome: Result<(Option<String>, bool), EngineError> = async {
             let src = parse_source(&pending.source)?;
             // Counts the peers the DHT returns, so the pending row can say how many it has found.
             // Dropped when the lookup ends or the task is aborted. Keyed by the pending id (the normalised hex
@@ -1662,6 +1730,8 @@ impl MaglevEngine {
                 // Limits for a magnet were saved to the sidecar when it was added.
                 down_limit_bps: None,
                 up_limit_bps: None,
+                sort: pending.sort,
+                category: pending.category.clone(),
             };
             self.add_resolved(&resolved, &opts).await
         }
@@ -1669,11 +1739,13 @@ impl MaglevEngine {
         {
             let mut meta = self.meta.lock();
             match outcome {
-                Ok(()) => {
+                Ok((sorted_into, sort_fallback)) => {
                     meta.update(&id, |m| {
                         m.pending = None;
                         m.resolving_since_ms = None;
                         m.health = None;
+                        m.sorted_into = sorted_into;
+                        m.sort_fallback = sort_fallback;
                     });
                 }
                 Err(e) if e.code == ErrorCode::Duplicate => {
@@ -2808,6 +2880,8 @@ impl MaglevEngine {
                         m.last_error = None;
                         m.max_progress_bytes = 0;
                         m.queued = m.paused_by.is_none();
+                        m.sorted_into = None;
+                        m.sort_fallback = false;
                     });
                 }
                 Err(e) => {
@@ -2940,6 +3014,7 @@ impl MaglevEngine {
         self.apply_limits(new.download_limit_bps, new.upload_limit_bps);
         self.downloads.set_proxy(new.proxy_url.clone());
         self.downloads.set_max_active(new.max_active_downloads);
+        self.downloads.set_sort_config(new.sort_by_type.clone());
         *self.config.lock() = new.clone();
         {
             let mut m = self.meta.lock();
@@ -2972,6 +3047,10 @@ impl MaglevEngine {
         let restart_pending = self.session_config.restart_required(&config);
         let blocklist = self.blocklist_status_for(&config);
         EffectiveConfig { config, restart_pending, blocklist }
+    }
+
+    pub fn sort_folders(&self) -> crate::config::SortByTypeFolders {
+        self.config.lock().sort_by_type.folders.clone()
     }
 
     /// The running session knows how many rules it loaded; a file chosen after the session
@@ -4323,7 +4402,13 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let id = resolved.info_hash.clone();
-            engine.meta.lock().insert(&id, TorrentMeta { timing: Timing::new(), queued, ..Default::default() });
+            // Like a real add, stamp `added_at`. With the default 0 a governance tick that lands between this
+            // insert and the add taking effect treats the entry as an orphan, sweeps it, and then rebuilds it
+            // from the paused handle as a user pause.
+            engine.meta.lock().insert(
+                &id,
+                TorrentMeta { added_at: now_secs(), timing: Timing::new(), queued, ..Default::default() },
+            );
             engine
                 .run(Duration::from_secs(10), engine.add_resolved(&resolved, &AddOptions::default()))
                 .unwrap()
@@ -4404,6 +4489,33 @@ mod tests {
         assert!(engine.find(mhash).is_some(), "the moving torrent was forgotten");
 
         engine.moves.lock().clear();
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn magnet_pending_captures_sort_setting_at_add_time() {
+        let base = std::env::temp_dir().join(format!("maglev-magnet-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true}}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let added = engine
+            .add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", r#"{"paused":true}"#)
+            .unwrap();
+        let off_cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":false}}"#;
+        engine.apply_config(off_cfg).unwrap();
+        let pending_sort = engine
+            .meta
+            .lock()
+            .get(&added.id)
+            .and_then(|m| m.pending.as_ref().and_then(|p| p.sort));
+        assert_eq!(pending_sort, Some(true));
+
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }

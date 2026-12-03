@@ -51,8 +51,15 @@ export interface BrowserPrefs {
   showFrequentSites: boolean;
   /** Start page: the bookmark tiles. */
   showBookmarksOnStart: boolean;
-  /** Which quality a video stream picks first: the highest, the highest at or below 1080p or 720p, or none (ask). */
+  /**
+   * Video quality for video links and streams: the tallest height at or below it is taken, or none (ask). Lives here
+   * because the stream sheet reads it too; the Video sites page edits it with the two below.
+   */
   streamQuality: StreamQuality;
+  /** What the Quick card for a video link starts on. The card's switch changes one download, never this. */
+  videoType: VideoType;
+  /** The sound track for video links: the original, or the phone's language when the video has it. */
+  soundLanguage: SoundLanguage;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -60,8 +67,14 @@ export interface BrowserPrefs {
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
-export type StreamQuality = 'best' | '1080' | '720' | 'ask';
-export const STREAM_QUALITIES: readonly StreamQuality[] = ['best', '1080', '720', 'ask'];
+export type StreamQuality = '2160' | '1440' | '1080' | '720' | '480' | '360' | 'ask';
+export const STREAM_QUALITIES: readonly StreamQuality[] = ['2160', '1440', '1080', '720', '480', '360', 'ask'];
+
+export type VideoType = 'video' | 'audio';
+export const VIDEO_TYPES: readonly VideoType[] = ['video', 'audio'];
+
+export type SoundLanguage = 'original' | 'phone';
+export const SOUND_LANGUAGES: readonly SoundLanguage[] = ['original', 'phone'];
 
 export const TEXT_ZOOM_MIN = 50;
 export const TEXT_ZOOM_MAX = 200;
@@ -103,7 +116,9 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     darkPages: true,
     showFrequentSites: true,
     showBookmarksOnStart: true,
-    streamQuality: 'best',
+    streamQuality: '1080',
+    videoType: 'video',
+    soundLanguage: 'original',
     blockThirdPartyCookies: true,
     httpsFirst: true,
   };
@@ -141,7 +156,10 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     darkPages: o.darkPages !== false,
     showFrequentSites: o.showFrequentSites !== false,
     showBookmarksOnStart: o.showBookmarksOnStart !== false,
+    // The old "best" meant up to 1080p, so it becomes 1080p: nobody starts getting 4K unasked.
     streamQuality: (STREAM_QUALITIES as readonly unknown[]).includes(o.streamQuality) ? (o.streamQuality as StreamQuality) : d.streamQuality,
+    videoType: (VIDEO_TYPES as readonly unknown[]).includes(o.videoType) ? (o.videoType as VideoType) : d.videoType,
+    soundLanguage: (SOUND_LANGUAGES as readonly unknown[]).includes(o.soundLanguage) ? (o.soundLanguage as SoundLanguage) : d.soundLanguage,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
   };

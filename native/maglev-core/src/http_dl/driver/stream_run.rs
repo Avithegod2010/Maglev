@@ -146,7 +146,10 @@ impl Downloads {
     /// memory only, so after a restart it asks for a new link (404/410 handling, `LINK_EXPIRED`).
     async fn resolve_stream(&self, id: &str, ctx: &ReqCtx, url: &str, spec: &StreamSpec) -> Result<Resolved, ResolveFail> {
         if spec.kind != StreamKind::Parts {
-            return stream::resolve(ctx, url, spec).await;
+            let resolved = stream::resolve(ctx, url, spec).await?;
+            // An audio save (`.m4a`, or `.mp3` made from it) takes only the sound of the stream.
+            let audio = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
+            return Ok(if audio { resolved.audio_only() } else { resolved });
         }
         match self.update(id, |_, l| l.two_files.clone()).flatten() {
             Some(p) => Ok(stream::parts_resolved(url, &p)),
@@ -167,9 +170,18 @@ impl Downloads {
         let host = host_of(&url);
         let resolved = self.resolve_stream(id, &ctx, &url, &st.spec()).await.map_err(|e| probe_fail_of(e, &host))?;
         let base = plan::base_name(requested.as_deref(), &url);
-        let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, resolved.extension()));
+        // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
+        // stream without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
+        let (extract, mp3) = self.update(id, |r, _| (r.extract_audio, r.audio_convert.is_some())).unwrap_or((false, false));
+        let ext = match (extract, mp3) {
+            (true, true) => "mp3",
+            (true, false) => "m4a",
+            _ => resolved.extension(),
+        };
+        let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
         let total_items = resolved.total_items();
         let est = resolved.est_bytes;
+        self.finalize_pending_sort(id, &wanted, None)?;
 
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -412,6 +424,10 @@ impl Downloads {
                         self.dispatch(&id, Event::LanAddress);
                         return;
                     }
+                    Err(ProbeFail::Enospc) => {
+                        self.dispatch(&id, Event::Enospc);
+                        return;
+                    }
                     Err(ProbeFail::Stream(e)) => {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
@@ -467,6 +483,10 @@ impl Downloads {
                     }
                     ProbeFail::LanAddress => {
                         self.dispatch(&id, Event::LanAddress);
+                        return;
+                    }
+                    ProbeFail::Enospc => {
+                        self.dispatch(&id, Event::Enospc);
                         return;
                     }
                     ProbeFail::Stream(e) => {
@@ -589,11 +609,14 @@ impl Downloads {
             }
         });
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
-        let mux = resolved.mux_needed();
+        // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
+        let extract = self.update(&id, |r, _| r.extract_audio).unwrap_or(false);
+        let mux = resolved.mux_needed() || extract;
         self.update(&id, |r, _| {
             r.held = held;
             r.size = Some(held);
             r.mux_needed = mux;
+            r.mux_progress = None;
             if let Some(s) = r.stream.as_mut() {
                 s.segments_done = s.segments_total;
             }
