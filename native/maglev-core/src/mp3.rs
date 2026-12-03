@@ -9,7 +9,7 @@
 //! written here by hand, not by LAME: LAME writes version 2.4 but gives its frames plain instead of synchsafe sizes, so
 //! a strict reader cannot find the cover. Version 2.3 has plain sizes, and every player reads it. LAME leaves an empty
 //! first frame for its Xing/Info header (frame count and seek table, which players need to show the right length of a
-//! variable-bit-rate file); `finish` writes the real header over it, right after the tag.
+//! variable-bit-rate file; a constant-bit-rate file gets the same frame under the name "Info"); `finish` writes the real header over it, right after the tag.
 //!
 //! LAME API: <https://github.com/DoumanAsh/mp3lame-sys> (bindings), `lame.h` in its `lame-4.0` folder. Tag layout:
 //! <https://id3.org/id3v2.3.0>.
@@ -32,23 +32,25 @@ const CHUNK_FRAMES: usize = 8192;
 /// Room for the Xing/Info frame and the last flush. A frame is at most 1441 bytes; LAME documents 7200 for a flush.
 const FLUSH_BYTES: usize = 7200;
 
-/// `-V2`: about 190 kbps, transparent for music. The "Normal" quality.
-const VBR_QUALITY_NORMAL: f32 = 2.0;
+/// `-V2`: about 190 kbps, transparent for music. The quality behind "Variable" (`kbps` 0).
+const VBR_QUALITY_VARIABLE: f32 = 2.0;
 
-/// `-V5`: about 130 kbps on music. The "Small" quality. Variable like Normal, so quiet sound comes out smaller too
-/// and Small is never bigger than Normal for the same source (a steady 128 kbps was, on quiet clips).
-const VBR_QUALITY_SMALL: f32 = 5.0;
-
-/// The `kbps` value that asks for the Small quality. It is a name for the tier, not a constant bit rate.
-pub const SMALL_KBPS: u32 = 128;
+/// The constant bit rates on offer, in kbps. `0` (Variable) is the other choice.
+const CONSTANT_KBPS: [u32; 5] = [96, 128, 192, 256, 320];
 
 /// LAME's own speed and quality dial: 0 best and slowest, 9 worst. 4 is a notch above its default (5) and still
 /// runs many times faster than real time on a phone.
 const ENCODER_QUALITY: c_int = 4;
 
-/// True for a quality this module can encode: `0` (Normal) or `SMALL_KBPS` (Small). Both are variable bit rate.
+/// True for a setting this module can encode: `0` (Variable) or one of the constant bit rates (96, 128, 192, 256,
+/// 320 kbps).
+///
+/// Variable sizes the file by how busy the sound is, about 190 kbps on music. A constant rate is exactly what it says
+/// for every second. The rate caps the quality of the source, it never adds to it: sound that was 160 kbps when it was
+/// downloaded does not get better at 320, the file only gets bigger. An older download that was saved with 128, when
+/// that meant a variable "small" setting, now converts at a steady 128 kbps.
 pub fn kbps_allowed(kbps: u32) -> bool {
-    kbps == 0 || kbps == SMALL_KBPS
+    kbps == 0 || CONSTANT_KBPS.contains(&kbps)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +71,7 @@ pub struct Mp3Spec {
     pub sample_rate: u32,
     /// 1 or 2.
     pub channels: u32,
-    /// Quality tier: `0` is Normal (variable, about 190 kbps), `128` is Small (variable, about 130 kbps).
+    /// `0` is Variable (about 190 kbps on music); 96, 128, 192, 256 and 320 are constant bit rates in kbps.
     pub kbps: u32,
     pub title: String,
     pub artist: String,
@@ -227,9 +229,19 @@ impl Mp3Encoder {
             lame::lame_set_num_channels(g, spec.channels as c_int);
             lame::lame_set_mode(g, if spec.channels == 1 { lame::MPEG_mode::MONO } else { lame::MPEG_mode::JOINT_STEREO });
             lame::lame_set_quality(g, ENCODER_QUALITY);
-            lame::lame_set_VBR(g, lame::vbr_mode::vbr_mtrh);
-            lame::lame_set_VBR_quality(g, if spec.kbps == SMALL_KBPS { VBR_QUALITY_SMALL } else { VBR_QUALITY_NORMAL });
-            // The Xing/Info header carries the length, so a player shows the right time without scanning the file.
+            if spec.kbps == 0 {
+                lame::lame_set_VBR(g, lame::vbr_mode::vbr_mtrh);
+                lame::lame_set_VBR_quality(g, VBR_QUALITY_VARIABLE);
+            } else {
+                lame::lame_set_VBR(g, lame::vbr_mode::vbr_off);
+                // Sound at 24 kHz or lower is MPEG-2, whose top rate is 160 kbps (64 kbps at 8 kHz), so 320 cannot be
+                // met. `lame_init_params` does not fail for that: it settles on the nearest rate the sample rate can
+                // carry (checked: 320 gives 160 at 16 to 24 kHz and 64 at 8 kHz). No rule of ours is needed; the
+                // file is simply as good as that sound can be, and a test pins that it never fails.
+                lame::lame_set_brate(g, spec.kbps as c_int);
+            }
+            // The header carries the length, so a player shows the right time without scanning the file. LAME writes
+            // "Xing" for variable and "Info" for constant; `lame_get_lametag_frame` returns the right one for either.
             lame::lame_set_bWriteVbrTag(g, 1);
             // The tag is written by hand, first in the file, so LAME must not put one into the encoder's output.
             lame::lame_set_write_id3tag_automatic(g, 0);
@@ -441,15 +453,67 @@ mod tests {
     }
 
     #[test]
-    fn small_is_variable_too_and_never_bigger_than_normal() {
-        let small = make(&spec(44_100, 2, 128), 3);
-        let normal = make(&spec(44_100, 2, 0), 3);
-        assert_eq!(small[0], 0xFF, "no tag, so the audio starts at byte 0");
-        let (name, frames, bytes) = read_xing(&small, 0);
+    fn only_variable_and_the_five_constant_rates_are_allowed() {
+        for k in [0, 96, 128, 192, 256, 320] {
+            assert!(kbps_allowed(k), "{k}");
+        }
+        for k in [1, 64, 100, 160, 224, 321, 640] {
+            assert!(!kbps_allowed(k), "{k}");
+        }
+    }
+
+    /// The bit rate field of the first frame header, in kbps (MPEG-1 layer III table), and the audio start.
+    fn first_frame_kbps(file: &[u8]) -> u32 {
+        let start = if file.starts_with(b"ID3") { read_tag(file).1 } else { 0 };
+        let f = &file[start..];
+        assert_eq!(f[0], 0xFF, "frame sync");
+        let mpeg1 = (f[1] >> 3) & 3 == 3;
+        let idx = (f[2] >> 4) as usize;
+        const V1: [u32; 16] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+        const V2: [u32; 16] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+        if mpeg1 { V1[idx] } else { V2[idx] }
+    }
+
+    #[test]
+    fn every_constant_rate_gives_frames_at_that_rate_and_an_info_header() {
+        for kbps in [96, 128, 192, 256, 320] {
+            let sp = Mp3Spec { title: "t".into(), ..spec(44_100, 2, kbps) };
+            let file = make(&sp, 2);
+            let (_, tag_len) = read_tag(&file);
+            // Every frame has the same size, so the header of the first and of a later one both match.
+            assert_eq!(first_frame_kbps(&file), kbps, "first frame");
+            let (name, frames, bytes) = read_xing(&file, tag_len);
+            assert_eq!(name, "Info", "constant bit rate is tagged Info");
+            // LAME may resample to a lower output rate for the low constant rates, so the count is only bounded.
+            assert!((50..=80).contains(&frames), "{kbps}: frames {frames}");
+            assert_eq!(bytes as usize, file.len() - tag_len);
+        }
+    }
+
+    #[test]
+    fn variable_is_tagged_xing_and_constant_320_is_bigger_than_variable() {
+        let variable = make(&spec(44_100, 2, 0), 3);
+        let constant = make(&spec(44_100, 2, 320), 3);
+        assert_eq!(variable[0], 0xFF, "no tag, so the audio starts at byte 0");
+        let (name, frames, bytes) = read_xing(&variable, 0);
         assert_eq!(name, "Xing", "variable bit rate");
         assert!((110..=125).contains(&frames), "frames {frames}");
-        assert_eq!(bytes as usize, small.len());
-        assert!(small.len() <= normal.len(), "small {} normal {}", small.len(), normal.len());
+        assert_eq!(bytes as usize, variable.len());
+        assert!(constant.len() > variable.len(), "320 {} variable {}", constant.len(), variable.len());
+    }
+
+    #[test]
+    fn a_rate_too_high_for_a_low_sample_rate_does_not_fail_the_conversion() {
+        for rate in [8_000, 16_000, 22_050, 24_000] {
+            for kbps in [128, 320] {
+                let file = make(&spec(rate, 2, kbps), 2);
+                assert_eq!(file[0], 0xFF, "{rate} Hz at {kbps}");
+                let got = first_frame_kbps(&file);
+                assert!(got > 0 && got <= kbps, "{rate} Hz at {kbps} gave {got}");
+                let (_, frames, _) = read_xing(&file, 0);
+                assert!(frames > 0);
+            }
+        }
     }
 
     #[test]

@@ -192,7 +192,7 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -1060,11 +1060,33 @@ export class MaglevEngineBridge implements MaglevEngineApi {
    * A Video sites setting changed (or the app started): Kotlin keeps them for the Quick card, which runs with no JS.
    * [q] is the quality setting's own value ('2160' to '360', or 'ask').
    */
-  public async setVideoSitePrefs(q: string, type: 'video' | 'audio', soundLanguage: 'original' | 'phone'): Promise<void> {
+  public async setVideoSitePrefs(
+    q: string,
+    type: 'video' | 'audio',
+    soundLanguage: 'original' | 'phone',
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>,
+  ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
-    const next = { videoQuality: quality, videoType: type, soundLanguage } as VideoSitePrefs;
+    const next: VideoSitePrefs = {
+      videoQuality: quality as VideoSitePrefs['videoQuality'],
+      videoType: type,
+      soundLanguage,
+      audioQuality: audio.audioQuality,
+      audioFormat: audio.audioFormat,
+      mp3Bitrate: audio.mp3Bitrate,
+    };
     const prev = this.videoPrefs;
-    if (prev && prev.videoQuality === next.videoQuality && prev.videoType === next.videoType && prev.soundLanguage === next.soundLanguage) return;
+    if (
+      prev &&
+      prev.videoQuality === next.videoQuality &&
+      prev.videoType === next.videoType &&
+      prev.soundLanguage === next.soundLanguage &&
+      prev.audioQuality === next.audioQuality &&
+      prev.audioFormat === next.audioFormat &&
+      prev.mp3Bitrate === next.mp3Bitrate
+    ) {
+      return;
+    }
     this.videoPrefs = next;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }

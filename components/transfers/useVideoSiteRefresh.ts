@@ -39,7 +39,8 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
     if (!listed && (raw?._type === 'playlist' || Number(raw?.playlist_count) > 1)) return false;
-    const option = pickSameOption(buildVideoSiteInfo(raw), d.name);
+    // The size and the playlist mark pick the same sound file when the site offers several in one codec.
+    const option = pickSameOption(buildVideoSiteInfo(raw), d.name, d.size, Boolean(d.stream));
     // The row must be the same kind as the download: a playlist row for a stream download, a file row for a file one,
     // since the engine reads the new link as the kind it already saved.
     if (!option || Boolean(option.stream) !== Boolean(d.stream)) return false;

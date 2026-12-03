@@ -1,6 +1,7 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
 import { sizeLabel } from '../constants/format.ts';
+import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 
 /**
@@ -181,6 +182,8 @@ export interface VideoSiteInfo {
   audioTracks: VideoSiteAudioTrack[];
   /** The key of the track `options` use. */
   trackKey: string | null;
+  /** Every sound-only file of the chosen track, in any codec Maglev can save (the sound ladder's input). Empty on sites that only offer whole files. */
+  audioSources: AudioSource[];
   /** The site's subtitles: its own tracks first, then the automatic ones. */
   subtitles: VideoSiteSubtitle[];
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
@@ -601,6 +604,66 @@ function audioOption(tier: SoundQuality, c: Cand): VideoSiteAudioOption {
   };
 }
 
+/** The codec of a sound-only format, as the ladder names it. Null for anything Maglev doesn't save (Vorbis, AC-3, E-AC-3, unknown). */
+function audioCodecOf(f: RawFormat): AudioCodec | null {
+  const ac = (f.acodec ?? '').trim().toLowerCase();
+  const ext = (f.ext ?? '').toLowerCase();
+  if (ac === 'opus') return 'opus';
+  if (ac.startsWith('mp4a') || ac.startsWith('aac')) return 'aac';
+  if (ac === 'mp3') return 'mp3';
+  if (ac === 'flac') return 'flac';
+  if (ac.startsWith('pcm') || ext === 'wav') return 'wav';
+  return ac === '' && ext === 'm4a' ? 'aac' : null;
+}
+
+const SOURCE_EXT: Record<AudioCodec, string> = { opus: 'opus', aac: 'm4a', mp3: 'mp3', flac: 'flac', wav: 'wav' };
+
+function audioSource(c: Cand, codec: AudioCodec, duration: number | null): AudioSource {
+  const rate = num(c.fmt.abr) ?? num(c.fmt.tbr);
+  const kbps = rate === null ? null : Math.round(rate);
+  const listed = sizeOf(c.fmt);
+  return {
+    id: String(c.fmt.format_id ?? `audio-${c.index}`),
+    codec,
+    kbps,
+    ext: c.fmt.ext || SOURCE_EXT[codec],
+    estBytes: listed ?? (kbps && duration ? Math.round((kbps * 1000 * duration) / 8) : null),
+    sizeExact: listed !== null && isExactSize(c.fmt),
+    part: part(c.fmt),
+  };
+}
+
+/**
+ * The sound ladder's sources: every sound-only plain file of the sound track in use, in any codec Maglev saves (a
+ * track that only exists as Opus still counts), skipping `-drc` copies and locked files and preferring stereo. With no
+ * plain file at all, a site that only streams gives its AAC playlists. `trackKey` is the track `options` use; when
+ * that track has no sound-only file here, the original (top rank) is used.
+ */
+function audioSourcesOf(all: Cand[], streams: Cand[], trackKey: string | null, duration: number | null): AudioSource[] {
+  const plain = all.filter((c) => kindOf(c.fmt) === 'audio' && !/-drc$/.test(c.fmt.format_id ?? '') && c.fmt.has_drm !== true && audioCodecOf(c.fmt) !== null);
+  if (plain.length === 0) {
+    return streams
+      .filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''))
+      .map((c) => {
+        const kbps = num(c.fmt.abr) ?? num(c.fmt.tbr);
+        const est = streamSizeOf(c.fmt, duration);
+        return { id: String(c.fmt.format_id ?? `audio-${c.index}`), codec: 'aac' as const, kbps: kbps === null ? null : Math.round(kbps), ext: 'm4a', estBytes: est, sizeExact: false, part: streamPart(c.fmt), stream: streamKindOf(c.fmt) as 'hls' | 'dash' };
+      });
+  }
+  const ranked = plain.some((c) => rankOf(c) !== null);
+  const keyOf = (c: Cand): string => (ranked ? trackKeyOf(c) : 'default');
+  let key = trackKey;
+  if (key === null || !plain.some((c) => keyOf(c) === key)) {
+    const ranks = plain.map(rankOf).filter((n): n is number => n !== null);
+    const top = ranks.length > 0 ? Math.max(...ranks) : null;
+    const lead = plain.filter((c) => top === null || rankOf(c) === top);
+    key = keyOf(lead.find((c) => !isDescriptionTrack(c.fmt)) ?? lead[0]);
+  }
+  const track = plain.filter((c) => keyOf(c) === key);
+  const stereo = track.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  return (stereo.length > 0 ? stereo : track).map((c) => audioSource(c, audioCodecOf(c.fmt) as AudioCodec, duration));
+}
+
 /** True only when a combined file's container and audio track can be copied straight into an `.m4a` container. */
 function canExtractM4a(f: RawFormat): boolean {
   if (f.ext !== 'mp4' && f.ext !== 'm4v') return false;
@@ -898,6 +961,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     audioOptions: chosen?.tiers ?? [],
     audioTracks: orderTracks(audioTracks),
     trackKey: chosen?.key ?? null,
+    audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
     subtitles: subtitlesOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,

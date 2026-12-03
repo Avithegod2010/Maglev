@@ -9,7 +9,7 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
-import { sortByTypeCopy } from '../constants/copy.ts';
+import { audioCopy, sortByTypeCopy } from '../constants/copy.ts';
 
 export type DownloadTone = 'muted' | 'accent' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -133,11 +133,17 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
 }
 
 /**
- * True while a download is turning its sound into an MP3: from the moment its parts are in, until the engine has the
- * finished file. The whole stretch says "Making MP3…", so the row never falls back to a bare "Finishing" in the middle.
+ * True while a download is turning its sound into an MP3 or an Opus file: from the moment its parts are in, until the
+ * engine has the finished file. The whole stretch says what is being made ("Making MP3…", "Making the Opus file…"), so
+ * the row never falls back to a bare "Finishing" in the middle. The name keeps its old spelling.
  */
 export function isMakingMp3(d: DownloadSnapshot): boolean {
   return d.state === 'verifying' && !!d.audioConvert && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
+}
+
+/** The lead of a converting row: the Opus rewrap is not an MP3 and must not say so. */
+export function makingLead(d: DownloadSnapshot): string {
+  return d.audioConvert?.format === 'opus' ? audioCopy.makingOpus : audioCopy.makingMp3;
 }
 
 /** The engine's mark for "the file is in place, waiting for the engine to take it" (thousandths). */
@@ -295,13 +301,13 @@ export function downloadStatus(
       return held(reasonFor(d.pausedBy, ctx)?.short ?? 'Paused', 'muted');
     }
     case 'verifying': {
-      // An MP3 conversion says so for its whole length. The percent shows once the conversion has reported one; before
+      // A conversion (MP3 or Opus) says so for its whole length. The percent shows once the conversion has reported one; before
       // that, and when the number is unknown, the bar loops with no number. Only the last moment, with the file in
       // place and the engine about to take it, says Finishing.
       const size = d.size && d.size > 0 ? formatBytes(d.size) : '—';
       if (isMakingMp3(d)) {
         const converting = audioConvertFraction(d);
-        return mk('Making MP3…', 'muted', converting === null ? null : Math.floor(Math.round(converting * 1000) / 10), size, 'size');
+        return mk(makingLead(d), 'muted', converting === null ? null : Math.floor(Math.round(converting * 1000) / 10), size, 'size');
       }
       return mk('Finishing', 'muted', null, size, 'size');
     }

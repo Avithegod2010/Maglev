@@ -38,6 +38,7 @@ import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.storage.Mp3Converter
 import com.maglev.engine.storage.Mp3Route
+import com.maglev.engine.storage.OpusRoute
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -2296,7 +2297,8 @@ object EngineHost {
                         }
                     },
                     convert = { src, o, spec ->
-                        if (c == null) throw StreamMuxer.MuxException(Mp3Route.FAILED)
+                        val opus = spec.format == "opus"
+                        if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
                         // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
                         // hardware decoders. The others wait here, and drop out when their download is removed.
@@ -2308,13 +2310,23 @@ object EngineHost {
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
                             )
-                            val r = Mp3Route.convert(
-                                c, job.id, src, o,
-                                Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
-                                isCancelled = { !stillWanted() },
-                                onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
-                            )
-                            Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            if (opus) {
+                                val r = OpusRoute.convert(
+                                    c, job.id, src, o,
+                                    OpusRoute.Spec(spec.title, spec.artist, cover),
+                                    isCancelled = { !stillWanted() },
+                                    onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                                )
+                                Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            } else {
+                                val r = Mp3Route.convert(
+                                    c, job.id, src, o,
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                    isCancelled = { !stillWanted() },
+                                    onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                                )
+                                Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            }
                         } finally {
                             mp3Slot.release()
                         }
@@ -2342,10 +2354,10 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
-        // An MP3's cover is copied to a file of this download's own: the caller may hand over the shared thumbnail, which
-        // the list still shows after the download is gone and which another download may use too.
+        // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
+        // thumbnail, which the list still shows after the download is gone and which another download may use too.
         var ownCover: String? = null
-        if (c != null && opts["audio_format"] == "mp3") {
+        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }

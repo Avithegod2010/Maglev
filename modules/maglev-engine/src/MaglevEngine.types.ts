@@ -592,6 +592,12 @@ export interface GovernanceConfig {
   videoType?: 'video' | 'audio';
   /** Sound language for video links: the original, or the phone's language when the video has it. Saved for Kotlin. */
   soundLanguage?: 'original' | 'phone';
+  /** Audio quality: the highest bitrate taken, or the best or the smallest sound. Saved for Kotlin. */
+  audioQuality?: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+  /** The file an Audio download makes. Saved for Kotlin. */
+  audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+  /** The MP3 rate when the format is MP3. Saved for Kotlin. */
+  mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -662,8 +668,8 @@ export interface DownloadSnapshot {
   muxNeeded?: boolean;
   /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
   extractAudio?: boolean;
-  /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
-  audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
+  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
   /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
   muxProgress?: number | null;
   /**
@@ -782,13 +788,14 @@ export interface DownloadOptions {
   extractAudio?: boolean;
   /**
    * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
-   * encoder, so the core decodes the sound and encodes it with LAME. It implies `extractAudio`, so it is not allowed
-   * with `parts` (a `stream` is fine). `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
+   * encoder, so the core decodes the sound and encodes it with LAME. `'opus'` rewraps the site's Opus sound into an Ogg
+   * Opus file (give it a `.opus` name) with no re-encoding. Both imply `extractAudio`, so they are not allowed
+   * with `parts` (a `stream` is fine for MP3). `'m4a'` or absent keeps the site's sound as it is. MP3 takes longer and loses a little quality.
    */
-  audioFormat?: 'm4a' | 'mp3';
-  /** For MP3: the quality tier, both variable bit rate. `0` / absent is "Normal" (about 190 kbps); `128` is "Small" (about 130 kbps, always the smaller file). Any other value is refused. */
+  audioFormat?: 'm4a' | 'mp3' | 'opus';
+  /** For MP3: `0` / absent is Variable (about 190 kbps at most); 96, 128, 192, 256 and 320 are constant bitrates. Any other value is refused. */
   mp3Bitrate?: number;
-  /** Written into the MP3 as its title and artist (the uploader), when not empty. */
+  /** Written into the MP3 or Opus file as its title and artist (the uploader), when not empty. */
   audioTitle?: string;
   audioArtist?: string;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
@@ -1335,6 +1342,12 @@ export interface VideoQueueRequest {
   title: string;
   pageUrl: string;
   quality: VideoQueueQuality;
+  /** Audio queues only: the audio settings as they were when the queue started. Absent means the current settings. */
+  audio?: {
+    audioFormat: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+    audioQuality: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+    mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
+  };
   folder?: string;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
   signIn?: 'auto' | 'off';
@@ -1381,6 +1394,8 @@ export interface VideoQueue {
   usesAccount?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */
   quality?: VideoQueueQuality;
+  /** The audio settings an Audio queue started with, so a plain Try again keeps them. */
+  audio?: VideoQueueRequest['audio'];
   signIn?: 'auto' | 'off';
   folder?: string | null;
 }

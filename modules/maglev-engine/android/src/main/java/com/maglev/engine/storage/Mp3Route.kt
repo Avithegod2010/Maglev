@@ -136,7 +136,7 @@ internal object Mp3Route {
      * Copies [from] to [to] and syncs it. The copy is the slow step on shared storage, so it reports its share of the
      * bar (from the decode's end up to [SYNC_PERMILLE]) one chunk at a time, and stops when the download is removed.
      */
-    private fun copyDurably(from: File, to: File, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
+    internal fun copyDurably(from: File, to: File, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
         val total = from.length()
         FileInputStream(from).use { input ->
             FileOutputStream(to).use { out ->

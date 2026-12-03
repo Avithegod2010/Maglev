@@ -194,7 +194,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mp3Est = DO.mp3EstBytes('small', 600);
   check('youllGet: MP3 is an estimate with "~", and a dash row when the length is unknown', DO.youllGet({ mode: 'audio', picked: { height: null, estBytes: mp3Est, sizeExact: false }, soundLanguage: null, soundQuality: null, subtitleCount: 0, mp3: 'small' }) === 'MP3 audio, Small quality · ~9.3 MB' && DO.mp3RowLabel(mp3Est) === 'Audio only · ~9.3 MB' && DO.mp3RowLabel(null) === 'Audio only · —');
   check('mobileDataLine: an estimate has "~", an exact size does not', CP.mobileDataLine(true, false, 5000000, false) === "You're on mobile data. This is ~4.8 MB." && CP.mobileDataLine(true, false, 5000000) === "You're on mobile data. This is 4.8 MB.");
-  check('download options: MP3 mode shows the MP3 estimate on the card and no size on the sound chips', /mp3Mode \? mp3RowLabel\(mp3Est\)/.test(read('app/download-options.tsx')) && /mp3Mode \? \(a\.tier === 'small'/.test(read('app/download-options.tsx')));
+  check('download options: MP3 mode shows the MP3 estimate on the card, and Audio has no Small/Normal sound chips', /mp3Mode \? mp3RowLabel\(mp3Est\)/.test(read('app/download-options.tsx')) && /const showSoundQuality = !audioMode && /.test(read('app/download-options.tsx')));
   check('combined-site audioOptions is empty', x.audioOptions.length === 0 && ig.audioOptions.length === 0);
 
   // ---- dubbed video: every language kept, original first, sound quality follows the language
@@ -367,6 +367,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('quality: deduplicated "Title 1080p (2).mp4" is 1080', JSON.stringify(R.qualityOfName('Title 1080p (2).mp4')) === JSON.stringify({ height: 1080, audioOnly: false }));
   check('quality: a name with no height has none', R.qualityOfName('Clip.mp4').height === null && !R.qualityOfName('Clip.mp4').audioOnly);
   check('quality: .m4a is audio only', R.qualityOfName('Song.m4a').audioOnly === true && R.qualityOfName('Song.m4a').height === null);
+  check('quality: a .webm with no height is the site\'s own sound, one with a height is a video', R.qualityOfName('Song.webm').audioOnly === true && R.qualityOfName('Clip 720p.webm').audioOnly === false && R.qualityOfName('Clip 720p.webm').height === 720);
   check('quality: a 4-digit height in the title is not taken from the middle', R.qualityOfName('Top 720p Moments 480p.mp4').height === 480);
   check('pick: same height from a fresh page', R.pickSameOption(yt, `${yt.title} 720p.mp4`)?.height === 720);
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');
@@ -557,6 +558,129 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueSrc));
   check('launch: /choose-videos waits for the engine like the other launch targets', /ENGINE_FIRST_ROUTE = [^\n]*choose-videos/.test(read('app/_layout.tsx')));
 
+  // ---- the sound ladder: sources, rungs, formats, what each pick saves
+  {
+  const AL = await import('../utils/audioLadder.ts');
+  const fmtA = (id, extra) => ({ format_id: id, url: `https://a.test/${id}`, vcodec: 'none', protocol: 'https', ...extra });
+  const srcOf = (formats, duration = 100) => V.buildVideoSiteInfo({ title: 'T', id: 'x', duration, extractor_key: 'Youtube', uploader: 'Chan', formats }).audioSources;
+  const ids = (list) => list.map((x) => x.id).join();
+  const accepted = srcOf([
+    fmtA('o', { ext: 'webm', acodec: 'opus', abr: 160 }), fmtA('a', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 }), fmtA('m', { ext: 'mp3', acodec: 'mp3', abr: 192 }),
+    fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 }), fmtA('w', { ext: 'wav', acodec: 'pcm_s16le' }),
+    fmtA('v', { ext: 'webm', acodec: 'vorbis', abr: 100 }), fmtA('e', { ext: 'mp4', acodec: 'ec-3', abr: 100 }), fmtA('d-drc', { ext: 'webm', acodec: 'opus', abr: 90 }),
+    fmtA('l', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 90, has_drm: true }), fmtA('u', { ext: 'ogg', acodec: 'ac-3', abr: 90 }),
+  ]);
+  check('sources: opus, aac, mp3, flac and wav are accepted; vorbis, ec-3, -drc, DRM and unknown codecs are not', accepted.map((x) => x.codec).sort().join() === 'aac,flac,mp3,opus,wav' && !accepted.some((x) => /^(v|e|l|u|d-drc)$/.test(x.id)), accepted.map((x) => x.id));
+  const oSrc = accepted.find((x) => x.id === 'o');
+  check('sources: kbps rounds abr, the extension stays the file\'s own, a size is estimated from the bitrate and the length', oSrc.kbps === 160 && oSrc.ext === 'webm' && oSrc.estBytes === 2000000 && oSrc.sizeExact === false, oSrc);
+  check('sources: a stated size is exact', srcOf([fmtA('o', { ext: 'webm', acodec: 'opus', abr: 160, filesize: 123 })])[0].sizeExact === true);
+
+  const SRC = (id, codec, kbps, extra) => ({ id, codec, kbps, ext: codec === 'opus' ? 'webm' : codec === 'aac' ? 'm4a' : codec, estBytes: kbps ? kbps * 1000 : null, sizeExact: false, part: { url: `https://a.test/${id}`, headers: {}, size: null }, ...extra });
+  const one = AL.audioLadder([SRC('o', 'opus', 128), SRC('a', 'aac', 128)], 'original');
+  check('ladder: Opus 128 and AAC 128 are one rung, Opus first', one.length === 1 && one[0].sources.map((x) => x.id).join() === 'o,a' && !one[0].best && !one[0].smallest, one);
+  const yt4 = AL.audioLadder([SRC('o160', 'opus', 160), SRC('a128', 'aac', 128), SRC('o70', 'opus', 70), SRC('o50', 'opus', 50)], 'original');
+  check('ladder: 160, 128, 70, 50 are four rungs, Best on top and Smallest at the bottom', yt4.map((r) => r.kbps).join() === '160,128,70,50' && yt4[0].best && !yt4[0].smallest && yt4[3].smallest && !yt4[1].best && !yt4[1].smallest);
+  check('ladder: a rung joins a file within 10% (or 8 kbps)', AL.audioLadder([SRC('a', 'aac', 130), SRC('b', 'aac', 120)], 'm4a').length === 1 && AL.audioLadder([SRC('a', 'aac', 130), SRC('b', 'aac', 100)], 'm4a').length === 2);
+  check('ladder: the format cuts the sources (opus keeps Opus, m4a keeps AAC, mp3 keeps all)', AL.audioLadder([SRC('o', 'opus', 128), SRC('a', 'aac', 64)], 'opus').length === 1 && AL.audioLadder([SRC('o', 'opus', 128), SRC('a', 'aac', 64)], 'm4a')[0].sources[0].id === 'a' && AL.audioLadder([SRC('o', 'opus', 128), SRC('a', 'aac', 64)], 'mp3').length === 2);
+  const withLossless = AL.audioLadder([SRC('f', 'flac', 900), SRC('a', 'aac', 128), SRC('o', 'opus', 64)], 'original');
+  check('ladder: lossless is one rung on top', withLossless[0].lossless && withLossless[0].kbps === 900 && withLossless.length === 3 && withLossless[0].best && withLossless[2].smallest);
+  check('ladder: no bitrate shares one rung at the end', (() => { const l = AL.audioLadder([SRC('a', 'aac', 128), SRC('b', 'aac', null), SRC('c', 'opus', null)], 'original'); return l.length === 2 && l[1].kbps === null && l[1].sources.length === 2; })());
+  check('ladder: a playlist ranks after a plain file in a rung', AL.audioLadder([SRC('s', 'aac', 128, { stream: 'hls' }), SRC('p', 'aac', 128)], 'm4a')[0].sources[0].id === 'p');
+  check('ladder: no sources, no rungs', AL.audioLadder([], 'original').length === 0 && AL.pickRung([], 'best') === null);
+  check('pickRung: Best, Smallest and caps', AL.pickRung(yt4, 'best').kbps === 160 && AL.pickRung(yt4, 'smallest').kbps === 50 && AL.pickRung(yt4, '160').kbps === 160 && AL.pickRung(yt4, '128').kbps === 128 && AL.pickRung(yt4, '96').kbps === 70 && AL.pickRung(yt4, '64').kbps === 50);
+  check('pickRung: a cap under every rung takes the last one; a cap never takes lossless', AL.pickRung(yt4, '64').kbps === 50 && AL.pickRung(AL.audioLadder([SRC('f', 'flac', 900), SRC('a', 'aac', 128)], 'original'), '160').kbps === 128 && AL.pickRung(AL.audioLadder([SRC('a', 'aac', 300)], 'm4a'), '64').kbps === 300);
+
+  check('formatsOffered: nothing with no sources; Best quality, Original and MP3 always, Opus and M4A when the codec is there', AL.formatsOffered([]).length === 0 && AL.formatsOffered([SRC('o', 'opus', 1)]).join() === 'best,original,opus,mp3' && AL.formatsOffered([SRC('a', 'aac', 1)]).join() === 'best,original,m4a,mp3' && AL.formatsOffered([SRC('o', 'opus', 1), SRC('a', 'aac', 1)]).join() === 'best,original,opus,m4a,mp3');
+  check('effectiveFormat: Opus falls to M4A, else Original; M4A falls to MP3; no sources keeps M4A (or MP3)', AL.effectiveFormat('opus', [SRC('a', 'aac', 1)]) === 'm4a' && AL.effectiveFormat('opus', [SRC('m', 'mp3', 1)]) === 'original' && AL.effectiveFormat('m4a', [SRC('o', 'opus', 1)]) === 'mp3' && AL.effectiveFormat('opus', [SRC('o', 'opus', 1)]) === 'opus' && AL.effectiveFormat('opus', []) === 'm4a' && AL.effectiveFormat('mp3', []) === 'mp3' && AL.effectiveFormat('original', []) === 'm4a');
+  check('fallbackNote: names the pair, nothing when the setting is used', AL.fallbackNote('opus', 'm4a') === 'No Opus sound here, so M4A is picked.' && AL.fallbackNote('opus', 'original') === 'No Opus sound here, so Original is picked.' && AL.fallbackNote('m4a', 'mp3') === 'No M4A sound here, so MP3 is picked.' && AL.fallbackNote('opus', 'opus') === null && AL.fallbackNote('mp3', 'mp3') === null);
+
+  const o160 = SRC('o', 'opus', 160);
+  const a128 = SRC('a', 'aac', 128);
+  const sv = (src, f, m = 'variable') => JSON.stringify(AL.audioSaveOf(src, f, m));
+  check('audioSaveOf: Original keeps the file\'s extension, a playlist becomes an extract', AL.audioSaveOf(o160, 'original', 'variable').ext === 'webm' && !AL.audioSaveOf(o160, 'original', 'variable').audioFormat && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').extractAudio === true && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').ext === 'm4a');
+  check('audioSaveOf: M4A is a plain download, or an extract for a playlist', sv(a128, 'm4a') === '{"ext":"m4a","extractAudio":false,"audioFormat":null,"mp3Bitrate":null}' && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').extractAudio === true);
+  check('audioSaveOf: Opus asks for the Opus rewrap, MP3 for the conversion with its bitrate (0 is variable)', sv(o160, 'opus') === '{"ext":"opus","extractAudio":false,"audioFormat":"opus","mp3Bitrate":null}' && AL.audioSaveOf(o160, 'mp3', 'variable').mp3Bitrate === 0 && AL.audioSaveOf(a128, 'mp3', '320').mp3Bitrate === 320 && AL.audioSaveOf(a128, 'mp3', '96').audioFormat === 'mp3' && AL.mp3Kbps('variable') === 0 && AL.mp3Kbps('192') === 192);
+
+  const withSize = (src, bytes, exact) => ({ ...src, estBytes: bytes, sizeExact: exact });
+  const r1 = (src) => AL.audioLadder([src], 'original')[0];
+  check('rungLabel: kbps, size (exact plain, estimate "~")', AL.rungLabel(r1(withSize(o160, 4300000, true)), 'original', 'variable', 100) === '160 kbps · 4.1 MB' && AL.rungLabel(r1(withSize(o160, 4300000, false)), 'original', 'variable', 100) === '160 kbps · ~4.1 MB');
+  check('rungLabel: Best and Smallest only on two or more rungs', AL.rungLabel(yt4[0], 'original', 'variable', 100).includes('160 kbps · Best · ') && AL.rungLabel(yt4[3], 'original', 'variable', 100).includes('50 kbps · Smallest · ') && !/Best|Smallest/.test(AL.rungLabel(yt4[1], 'original', 'variable', 100)) && !/Best|Smallest/.test(AL.rungLabel(one[0], 'original', 'variable', 100)));
+  check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'Audio · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === '160 kbps · —');
+  check('rungEstimate: an MP3 is always an estimate: constant bitrate times length, variable at most 190 or the source', JSON.stringify(AL.rungEstimate(r1(o160), 'mp3', '192', 100)) === '{"bytes":2400000,"exact":false}' && AL.rungEstimate(r1(o160), 'mp3', 'variable', 100).bytes === 2000000 && AL.rungEstimate(r1(SRC('h', 'aac', 320)), 'mp3', 'variable', 100).bytes === 2375000 && AL.rungEstimate(r1(o160), 'mp3', '192', null).bytes === null);
+  check('mp3AboveSource: the source kbps when a fixed bitrate is higher, else null', AL.mp3AboveSource(r1(o160), '320') === 160 && AL.mp3AboveSource(r1(o160), '128') === null && AL.mp3AboveSource(r1(o160), 'variable') === null && AL.mp3AboveSource(AL.audioLadder([SRC('f', 'flac', 900)], 'original')[0], '320') === null && AL.mp3AboveSource(r1(SRC('n', 'aac', null)), '320') === null);
+  check('notes: the Opus note is plain English', AL.OPUS_NOTE === "Some car stereos and older players can't play Opus." && AL.mp3AboveSourceNote(160) === 'Higher than the source (160 kbps): bigger, not better');
+
+  // A YouTube-like read: Opus and AAC at several rates, a -drc copy, surround, and two languages; nothing else changes.
+  const ytLike = fixture('youtube');
+  const ytSrc = yt.audioSources;
+  check('youtube sources: the opus and aac files, never the -drc copies', ytSrc.map((x) => x.id).sort().join() === '139,140,249,250,251', ytSrc.map((x) => x.id));
+  check('youtube sources: kbps and extension per file', ytSrc.find((x) => x.id === '251').kbps === 129 && ytSrc.find((x) => x.id === '251').ext === 'webm' && ytSrc.find((x) => x.id === '251').sizeExact === true && ytSrc.find((x) => x.id === '140').codec === 'aac');
+  const ytLadder = AL.audioLadder(ytSrc, 'original');
+  check('youtube ladder: Opus 129 and AAC 129 are one row, Opus first', ytLadder[0].kbps === 129 && ytLadder[0].sources.map((x) => x.id).join() === '251,140', ytLadder.map((r) => [r.kbps, ids(r.sources)]));
+  check('youtube ladder: M4A keeps only AAC, Opus only Opus', AL.audioLadder(ytSrc, 'm4a').every((r) => r.sources.every((x) => x.codec === 'aac')) && AL.audioLadder(ytSrc, 'opus').every((r) => r.sources.every((x) => x.codec === 'opus')));
+  const ytPlan = AL.pickRung(AL.audioLadder(ytSrc, 'opus'), 'best');
+  const ytOpt = AL.audioOptionFor(yt, AL.sourceFor(ytPlan), AL.audioSaveOf(AL.sourceFor(ytPlan), 'opus', 'variable'), 'x');
+  check('youtube: the Opus pick is an Audio only row on the .webm file, saved as .opus', ytOpt.audioOnly && ytOpt.ext === 'opus' && ytOpt.estBytes === 10202210 && ytOpt.sizeExact === true && !ytOpt.stream && ytOpt.audio === null, ytOpt);
+  // Best quality: the top rung of every codec, saved in its natural form.
+  const bestOf = (sources, quality = 'best') => { const rung = AL.pickRung(AL.audioLadder(sources, 'best'), quality); const src = AL.sourceFor(rung); return { rung, src, save: AL.audioSaveOf(src, 'best', 'variable') }; };
+  const ytBest = bestOf(ytSrc);
+  check('best quality, YouTube: the top rung takes Opus 251 over the AAC at the same rate, saved as an .opus through the rewrap', ytBest.src.id === '251' && ytBest.save.ext === 'opus' && ytBest.save.audioFormat === 'opus' && ytBest.save.extractAudio === false, ytBest.save);
+  check('best quality: a cap still applies (Up to 96 takes the 70 kbps Opus as .opus), and the AAC-only ladder below Opus stays AAC', bestOf(ytSrc, '96').src.codec === 'opus' && bestOf(ytSrc, '96').rung.kbps < 96 && bestOf(ytSrc.filter((x) => x.codec === 'aac')).save.ext === 'm4a');
+  const aacOnly = srcOf([fmtA('a1', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 }), fmtA('a2', { ext: 'm4a', acodec: 'mp4a.40.5', abr: 48 })]);
+  const aacBest = bestOf(aacOnly);
+  check('best quality, an AAC-only site: the top AAC as an .m4a, a plain download with no conversion', aacBest.src.id === 'a1' && aacBest.save.ext === 'm4a' && !aacBest.save.audioFormat && !aacBest.save.extractAudio, aacBest.save);
+  check('best quality, an AAC playlist: copied out as an .m4a', JSON.stringify(AL.audioSaveOf(SRC('s', 'aac', 160, { stream: 'hls' }), 'best', 'variable')) === '{"ext":"m4a","extractAudio":true,"audioFormat":null,"mp3Bitrate":null}');
+  const flacSite = srcOf([fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 }), fmtA('a', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 })]);
+  const flacBest = bestOf(flacSite);
+  check('best quality, a FLAC site: the FLAC is kept as it is, with no conversion', flacBest.rung.lossless && flacBest.save.ext === 'flac' && !flacBest.save.audioFormat && !flacBest.save.extractAudio, flacBest.save);
+  check('best quality: lossless only when the quality is Best (a cap takes the AAC), and an MP3 or WAV source is kept as it is', bestOf(flacSite, '160').src.codec === 'aac' && bestOf(flacSite, '128').save.ext === 'm4a' && AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').ext === 'mp3' && !AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').audioFormat && AL.audioSaveOf(SRC('w', 'wav', null), 'best', 'variable').ext === 'wav');
+  check('best quality: always offered, and is itself with sources; with none the Audio only row is M4A', AL.effectiveFormat('best', ytSrc) === 'best' && AL.effectiveFormat('best', []) === 'm4a' && AL.formatsOffered(ytSrc)[0] === 'best' && AL.resolvedFormat(ytBest.src, 'best') === 'opus' && AL.resolvedFormat(aacBest.src, 'best') === 'm4a' && AL.resolvedFormat(flacBest.src, 'best') === 'original' && AL.resolvedFormat(ytBest.src, 'mp3') === 'mp3');
+  const PB = await import('../utils/prefs/browser.ts');
+  check('audio format setting: the default is Best quality; a saved M4A, Opus, Original or MP3 stays; an unknown value reads as Best quality', PB.defaultBrowserPrefs().audioFormat === 'best' && PB.normalizeBrowserPrefs({}).audioFormat === 'best' && ['m4a', 'opus', 'original', 'mp3', 'best'].every((f) => PB.normalizeBrowserPrefs({ audioFormat: f }).audioFormat === f) && PB.normalizeBrowserPrefs({ audioFormat: 'wma' }).audioFormat === 'best');
+  const qsp = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt');
+  const alk = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/AudioLadder.kt');
+  check('kotlin: Best quality is the default and a saved m4a still reads, and it resolves like the screen (Opus to opus, AAC to m4a, the rest original)', /DEFAULT_AUDIO_FORMAT = "best"/.test(qsp) && /AUDIO_FORMATS = setOf\("best", "original", "opus", "m4a", "mp3"\)/.test(qsp) && /fun resolvedFormat/.test(alk) && /"opus" -> "opus"\s+"aac" -> "m4a"\s+else -> "original"/.test(alk) && /add\("best"\)/.test(alk) && /audioFormat\?: 'best' \| 'original' \| 'opus' \| 'm4a' \| 'mp3'/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')));
+  check('video rows and tiers are unchanged by the sources', yt.options.length === 9 && aud.id === 'audio-140' && aud.ext === 'm4a' && yt.audioOptions.map((t) => t.tier).join() === 'small,normal');
+
+  // A track that only exists as Opus still has sources; dubs choose by the same track rules as the video rows.
+  const dub = (id, lang, rank, codec, abr, ext = codec === 'opus' ? 'webm' : 'm4a') => fmtA(id, { ext, acodec: codec === 'opus' ? 'opus' : 'mp4a.40.2', abr, language: lang, language_preference: rank });
+  const dubbed = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
+    dub('en-a', 'en', 10, 'aac', 128), dub('en-o', 'en', 10, 'opus', 130), dub('de-a', 'de', -1, 'aac', 128), dub('de-o', 'de', -1, 'opus', 130),
+  ] });
+  check('dubbed: sources are the original language\'s files, in both codecs', ids(dubbed.audioSources.slice().sort((a, b) => a.id.localeCompare(b.id))) === 'en-a,en-o' && dubbed.trackKey === 'en');
+  const picked = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
+    dub('en-a', 'en', 10, 'aac', 128), dub('en-o', 'en', 10, 'opus', 130), dub('de-a', 'de', -1, 'aac', 128), dub('de-o', 'de', -1, 'opus', 130),
+  ] }, { track: 'de' });
+  check('dubbed: a language picked by hand gives that language\'s files', ids(picked.audioSources.slice().sort((a, b) => a.id.localeCompare(b.id))) === 'de-a,de-o');
+  const opusOnly = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
+    dub('en-o', 'en', 10, 'opus', 130), dub('de-o', 'de', -1, 'opus', 128), dub('de-a', 'de', -1, 'aac', 128),
+  ] });
+  check('when the original is only Opus the sources follow the video rows\' track (the AAC one), not a track the rows can\'t use', ids(opusOnly.audioSources.slice().sort((a, b) => a.id.localeCompare(b.id))) === 'de-a,de-o' && opusOnly.trackKey === 'de');
+  const opusOriginal = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [dub('en-o', 'en', 10, 'opus', 130), dub('de-o', 'de', -1, 'opus', 128)] });
+  check('a ranked read with no AAC at all: the original track\'s Opus is found', ids(opusOriginal.audioSources) === 'en-o' && opusOriginal.trackKey === null);
+  const noAac = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [fmtA('o', { ext: 'webm', acodec: 'opus', abr: 130 }), fmtA('o2', { ext: 'webm', acodec: 'opus', abr: 60 })] });
+  check('opus only, no AAC at all: sources exist, trackKey is null, no Audio only row from the old rule', noAac.audioSources.length === 2 && noAac.trackKey === null && !noAac.options.some((o) => o.audioOnly));
+  const surround = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
+    fmtA('st', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128, audio_channels: 2 }), fmtA('51', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 384, audio_channels: 6 }),
+  ] });
+  check('stereo is preferred in the sources too', ids(surround.audioSources) === 'st');
+
+  // A site that only streams keeps its AAC playlist; plain sound files hide the playlists; an X video has none.
+  const sc2 = V.buildVideoSiteInfo(fixture('soundcloud'));
+  check('stream-only site: sources are the plain files when there are any (SoundCloud\'s MP3), never the playlists next to them', sc2.audioSources.length === 1 && sc2.audioSources[0].codec === 'mp3' && !sc2.audioSources[0].stream);
+  const hlsOnly = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Soundcloud', formats: [fmtA('h', { url: 'https://a.test/h.m3u8', protocol: 'm3u8_native', ext: 'm4a', acodec: 'mp4a.40.2', abr: 160 })] });
+  check('stream-only site: with no plain sound file the AAC playlist is the source, marked as a stream', hlsOnly.audioSources.length === 1 && hlsOnly.audioSources[0].stream === 'hls' && hlsOnly.audioSources[0].ext === 'm4a');
+  check('extract-only sites (X, Instagram) have no sources, so they keep the extract row', V.buildVideoSiteInfo(fixture('x')).audioSources.length === 0 && V.buildVideoSiteInfo(fixture('instagram')).audioSources.length === 0);
+
+  // The refresh finds the row for a download saved from the ladder.
+  const RR = await import('../utils/videoSiteRefresh.ts');
+  const opusName = RR.pickSameOption(yt, 'T.opus');
+  check('refresh: an .opus name picks the Opus source', opusName && opusName.ext === 'opus' && opusName.estBytes === 10202210, opusName);
+  check('refresh: a .webm name picks the Opus file as it is; a .m4a name still picks the AAC row', RR.pickSameOption(yt, 'T.webm').ext === 'webm' && RR.pickSameOption(yt, 'T.m4a').id === 'audio-140' && RR.pickSameOption(yt, 'T.mp3')?.ext === 'mp3');
+  check('refresh: the size picks between sources of one codec', RR.pickSameOption(yt, 'T.opus', 5186043).estBytes === 5186043 && RR.pickSameOption(yt, 'T.m4a', 3871021).estBytes === 3871021);
+  check('refresh: flac and wav names pick their source, and an extension no source fits falls back to the old row', RR.pickSameOption(V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 })] }), 'T.flac').ext === 'flac' && RR.pickSameOption(sc2, 'T.opus')?.id === 'audio-hls_aac_160k');
+
+  }
   // ---- MP3 progress covers the whole conversion; Download options waits for its re-check
   const DCP = await import('../utils/downloadCopy.ts');
   const mp3Row = (muxProgress) => ({ id: 'a', name: 'S.mp3', state: 'verifying', audioConvert: { format: 'mp3', kbps: 0, title: '', artist: '', coverPath: '' }, muxProgress, size: 4100000, downloaded: 4100000, downBps: 0, eta: -1, folder: '/x' });
@@ -564,6 +688,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mp3 row: says Making MP3 before the conversion has reported, with no number', mp3Lead(null) === 'Making MP3…' && mp3Lead(-1) === 'Making MP3…' && DCP.audioConvertFraction(mp3Row(null)) === null);
   check('mp3 row: a percent shows all the way through, including the copy at 900 to 990', DCP.audioConvertFraction(mp3Row(500)) === 0.5 && DCP.audioConvertFraction(mp3Row(950)) === 0.95 && mp3Lead(990) === 'Making MP3…' && DCP.downloadStatus(mp3Row(995), null, undefined, {}).pct === '99%');
   check('mp3 row: only 1000 (file in place) says Finishing, and a plain join still does', mp3Lead(1000) === 'Finishing' && DCP.downloadStatus({ ...mp3Row(null), audioConvert: null }, null, undefined, {}).lead === 'Finishing');
+  const opusRow = (muxProgress) => ({ ...mp3Row(muxProgress), name: 'S.opus', audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } });
+  const opusLead = (p) => DCP.downloadStatus(opusRow(p), null, undefined, {}).lead;
+  check('opus row: says Making the Opus file, never Making MP3, through the copy and until the file is in place', opusLead(null) === 'Making the Opus file…' && opusLead(500) === 'Making the Opus file…' && opusLead(990) === 'Making the Opus file…' && opusLead(1000) === 'Finishing' && DCP.audioConvertFraction(opusRow(950)) === 0.95);
+  check('opus route: the copy out of app storage reports its share (the MP3 route\'s own copy), after a rewrap that stops at the decode cap', /Mp3Route\.copyDurably\(work, tmp, isCancelled, onProgress\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')) && /PERMILLE_CAP = Mp3Converter\.DECODE_PERMILLE_CAP/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/OpusRoute.kt')));
   const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
   const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');
   check('kotlin: decode fills 0 to 900 and the copy out of app storage reports the rest, one chunk at a time', convKt.includes('const val DECODE_PERMILLE_CAP = 900') && /copyDurably\(work, tmp, isCancelled, onProgress\)/.test(routeKt) && routeKt.includes('SYNC_PERMILLE') && routeKt.includes('onProgress(1000)'));
