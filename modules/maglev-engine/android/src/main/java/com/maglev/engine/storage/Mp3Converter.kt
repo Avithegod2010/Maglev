@@ -55,7 +55,7 @@ internal object Mp3Converter {
     class Cancelled : RuntimeException("conversion cancelled")
 
     /**
-     * What to make: [kbps] 0 is variable bit rate (about 190 kbps, "Normal"), otherwise constant ("Small" is 128). [cover]
+     * What to make: [kbps] 0 is variable bit rate (about 190 kbps on music), otherwise a constant rate of that many kbps (96, 128, 192, 256, 320). [cover]
      * is the picture as a JPEG already sized for a tag (see [prepareCover]), empty for none.
      */
     class Spec(val kbps: Int, val title: String, val artist: String, val cover: ByteArray)
