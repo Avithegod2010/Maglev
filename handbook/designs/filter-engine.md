@@ -482,6 +482,14 @@ Rough size: 3 to 4 weeks.
 - Fallback to `evaluateJavascript` in `onPageStarted` on WebViews without `DOCUMENT_START_SCRIPT`.
 - Rough size: 2 to 3 weeks.
 
+Phase 2 as built (`CosmeticBridge.kt`, `CosmeticScripts.kt`, `nativeFiltersCosmetic`, `nativeFiltersHiddenIds`; see [engine-boundary.md](../engine-boundary.md)), and where it differs from the plan above:
+- androidx.webkit goes to 1.18.0, the newest stable (the plan said 1.16 or later).
+- The specific CSS is a constructed stylesheet (`adoptedStyleSheets`), with a `<style>` element as the fallback. It needs no `documentElement` at document start and the page's Content-Security-Policy doesn't hold it back.
+- adblock-rust 0.13.6 supports the `:remove()`, `:style()`, `:remove-attr()` and `:remove-class()` actions and the procedural operators `:has-text`, `:matches-attr`, `:matches-css` (with `-before` and `-after`), `:matches-path`, `:min-text-length`, `:upward` and `:xpath`; the runner implements all of them. The risks table lists `:remove()` and `:style()` as unsupported; that was wrong for this version.
+- It does not parse `$elemhide` or `$specifichide`: only `$generichide` exists in its network options. Those rules are bad lines and do nothing, so the plan's "`$generichide` and `$elemhide`" is `$generichide` only.
+- The engine file's header is `MGLVFLT2`: a file from phase 1 holds no cosmetic rules, is refused, and the engine is compiled again from the stored texts.
+- The old fixed ad-box stylesheet in `PageScan` is gone; the lists replace it.
+
 **Phase 3: scriptlets (1.4.x).**
 - Resources built in CI from a pinned uBO release and brave/adblock-resources, shipped in the APK, updated only through the signed sources file.
 - Scriptlets through the same start script, in the page's world. Privileged ones only for the uBO lists in Maglev's built-in catalog, by list id.

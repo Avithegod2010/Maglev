@@ -105,6 +105,10 @@ object FilterStore {
     private var started = false
     private var epoch = 0L
     private var active: Gen? = null
+
+    /** Moves each time an engine goes live, so what was worked out from the old one (the cosmetic cache) is dropped. */
+    @Volatile var engineSerial = 0L
+        private set
     private var enabled: Set<String> = FilterCatalog.bundledIds
     private var custom: Map<String, String> = emptyMap()
     /** The current epoch's job: idle, fetch, compile or test. */
@@ -177,6 +181,7 @@ object FilterStore {
                         val r = JSONObject(NativeCore.nativeFiltersLoad(gen.engineFile.path, -1))
                         if (r.optBoolean("ok")) {
                             active = gen
+                            engineSerial++
                             writeTries(c, 0)
                             afterLiveLocked()
                             lock.notifyAll()
@@ -309,6 +314,26 @@ object FilterStore {
             NativeCore.nativeFiltersCheck(url, sourceUrl, type, method)
         } catch (_: Throwable) {
             -1
+        }
+    }
+
+    /** The cosmetic resources of one address, or null when no engine is in use yet or the call failed. Any thread. */
+    fun cosmetic(url: String): JSONObject? {
+        if (!NativeCore.loaded) return null
+        return try {
+            JSONObject(NativeCore.nativeFiltersCosmetic(url)).takeIf { it.optBoolean("ok") && it.optBoolean("ready") }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** `{selectors}` for the classes and ids a page has (JSON arrays), or null. Any thread. */
+    fun hiddenIds(classesJson: String, idsJson: String, exceptionsJson: String): JSONObject? {
+        if (!NativeCore.loaded) return null
+        return try {
+            JSONObject(NativeCore.nativeFiltersHiddenIds(classesJson, idsJson, exceptionsJson)).takeIf { it.optBoolean("ok") }
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -586,6 +611,7 @@ object FilterStore {
                 }
                 val old = active
                 active = promoted
+                engineSerial++
                 writeTries(c, 0)
                 failedUpdate = failedUpdate - staged.keys
                 waiting = waiting - staged.keys

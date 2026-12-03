@@ -380,7 +380,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
         "FILTERS_UNREADABLE"
     );
     // A damaged engine file is refused and the engine in use stays.
-    fs::write(dir.join("broken.bin"), b"MGLVFLT10.13.6\ngarbage").unwrap();
+    fs::write(dir.join("broken.bin"), b"MGLVFLT20.13.6\ngarbage").unwrap();
     assert_eq!(
         load(&dir.join("broken.bin").to_string_lossy(), -1)
             .unwrap_err()
@@ -457,4 +457,89 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         bytes.len()
     );
     canary::run(&back, &ids).expect("the bundled lists pass the canaries");
+}
+
+const COSMETIC_LIST: &str = "\
+example.com##.ad-box
+example.com##+js(set-constant, x, 1)
+###sidebar-ad
+.promo-box##.promo-inner
+proc.example##.card:has-text(Sponsored)
+rm.example##.nag:remove()
+shown.example#@#.ad-box
+@@||nogeneric.example^$generichide
+";
+
+fn cosmetic_engine() -> Engine {
+    compile_texts(&[("cosmetic", COSMETIC_LIST, "standard")])
+}
+
+#[test]
+fn cosmetic_rules_reach_the_engine_per_address() {
+    let e = cosmetic_engine();
+    let r = cosmetic_with(&e, "https://example.com/page");
+    assert!(r.ready);
+    assert!(r.hide.iter().any(|s| s == ".ad-box"));
+    assert!(!r.generichide);
+    // Another site doesn't get example.com's selector.
+    let other = cosmetic_with(&e, "https://other.example/");
+    assert!(!other.hide.iter().any(|s| s == ".ad-box"));
+    // A scriptlet rule with no resources loaded doesn't break the answer.
+    assert!(r.ready);
+}
+
+#[test]
+fn procedural_and_action_filters_come_back_as_json() {
+    let e = cosmetic_engine();
+    let r = cosmetic_with(&e, "https://proc.example/");
+    assert_eq!(r.procedural.len(), 1);
+    let v: serde_json::Value = serde_json::from_str(&r.procedural[0]).expect("json");
+    assert_eq!(v["selector"][0]["type"], "css-selector");
+    assert_eq!(v["selector"][1]["type"], "has-text");
+    let rm = cosmetic_with(&e, "https://rm.example/");
+    let v: serde_json::Value = serde_json::from_str(&rm.procedural[0]).expect("json");
+    assert_eq!(v["action"]["type"], "remove");
+}
+
+#[test]
+fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
+    let e = cosmetic_engine();
+    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &[]);
+    assert!(got.iter().any(|s| s == "#sidebar-ad"), "got {got:?}");
+    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &[]);
+    assert!(none.is_empty());
+    let excepted = hidden_selectors_with(
+        &e,
+        &[],
+        &["sidebar-ad".to_string()],
+        &["#sidebar-ad".to_string()],
+    );
+    assert!(excepted.is_empty(), "got {excepted:?}");
+}
+
+#[test]
+fn generichide_and_unhide_exceptions_are_reported() {
+    let e = cosmetic_engine();
+    assert!(cosmetic_with(&e, "https://nogeneric.example/x").generichide);
+    assert!(!cosmetic_with(&e, "https://example.com/x").generichide);
+    let shown = cosmetic_with(&e, "https://shown.example/");
+    assert!(shown.exceptions.iter().any(|s| s == ".ad-box"));
+    assert!(!shown.hide.iter().any(|s| s == ".ad-box"));
+}
+
+#[test]
+fn an_engine_file_without_cosmetic_rules_is_refused() {
+    // Version 1 files held network rules only; they are compiled again, never loaded.
+    let mut bytes = encode(&cosmetic_engine());
+    bytes[MAGIC.len() - 1] = b'1';
+    assert_eq!(decode(&bytes).err().map(|e| e.code), Some("FILTERS_FORMAT"));
+}
+
+#[test]
+fn cosmetic_answers_survive_the_engine_file() {
+    let back = decode(&encode(&cosmetic_engine())).expect("decodes");
+    assert!(cosmetic_with(&back, "https://example.com/")
+        .hide
+        .iter()
+        .any(|s| s == ".ad-box"));
 }

@@ -1,0 +1,196 @@
+package com.maglev.engine.browser.filters
+
+import android.net.Uri
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Element hiding for one WebView (phase 2 of handbook/designs/filter-engine.md; the page model is
+ * specs/filter-lists/PageBlocking.tla).
+ *
+ * The WebView runs [CosmeticScripts.start] at document start in every frame. That script calls [forUrl] and puts the
+ * answer in before the page's own scripts run, which is the model's `startScript` design: the answer is synchronous,
+ * so `ScriptletsFirst` holds. The generic hider and the procedural runner go in an isolated world when the WebView has
+ * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
+ *
+ * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
+ * frame by its own address (it is the page), any other frame by [pageHost]. [blockingFor] is the same switch the
+ * network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
+ * (`OffMeansOff`).
+ *
+ * Answers carry only public list data. Pages can call [forUrl] with any address, so caps keep one page from
+ * making this expensive: sizes, and calls per window.
+ */
+class CosmeticBridge(
+    private val blockingFor: (host: String?) -> Boolean,
+    private val pageHost: () -> String?,
+) {
+    /** True once [install] registered the start script; false means the caller runs it from `onPageStarted`. */
+    @Volatile var startScriptActive = false
+        private set
+
+    private val cache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > CACHE_SIZE
+    }
+    private var cacheSerial = -1L
+    private val urlCalls = Window(MAX_URL_CALLS)
+    private val idCalls = Window(MAX_ID_CALLS)
+
+    /**
+     * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
+     * message listener. Call once, on the UI thread, before the first load.
+     */
+    fun install(webView: WebView) {
+        webView.addJavascriptInterface(this, CosmeticScripts.BRIDGE_NAME)
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        try {
+            val rules = setOf("*")
+            val world = WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)
+            WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScripts.start(withHider = !world, once = false), rules)
+            if (world) {
+                val w = WebViewCompat.getExecutionWorld(webView, CosmeticScripts.WORLD_NAME)
+                WebViewCompat.addWebMessageListener(webView, CosmeticScripts.WORLD_OBJECT, rules, w) { v, m, o, main, r -> onWorldMessage(v, m, o, main, r) }
+                WebViewCompat.addJavaScriptOnEvent(webView, CosmeticScripts.isolated(), WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, w)
+            }
+            startScriptActive = true
+        } catch (t: Throwable) {
+            // A WebView that claims the feature and refuses it: the page falls back to the late script.
+            Log.w(TAG, "start script not registered: ${t.message}")
+        }
+    }
+
+    /** The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies. */
+    @JavascriptInterface
+    fun forUrl(url: String?, top: Boolean): String = answerUrl(url, top)
+
+    /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
+    @JavascriptInterface
+    fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions)
+
+    internal fun answerUrl(url: String?, top: Boolean): String {
+        if (url == null || url.length > MAX_URL_CHARS || !urlCalls.take()) return EMPTY
+        val uri = try { Uri.parse(url) } catch (_: Exception) { return EMPTY }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return EMPTY
+        // The top frame is the page; any other frame is judged by the page the WebView shows.
+        val host = if (top) uri.host else pageHost()
+        if (host == null || !blockingFor(host)) return EMPTY
+        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
+        val serial = FilterStore.engineSerial
+        synchronized(cache) {
+            if (cacheSerial != serial) {
+                cache.clear()
+                cacheSerial = serial
+            }
+            cache[key]?.let { return it }
+        }
+        val raw = FilterStore.cosmetic(url) ?: return EMPTY
+        val reply = shape(raw)
+        synchronized(cache) {
+            // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
+            if (cacheSerial == serial && FilterStore.engineSerial == serial) cache[key] = reply
+        }
+        return reply
+    }
+
+    internal fun answerIds(classes: String?, ids: String?, exceptions: String?): String {
+        if (classes == null || ids == null || exceptions == null) return EMPTY
+        if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
+        if (!idCalls.take()) return EMPTY
+        // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
+        val host = pageHost()
+        if (host == null || !blockingFor(host)) return EMPTY
+        val r = FilterStore.hiddenIds(classes, ids, exceptions) ?: return EMPTY
+        val out = JSONArray()
+        var chars = 0
+        val sel = r.optJSONArray("selectors") ?: return EMPTY
+        for (i in 0 until minOf(sel.length(), MAX_SELECTORS)) {
+            val s = sel.optString(i)
+            chars += s.length
+            if (chars > MAX_REPLY_CHARS) break
+            out.put(s)
+        }
+        return JSONObject().put("selectors", out).toString()
+    }
+
+    /** The isolated world's questions: `{t:"init", url}` and `{t:"ids", n, classes, ids, exceptions}`. */
+    private fun onWorldMessage(
+        view: WebView,
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        reply: JavaScriptReplyProxy,
+    ) {
+        val data = message.data ?: return
+        if (data.length > MAX_ARG_CHARS * 3) return
+        val m = try { JSONObject(data) } catch (_: Exception) { return }
+        when (m.optString("t")) {
+            "init" -> {
+                // isMainFrame comes from the WebView, not from the page.
+                val a = JSONObject(answerUrl(m.optString("url"), isMainFrame))
+                reply.postMessage(a.put("t", "init").toString())
+            }
+            "ids" -> {
+                val a = JSONObject(
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString()),
+                )
+                reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
+            }
+        }
+    }
+
+    /** The engine's answer cut to the caps, as the JSON the scripts read. */
+    private fun shape(raw: JSONObject): String {
+        val out = JSONObject()
+        out.put("css", capped(raw.optJSONArray("hide"), MAX_SELECTORS))
+        out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
+        out.put("exceptions", capped(raw.optJSONArray("exceptions"), MAX_SELECTORS))
+        out.put("generichide", raw.optBoolean("generichide"))
+        val s = out.toString()
+        // Over the size cap: send nothing rather than half a list that hides the wrong things.
+        return if (s.length > MAX_REPLY_CHARS) EMPTY else s
+    }
+
+    private fun capped(a: JSONArray?, max: Int): JSONArray {
+        val out = JSONArray()
+        if (a != null) for (i in 0 until minOf(a.length(), max)) out.put(a.optString(i))
+        return out
+    }
+
+    /** At most [max] takes per [WINDOW_MS]. */
+    private class Window(private val max: Int) {
+        private var start = 0L
+        private var n = 0
+
+        @Synchronized
+        fun take(): Boolean {
+            val now = System.currentTimeMillis()
+            if (now - start > WINDOW_MS) {
+                start = now
+                n = 0
+            }
+            return ++n <= max
+        }
+    }
+
+    companion object {
+        private const val TAG = "CosmeticBridge"
+        const val EMPTY = "{}"
+        const val CACHE_SIZE = 64
+        const val MAX_SELECTORS = 4000
+        const val MAX_PROCEDURAL = 2000
+        const val MAX_REPLY_CHARS = 256 * 1024
+        const val MAX_ARG_CHARS = 64 * 1024
+        const val MAX_URL_CHARS = 2048
+        const val MAX_URL_CALLS = 200
+        const val MAX_ID_CALLS = 120
+        const val WINDOW_MS = 10_000L
+    }
+}
