@@ -254,6 +254,7 @@ export const empty = {
   },
   addTorrent: {
     noFiles: { title: 'No files listed', body: 'This torrent has no files to choose from.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
