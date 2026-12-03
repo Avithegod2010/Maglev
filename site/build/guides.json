@@ -24,14 +24,14 @@
         ],
         [
           "Watch it download",
-          "The video downloads with pause and resume, and lands in Download/Maglev, where any file manager or video player finds it."
+          "The video downloads with pause and resume, and lands in Download/Maglev (in the Videos folder on new installs), where any file manager or video player finds it."
         ]
       ],
       "extra": {
         "heading": "Or use the browser",
         "body": [
           "Open YouTube in Maglev's own browser, long-press a video and choose Download. The browser blocks ads and trackers while you browse.",
-          "Maglev updates yt-dlp once a day on Wi-Fi, so it keeps up when YouTube changes. In Settings → Updates → Video sites you can turn this off or allow mobile data."
+          "Maglev updates yt-dlp once a day on Wi-Fi, so it keeps up when YouTube changes. In Settings → Video sites you can turn this off or allow mobile data."
         ]
       },
       "limits": [
@@ -63,7 +63,7 @@
         ],
         [
           "Where are the videos saved?",
-          "In the Download/Maglev folder on your phone, where any file manager can open them. You can choose another folder in Settings."
+          "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them. You can choose another folder in Settings."
         ]
       ]
     },
@@ -90,7 +90,7 @@
         ],
         [
           "Watch it download",
-          "The video downloads with pause and resume, and lands in Download/Maglev."
+          "The video downloads with pause and resume, and lands in Download/Maglev (in the Videos folder on new installs)."
         ]
       ],
       "extra": {
@@ -124,7 +124,7 @@
         ],
         [
           "Where are the videos saved?",
-          "In the Download/Maglev folder on your phone, where any file manager can open them."
+          "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them."
         ],
         [
           "Does it also work for Instagram posts, not only Reels?",
@@ -155,7 +155,7 @@
         ],
         [
           "Watch it download",
-          "The video downloads with pause and resume, and lands in Download/Maglev."
+          "The video downloads with pause and resume, and lands in Download/Maglev (in the Videos folder on new installs)."
         ]
       ],
       "extra": {
@@ -188,7 +188,7 @@
         ],
         [
           "Where are the videos saved?",
-          "In the Download/Maglev folder on your phone, where any file manager can open them."
+          "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them."
         ]
       ]
     }

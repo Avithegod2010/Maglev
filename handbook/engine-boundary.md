@@ -206,7 +206,7 @@ Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video
 | `onTelemetry` | `{torrents: Snapshot[], downloads: DownloadSnapshot[], serviceBlocked}` | Every poll while the app is in front. At most every 5 s in the background, and once right away on return. |
 | `onTorrentCompleted` | `{id, name}` | On a torrent's `finished` false → true edge. |
 | `onNotificationAction` | `{action}`: `pause_all`, `resume_all`, `shutdown`, or `stopped_by_android` with a `message` | A notification or tile button, or the app opening after Android killed it mid-transfer. |
-| `onStorageStatus` | `{path, fallback, safLost, mode, uri, displayName, copyError?}` | The download folder changed or became unreachable. |
+| `onStorageStatus` | `{path, fallback, safLost, mode, uri, displayName, copyError?, typeFolders?: [{id, name, usable}]}` | The download folder changed or became unreachable. |
 | `onBlocksChanged` | `{blocks: ActiveBlock[]}` | The set of rules holding transfers changed. |
 | `onUpdateProgress` | `{bytes, total}` | While an update downloads. `total` is 0 when the server didn't say. |
 | `onUpdateResult` | `{ok:true, status:'needs_user'|'installed'}` or `{ok:false, code, message}` | The install session ended. |
@@ -250,9 +250,9 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
 | `nativeMuxProgress` | `id`, `permille` (0 to 1000, negative = unknown). Kotlin reports how far a sound conversion has come; the snapshot shows it as `muxProgress` while the download waits in `verifying`. Not saved: a restart converts again from the start. |
-| `nativeMp3Open` | `path` (must not exist), `sampleRate`, `channels` (1 or 2), `kbps` (0 = variable), `title`, `artist` (may be empty), `cover` (picture bytes, may be empty, at most 128 KB). Returns a handle, 0 when it failed. Not JSON. |
-| `nativeMp3Encode` | `handle`, `pcm` (16-bit samples, interleaved), `count`. Encodes and writes at once; false on failure. |
-| `nativeMp3Finish` | `handle`. Writes the last frames and the length header, closes the file. False on failure. The handle is gone either way. |
+| `nativeMp3Open` | `path` (must not exist), `sampleRate`, `channels` (1 or 2), `kbps` (0 = variable), `title`, `artist` (may be empty), `cover` (picture bytes, may be empty, at most 128 KB). Returns a handle: 0 when it failed (bad settings or an unwritable folder), -1 when the storage is full. Not JSON. |
+| `nativeMp3Encode` | `handle`, `pcm` (16-bit samples, interleaved), `count`. Encodes and writes at once. Returns an int: 0 done, 1 the storage is full, 2 anything else (the caller aborts). |
+| `nativeMp3Finish` | `handle`. Writes the last frames and the length header, closes the file. Returns the same int as `nativeMp3Encode`. The handle is gone either way. |
 | `nativeMp3Abort` | `handle`. Drops the encoder; Kotlin deletes the half file. Safe to call twice. |
 | `nativeSortPreview` | `requestJson` (`{name?, content_type?, files?}`). Returns plain JSON `{folder, known}`. |
 

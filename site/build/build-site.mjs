@@ -1114,7 +1114,7 @@ Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
 - Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
 - In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
-- yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Updates > Video sites you can turn this off or allow mobile data.
+- yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Video sites you can turn this off or allow mobile data.
 - Videos that need an account (age-restricted, members-only, many Instagram posts): sign in to the site in Maglev's browser, or import a cookies.txt file, and Maglev uses it for that site only.
 - Maglev never gets around DRM. Live streams and protected video can't be saved.
 - Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later.
@@ -1175,7 +1175,8 @@ if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
 files['brand/index.html'] = brandPage(cmp);
 if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);
-else fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
+else fs.rmSync(path.join(SITE, 'privacy'), { recursive: true, force: true });
+if (!cmp) fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
 for (const [name, body] of Object.entries(files)) {
   fs.mkdirSync(path.dirname(path.join(SITE, name)), { recursive: true });
   fs.writeFileSync(path.join(SITE, name), body);

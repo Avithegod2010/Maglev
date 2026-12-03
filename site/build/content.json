@@ -160,7 +160,7 @@
         "Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback",
         "Search sources, subtitle sources, trackers and the ad list update once a day on Wi-Fi without an app update",
         "OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs",
-        "Local-only Stats with a Pixel City view by week, month or year, plus 54 built-in Tips in Settings",
+        "Local-only Stats with a Pixel City view by week, month or year, plus 55 built-in Tips in Settings",
         "Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)",
         "Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About",
         "No analytics or ads SDKs"
@@ -218,7 +218,7 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only or MP3. Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only or MP3. Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
@@ -278,7 +278,7 @@
     ],
     [
       "Where does Maglev save downloaded files?",
-      "In the Download/Maglev folder on your phone, where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list."
+      "In the Download/Maglev folder on your phone (sorted into folders like Videos and Music when Sort by type is on, which it is on new installs), where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list."
     ],
     [
       "Can I save downloads to a different folder?",
@@ -286,7 +286,7 @@
     ],
     [
       "Can I pause and resume downloads?",
-      "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, tap Update link on its page to continue where it stopped."
+      "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, open it and tap Update or Paste new link to continue where it stopped."
     ],
     [
       "Do downloads keep going in the background?",
@@ -375,7 +375,7 @@
         "body": [
           "A search sends your search words to the sources you have turned on in Settings → Search sources. Feeds fetch the addresses you added. A link downloads from its own server, and the browser loads pages like any other browser. Each of those sites sees your IP address and follows its own privacy policy.",
           "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.",
-          "A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Updates → Video sites, where you can turn it off). GitHub sees your IP address.",
+          "A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Video sites, where you can turn it off). GitHub sees your IP address.",
           "Ad blocking downloads a public blocklist from GitHub (raw.githubusercontent.com). GitHub sees an ordinary download request. If that download fails, Maglev tries once more through jsDelivr (cdn.jsdelivr.net), a public CDN that serves the same GitHub file. jsDelivr sees the same kind of request."
         ]
       },

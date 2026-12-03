@@ -1,6 +1,6 @@
 # Sort downloads into folders by type
 
-Issue: #225. Planned for 1.4. This page is the design to build from. No app code exists yet. Where it says "must", a pull request that breaks it will not be merged.
+Issue: #225. Shipped in 1.3. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
 
 The model is in [specs/download-subfolders/](../../specs/download-subfolders/README.md). Read this page first, then the model's README.
 
@@ -27,7 +27,7 @@ Every download lands in one folder, `Download/Maglev`. After a few weeks that fo
 
 With **Sort by type** on, each new download goes into a folder for its type inside the download folder: `Maglev/Videos`, `Maglev/Music`, `Maglev/Documents`, `Maglev/Archives`, `Maglev/Apps`, `Maglev/Images` or `Maglev/Other`.
 
-- It is off by default, for new installs and for people who update. An update changes nothing on disk.
+- It is on for new installs and off for people who update from 1.2, so an update changes nothing on disk.
 - You can rename any of the seven folders.
 - Files you already have never move. Turning sorting on or off, or renaming a folder, never moves a file Maglev has already written, finished or not.
 - A folder you pick under **Save to** for one download is used as it is. Sorting does not add a type folder under it.
@@ -56,7 +56,7 @@ Both settings reach Rust, so downloads added with no screen (the share card with
 
 The subtitle of both search results is "Storage".
 
-**Backup and restore.** The settings are not tied to one phone, so Backup exports them and Restore brings them back (do not add them to `stripDeviceBound`). A backup from before 1.4 has no `sortByType`, so the defaults apply. Restore keeps every valid name and resets only the bad ones (empty, or the same as another type ignoring case) to their default, then says so. Restoring with sorting on sorts new downloads from then on and moves nothing.
+**Backup and restore.** The settings are not tied to one phone, so Backup exports them and Restore brings them back (do not add them to `stripDeviceBound`). A backup from before 1.3 has no `sortByType`, so the defaults apply. Restore keeps every valid name and resets only the bad ones (empty, or the same as another type ignoring case) to their default, then says so. Restoring with sorting on sorts new downloads from then on and moves nothing.
 
 **Renaming.** Tap a type folder, a sheet opens with a text field.
 
@@ -311,7 +311,7 @@ The config sends folder names keyed by a type id. A later version can add `rules
 
 A pull request for this feature must keep these. Name the ones it touches in the PR body.
 
-1. Sorting is off by default, and an update changes nothing on disk.
+1. Sorting is on for new installs and off after an update, and an update changes nothing on disk.
 2. Turning sorting on or off, or renaming a type folder, never moves a file Maglev has already written.
 3. A folder picked under Save to is used as it is.
 4. No byte is written before the download's folder is fixed (`NoWriteBeforeFixed`).

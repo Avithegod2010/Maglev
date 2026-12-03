@@ -108,8 +108,8 @@ Full details on the [Maglev website](https://harshdayal.dev/maglev#features).
 Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolves available streams on-device with `yt-dlp`:
 
 1. **Share or paste** the link into Maglev (or long-press a video in Maglev's browser and tap **Download this video**).
-2. **Pick a quality** from up to 6 available streams.
-3. **Download** with pause and resume into `Download/Maglev`.
+2. **Pick a quality** from up to 8 qualities.
+3. **Download** with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
 
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
@@ -167,7 +167,7 @@ Yes. Like 1DM+, Maglev downloads links and torrents and has a browser that detec
 <details>
 <summary><strong>Can Maglev download YouTube, Instagram Reels, and X (Twitter) videos?</strong></summary>
 
-Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Updates → Video sites**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
+Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Video sites → Keep video sites working**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
 
 </details>
 
