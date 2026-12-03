@@ -367,6 +367,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('quality: deduplicated "Title 1080p (2).mp4" is 1080', JSON.stringify(R.qualityOfName('Title 1080p (2).mp4')) === JSON.stringify({ height: 1080, audioOnly: false }));
   check('quality: a name with no height has none', R.qualityOfName('Clip.mp4').height === null && !R.qualityOfName('Clip.mp4').audioOnly);
   check('quality: .m4a is audio only', R.qualityOfName('Song.m4a').audioOnly === true && R.qualityOfName('Song.m4a').height === null);
+  check('quality: a .webm with no height is the site\'s own sound, one with a height is a video', R.qualityOfName('Song.webm').audioOnly === true && R.qualityOfName('Clip 720p.webm').audioOnly === false && R.qualityOfName('Clip 720p.webm').height === 720);
   check('quality: a 4-digit height in the title is not taken from the middle', R.qualityOfName('Top 720p Moments 480p.mp4').height === 480);
   check('pick: same height from a fresh page', R.pickSameOption(yt, `${yt.title} 720p.mp4`)?.height === 720);
   check('pick: audio only gets the audio option', R.pickSameOption(yt, `${yt.title}.m4a`)?.id === 'audio-140');

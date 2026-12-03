@@ -13,9 +13,11 @@ export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
  */
 export function qualityOfName(name: string): { height: number | null; audioOnly: boolean } {
   const n = (name ?? '').trim();
-  const audioOnly = /\.(m4a|aac|mp3|opus|ogg|webm|flac|wav)$/i.test(n);
   const stem = n.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/ \(\d+\)$/, '');
   const m = /(?:^|\s)(\d{3,4})p$/.exec(stem);
+  // A .webm is the site's own sound kept as it is (Original) only when the name has no height: a picture file saved as
+  // "Title 720p.webm" is a video, and must be matched by its height, not handed a sound file.
+  const audioOnly = /\.(m4a|aac|mp3|opus|ogg|flac|wav)$/i.test(n) || (/\.webm$/i.test(n) && !m);
   return { height: !audioOnly && m ? Number(m[1]) : null, audioOnly };
 }
 
