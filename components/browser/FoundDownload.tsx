@@ -13,7 +13,7 @@ import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
-import { SaveToChoice } from './SaveToChoice';
+import { SaveToChoice, useSaveRoot } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
 import { preferredFoundFileName } from './defaultName';
@@ -229,8 +229,8 @@ export function FoundDownloadSheet({
 
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size) : null;
   const adding = phase === 'adding';
-  const root = settings.storage.defaultPath;
-  const folder = sub != null ? saveFolder(root, sub) : null;
+  const root = useSaveRoot();
+  const folder = sub != null && root ? saveFolder(root, sub) : null;
   const folderMissing = sub != null && folder == null;
 
   const start = async () => {

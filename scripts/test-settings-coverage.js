@@ -181,8 +181,18 @@ async function main() {
     const entries = SETTINGS_INDEX.filter((e) => e.page === page);
     const have = new Set(entries.map((e) => norm(e.title)));
     const known = new Set(); // every string a row, header or button on this page can show
+    const anchored = new Set(); // titles a search result can scroll to: a wrapped row, a section header, or an explicit FocusAnchor
     for (const file of filesFor(page)) {
       const src = read(file);
+      // An explicit <FocusAnchor anchorKey={rowKey(X)}> around a group that is not a ListRow: X is a literal or a same-file constant.
+      for (const m of src.matchAll(/(?:rowKey|sectionKey)\(\s*(?:(['"`])([^'"`$]*)\1|([A-Za-z_]\w*))\s*\)/g)) {
+        const lit = m[2] ?? new RegExp(`const\\s+${m[3]}\\s*=\\s*(['"])(.*?)\\1`).exec(src)?.[2];
+        if (lit) anchored.add(norm(lit));
+      }
+      for (const m of src.matchAll(/<SectionHeader\b/g)) {
+        const t = resolve(attrValue(elementProps(src, m.index), "title"), src);
+        if (t) anchored.add(norm(t));
+      }
       for (const m of src.matchAll(/<(ListRow|ChipGroup)\b/g)) {
         const props = elementProps(src, m.index);
         const val = attrValue(props, LABEL_PROP[m[1]]);
@@ -193,6 +203,7 @@ async function main() {
           continue;
         }
         known.add(norm(title));
+        anchored.add(norm(title));
         if (have.has(norm(title)) || ALLOW[`${page}: ${title}`]) continue;
         errors.push(`Setting '${title}' on app/settings/${page}.tsx has no entry in utils/settingsIndex.ts. Add one (with keywords) and wrap the row in FocusAnchor.`);
       }
@@ -211,6 +222,11 @@ async function main() {
     for (const e of entries) {
       if (!hay.includes(norm(e.title))) {
         errors.push(`Index entry '${e.id}' (title '${e.title}') on ${page} points at no row: the text is not in app/settings/${page}.tsx or the components it renders. Update or remove the entry in utils/settingsIndex.ts.`);
+      } else if (!anchored.has(norm(e.title))) {
+        // A title kept in a plain constant is drawn by a <Text>, which is no anchor: the result would land on the page
+        // with nothing scrolled or highlighted. It needs a FocusAnchor with anchorKey={rowKey(CONSTANT)} around the group.
+        const constant = filesFor(page).map(read).find((t) => new RegExp(`const\\s+[A-Z_]+\\s*=\\s*(['"])${e.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`).test(t));
+        if (constant) errors.push(`Index entry '${e.id}' (title '${e.title}') on ${page} is drawn from a constant that no FocusAnchor wraps, so a search result would not scroll to or highlight it. Wrap the group in <FocusAnchor anchorKey={rowKey(...)}>.`);
       }
     }
   }

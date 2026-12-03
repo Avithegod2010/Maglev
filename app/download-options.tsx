@@ -11,8 +11,9 @@ import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '..
 import { hostOf } from '../utils/browserUrl';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
-import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
+import { ChipGroup } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
+import { buildSavePreview } from '../utils/sortDestination';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { effectiveLanguages } from '../utils/subtitles/prefs';
@@ -82,7 +83,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { defaultStoragePath, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { defaultStoragePath, storageStatus, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
   const [videoPrefs] = useBrowserPrefs();
@@ -486,6 +487,16 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
   const mp3Mode = audioMode && audioFormat === 'mp3';
+  // The same line the Add screen shows: a picked folder is used as is, otherwise the type folder the file will land in.
+  const sortEnabled = settings.storage.sortByType.enabled && !folderPath;
+  const savePreview = buildSavePreview({
+    sortEnabled,
+    customFolderLabel: folderLabel,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder: sortEnabled ? (audioMode ? settings.storage.sortByType.folders.music : settings.storage.sortByType.folders.videos) : null,
+    storageStatus,
+    rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
+  });
   const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
@@ -630,9 +641,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         <View style={styles.destRow}>
           <View style={styles.destText}>
             <Text style={styles.meta}>{C.saveTo}</Text>
-            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${C.saveTo} ${friendlyPath(folderLabel ?? defaultStoragePath)}`}>
-              {friendlyPath(folderLabel ?? defaultStoragePath)}
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${C.saveTo} ${savePreview.destination}`}>
+              {savePreview.destination}
             </Text>
+            {savePreview.note ? <Text style={styles.meta}>{savePreview.note}</Text> : null}
           </View>
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
         </View>

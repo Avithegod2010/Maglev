@@ -14,9 +14,10 @@ import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { downloadHeaders } from './FoundDownload';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
-import { SaveToRow } from './SaveToRow';
+import { SaveToChoice, useSaveRoot } from './SaveToChoice';
+import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
-import { audioLabel, buildSelection, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 
@@ -52,6 +53,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   if (item) last.current = item;
   const it = item ?? last.current;
 
+  // null = the default folder. Else the subfolder name typed for this download only.
+  const [sub, setSub] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -143,7 +146,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
-  const previewFolder = sortEnabled ? (variant && variant.height === null ? sortFolders.music : sortFolders.videos) : null;
+  const previewFolder = sortEnabled ? (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
+
+  const root = useSaveRoot();
+  const folder = sub != null && root ? saveFolder(root, sub) : null;
+  const folderMissing = sub != null && folder == null;
 
   if (!it) return null;
   const adding = phase === 'adding';
@@ -163,7 +170,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
-      sort: sortEnabled,
+      ...(folder ? { folder } : {}),
+      sort: !folder && sortEnabled,
       stream: buildSelection(probe.kind, probe, variant, audioId),
     });
     if (res.ok) {
@@ -245,11 +253,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               editable={!adding}
               accessibilityLabel="File name"
             />
-            <SaveToRow
-              previewFolder={previewFolder}
-              disabled={adding}
-              onError={setMessage}
-            />
+            <SaveToChoice value={sub} onChange={setSub} root={root} previewFolder={previewFolder} disabled={adding} />
           </>
         ) : null}
 
@@ -262,7 +266,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
           {phase === 'error' ? (
             canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
           ) : (
-            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit} onPress={() => void start()} />
+            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
           )}
         </View>
       </View>
