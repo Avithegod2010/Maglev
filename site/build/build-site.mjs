@@ -1112,7 +1112,7 @@ Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
-- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 6 qualities plus Audio only (saved as M4A). You pick one, and it downloads with pause and resume into Download/Maglev.
+- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 6 qualities plus Audio only (M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
 - In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
 - yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Updates > Video sites you can turn this off or allow mobile data.
 - A video behind a sign-in (private accounts, many Instagram posts, age-gated videos) may not download. Maglev says "needs sign-in" and offers to open the page in its browser.

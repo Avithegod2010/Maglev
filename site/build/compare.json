@@ -176,7 +176,7 @@
       "label": "Convert audio (such as MP3) and bitrate options",
       "help": "Re-encodes extracted audio into MP3 or M4A, or picks preferred audio codecs and bitrates.",
       "values": {
-        "maglev": "No",
+        "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "Yes",
@@ -188,7 +188,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Audio only saves the site's own sound as M4A. Maglev does not convert it to MP3 or set a bitrate.",
+        "maglev": "Audio only saves the site's own sound as M4A, or converts it to MP3 on the phone. MP3 has two choices: Normal (variable bit rate, about 190 kbps) and Small (128 kbps). It saves M4A or MP3 only.",
         "seal": "Supports audio extraction, MP3/M4A conversion, preferred Opus/M4A format, and audio bitrate limits.",
         "ytdlnis": "Supports audio format selection, quality level (0 to 10), and sample rate adjustment."
       }
@@ -199,7 +199,7 @@
       "label": "Download full playlists",
       "help": "Fetches a whole playlist or channel and lets you pick or bulk-edit items.",
       "values": {
-        "maglev": "No",
+        "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "Yes",
@@ -211,7 +211,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Maglev reads one video link at a time. It does not read a whole playlist or channel.",
+        "maglev": "A playlist link opens Choose videos with every video ticked, reads 100 at a time and queues the ticked ones. It does not list channels or bulk-edit formats, paths or templates.",
         "seal": "README lists one-click playlist downloads and range selection in its strings.",
         "ytdlnis": "README lists playlist downloads with item-by-item editing, sorting, and bulk format/path/template updates.",
         "newpipe": "Streams and saves local playlists, but its README does not list bulk-downloading a remote playlist."
@@ -223,7 +223,7 @@
       "label": "Embed metadata, chapters and cover art",
       "help": "Writes title, artist, chapters and thumbnail cover art into the saved file.",
       "values": {
-        "maglev": "No",
+        "maglev": "Partial",
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "Yes",
@@ -235,7 +235,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Video files and M4A audio are saved without embedded metadata, and no chapters are written.",
+        "maglev": "An MP3 gets title, uploader and cover art as tags. Video files and M4A audio are saved without embedded metadata, and no chapters are written.",
         "seal": "README lists embedding metadata and video thumbnails into extracted audio via mutagen, plus saving thumbnails separately.",
         "ytdlnis": "README lists embedding metadata, chapters, cropped cover thumbnails, and editing title and author."
       }
@@ -465,7 +465,7 @@
         "fdm": "Yes"
       },
       "notes": {
-        "maglev": "A video-site download that a site refused is retried once an hour with fresh links read from the page, and Maglev re-reads a found stream's player page for a fresh link. It has no way to paste a new link for a plain file.",
+        "maglev": "Change link on a download's page works at any time, also while it is running or slow. A new link to the same file or a mirror keeps existing progress; a different file asks you first.",
         "1dm": "Play listing lists refreshing expired links directly or via the built-in browser.",
         "fdm": "Play listing lists resuming broken and expired download links."
       }
@@ -1576,7 +1576,7 @@
       {
         "heading": "Compared with video downloaders (Seal, YTDLnis, NewPipe)",
         "body": [
-          "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, site captions, cookies login for private videos, and custom yt-dlp command templates. Maglev reads one video link at a time and saves audio as M4A. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
+          "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, site captions, cookies login for private videos, and custom yt-dlp command templates. All three read playlists and save MP3. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
           "NewPipe is a lightweight open-source player and downloader for YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de with background play, PiP popups and local subscriptions.",
           "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 6 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 21 external subtitle sources for saved videos."
         ]
@@ -1630,25 +1630,16 @@
     {
       "slug": "seal-alternative",
       "app": "seal",
-      "homeGroups": [
-        "Video downloading"
-      ],
-      "groupOrder": [
-        "Video downloading",
-        "Control",
-        "Price and privacy",
-        "Link downloading",
-        "Browser and streams",
-        "Torrent client"
-      ],
+      "homeGroups": ["Video downloading"],
+      "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
       "title": "Maglev vs Seal: honest comparison",
       "description": "Honest comparison of Maglev and Seal. Both are GPL-3.0 Android yt-dlp apps with no ads. Seal excels at SponsorBlock, metadata, cookies and templates; Maglev adds torrents and web files.",
-      "answer": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Maglev reads one video link at a time and saves audio as M4A. Seal goes further with SponsorBlock, full metadata embedding, cookies and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
+      "answer": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding, cookies and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
       "sections": [
         {
           "heading": "Where Seal is stronger",
           "body": [
-            "Seal is built purely around yt-dlp and Material Design 3, and it goes further than Maglev on the dedicated video-downloader extras. Maglev reads one video link at a time and saves audio as M4A. Seal downloads full playlists in one tap (with range selection), converts audio to MP3 or M4A with bitrate limits, embeds metadata and cover thumbnails via mutagen, downloads and embeds soft subtitles from the video site, skips or marks SponsorBlock segments, splits chapters, supports cookies sign-in and cookies.txt, runs custom yt-dlp command templates, and uses embedded aria2c.",
+            "Seal is built purely around yt-dlp and Material Design 3, and it goes further than Maglev on the dedicated video-downloader extras. Both read playlists and save MP3. Seal downloads full playlists in one tap (with range selection), converts audio to MP3 or M4A with bitrate limits, embeds metadata and cover thumbnails via mutagen, downloads and embeds soft subtitles from the video site, skips or marks SponsorBlock segments, splits chapters, supports cookies sign-in and cookies.txt, runs custom yt-dlp command templates, and uses embedded aria2c.",
             "Seal's current stable release (1.13.1) also runs on Android 5.0 and later and is available directly on F-Droid. Maglev requires Android 7.0+ and is installed from GitHub Releases, Obtainium or the Orion Store."
           ]
         },
@@ -1685,7 +1676,7 @@
         },
         {
           "q": "Can Maglev download YouTube videos and audio like Seal?",
-          "a": "For single videos, yes: Maglev shows up to 6 qualities plus Audio only using yt-dlp on your phone. Unlike Seal, Maglev reads one link at a time, saves audio only as M4A, and does not run SponsorBlock or custom yt-dlp commands."
+          "a": "For single videos, yes: Maglev shows up to 6 qualities plus Audio only using yt-dlp on your phone. Like Seal, Maglev reads playlists and saves MP3. Unlike Seal, it does not run SponsorBlock or custom yt-dlp commands."
         },
         {
           "q": "Are both Seal and Maglev open source with no ads?",
@@ -1700,20 +1691,11 @@
     {
       "slug": "ytdlnis-alternative",
       "app": "ytdlnis",
-      "homeGroups": [
-        "Video downloading"
-      ],
-      "groupOrder": [
-        "Video downloading",
-        "Control",
-        "Price and privacy",
-        "Link downloading",
-        "Browser and streams",
-        "Torrent client"
-      ],
+      "homeGroups": ["Video downloading"],
+      "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
       "title": "Maglev vs YTDLnis: honest comparison",
       "description": "Honest comparison of Maglev and YTDLnis. Both are GPL-3.0 Android 7+ yt-dlp apps with no ads. YTDLnis has editing and a terminal; Maglev adds torrents and web files.",
-      "answer": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Maglev reads one video link at a time and saves audio as M4A. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics, cookies and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
+      "answer": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics, cookies and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
       "sections": [
         {
           "heading": "Where YTDLnis is stronger",
@@ -1755,7 +1737,7 @@
         },
         {
           "q": "Does Maglev download YouTube videos like YTDLnis?",
-          "a": "For single videos, yes: share or paste a link and pick from up to 6 qualities or Audio only. Maglev reads one link at a time, and it does not cut videos or run custom yt-dlp templates."
+          "a": "For single videos, yes: share or paste a link and pick from up to 6 qualities or Audio only. Maglev also reads playlists, but it does not cut videos or run custom yt-dlp templates."
         },
         {
           "q": "Are both YTDLnis and Maglev open source?",
@@ -1770,17 +1752,8 @@
     {
       "slug": "libretorrent-alternative",
       "app": "libretorrent",
-      "homeGroups": [
-        "Torrent client"
-      ],
-      "groupOrder": [
-        "Torrent client",
-        "Control",
-        "Price and privacy",
-        "Link downloading",
-        "Video downloading",
-        "Browser and streams"
-      ],
+      "homeGroups": ["Torrent client"],
+      "groupOrder": ["Torrent client", "Control", "Price and privacy", "Link downloading", "Video downloading", "Browser and streams"],
       "title": "Maglev vs LibreTorrent: honest comparison",
       "description": "Honest comparison of Maglev and LibreTorrent. Both are GPL-3.0 Android torrent clients with no ads. LibreTorrent adds BT v2, torrent creation and Android TV; Maglev adds web files, videos and search.",
       "answer": "Both Maglev and LibreTorrent are free, GPL-3.0 Android torrent clients with no ads, file selection, moving files mid-download and RSS feeds. LibreTorrent is a pure BitTorrent client with BitTorrent 2.0, WebTorrent, .torrent creation and Android TV. Maglev adds multi-part web downloads, yt-dlp video links, an ad-blocking browser and 40+ source search.",
@@ -1840,17 +1813,8 @@
     {
       "slug": "flud-alternative",
       "app": "flud",
-      "homeGroups": [
-        "Torrent client"
-      ],
-      "groupOrder": [
-        "Torrent client",
-        "Control",
-        "Price and privacy",
-        "Link downloading",
-        "Video downloading",
-        "Browser and streams"
-      ],
+      "homeGroups": ["Torrent client"],
+      "groupOrder": ["Torrent client", "Control", "Price and privacy", "Link downloading", "Video downloading", "Browser and streams"],
       "title": "Maglev vs Flud: honest comparison",
       "description": "Honest comparison of Maglev and Flud. Both run torrents on Android with VPN binding, IP blocklists, RSS and file selection. Flud is on Play with ads; Maglev is open source with no ads.",
       "answer": "Both Maglev and Flud run torrents with magnet links, file selection, moving files mid-download, IP blocklists, VPN protection and RSS feeds. Flud is a dedicated Play Store torrent client with a tablet layout and ads (removable via IAP). Maglev is GPL-3.0 open source with no ads and adds web files, video links, a browser and torrent search.",
@@ -1905,18 +1869,8 @@
     {
       "slug": "1dm-alternative",
       "app": "1dm",
-      "homeGroups": [
-        "Link downloading",
-        "Browser and streams"
-      ],
-      "groupOrder": [
-        "Link downloading",
-        "Browser and streams",
-        "Torrent client",
-        "Control",
-        "Price and privacy",
-        "Video downloading"
-      ],
+      "homeGroups": ["Link downloading", "Browser and streams"],
+      "groupOrder": ["Link downloading", "Browser and streams", "Torrent client", "Control", "Price and privacy", "Video downloading"],
       "title": "Maglev vs 1DM+: honest comparison",
       "description": "Honest comparison of Maglev and 1DM+. Both download multi-part links, torrents and browser media with no ads. 1DM+ has 32 parts and userscripts; Maglev is open source with yt-dlp and DASH.",
       "answer": "Both Maglev and 1DM+ download multi-part web links and torrents alongside an ad-blocking browser, with no ads. 1DM+ is a paid closed-source Play Store app with up to 32-part downloads, .txt link import, userscripts and a PiP player. Maglev is free, GPL-3.0 open source and adds yt-dlp video links, DASH/AES-128 streams, torrent search and subtitles.",
@@ -1972,18 +1926,8 @@
     {
       "slug": "adm-alternative",
       "app": "adm",
-      "homeGroups": [
-        "Link downloading",
-        "Browser and streams"
-      ],
-      "groupOrder": [
-        "Link downloading",
-        "Browser and streams",
-        "Torrent client",
-        "Control",
-        "Price and privacy",
-        "Video downloading"
-      ],
+      "homeGroups": ["Link downloading", "Browser and streams"],
+      "groupOrder": ["Link downloading", "Browser and streams", "Torrent client", "Control", "Price and privacy", "Video downloading"],
       "title": "Maglev vs ADM: honest comparison",
       "description": "Honest comparison of Maglev and ADM. Both download multi-part links and torrents with a browser and battery cut-off. ADM has 16 parts and a widget; Maglev is open source with no ads, adblock and yt-dlp.",
       "answer": "Both Maglev and ADM download multi-part web links and torrents with a browser, scheduling and a low-battery cut-off. ADM supports 16-part acceleration, .txt link import, connection profiles and a home-screen widget, with ads and in-app purchases. Maglev is GPL-3.0 open source with no ads and adds browser ad blocking, HLS/DASH capture, yt-dlp videos and torrent search.",
