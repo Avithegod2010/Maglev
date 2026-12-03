@@ -12,7 +12,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { openSignInTab, signInBlock, type SignInButtonId } from '../../utils/signIn';
 import type { VideoSiteErrorDetails } from '../../utils/videoSites';
 
-/** Where Other ways to sign in and Open cookies file go: the Sites that use your account page, with that section open. */
+/** Where Use a cookies file and Open cookies file go: the Sites that use your account page, with that section open. */
 const OTHER_WAYS_ROUTE = '/settings/video-sites-sign-in?other=1';
 /** Where Open settings goes: Settings, Browser, Privacy and site data. */
 const PRIVACY_ROUTE = '/settings/browser-privacy';

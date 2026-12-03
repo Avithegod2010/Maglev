@@ -71,10 +71,10 @@ export default function NetworkAdvancedSettings() {
       <SectionHeader title="IP blocklist" />
       <Card>
         <ListRow
-          title="Block listed IPs"
+          title="Block bad addresses"
           subtitle={blocklistLine.text}
           subtitleTone={blocklistLine.danger ? 'danger' : undefined}
-          accessory={sw('Block listed IPs', n.ipFilterEnabled && !!n.ipFilterPath, (v) => set({ ipFilterEnabled: v && !!n.ipFilterPath }))}
+          accessory={sw('Block bad addresses', n.ipFilterEnabled && !!n.ipFilterPath, (v) => set({ ipFilterEnabled: v && !!n.ipFilterPath }))}
         />
       </Card>
       {fileError ? <Banner tone="danger" title={fileError} actionLabel="Retry" onAction={pickBlocklist} /> : null}

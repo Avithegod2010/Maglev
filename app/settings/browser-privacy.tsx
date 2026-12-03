@@ -54,11 +54,14 @@ export default function BrowserPrivacySettings() {
           <ListRow
             title={historyCopy.settings.keepSiteChoices}
             subtitle={historyCopy.settings.keepSiteChoicesSubtitle}
+            // Only private tabs read it, so it is greyed out (still visible) while Private browsing is off.
+            disabled={!prefs.privateBrowsing}
             accessory={
               <Toggle
                 value={prefs.keepPrivateSiteChoices}
                 onValueChange={(keepPrivateSiteChoices) => setPrefs({ keepPrivateSiteChoices })}
                 accessibilityLabel={historyCopy.settings.keepSiteChoices}
+                disabled={!prefs.privateBrowsing}
               />
             }
           />

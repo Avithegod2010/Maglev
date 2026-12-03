@@ -196,6 +196,7 @@ export default function SettingsIndex() {
   const generalRows: RowSpec[] = [
     { icon: 'interface', title: 'Appearance', value: interfaceValue, route: 'interface' },
     { icon: 'assistant', title: 'Assistant', value: assistant.enabled ? 'Experimental · On' : 'Experimental · Off', route: 'assistant' },
+    { icon: 'browser', title: 'Browser', value: browserPrefs.adBlock ? 'Ad blocking on' : 'Ad blocking off', route: 'browser' },
     { icon: 'bell', title: 'Notifications', value: alerts, route: 'notifications' },
     { icon: 'upload', title: 'Backup and restore', value: 'Settings and downloads', route: 'backup' },
   ];
@@ -217,7 +218,6 @@ export default function SettingsIndex() {
   const networkRows: RowSpec[] = [
     { icon: 'network', title: 'Network', value: network, route: 'network' },
     { icon: 'power', title: 'Power', value: power, route: 'power' },
-    { icon: 'network', title: 'Browser', value: browserPrefs.adBlock ? 'Ad blocking on' : 'Ad blocking off', route: 'browser' },
   ];
   const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue(visibleTips().length), route: 'tips' };
   const appRows: RowSpec[] = [

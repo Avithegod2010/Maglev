@@ -10,7 +10,7 @@ export type SignInButtonId =
   | 'signIn' // open the sign-in tab (Sign in to {site})
   | 'tryWithAccount' // read again with `signIn: 'on'` and `fresh: true`
   | 'anotherAccount' // open the sign-in tab (Sign in with another account)
-  | 'otherWays' // Settings → Sites that use your account, Other ways to sign in open
+  | 'otherWays' // Settings → Sites that use your account, Use a cookies file open
   | 'openCookiesFile' // the same page; for a file that has nothing for the site, or can't be read
   | 'openSettings' // Settings → Browser → Privacy and site data
   | 'retry' // read again with the same account (`signIn: 'auto'`, `fresh: true`)
@@ -21,7 +21,7 @@ export interface SignInButton {
   label: string;
   /** The first button of a block is filled. */
   primary: boolean;
-  /** Small text under the button (only Sign in to {site} and Other ways to sign in have one). */
+  /** Small text under the button (only Sign in to {site} and Use a cookies file have one). */
   caption?: string;
 }
 

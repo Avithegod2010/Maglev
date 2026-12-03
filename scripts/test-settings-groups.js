@@ -30,10 +30,10 @@ const listOf = (name) => {
   return m ? m[1] : '';
 };
 const expected = {
-  General: ['generalRows', ['Appearance', 'Assistant', 'Notifications', 'Backup and restore']],
+  General: ['generalRows', ['Appearance', 'Assistant', 'Browser', 'Notifications', 'Backup and restore']],
   'Finding things': ['findRows', ['Search sources', 'Auto-download']],
   Transfers: [null, ['Adding and finishing', 'Speed and sharing', 'Storage', 'Scheduling']],
-  'Network and power': ['networkRows', ['Network', 'Power', 'Browser']],
+  'Network and power': ['networkRows', ['Network', 'Power']],
   App: ['appRows', ['About', 'Updates']],
 };
 for (const [g, [list, rows]] of Object.entries(expected)) {

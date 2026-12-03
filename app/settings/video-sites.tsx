@@ -4,6 +4,7 @@ import { maglevEngine } from 'maglev-engine';
 import { signInCopy } from '../../constants/copy';
 import { ListRow } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
+import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
 import { useBrowserPrefs, type SoundLanguage, type StreamQuality, type VideoType } from '../../utils/prefs/browser';
 
@@ -54,8 +55,8 @@ export default function VideoSitesSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ChipGroup
-          label="Download saves"
-          caption="You can switch it for each download on the Quick card."
+          label="Save as"
+          caption="Used for video links. MP3 is picked in Download options for each video."
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}
@@ -86,6 +87,7 @@ export default function VideoSitesSettings() {
           onPress={() => router.push('/settings/video-sites-sign-in' as never)}
         />
       </Card>
+      <VideoSiteUpdates />
     </SettingsPage>
   );
 }

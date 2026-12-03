@@ -1162,7 +1162,7 @@ class MaglevEngineModule : Module() {
                 EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, appVersion).toMap() }) }
             }
         }
-        // Settings > Updates > "Check GitHub without the update signature": tags and GitHub's digests, after a warning.
+        // Settings > Updates > "Check for updates another way": tags and GitHub's digests, after a warning.
         // Same answer as checkUpdate. Writes nothing to the trusted memory.
         AsyncFunction("checkUpdateUnsigned") { appVersion: String, promise: Promise ->
             val c = context

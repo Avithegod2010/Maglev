@@ -28,7 +28,7 @@ import com.maglev.engine.R
 enum class CardAction {
     DOWNLOAD, DOWNLOAD_ANYWAY, OPEN_IN_MAGLEV, FREE_UP_SPACE, FIND_VIDEOS, CLOSE, COPY_DETAILS, TRY_AGAIN,
     MORE_OPTIONS, OPEN_BROWSER, CHOOSE_VIDEOS, GET_PLAYLIST, READ_VIDEO, UPDATE,
-    // Sign-in for video sites: Sign in to {site}, Try again with my account, Open (Download options), Other ways to sign in
+    // Sign-in for video sites: Sign in to {site}, Try again with my account, Open (Download options), Use a cookies file
     // and Open cookies file (the settings page), Open settings (Privacy and site data), and the next-time question's answers.
     SIGN_IN, TRY_ACCOUNT, OPEN_OPTIONS, OTHER_WAYS, PRIVATE_SETTINGS, ASK_YES, ASK_NO,
 }

@@ -67,7 +67,7 @@ object QuickShareText {
     const val SIGN_IN_CAPTION = "Opens Maglev's browser. Come back here when you're done."
     const val TRY_WITH_ACCOUNT = "Try again with my account"
     const val ANOTHER_ACCOUNT = "Sign in with another account"
-    const val OTHER_WAYS = "Other ways to sign in"
+    const val OTHER_WAYS = "Use a cookies file"
     const val OPEN_COOKIES_FILE = "Open cookies file"
     const val OPEN_SETTINGS = "Open settings"
     const val OPEN = "Open"
@@ -87,7 +87,7 @@ object QuickShareText {
     fun upTo(quality: String) = "Up to $quality"
 
     /** The Video | Audio switch. */
-    const val SWITCH_LABEL = "Download saves"
+    const val SWITCH_LABEL = "Save as"
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
 
