@@ -2316,6 +2316,9 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Video sites",
     [
       "format",
+      "best quality",
+      "highest quality",
+      "best audio",
       "sound",
       "music",
       "song",

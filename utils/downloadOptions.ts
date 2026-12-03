@@ -92,7 +92,7 @@ export function youllGet(p: {
   return `${parts.join(', ')} · ${size}`;
 }
 
-const AUDIO_FORMAT_NAME: Record<AudioFormatPref, string> = { original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
+const AUDIO_FORMAT_NAME: Record<AudioFormatPref, string> = { best: 'Best', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
 
 const CONTAINER_NAME: Record<string, string> = { webm: 'WebM', m4a: 'M4A', mp4: 'M4A', mp3: 'MP3', opus: 'Opus', ogg: 'Ogg', flac: 'FLAC', wav: 'WAV' };
 

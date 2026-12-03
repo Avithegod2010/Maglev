@@ -97,6 +97,7 @@ object QuickShareText {
 
     /** The Audio format setting as the line before the read says it: what will be saved, not a claim about the video. */
     fun audioBeforeRead(format: String) = when (format) {
+        "best" -> "Best quality audio"
         "original" -> "Original audio"
         "opus" -> "Opus audio"
         "mp3" -> MP3_AUDIO

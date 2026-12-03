@@ -71,7 +71,7 @@ export interface BrowserPrefs {
   soundLanguage: SoundLanguage;
   /** Audio downloads: the highest sound rate taken, or the best or the smallest. Read like the video quality. */
   audioQuality: AudioQualityPref;
-  /** The file an Audio download makes. M4A is what Audio saved before formats were offered. */
+  /** The file an Audio download makes. Best quality takes the best sound the site has; a missing or unknown value reads as it. */
   audioFormat: AudioFormatPref;
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
@@ -136,7 +136,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     videoType: 'video',
     soundLanguage: 'original',
     audioQuality: 'best',
-    audioFormat: 'm4a',
+    audioFormat: 'best',
     mp3Bitrate: 'variable',
     blockThirdPartyCookies: true,
     httpsFirst: true,

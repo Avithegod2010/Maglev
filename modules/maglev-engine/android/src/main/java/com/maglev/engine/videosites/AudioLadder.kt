@@ -83,10 +83,11 @@ object AudioLadder {
         }
     }
 
-    /** `original` and `mp3` always, `opus` when an Opus file exists, `m4a` when an AAC one does; empty with no sources. */
+    /** `best`, `original` and `mp3` always, `opus` when an Opus file exists, `m4a` when an AAC one does; empty with no sources. */
     fun formatsOffered(sources: List<Source>): List<String> {
         if (sources.isEmpty()) return emptyList()
         return buildList {
+            add("best")
             add("original")
             if (sources.any { it.codec == "opus" }) add("opus")
             if (sources.any { it.codec == "aac" }) add("m4a")
@@ -94,7 +95,7 @@ object AudioLadder {
         }
     }
 
-    /** The format used for a setting: itself when offered, else Opus falls to M4A (or Original) and M4A to MP3. */
+    /** The format used for a setting: itself when offered (`best` always is), else Opus falls to M4A (or Original) and M4A to MP3. */
     fun effectiveFormat(pref: String, sources: List<Source>): String {
         if (sources.isEmpty()) return if (pref == "mp3") "mp3" else "m4a"
         val offered = formatsOffered(sources)
@@ -118,7 +119,21 @@ object AudioLadder {
     /** The MP3 bitrate in kbps; 0 is variable (LAME quality 2). */
     fun mp3Kbps(p: String): Int = if (p == "variable") 0 else p.toIntOrNull() ?: 0
 
-    fun saveOf(source: Source, format: String, mp3: String): Save {
+    /**
+     * The format a source is actually saved as. `best` is its natural form: Opus becomes an Opus file, AAC an M4A, and
+     * MP3, FLAC and WAV are kept as they are (`original`). Every other format is itself.
+     */
+    fun resolvedFormat(source: Source, format: String): String {
+        if (format != "best") return format
+        return when (source.codec) {
+            "opus" -> "opus"
+            "aac" -> "m4a"
+            else -> "original"
+        }
+    }
+
+    fun saveOf(source: Source, pref: String, mp3: String): Save {
+        val format = resolvedFormat(source, pref)
         if (format == "mp3") return Save("mp3", false, "mp3", mp3Kbps(mp3))
         if (format == "opus" && source.codec == "opus") return Save("opus", false, "opus", null)
         // A playlist is copied into an .m4a as it is; a plain file keeps its own extension unless M4A was asked for.
@@ -180,7 +195,7 @@ object AudioLadder {
         val save = saveOf(source, format, mp3Pref)
         val name = VideoSiteInfo.fileName(info, optionOf(source, save))
         val est = estimate(rung, format, mp3Pref, info.durationSec)
-        val head = when (format) {
+        val head = when (resolvedFormat(source, format)) {
             "mp3" -> "MP3 audio"
             "opus" -> "Opus audio"
             "m4a" -> "M4A audio"

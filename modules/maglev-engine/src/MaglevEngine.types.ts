@@ -595,7 +595,7 @@ export interface GovernanceConfig {
   /** Audio quality: the highest bitrate taken, or the best or the smallest sound. Saved for Kotlin. */
   audioQuality?: 'best' | '160' | '128' | '96' | '64' | 'smallest';
   /** The file an Audio download makes. Saved for Kotlin. */
-  audioFormat?: 'original' | 'opus' | 'm4a' | 'mp3';
+  audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
 }
@@ -1344,7 +1344,7 @@ export interface VideoQueueRequest {
   quality: VideoQueueQuality;
   /** Audio queues only: the audio settings as they were when the queue started. Absent means the current settings. */
   audio?: {
-    audioFormat: 'original' | 'opus' | 'm4a' | 'mp3';
+    audioFormat: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
     audioQuality: 'best' | '160' | '128' | '96' | '64' | 'smallest';
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };

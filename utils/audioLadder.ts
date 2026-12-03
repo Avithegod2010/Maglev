@@ -4,8 +4,9 @@
 import { sizeLabel } from '../constants/format.ts';
 import type { VideoSiteInfo, VideoSiteOption, VideoSitePart } from './videoSites.ts';
 
-export type AudioFormatPref = 'original' | 'opus' | 'm4a' | 'mp3';
-export const AUDIO_FORMATS: readonly AudioFormatPref[] = ['original', 'opus', 'm4a', 'mp3'];
+/** `best` takes the top rung of every codec and saves that file in its natural form: Opus as an .opus, AAC as an .m4a, MP3, FLAC and WAV as they are. */
+export type AudioFormatPref = 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+export const AUDIO_FORMATS: readonly AudioFormatPref[] = ['best', 'original', 'opus', 'm4a', 'mp3'];
 
 export type AudioQualityPref = 'best' | '160' | '128' | '96' | '64' | 'smallest';
 export const AUDIO_QUALITIES: readonly AudioQualityPref[] = ['best', '160', '128', '96', '64', 'smallest'];
@@ -51,7 +52,7 @@ export interface AudioSave {
 /** Cars and old players: shown beside Opus. */
 export const OPUS_NOTE = "Some car stereos and older players can't play Opus.";
 
-const FORMAT_NAME: Record<AudioFormatPref, string> = { original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
+const FORMAT_NAME: Record<AudioFormatPref, string> = { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
 
 /** Why the format picked in Settings isn't the one used: "No Opus sound here, so M4A is picked." Null when it is used. */
 export function fallbackNote(pref: AudioFormatPref, used: AudioFormatPref): string | null {
@@ -114,17 +115,17 @@ export function audioLadder(sources: readonly AudioSource[], format: AudioFormat
   return rungs;
 }
 
-/** The formats the sound can be saved as: Original and MP3 always, Opus and M4A when the page has that codec. Empty with no sources. */
+/** The formats the sound can be saved as: Best quality, Original and MP3 always, Opus and M4A when the page has that codec. Empty with no sources. */
 export function formatsOffered(sources: readonly AudioSource[]): AudioFormatPref[] {
   if (sources.length === 0) return [];
-  const out: AudioFormatPref[] = ['original'];
+  const out: AudioFormatPref[] = ['best', 'original'];
   if (sources.some((s) => s.codec === 'opus')) out.push('opus');
   if (sources.some((s) => s.codec === 'aac')) out.push('m4a');
   out.push('mp3');
   return out;
 }
 
-/** The format used for a setting: itself when the page offers it, else the nearest that plays (Opus, then M4A, then MP3). */
+/** The format used for a setting: itself when the page offers it (Best quality always is), else the nearest that plays (Opus, then M4A, then MP3). */
 export function effectiveFormat(pref: AudioFormatPref, sources: readonly AudioSource[]): AudioFormatPref {
   if (sources.length === 0) return pref === 'mp3' ? 'mp3' : 'm4a';
   const offered = formatsOffered(sources);
@@ -153,8 +154,18 @@ export function mp3Kbps(p: Mp3BitratePref): number {
   return p === 'variable' ? 0 : Number(p);
 }
 
+/**
+ * The format a source is actually saved as: for Best quality, its natural form (Opus becomes an Opus file, AAC an M4A,
+ * and MP3, FLAC and WAV are kept as they are); every other format is itself.
+ */
+export function resolvedFormat(source: AudioSource, format: AudioFormatPref): AudioFormatPref {
+  if (format !== 'best') return format;
+  return source.codec === 'opus' ? 'opus' : source.codec === 'aac' ? 'm4a' : 'original';
+}
+
 /** What a pick writes: see the table in handbook/engine-boundary.md. */
-export function audioSaveOf(source: AudioSource, format: AudioFormatPref, mp3: Mp3BitratePref): AudioSave {
+export function audioSaveOf(source: AudioSource, pref: AudioFormatPref, mp3: Mp3BitratePref): AudioSave {
+  const format = resolvedFormat(source, pref);
   if (format === 'mp3') return { ext: 'mp3', extractAudio: false, audioFormat: 'mp3', mp3Bitrate: mp3Kbps(mp3) };
   if (format === 'opus' && source.codec === 'opus') return { ext: 'opus', extractAudio: false, audioFormat: 'opus', mp3Bitrate: null };
   // A playlist is copied into an .m4a as it is, so only the extension is known; a plain file keeps its own.

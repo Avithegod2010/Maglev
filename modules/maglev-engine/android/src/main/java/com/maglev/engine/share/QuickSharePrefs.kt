@@ -20,10 +20,10 @@ object QuickSharePrefs {
     /** What the Audio settings say: the format to save, the sound quality to take, and the MP3 bitrate. */
     data class AudioPrefs(val format: String, val quality: String, val mp3: String)
 
-    val AUDIO_FORMATS = setOf("original", "opus", "m4a", "mp3")
+    val AUDIO_FORMATS = setOf("best", "original", "opus", "m4a", "mp3")
     val AUDIO_QUALITIES = setOf("best", "160", "128", "96", "64", "smallest")
     val MP3_BITRATES = setOf("variable", "320", "256", "192", "128", "96")
-    const val DEFAULT_AUDIO_FORMAT = "m4a"
+    const val DEFAULT_AUDIO_FORMAT = "best"
     const val DEFAULT_AUDIO_QUALITY = "best"
     const val DEFAULT_MP3_BITRATE = "variable"
 
@@ -73,7 +73,7 @@ object QuickSharePrefs {
 
     /**
      * The Audio settings: format, sound quality and MP3 bitrate. Before the app ever pushed them, or when a saved value
-     * isn't one of the known ones, each reads as its default (M4A, Best, Variable), which is what Audio did before.
+     * isn't one of the known ones, each reads as its default (Best quality, Best, Variable).
      */
     fun audio(c: Context): AudioPrefs {
         val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

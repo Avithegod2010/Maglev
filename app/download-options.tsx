@@ -29,7 +29,7 @@ import {
 } from '../utils/downloadOptions';
 import {
   MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
-  pickRung, rungEstimate, rungLabel, sourceFor, type AudioFormatPref, type AudioRung, type AudioSave, type Mp3BitratePref,
+  pickRung, resolvedFormat, rungEstimate, rungLabel, sourceFor, type AudioFormatPref, type AudioRung, type AudioSave, type Mp3BitratePref,
 } from '../utils/audioLadder';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
@@ -420,7 +420,9 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
       // An MP3 or an Opus file carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a
       // cache file the engine copies when the download is added, so the file goes again right after.
-      const convertTo = activeMode === 'audio' && !joined && (audioFormat === 'mp3' || audioFormat === 'opus') ? audioFormat : null;
+      // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
+      const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : null;
+      const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
       const cover = convertTo ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
       let res;
@@ -554,7 +556,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundQuality = !audioMode && info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const mp3Mode = audioMode && audioFormat === 'mp3';
   const outExtShown = audioMode ? (audioSave ? audioSave.ext : mp3Mode ? 'mp3' : picked.ext) : picked.ext;
-  const opusNote = audioMode && ladderMode && (audioFormat === 'opus' || (audioFormat === 'original' && audioSource?.codec === 'opus'));
+  const opusNote = audioMode && ladderMode && (audioFormat === 'opus' || ((audioFormat === 'original' || audioFormat === 'best') && audioSource?.codec === 'opus'));
   const aboveKbps = mp3Mode && rung ? mp3AboveSource(rung, mp3Rate) : null;
   // The same line the Add screen shows: a picked folder is used as is, otherwise the type folder the file will land in.
   const sortEnabled = settings.storage.sortByType.enabled && !folderPath;
@@ -570,13 +572,15 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const mp3Est = mp3Mode && !ladderMode ? rungEstimate({ kbps: null, lossless: false, sources: [], best: true, smallest: true }, 'mp3', mp3Rate, durationSec).bytes : null;
   const shownPicked = mp3Mode && !ladderMode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked;
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, shownPicked.estBytes, shownPicked.sizeExact);
+  // Best quality is shown as the file it turns out to be ("Opus audio", "M4A audio", "Original audio (FLAC)").
+  const shownFormat: AudioFormatPref = audioSource ? resolvedFormat(audioSource, audioFormat) : audioFormat;
   const audioRate = mp3Mode ? (mp3Rate === 'variable' ? 'Variable' : `${mp3Rate} kbps`) : rung?.lossless ? 'Lossless' : rung?.kbps ? `${rung.kbps} kbps` : null;
   const summary = youllGet({
     mode: activeMode,
     picked: shownPicked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
-    audio: audioMode ? { format: audioFormat, rate: audioRate, container: audioFormat === 'original' ? containerName(outExtShown) : null } : undefined,
+    audio: audioMode ? { format: shownFormat, rate: audioRate, container: shownFormat === 'original' ? containerName(outExtShown) : null } : undefined,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = siteDisplayName(url, info);
