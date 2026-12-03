@@ -51,6 +51,17 @@ export default function StorageSettings() {
     }
   };
 
+  // The native side keeps its own copy of the picked folder and saves there, so it is cleared first.
+  const useDefault = async () => {
+    setError(null);
+    try {
+      await maglevEngine.useDefaultDownloadFolder();
+      updateSettings({ downloadFolder: null });
+    } catch {
+      setError(notices.inline.folderPickerFailed);
+    }
+  };
+
   const handleRenameSave = (id: SortCategoryId, name: string) => {
     updateSettings((prev) => ({
       storage: {
@@ -107,7 +118,7 @@ export default function StorageSettings() {
       <Caption>{caption}</Caption>
       <Button label="Change folder" onPress={change} variant="secondary" />
       {folder ? (
-        <Button label="Use default folder" onPress={() => updateSettings({ downloadFolder: null })} variant="ghost" />
+        <Button label="Use default folder" onPress={useDefault} variant="ghost" />
       ) : null}
       <Card>
         <ListRow

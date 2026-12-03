@@ -1012,6 +1012,8 @@ export interface MaglevEngineApi {
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
+  /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
+  useDefaultDownloadFolder(): Promise<void>;
   /** Same picker, but the choice does not become the default download folder (used by Move). */
   pickFolder(): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;

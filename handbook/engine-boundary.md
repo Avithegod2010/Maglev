@@ -46,7 +46,7 @@ maglevEngine.pause(id)
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
 
-These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder` and `pickDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
+These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder`, `pickDownloadFolder` and `useDefaultDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
 
 ### Engine and torrents
 
@@ -135,7 +135,7 @@ A read with your account picks its source itself (Maglev's browser when it's sig
 
 ### Storage, files, permissions
 
-All Kotlin, no JNI: `pickDownloadFolder`, `pickFolder`, `getStorageStatus` (`typeFolders` probes existing type folders inside the active folder: `{id, name, usable}`), `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getPlaybackSupport`, `openStream`.
+All Kotlin, no JNI: `pickDownloadFolder`, `useDefaultDownloadFolder` (forgets the picked folder so new downloads use the default; saved files stay), `pickFolder`, `getStorageStatus` (`typeFolders` probes existing type folders inside the active folder: `{id, name, usable}`), `getFreeSpace`, `openFile`, `shareFile`, `openFolder`, `openDownloadFolder`, `getPermissionStatus`, `requestNotifications`, `requestLegacyStorage`, `openBatterySettings`, `openNotificationSettings`, `openLiveUpdateSettings`, `getAppIcon`, `setAppIcon`, `exportDebugLog`, `shareDebugLog`, `getPlaybackSupport`, `openStream`.
 
 ### Rules, schedule, feeds
 
