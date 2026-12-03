@@ -101,6 +101,17 @@ async function main() {
 
   check('torrent with no chosen files -> unknown', eq(await mockEngine.sortPreview({ files: [] }), { folder: null, known: false }));
 
+  console.log('folder names are cut between grapheme clusters');
+  const { cleanSortFolderName } = await import('../modules/maglev-engine/src/sortFolders.ts');
+  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+  check('family emoji is never cut', cleanSortFolderName(family.repeat(12)) === family.repeat(8));
+  const flag = '\u{1F1EE}\u{1F1F3}';
+  check('flags are kept whole', cleanSortFolderName(flag.repeat(40)) === flag.repeat(25));
+  check('half a flag at the limit is dropped', cleanSortFolderName('a'.repeat(63) + flag) === 'a'.repeat(63));
+  check('decomposed accent is kept or dropped as one', cleanSortFolderName('a'.repeat(63) + 'e\u0301') === 'a'.repeat(63) && cleanSortFolderName('a'.repeat(62) + 'e\u0301') === 'a'.repeat(62) + 'e\u0301');
+  check('variation selector stays with its base', cleanSortFolderName('a'.repeat(63) + '\u2764\uFE0F') === 'a'.repeat(63));
+  check('plain emoji still stop at 200 bytes', Array.from(cleanSortFolderName('\u{1F3AC}'.repeat(70))).length === 50);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

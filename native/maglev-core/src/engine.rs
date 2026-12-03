@@ -1483,41 +1483,26 @@ impl MaglevEngine {
         };
         let sort_cfg = self.config.lock().sort_by_type.clone();
         let should_sort = opts.sort.unwrap_or(sort_cfg.enabled);
+        // Names frozen at Add win over the current config, so a rename in between changes nothing.
+        let sort_folders = opts.sort_folders.clone().unwrap_or_else(|| sort_cfg.folders.clone());
         let explicit_root = opts.output_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         let (base_dir, sorted_into, sort_fallback) = if should_sort {
             let root = explicit_root.map(PathBuf::from).unwrap_or_else(|| self.default_dir.clone());
-            let chosen_type = opts
-                .category
-                .as_deref()
-                .and_then(|raw| {
-                    let trimmed = raw.trim();
-                    if trimmed.is_empty() {
-                        None
-                    } else if let Some(cat) = crate::sort::Category::from_id(trimmed) {
-                        Some(sort_cfg.folders.folder_for(cat).to_string())
-                    } else {
-                        let c = crate::config::clean_folder_name(trimmed);
-                        (!c.is_empty()).then_some(c)
-                    }
+            let included_files: Vec<crate::sort::PreviewFile> = r
+                .files
+                .iter()
+                .filter(|f| {
+                    only_files
+                        .as_ref()
+                        .map(|inc| inc.contains(&(f.index as usize)))
+                        .unwrap_or(true)
                 })
-                .or_else(|| {
-                    let included_files: Vec<crate::sort::PreviewFile> = r
-                        .files
-                        .iter()
-                        .filter(|f| {
-                            only_files
-                                .as_ref()
-                                .map(|inc| inc.contains(&(f.index as usize)))
-                                .unwrap_or(true)
-                        })
-                        .map(|f| crate::sort::PreviewFile {
-                            name: f.path.clone(),
-                            size: f.length,
-                        })
-                        .collect();
-                    crate::sort::torrent_category(&included_files)
-                        .map(|c| sort_cfg.folders.folder_for(c).to_string())
-                });
+                .map(|f| crate::sort::PreviewFile {
+                    name: f.path.clone(),
+                    size: f.length,
+                })
+                .collect();
+            let chosen_type = pick_type_folder(&sort_folders, opts.category.as_deref(), &included_files);
             match chosen_type {
                 Some(ref folder_name) => {
                     let (dir, into, fb) = crate::relocate::resolve_type_subfolder(&root, folder_name)
@@ -1643,6 +1628,8 @@ impl MaglevEngine {
                     error: None,
                     sort: opts.sort,
                     category: opts.category.clone(),
+                    sort_folders: (opts.sort == Some(true))
+                        .then(|| self.config.lock().sort_by_type.folders.clone()),
                 };
                 self.meta.lock().insert(&id, initial_meta(Some(pending.clone())));
                 self.save_meta();
@@ -1732,6 +1719,7 @@ impl MaglevEngine {
                 up_limit_bps: None,
                 sort: pending.sort,
                 category: pending.category.clone(),
+                sort_folders: pending.sort_folders.clone(),
             };
             self.add_resolved(&resolved, &opts).await
         }
@@ -4519,6 +4507,63 @@ mod tests {
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn magnet_keeps_type_folder_name_from_add_time() {
+        let base = std::env::temp_dir().join(format!("maglev-magnet-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true}}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let added = engine
+            .add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", r#"{"paused":true}"#)
+            .unwrap();
+        let renamed = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true,"folders":{"videos":"Films"}}}"#;
+        engine.apply_config(renamed).unwrap();
+        assert_eq!(engine.config.lock().sort_by_type.folders.videos, "Films");
+
+        let frozen = engine
+            .meta
+            .lock()
+            .get(&added.id)
+            .and_then(|m| m.pending.as_ref().and_then(|p| p.sort_folders.clone()))
+            .expect("folder names are kept with the pending add");
+        let files = vec![crate::sort::PreviewFile { name: "clip.mp4".into(), size: 1 << 30 }];
+        assert_eq!(pick_type_folder(&frozen, None, &files).as_deref(), Some("Videos"));
+        assert_eq!(pick_type_folder(&frozen, Some("videos"), &files).as_deref(), Some("Videos"));
+        let live = engine.config.lock().sort_by_type.folders.clone();
+        assert_eq!(pick_type_folder(&live, None, &files).as_deref(), Some("Films"));
+
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The type folder name for a torrent: the category chosen at Add (an id or an already cleaned
+/// name), else the category its files point to. Names come from `folders`, which the caller passes
+/// as the set frozen at Add, so a later rename in Settings cannot change the result.
+fn pick_type_folder(
+    folders: &crate::config::SortByTypeFolders,
+    category: Option<&str>,
+    files: &[crate::sort::PreviewFile],
+) -> Option<String> {
+    category
+        .and_then(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else if let Some(cat) = crate::sort::Category::from_id(trimmed) {
+                Some(folders.folder_for(cat).to_string())
+            } else {
+                let c = crate::config::clean_folder_name(trimmed);
+                (!c.is_empty()).then_some(c)
+            }
+        })
+        .or_else(|| crate::sort::torrent_category(files).map(|c| folders.folder_for(c).to_string()))
 }
 
 /// Applies a scheduler action to a torrent's metadata only if no user pause/resume bumped `user_gen`

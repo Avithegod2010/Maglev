@@ -152,6 +152,9 @@ pub struct AddOptions {
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name when already previewed.
     pub category: Option<String>,
+    /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
+    #[serde(skip)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.

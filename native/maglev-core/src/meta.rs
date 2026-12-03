@@ -37,6 +37,10 @@ pub struct PendingAdd {
     /// Optional category id or cleaned folder name captured when the magnet was added.
     #[serde(default)]
     pub category: Option<String>,
+    /// The type folder names as they were when the magnet was added, so a rename while the lookup
+    /// runs does not change where it lands. Absent in records from before this existed.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
