@@ -7,6 +7,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
 import { updateInfoOf, useHasUpdate } from '../../components/settings/updates/useHasUpdate';
 import { androidName, isSigned, plainNotes } from '../../utils/update/check';
@@ -252,24 +253,26 @@ export default function UpdatesSettings() {
           </>
         ) : (
           <>
-            <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
-              <Text style={s.label}>{WHEN_FOUND}</Text>
-              {updateCopy.modes.map((m) => (
-                <RadioCard
-                  key={m.value}
-                  title={m.title}
-                  icon={MODE_ICONS[m.value]}
-                  description={m.description}
-                  selected={prefs.updateMode === m.value}
-                  onPress={() => {
-                    if (prefs.updateMode === m.value) return;
-                    setPrefs({ updateMode: m.value });
-                    void syncUpdateSchedule();
-                  }}
-                  accessibilityLabel={`${m.title}. ${m.description}`}
-                />
-              ))}
-            </View>
+            <FocusAnchor anchorKey={rowKey(WHEN_FOUND)}>
+              <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
+                <Text style={s.label}>{WHEN_FOUND}</Text>
+                {updateCopy.modes.map((m) => (
+                  <RadioCard
+                    key={m.value}
+                    title={m.title}
+                    icon={MODE_ICONS[m.value]}
+                    description={m.description}
+                    selected={prefs.updateMode === m.value}
+                    onPress={() => {
+                      if (prefs.updateMode === m.value) return;
+                      setPrefs({ updateMode: m.value });
+                      void syncUpdateSchedule();
+                    }}
+                    accessibilityLabel={`${m.title}. ${m.description}`}
+                  />
+                ))}
+              </View>
+            </FocusAnchor>
             <ListRow
               title={updateCopy.updatesRow.autoCheck}
               subtitle={updateCopy.updatesRow.autoCheckHint}

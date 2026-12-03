@@ -471,6 +471,7 @@ export const saveTo = {
   subfolder: 'Subfolder',
   namePlaceholder: 'Folder name',
   onlyThis: 'Only for this download.',
+  nameNeeded: 'Type a folder name to continue.',
 } as const;
 
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */

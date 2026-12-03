@@ -8,7 +8,14 @@ import { saveTo } from '../../constants/copy';
 import { Chip, TextField } from '../ui';
 import { friendlyPath } from '../settings/SettingsParts';
 import { buildSavePreview } from '../../utils/sortDestination';
-import { saveFolder, subfolderName } from './saveTo';
+import { saveFolder, saveRoot, subfolderName } from './saveTo';
+
+/** The folder a subfolder goes under, or null when the download folder is staged and a subfolder can't work. */
+export function useSaveRoot(): string | null {
+  const { defaultStoragePath } = useMaglevEngine();
+  const { settings } = useSettings();
+  return saveRoot(defaultStoragePath, settings.downloadFolder);
+}
 
 /**
  * "Save to" for one download. The default folder, or a subfolder of the default root. The choice goes to
@@ -24,7 +31,7 @@ export function SaveToChoice({
 }: {
   value: string | null;
   onChange: (next: string | null) => void;
-  root: string;
+  root: string | null;
   previewFolder?: string | null;
   disabled?: boolean;
 }) {
@@ -33,16 +40,17 @@ export function SaveToChoice({
   const { defaultStoragePath, storageStatus } = useMaglevEngine();
   const { settings } = useSettings();
   const sortEnabled = settings.storage.sortByType.enabled;
-  const folder = value != null ? saveFolder(root, value) : null;
+  const folder = value != null && root ? saveFolder(root, value) : null;
+  const canSub = root != null;
   const preview = buildSavePreview({
     sortEnabled: sortEnabled && value == null,
     customFolderLabel: null,
     isStagingRoot: settings.downloadFolder?.mode === 'staging',
     previewFolder,
     storageStatus,
-    rootDisplay: settings.downloadFolder?.displayName ?? defaultStoragePath,
+    rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
   });
-  const shown = value != null ? friendlyPath(folder ?? root) : preview.destination;
+  const shown = value != null ? friendlyPath(folder ?? root ?? '') : preview.destination;
   const noteText = value != null ? saveTo.onlyThis : (preview.note ?? saveTo.onlyThis);
   return (
     <View style={styles.box}>
@@ -50,11 +58,13 @@ export function SaveToChoice({
       <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${saveTo.title} ${shown}`}>
         {shown}
       </Text>
-      <View style={styles.chips} accessibilityRole="radiogroup">
-        <Chip label={saveTo.defaultFolder} role="radio" selected={value == null} disabled={disabled} onPress={() => onChange(null)} />
-        <Chip label={saveTo.subfolder} role="radio" selected={value != null} disabled={disabled} onPress={() => onChange(value ?? '')} />
-      </View>
-      {value != null ? (
+      {canSub ? (
+        <View style={styles.chips} accessibilityRole="radiogroup">
+          <Chip label={saveTo.defaultFolder} role="radio" selected={value == null} disabled={disabled} onPress={() => onChange(null)} />
+          <Chip label={saveTo.subfolder} role="radio" selected={value != null} disabled={disabled} onPress={() => onChange(value ?? '')} />
+        </View>
+      ) : null}
+      {value != null && canSub ? (
         <TextField
           onSurface
           value={value}
@@ -64,6 +74,7 @@ export function SaveToChoice({
           placeholder={saveTo.namePlaceholder}
           mono
           maxLength={64}
+          error={folder == null ? saveTo.nameNeeded : undefined}
           accessibilityLabel={saveTo.namePlaceholder}
         />
       ) : null}

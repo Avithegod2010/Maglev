@@ -53,6 +53,7 @@ async function main() {
     'maglev.assistant.prefs.v1': { presetId: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', keyRef: 'assistant.openrouter', tokensUsed: { input: 5, output: 6 }, enabled: true, apiKey: 'sk-LEAK' },
     'maglev.schedule.v1': { enabled: true, rules: [] },
     'maglev.tabs.prefs.v1': { order: ['index'], hidden: [] },
+    'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x' },
     'maglev.browser.bookmarks.v1': [{ id: 'bm-1', url: 'https://a.example/x', title: 'A', host: 'a.example', addedAt: 5 }, { id: 'bm-2', url: 'https://b.example/', title: 'B', host: 'b.example', addedAt: 6 }],
     'maglev.browser.history.v1': [{ url: 'https://secret.example/' }],
   };
@@ -93,7 +94,7 @@ async function main() {
     if (Array.isArray(obj)) obj.forEach((v, i) => hits.push(...keyLike(v, `${trail}[${i}]`)));
     else if (obj && typeof obj === 'object') {
       for (const [k, v] of Object.entries(obj)) {
-        if (F.isSecretName(k)) hits.push(`${trail}.${k}`);
+        if (F.isSecretField(k, v)) hits.push(`${trail}.${k}`);
         hits.push(...keyLike(v, `${trail}.${k}`));
       }
     }
@@ -103,6 +104,9 @@ async function main() {
   for (const leak of ['SECRET1', 'SECRET2', 'sk-LEAK', 'hunter2', 'bob', 'assistant.openrouter', 'private query']) {
     check(`file never contains "${leak}"`, !text.includes(leak));
   }
+  check('a boolean named like a secret survives (Block cookies from other sites off stays off)', b.prefs['maglev.browser.prefs.v1'].blockThirdPartyCookies === false);
+  check('a string named like a secret is still dropped', b.prefs['maglev.browser.prefs.v1'].cookieNote === undefined);
+  check('scrubSecrets keeps booleans and numbers, drops strings and objects', JSON.stringify(F.scrubSecrets({ blockThirdPartyCookies: false, maxTokens: 5, apiKey: 'k', tokensUsed: { a: 1 } })) === '{"blockThirdPartyCookies":false,"maxTokens":5}');
   check('torznab URL keeps its non-secret query', text.includes('t.example/api?t=search'));
   check('assistant prefs keep provider choice', b.prefs['maglev.assistant.prefs.v1'].model === 'm' && b.prefs['maglev.assistant.prefs.v1'].enabled === true);
   check('device-bound settings are out of the file', b.settings.downloadFolder === null && b.settings.storage.customSafUri === undefined);
