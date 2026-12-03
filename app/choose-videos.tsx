@@ -72,9 +72,22 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const [startError, setStartError] = useState('');
   const nextStart = useRef(1);
   const token = useRef(0);
+  // The account mode the first page was read with: later pages must use it too, or a playlist opened with
+  // "Try again with my account" falls back to `auto` and its remaining pages are refused.
+  const modeRef = useRef<SignInMode | undefined>(undefined);
+  // The native read this screen is waiting on, so leaving the screen or starting another read can stop it.
+  const readIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
 
   const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
+
+  const stopRead = useCallback(() => {
+    const id = readIdRef.current;
+    readIdRef.current = null;
+    if (id) void maglevEngine.videoSitesCancel(id);
+  }, []);
+
+  const newReadId = () => `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
   const read = useCallback(async (mode?: SignInMode) => {
     if (!url) {
@@ -84,11 +97,16 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       setPhase('error');
       return;
     }
+    stopRead();
     const mine = ++token.current;
+    modeRef.current = mode;
     setPhase('reading');
     nextStart.current = 1;
     setAccountSite(null);
-    const res = await maglevEngine.videoSitesResolvePlaylist(url, 1, undefined, mode);
+    const readId = newReadId();
+    readIdRef.current = readId;
+    const res = await maglevEngine.videoSitesResolvePlaylist(url, 1, readId, mode);
+    if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return;
     if (!res.ok) {
       setErrorCode(res.code ?? null);
@@ -132,21 +150,25 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       }
     }
     setPhase('ready');
-  }, [url]);
+  }, [url, stopRead]);
 
   useEffect(() => {
     void read();
     return () => {
       token.current++;
+      stopRead();
     };
-  }, [read]);
+  }, [read, stopRead]);
 
   const loadMore = async () => {
     if (loadingMore) return;
     const mine = token.current;
     setLoadingMore(true);
     setMoreFailed(false);
-    const res = await maglevEngine.videoSitesResolvePlaylist(url, nextStart.current);
+    const readId = newReadId();
+    readIdRef.current = readId;
+    const res = await maglevEngine.videoSitesResolvePlaylist(url, nextStart.current, readId, modeRef.current);
+    if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return;
     setLoadingMore(false);
     let info;
