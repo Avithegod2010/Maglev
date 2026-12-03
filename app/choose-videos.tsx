@@ -119,14 +119,19 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setPicked(new Set(info.entries.filter((e) => !e.unavailable).map((e) => e.url)));
     setUseAccount(true);
     setAlsoNextTime(false);
-    setPhase('ready');
     // The switches only make sense for a site that isn't on the list yet (a listed site already uses your account).
+    // The list shows only once that is known: a Download tapped before it would leave out the account choice.
     const used = res.signIn?.used ? res.signIn.site : null;
     if (used) {
-      void maglevEngine.signInStatus(used).then((st) => {
-        if (mine === token.current && st.ok && !st.listed) setAccountSite(used);
-      });
+      try {
+        const st = await maglevEngine.signInStatus(used);
+        if (mine !== token.current) return;
+        if (st.ok && !st.listed) setAccountSite(used);
+      } catch {
+        if (mine !== token.current) return;
+      }
     }
+    setPhase('ready');
   }, [url]);
 
   useEffect(() => {
