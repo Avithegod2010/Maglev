@@ -569,11 +569,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     setPopups(() => r.state);
     if (r.host) {
       const host = r.host;
+      // In a private tab the site's lists are recorded first, so leaving private browsing can put them back.
+      beforeSiteChoice(host, prefs.privateBrowsing);
       // Never in both lists: allowing a site takes it off the block list.
       updateBrowserPrefs((p) => ({ popupAllowHosts: r.allowHosts, popupBlockHosts: popupsApi.removeSiteHost(p.popupBlockHosts, host) }));
     }
     if (r.request) runRequest(id, r.request);
-  }, [setPopups, runRequest, prefs.popupAllowHosts]);
+  }, [setPopups, runRequest, prefs.popupAllowHosts, prefs.privateBrowsing]);
 
   // ---- back ----
   // Android back: leave a fullscreen video (the view reports canGoBack while one is up), then close the address bar,
