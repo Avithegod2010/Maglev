@@ -27,14 +27,14 @@ export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownl
 async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean): Promise<boolean> {
   const pageUrl = d.pageUrl;
   if (!pageUrl) return false;
-  // Only listed sites have an account to sign in with. A page off the list is read without one, so a download that
-  // was never signed in is not refreshed with an account; the record doesn't say which a listed download used, so
-  // those keep the default (the account only when the site asks for it).
+  // The default sign-in mode uses your account only for a site on your sign-in list that asks for it, the same rule
+  // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host
+  // list can be on the sign-in list too (the any-site path asks for an account), so they get the same default.
   const listed = isVideoSiteUrl(pageUrl);
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
-    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true, listed ? undefined : 'off');
+    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
     if (!res.ok) return false;
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
