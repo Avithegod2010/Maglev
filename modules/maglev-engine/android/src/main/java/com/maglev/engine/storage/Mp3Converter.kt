@@ -104,6 +104,10 @@ internal object Mp3Converter {
             var inputDone = false
             var outputDone = false
             var lastPermille = Int.MIN_VALUE
+            // A fragmented MP4 or a stream's sound often has no duration in its header. Then the share of the source
+            // file already read is the progress: it is a real count, and it only moves forward.
+            val sourceBytes = source.length()
+            var bytesRead = 0L
             var lastActivity = SystemClock.elapsedRealtime()
             onProgress(-1)
 
@@ -123,6 +127,7 @@ internal object Mp3Converter {
                             inputDone = true
                         } else {
                             dec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
+                            bytesRead += n
                             ex.advance()
                         }
                     }
@@ -175,12 +180,14 @@ internal object Mp3Converter {
                             if (r == NATIVE_NO_SPACE) throw StreamMuxer.MuxException(STORAGE_FULL)
                             if (r != 0) throw StreamMuxer.MuxException(FAILED)
                         }
-                        if (durationUs > 0 && info.presentationTimeUs >= 0) {
-                            val p = (info.presentationTimeUs * 1000 / durationUs).toInt().coerceIn(0, DECODE_PERMILLE_CAP)
-                            if (p != lastPermille) {
-                                lastPermille = p
-                                onProgress(p)
-                            }
+                        val p = when {
+                            durationUs > 0 && info.presentationTimeUs >= 0 -> (info.presentationTimeUs * 1000 / durationUs).toInt()
+                            sourceBytes > 0 -> (bytesRead * 1000 / sourceBytes).toInt()
+                            else -> -1
+                        }.coerceIn(-1, DECODE_PERMILLE_CAP)
+                        if (p >= 0 && p != lastPermille) {
+                            lastPermille = p
+                            onProgress(p)
                         }
                     }
                     dec.releaseOutputBuffer(o, false)
