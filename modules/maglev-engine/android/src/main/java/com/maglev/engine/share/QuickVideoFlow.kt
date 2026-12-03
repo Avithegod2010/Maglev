@@ -813,7 +813,7 @@ class QuickVideoFlow(
             val h = s / 3600
             val m = (s % 3600) / 60
             val r = s % 60
-            return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%d:%02d".format(m, r)
+            return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, r) else String.format(java.util.Locale.US, "%d:%02d", m, r)
         }
 
         /** The playlist id of a single video that's part of one (`watch?v=…&list=…`), never an automatic mix (`RD…`). */

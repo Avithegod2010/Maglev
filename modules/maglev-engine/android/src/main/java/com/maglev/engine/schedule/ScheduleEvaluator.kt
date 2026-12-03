@@ -87,7 +87,7 @@ data class ScheduleConfig(val enabled: Boolean, val rules: List<ScheduleRule>) {
             },
         )
 
-        fun formatTime(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
+        fun formatTime(min: Int): String = String.format(java.util.Locale.US, "%02d:%02d", min / 60, min % 60)
     }
 }
 

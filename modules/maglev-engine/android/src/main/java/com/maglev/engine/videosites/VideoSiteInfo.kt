@@ -439,7 +439,7 @@ object VideoSiteInfo {
         var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
         var v = n / 1024.0.pow(i)
         if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) "%.0f".format(v) else "%.1f".format(v)} ${units[i]}"
+        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
     }
 
     /** Names for the codes sites use, as `LANGUAGE_NAMES` in utils/videoSites.ts (the app has no Intl.DisplayNames). */
