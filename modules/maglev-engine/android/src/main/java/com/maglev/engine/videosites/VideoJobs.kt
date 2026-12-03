@@ -124,8 +124,10 @@ object VideoJobs {
     private fun kick(c: Context, id: String) {
         if (!running.add(id)) return
         Thread({
+            var clean = false
             try {
                 run(c.applicationContext, id)
+                clean = true
             } catch (t: Throwable) {
                 // Something unexpected still ends on a notification, never on a silent stop.
                 // The class only: a read's own text can be yt-dlp's, which can hold the account's cookies.
@@ -135,6 +137,10 @@ object VideoJobs {
                 running.remove(id)
                 EngineHost.pollNow()
             }
+            // A Try again that landed while this thread was leaving had its `kick` refused (the id still counted as
+            // running). Looking again after the id is released closes that gap. Only after a clean run, so a failure
+            // that could not be saved can't loop.
+            if (clean && synchronized(VideoWork.lock) { (VideoWork.load(c, id)?.optString("state") ?: "") in BUSY }) kick(c, id)
         }, "maglev-job").start()
     }
 

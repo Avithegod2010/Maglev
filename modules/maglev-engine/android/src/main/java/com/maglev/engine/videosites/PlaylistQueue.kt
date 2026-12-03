@@ -44,6 +44,9 @@ object PlaylistQueue {
     /** Each entry's read limit: one stuck site can't hold the queue. */
     const val ENTRY_LIMIT_MS = 90_000L
 
+    /** One queue takes at most this many entries; the screen says so, and this keeps a bad caller from writing a huge file. */
+    const val MAX_ENTRIES = 500
+
     private val running = AtomicBoolean(false)
     private val timer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-queue-timer").apply { isDaemon = true } }
 
@@ -75,7 +78,7 @@ object PlaylistQueue {
      * `usedSite` it is refused and nothing is written.
      */
     fun start(c: Context, spec: Map<String, Any?>): Map<String, Any?> {
-        val entries = Json.list(spec["entries"])
+        val entries = Json.list(spec["entries"]).take(MAX_ENTRIES)
         if (entries.isEmpty()) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
         val quality = (spec["quality"] as? String)?.takeIf { it in QUALITIES } ?: "720p"
         val useAccount = spec["useAccount"] == true
@@ -149,14 +152,20 @@ object PlaylistQueue {
     fun kick(c: Context) {
         if (!running.compareAndSet(false, true)) return
         Thread({
+            // True only when the loop left because no queue was running. A runner that quit for another reason must not
+            // start itself again, or an engine that can't start would spin.
+            var drained = false
             try {
-                loop(c)
+                drained = loop(c)
             } catch (t: Throwable) {
                 Log.w(TAG, "queue runner stopped: ${t.javaClass.simpleName}")
             } finally {
                 running.set(false)
                 EngineHost.pollNow()
             }
+            // A queue saved just as the loop saw none had its `kick` refused, because this thread still counted as running.
+            // Looking again after the flag is cleared closes that gap: either this sees the queue or its kick sees the flag clear.
+            if (drained && nextRunning(c) != null) kick(c)
         }, "maglev-queue").start()
     }
 
@@ -317,13 +326,14 @@ object PlaylistQueue {
 
     private fun diskFull(): Boolean = downloads().any { it["paused_by"] == "storage_full" }
 
-    private fun loop(c: Context) {
+    /** Runs queues until none is running. True when it left for that reason, false when the engine didn't start. */
+    private fun loop(c: Context): Boolean {
         if (!QuickShareAdd.startEngine(c)) {
             Log.w(TAG, "engine didn't start; the queue waits for the next start")
-            return
+            return false
         }
         while (true) {
-            val q = nextRunning(c) ?: return
+            val q = nextRunning(c) ?: return true
             val qid = q.getString("id")
             val list = entries(q)
             val e = list.firstOrNull { it.optString("result") == "adding" } ?: list.firstOrNull { it.optString("result") == "reading" }
