@@ -139,7 +139,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Uses yt-dlp on the phone. Links from YouTube, Instagram, X, Reddit, Vimeo and TikTok work, and a link from any other site yt-dlp can read is tried too, not only a fixed list. Long-press Download in its browser also works. Live streams and DRM are not supported.",
+        "maglev": "Uses yt-dlp on the phone. Share a link and a card opens right away, over the app you were in. YouTube, Instagram, X, TikTok, SoundCloud, Twitch clips, Bilibili and more work, and a link from any other site yt-dlp can read is tried too. Long-press Download in its browser also works.",
         "seal": "Built on yt-dlp, supporting 1,000+ video and audio platforms listed by yt-dlp.",
         "ytdlnis": "Built on yt-dlp, supporting 1,000+ websites listed by yt-dlp.",
         "newpipe": "Supports YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de, not Instagram, X or general yt-dlp sites.",
@@ -165,7 +165,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Shows up to 6 video qualities plus Audio only, keeps the original audio track instead of dubs, and joins video and sound parts automatically.",
+        "maglev": "Shows up to 8 video qualities, up to 4K, plus Audio only. Lets you pick the sound language when a video has dubs, and joins video and sound parts automatically.",
         "seal": "Format selection before downloading, preferred video/audio quality limits, format sorting (-S), and merging of separate streams.",
         "ytdlnis": "Full format selector, preferred format IDs, format ordering, and quick download mode."
       }
@@ -188,7 +188,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Audio only saves the site's own sound as M4A, or converts it to MP3 on the phone. MP3 has two choices: Normal (variable bit rate, about 190 kbps) and Small (128 kbps). It saves M4A or MP3 only.",
+        "maglev": "Audio only saves the site's own sound as M4A, or converts it to MP3 on the phone with title, artist and cover. MP3 has two choices: Normal (about 190 kbps) and Small (about 130 kbps), both variable bit rate.",
         "seal": "Supports audio extraction, MP3/M4A conversion, preferred Opus/M4A format, and audio bitrate limits.",
         "ytdlnis": "Supports audio format selection, quality level (0 to 10), and sample rate adjustment."
       }
@@ -211,7 +211,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "A playlist link opens Choose videos with every video ticked, reads 100 at a time and queues the ticked ones. It does not list channels or bulk-edit formats, paths or templates.",
+        "maglev": "A playlist link opens Choose videos with every video ticked, reads 100 at a time and adds the ticked ones in the background, with a notification for how each one went.",
         "seal": "README lists one-click playlist downloads and range selection in its strings.",
         "ytdlnis": "README lists playlist downloads with item-by-item editing, sorting, and bulk format/path/template updates.",
         "newpipe": "Streams and saves local playlists, but its README does not list bulk-downloading a remote playlist."
@@ -246,7 +246,7 @@
       "label": "Embed or save captions from the video site",
       "help": "Downloads captions offered by YouTube or the video site and embeds or saves them with the video.",
       "values": {
-        "maglev": "No",
+        "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "Yes",
@@ -258,7 +258,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Maglev does not save or embed the video site's own captions. Separately, it searches 21 external subtitle sources for saved videos and torrents.",
+        "maglev": "Download options can save the site's own subtitles, each language as its own file next to the video. It also searches 21 free subtitle sources for saved videos and torrents.",
         "seal": "Downloads site subtitles and auto-generated captions and embeds soft subtitles into the video.",
         "ytdlnis": "Downloads, embeds or burns in subtitles from the video site, and searches synced lyrics on lrclib.net.",
         "newpipe": "README lists downloading videos, audios and closed captions."
@@ -314,7 +314,7 @@
       "label": "Cookies and sign-in for private yt-dlp videos",
       "help": "Signs in inside the app or imports cookies.txt so yt-dlp can fetch private or age-gated videos.",
       "values": {
-        "maglev": "No",
+        "maglev": "Yes",
         "libretorrent": "No",
         "biglybt": "No",
         "seal": "Yes",
@@ -326,7 +326,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Maglev's built-in browser uses page cookies for browser-captured files and streams, not for yt-dlp links.",
+        "maglev": "Sign in to a site in Maglev's browser and Maglev uses that sign-in for the videos that need it, only on the sites you list. A cookies.txt file from a computer works too, kept encrypted on the phone.",
         "seal": "Strings list generating cookies in a built-in page and using Netscape cookies.txt (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml).",
         "ytdlnis": "README lists logging in through its built-in browser for cookies and generating YouTube PO tokens."
       }
@@ -1576,9 +1576,9 @@
       {
         "heading": "Compared with video downloaders (Seal, YTDLnis, NewPipe)",
         "body": [
-          "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, site captions, cookies login for private videos, and custom yt-dlp command templates. All three read playlists and save MP3. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
+          "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, embedded captions, and custom yt-dlp command templates. All three read playlists and save MP3. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
           "NewPipe is a lightweight open-source player and downloader for YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de with background play, PiP popups and local subscriptions.",
-          "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 6 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 21 external subtitle sources for saved videos."
+          "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 8 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 21 external subtitle sources for saved videos."
         ]
       },
       {
@@ -1606,7 +1606,7 @@
     "faq": [
       {
         "q": "Should I pick Seal or YTDLnis over Maglev for YouTube?",
-        "a": "Pick Seal or YTDLnis if you mostly download from YouTube and want SponsorBlock, full embedded metadata, cookies sign-in, video editing (in YTDLnis) or custom yt-dlp commands. Pick Maglev if you also want torrents, multi-part web files, browser stream capture and external subtitles in one app."
+        "a": "Pick Seal or YTDLnis if you mostly download from YouTube and want SponsorBlock, full embedded metadata, video editing (in YTDLnis) or custom yt-dlp commands. Pick Maglev if you also want torrents, multi-part web files, browser stream capture and external subtitles in one app."
       },
       {
         "q": "Is Maglev a good alternative to 1DM+ or ADM?",
@@ -1633,8 +1633,8 @@
       "homeGroups": ["Video downloading"],
       "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
       "title": "Maglev vs Seal: honest comparison",
-      "description": "Honest comparison of Maglev and Seal. Both are GPL-3.0 Android yt-dlp apps with no ads. Seal excels at SponsorBlock, metadata, cookies and templates; Maglev adds torrents and web files.",
-      "answer": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding, cookies and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
+      "description": "Honest comparison of Maglev and Seal. Both are GPL-3.0 Android yt-dlp apps with no ads. Seal excels at SponsorBlock, metadata and templates; Maglev adds torrents and web files.",
+      "answer": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
       "sections": [
         {
           "heading": "Where Seal is stronger",
@@ -1676,7 +1676,7 @@
         },
         {
           "q": "Can Maglev download YouTube videos and audio like Seal?",
-          "a": "For single videos, yes: Maglev shows up to 6 qualities plus Audio only using yt-dlp on your phone. Like Seal, Maglev reads playlists and saves MP3. Unlike Seal, it does not run SponsorBlock or custom yt-dlp commands."
+          "a": "For single videos, yes: Maglev shows up to 8 qualities plus Audio only using yt-dlp on your phone. Like Seal, Maglev reads playlists and saves MP3, and it adds sign-in for videos that need your account. Seal adds SponsorBlock and custom yt-dlp commands."
         },
         {
           "q": "Are both Seal and Maglev open source with no ads?",
@@ -1695,7 +1695,7 @@
       "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
       "title": "Maglev vs YTDLnis: honest comparison",
       "description": "Honest comparison of Maglev and YTDLnis. Both are GPL-3.0 Android 7+ yt-dlp apps with no ads. YTDLnis has editing and a terminal; Maglev adds torrents and web files.",
-      "answer": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics, cookies and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
+      "answer": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
       "sections": [
         {
           "heading": "Where YTDLnis is stronger",
@@ -1737,7 +1737,7 @@
         },
         {
           "q": "Does Maglev download YouTube videos like YTDLnis?",
-          "a": "For single videos, yes: share or paste a link and pick from up to 6 qualities or Audio only. Maglev also reads playlists, but it does not cut videos or run custom yt-dlp templates."
+          "a": "For single videos, yes: share or paste a link and pick from up to 8 qualities or Audio only. Maglev also reads playlists and signs in for videos that need your account. YTDLnis adds video cutting and custom yt-dlp templates."
         },
         {
           "q": "Are both YTDLnis and Maglev open source?",

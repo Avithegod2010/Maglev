@@ -48,17 +48,17 @@
     {
       "id": "video-sites",
       "title": "Video links from YouTube, Instagram, X and more",
-      "text": "Paste or share a video page from YouTube, Instagram, X, TikTok and many more sites, or select a link in any app and tap Download with Maglev. Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities plus Audio only. A playlist link lets you tick the videos you want.",
+      "text": "Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, MP3, the sound language and subtitles. A playlist link lets you tick the videos you want.",
       "specs": [
-        "Pick a video quality up to 4K, or save Audio only as M4A or MP3 (Normal, about 190 kbps, or Small, 128 kbps)",
+        "Pick a video quality up to 4K, or save Audio only as M4A or MP3 (Normal, about 190 kbps, or Small, about 130 kbps)",
         "Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones",
-        "An MP3 gets title, uploader and cover art. Video files are saved without embedded metadata",
+        "An MP3 gets title, uploader and cover art, and the site's subtitles can save next to the video",
         "A link from any site yt-dlp can read is tried, not only the big ones",
-        "Keeps the original audio track instead of dubbed tracks, and uses a smaller audio track for 144p and 240p on YouTube",
+        "Pick the sound language when a video has dubs, in its original language or your phone's",
         "Joins separate video and sound files automatically on your phone",
         "Long-press a video in Maglev's browser and tap Download this video",
         "Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails",
-        "Live streams and DRM-protected video cannot be saved, and videos behind a sign-in may ask you to open them in the browser"
+        "Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list"
       ]
     },
     {
@@ -218,7 +218,7 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Paste or share the link, pick from up to 6 qualities or Audio only (as M4A or MP3), and Maglev saves the video. Maglev reads it with yt-dlp on your phone, keeps the original audio track instead of dubbed tracks, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved, and a video behind a sign-in may fail with a prompt to open in the browser. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only or MP3. Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
@@ -226,11 +226,11 @@
     ],
     [
       "Can Maglev download Instagram Reels?",
-      "Public Reels and posts, often yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. Instagram asks many posts for a sign-in, and those may not download. Maglev says \"needs sign-in\" when that happens. See the [Instagram Reels downloader guide](instagram-reels-downloader)."
+      "Yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. See the [Instagram Reels downloader guide](instagram-reels-downloader)."
     ],
     [
       "Can Maglev download X (Twitter) videos?",
-      "Public videos, often yes. Paste or share the post's link, pick a quality, and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so. See the [X (Twitter) video downloader guide](twitter-video-downloader)."
+      "Yes. Paste or share the post's link, pick a quality, and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again. See the [X (Twitter) video downloader guide](twitter-video-downloader)."
     ],
     [
       "Can Maglev download YouTube Shorts?",
@@ -238,7 +238,7 @@
     ],
     [
       "Can Maglev save Instagram, X, Reddit, Vimeo or TikTok videos?",
-      "Yes, for most public videos. Paste or share the link and pick a quality. A video behind a sign-in may not download, and Maglev says so. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads. Protected video never saves, so results vary by site and by video."
+      "Yes, for most videos. Paste or share the link and pick a quality. For a video that needs your account, sign in to the site in Maglev's browser and try again. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads."
     ],
     [
       "Is there an ad-free browser for Android that downloads videos?",

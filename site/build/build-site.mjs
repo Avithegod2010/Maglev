@@ -1112,10 +1112,10 @@ Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
-- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 6 qualities plus Audio only (M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
+- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
 - In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
 - yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Updates > Video sites you can turn this off or allow mobile data.
-- A video behind a sign-in (private accounts, many Instagram posts, age-gated videos) may not download. Maglev says "needs sign-in" and offers to open the page in its browser.
+- Videos that need an account (age-restricted, members-only, many Instagram posts): sign in to the site in Maglev's browser, or import a cookies.txt file, and Maglev uses it for that site only.
 - Maglev never gets around DRM. Live streams and protected video can't be saved.
 - Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later.
 - Install from GitHub Releases, Obtainium or the Orion Store. Maglev is not on Google Play yet.
