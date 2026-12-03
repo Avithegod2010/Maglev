@@ -370,6 +370,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         const base = {
           headers: engineHeaders(picked.video),
           pageUrl: url,
+          fromRead: true,
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };
@@ -622,7 +623,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(picked.ext)}</Text>}
+          trailing={<Text style={styles.ext}>{dotExt(mp3Mode ? 'mp3' : picked.ext)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />

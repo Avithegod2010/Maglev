@@ -28,16 +28,42 @@ export function pickSameOption(info: VideoSiteInfo, name: string): VideoSiteOpti
   return plain.length === 1 ? plain[0] : null;
 }
 
-/** True for a `needs_link` video-site download whose link was refused or expired, with no try in the last hour. */
+/**
+ * True when the page can be read again for this download: it was started from a video-site read (`fromRead`, saved by
+ * the engine), or its page is on a listed video site. A download the browser found on an unlisted site has a page too,
+ * but reading that page could pick another video, so it is not refreshed. Downloads from before the mark was saved
+ * have none and keep the listed-host rule.
+ */
+export function canReadPageAgain(d: Pick<DownloadSnapshot, 'pageUrl' | 'fromRead'>): boolean {
+  if (!d.pageUrl) return false;
+  return d.fromRead === true || isVideoSiteUrl(d.pageUrl);
+}
+
+/** Ids of unlisted-site downloads whose refresh has already failed this session; they say "Paste new link" from then on. */
+const gaveUp = new Set<string>();
+
+/** Remembers that reading the page again did not give a usable link (marked downloads on an unlisted site only). */
+export function noteRefreshFailed(d: Pick<DownloadSnapshot, 'id' | 'pageUrl'>): void {
+  if (d.pageUrl && !isVideoSiteUrl(d.pageUrl)) gaveUp.add(d.id);
+}
+
+/** The refresh worked, so the next expiry may try again. */
+export function noteRefreshWorked(id: string): void {
+  gaveUp.delete(id);
+}
+
+/** True for a `needs_link` download we can read again, whose link was refused or expired, with no try in the last hour. */
 export function shouldRefresh(d: DownloadSnapshot, lastTryMs: number | undefined, nowMs: number): boolean {
   if (d.state !== 'needs_link') return false;
   const code = d.error?.code;
   if (code !== 'LINK_REFUSED' && code !== 'LINK_EXPIRED') return false;
-  if (!d.pageUrl || !isVideoSiteUrl(d.pageUrl)) return false;
+  if (!canReadPageAgain(d)) return false;
   return lastTryMs === undefined || nowMs - lastTryMs >= REFRESH_COOLDOWN_MS;
 }
 
 /** True when the card and sheet should offer "Get a fresh link" instead of "Paste new link". */
 export function offersFreshLink(d: DownloadSnapshot): boolean {
+  // An unlisted site that already gave no link has nothing more to offer than a pasted one.
+  if (gaveUp.has(d.id)) return false;
   return shouldRefresh(d, undefined, 0);
 }

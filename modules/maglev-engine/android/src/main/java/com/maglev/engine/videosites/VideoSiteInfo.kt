@@ -29,7 +29,10 @@ object VideoSiteInfo {
         val stream: String? = null,
     )
 
-    data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
+    data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
+        /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */
+        val soundName: String? = null,
+    )
 
     const val MAX_QUALITIES = 8
     /** The tallest height the list offers. The default quality stays 1080p: a taller row is only taken when picked. */
@@ -327,8 +330,23 @@ object VideoSiteInfo {
             }
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
+        // The sound track the rows use, named when the video has more than one (the same rule as `showSoundLanguage` on the
+        // Download options screen). A track is a language, with audio description as its own.
+        fun trackKey(c: Cand): String {
+            val lang = (str(c.f, "language") ?: "").trim().lowercase()
+            val base = lang.ifEmpty { rankOf(c)?.let { "rank$it" } ?: "default" }
+            return if (description(c)) "$base#ad" else base
+        }
+        val trackGroups = if (ranked) savableAudio.groupBy { trackKey(it) } else emptyMap()
+        val chosenLead = phoneLead ?: pool0.firstOrNull { !description(it) } ?: pool0.firstOrNull()
+        val soundName = if (trackGroups.size > 1 && chosenLead != null) {
+            val first = trackGroups[trackKey(chosenLead)]?.minByOrNull { it.index }
+            first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { "Track ${it.index + 1}" } }
+        } else {
+            null
+        }
         return Info(
-            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options,
+            (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
         )
     }
 
@@ -384,6 +402,8 @@ object VideoSiteInfo {
         val opts = LinkedHashMap<String, Any?>()
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
+        // Every caller adds from a read, so the download can be read again for a fresh link on any site.
+        opts["fromRead"] = true
         opts["name"] = fileName(info, o)
         if (folder != null) opts["folder"] = folder
         val a = o.audio
@@ -421,6 +441,34 @@ object VideoSiteInfo {
         var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
         var v = n / 1024.0.pow(i)
         if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) "%.0f".format(v) else "%.1f".format(v)} ${units[i]}"
+        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
+    }
+
+    /** Names for the codes sites use, as `LANGUAGE_NAMES` in utils/videoSites.ts (the app has no Intl.DisplayNames). */
+    private val LANGUAGE_NAMES = mapOf(
+        "ar" to "Arabic", "bn" to "Bengali", "cs" to "Czech", "da" to "Danish", "de" to "German", "el" to "Greek", "en" to "English", "es" to "Spanish",
+        "fa" to "Persian", "fi" to "Finnish", "fil" to "Filipino", "fr" to "French", "he" to "Hebrew", "hi" to "Hindi", "hu" to "Hungarian",
+        "id" to "Indonesian", "it" to "Italian", "ja" to "Japanese", "kn" to "Kannada", "ko" to "Korean", "ml" to "Malayalam", "mr" to "Marathi",
+        "ms" to "Malay", "nl" to "Dutch", "no" to "Norwegian", "pa" to "Punjabi", "pl" to "Polish", "pt" to "Portuguese", "ro" to "Romanian",
+        "ru" to "Russian", "sv" to "Swedish", "ta" to "Tamil", "te" to "Telugu", "th" to "Thai", "tr" to "Turkish", "uk" to "Ukrainian", "ur" to "Urdu",
+        "vi" to "Vietnamese", "zh" to "Chinese",
+    )
+
+    /** As `languageName` in utils/videoSites.ts: "es-419" is "Spanish (Latin America)", an unknown code stays as it is, nothing is "". */
+    fun languageName(code: String?): String {
+        val c = (code ?: "").trim()
+        if (c.isEmpty()) return ""
+        val parts = c.lowercase().replace('_', '-').split('-')
+        val rest = parts.drop(1)
+        val regional = when {
+            parts[0] == "zh" && (rest.contains("hant") || rest.any { it == "tw" || it == "hk" || it == "mo" }) -> "Chinese (Traditional)"
+            parts[0] == "zh" && (rest.contains("hans") || rest.any { it == "cn" || it == "sg" }) -> "Chinese (Simplified)"
+            parts[0] == "pt" && rest.contains("br") -> "Portuguese (Brazil)"
+            parts[0] == "pt" && rest.contains("pt") -> "Portuguese (Portugal)"
+            parts[0] == "es" && rest.contains("419") -> "Spanish (Latin America)"
+            parts[0] == "es" && rest.contains("es") -> "Spanish (Spain)"
+            else -> null
+        }
+        return regional ?: LANGUAGE_NAMES[c.lowercase().split('-')[0]] ?: c
     }
 }

@@ -325,7 +325,7 @@ class QuickShareActivity : Activity() {
         var i = (ln(bytes.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
         var v = bytes / 1024.0.pow(i)
         if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) "%.0f".format(v) else "%.1f".format(v)} ${units[i]}"
+        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
     }
 
     private fun render() {
