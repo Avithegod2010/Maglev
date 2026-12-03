@@ -182,6 +182,23 @@ check('the APK carries the seven filter lists, fetched at build time', () => {
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });
 
+check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s own lists are trusted', () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  assert(/^[0-9a-f]{40}$/.test(lock.ubo.commit) && /^[0-9a-f]{40}$/.test(lock.brave.commit), 'both sources are pinned to a commit');
+  const script = read('scripts/build-filter-resources.js');
+  assert(script.includes('filter-resources.lock.json'), 'the build reads the lock');
+  assert(read('.gitignore').includes('assets/filter-resources.json'), 'the built resources are not committed');
+  for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release-apk.yml']) {
+    assert(read(wf).includes('node scripts/build-filter-resources.js'), `${wf} builds them`);
+  }
+  const catalog = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterCatalog.kt`);
+  const trusted = /val trustedIds: Set<String> = setOf\(([^)]*)\)/.exec(catalog);
+  assert(trusted, 'FilterCatalog names its trusted ids');
+  const ids = [...trusted[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort().join(',');
+  assert(ids === ['ubo-badware', 'ubo-filters', 'ubo-privacy', 'ubo-quick-fixes', 'ubo-unbreak'].join(','), `only the five uBO lists are trusted, got ${ids}`);
+  assert(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`).includes('"trusted", id in FilterCatalog.trustedIds'), 'compile marks them');
+});
+
 check('Kotlin unit tests exist for the pure files', () => {
   for (const t of ['BlocklistTest', 'FoundClassifierTest', 'LocalHostTest']) {
     assert(fs.existsSync(path.join(ROOT, `${ENGINE}/android/src/test/java/com/maglev/engine/browser/${t}.kt`)), t);

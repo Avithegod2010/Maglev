@@ -41,6 +41,13 @@ object FilterCatalog {
         FilterList("stevenblack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "hosts", false, GitHubSource("StevenBlack/hosts", "master", "hosts"), 20_000),
     )
 
+    /**
+     * The lists whose rules may inject a scriptlet that needs the trusted permission (cookie and storage access): the five
+     * uBlock Origin lists Maglev ships, by id. A list the user adds, or any list under another id, never gets it, so a
+     * hijacked list host can't reach those scriptlets (design: "Risks").
+     */
+    val trustedIds: Set<String> = setOf("ubo-filters", "ubo-privacy", "ubo-badware", "ubo-unbreak", "ubo-quick-fixes")
+
     val bundledIds: Set<String> = builtIn.filter { it.bundled }.map { it.id }.toSet()
 
     /** Lists the blocked page names first when several hold a rule for the same address: the most specific reason. */

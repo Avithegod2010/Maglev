@@ -11,6 +11,7 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "@expo-google-fonts/silkscreen", version: "0.4.2", license: "MIT AND OFL-1.1", url: "https://github.com/expo/google-fonts/tree/HEAD/font-packages/silkscreen" },
   { name: "@expo-google-fonts/space-mono", version: "0.4.2", license: "MIT AND OFL-1.1", url: "https://github.com/expo/google-fonts/tree/HEAD/font-packages/space-mono" },
   { name: "@shopify/flash-list", version: "2.3.3", license: "MIT", url: "https://github.com/Shopify/flash-list" },
+  { name: "adblock-resources (Brave)", version: "8e4c556", license: "MPL-2.0", url: "https://github.com/brave/adblock-resources" },
   { name: "adblock-rust", version: "0.13.6", license: "MPL-2.0", url: "https://github.com/brave/adblock-rust" },
   { name: "EasyList and EasyPrivacy", version: "daily", license: "GPL-3.0-or-later", url: "https://easylist.to/" },
   { name: "expo", version: "58.0.26", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo" },
@@ -48,4 +49,5 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "react-native-worklets", version: "0.13.1", license: "MIT", url: "https://github.com/software-mansion/react-native-reanimated/tree/HEAD/packages/react-native-worklets" },
   { name: "StevenBlack hosts", version: "daily", license: "MIT", url: "https://github.com/StevenBlack/hosts" },
   { name: "uBlock Origin's filter lists", version: "daily", license: "GPL-3.0", url: "https://github.com/uBlockOrigin/uAssets" },
+  { name: "uBlock Origin's redirect resources", version: "1.77.4", license: "GPL-3.0", url: "https://github.com/gorhill/uBlock" },
 ];

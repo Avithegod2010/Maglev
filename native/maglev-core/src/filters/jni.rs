@@ -176,3 +176,59 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersHiddenIds(
     };
     reply(&mut env, &out)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersResources(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &path) {
+        Some(p) => guarded(|| {
+            envelope(super::load_resources(&p).map(|n| serde_json::json!({ "count": n })))
+        }),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersRedirect(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    source_url: JString,
+    kind: JString,
+    method: JString,
+) -> jstring {
+    let args = (
+        read_str(&mut env, &url),
+        read_str(&mut env, &source_url),
+        read_str(&mut env, &kind),
+        read_str(&mut env, &method),
+    );
+    let out = match args {
+        (Some(u), Some(s), Some(k), Some(m)) => guarded(|| {
+            ok_envelope(&serde_json::json!({ "redirect": super::redirect(&u, &s, &k, &m) }))
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersRewrite(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    source_url: JString,
+) -> jstring {
+    let args = (read_str(&mut env, &url), read_str(&mut env, &source_url));
+    let out = match args {
+        (Some(u), Some(s)) => guarded(|| {
+            ok_envelope(&serde_json::json!({ "url": super::rewrite(&u, &s) }))
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}

@@ -1,0 +1,4 @@
+{
+  "ubo": { "tag": "1.77.4", "commit": "107ff911f2c091fb38ef9b3d3c7e84e2d0eb18fa", "licence": "GPL-3.0" },
+  "brave": { "commit": "8e4c556900a2d847f178bd7d0c4d5f31745a603b", "licence": "MPL-2.0" }
+}

@@ -285,6 +285,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
         id: "easylist".into(),
         path: list.to_string_lossy().into(),
         format: "standard".into(),
+        trusted: false,
     }];
 
     assert_eq!(
@@ -372,6 +373,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
         id: "x".into(),
         path: dir.join("nope.txt").to_string_lossy().into(),
         format: String::new(),
+        trusted: false,
     }];
     assert_eq!(
         compile_to_file(10, &missing, &dir.join("e4.bin").to_string_lossy())
@@ -542,4 +544,110 @@ fn cosmetic_answers_survive_the_engine_file() {
         .hide
         .iter()
         .any(|s| s == ".ad-box"));
+}
+
+fn b64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn js(name: &str, body: &str) -> Resource {
+    Resource {
+        name: name.to_string(),
+        aliases: vec![],
+        kind: adblock::resources::ResourceType::Mime(adblock::resources::MimeType::ApplicationJavascript),
+        content: b64(body.as_bytes()),
+        dependencies: vec![],
+        permission: PermissionMask::default(),
+    }
+}
+
+#[test]
+fn a_trusted_scriptlet_runs_only_from_a_trusted_list() {
+    let text = "example.com##+js(trusted-thing)\n";
+    let mut privileged = js("trusted-thing.js", "window.__t = 1;");
+    privileged.permission = TRUSTED;
+    let lists = [("ubo-filters", text, "standard")];
+
+    let mut yours = compile_texts_trusted(&lists, &[]);
+    yours.use_resources([privileged.clone()]);
+    assert!(cosmetic_with(&yours, "https://example.com/").script.is_empty());
+
+    let mut ours = compile_texts_trusted(&lists, &["ubo-filters"]);
+    ours.use_resources([privileged]);
+    assert!(cosmetic_with(&ours, "https://example.com/").script.contains("__t"));
+}
+
+#[test]
+fn an_unprivileged_scriptlet_runs_from_any_list() {
+    let mut e = compile_texts(&[("mine", "example.com##+js(plain)\n", "standard")]);
+    e.use_resources([js("plain.js", "window.__p = 1;")]);
+    assert!(cosmetic_with(&e, "https://example.com/").script.contains("__p"));
+    // Not loaded: no script, and no failure.
+    let none = compile_texts(&[("mine", "example.com##+js(plain)\n", "standard")]);
+    assert!(cosmetic_with(&none, "https://example.com/").script.is_empty());
+}
+
+#[test]
+fn redirect_rules_answer_with_the_resource_as_a_data_url() {
+    let mut e = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
+    e.use_resources([js("noop.js", "(function(){})()")]);
+    let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET");
+    assert!(got.expect("a redirect").starts_with("data:application/javascript;base64,"));
+    // Still a plain block when no resource is loaded, and nothing for a request no rule matches.
+    let bare = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
+    assert_eq!(redirect_with(&bare, "https://r.example/x.js", "https://news.example/", "script", "GET"), None);
+    assert!(blocks(&bare, "https://r.example/x.js", "https://news.example/", "script"));
+    assert_eq!(redirect_with(&e, "https://r.example/other.js", "https://news.example/", "script", "GET"), None);
+}
+
+#[test]
+fn removeparam_rewrites_a_navigation() {
+    let e = compile_texts(&[("l", "||p.example^$removeparam=utm_source\n", "standard")]);
+    assert_eq!(
+        rewrite_with(&e, "https://p.example/page?utm_source=x&a=2", "https://p.example/page?utm_source=x&a=2"),
+        Some("https://p.example/page?a=2".to_string())
+    );
+    assert_eq!(rewrite_with(&e, "https://p.example/page?a=2", "https://p.example/page?a=2"), None);
+    assert_eq!(rewrite_with(&e, "https://other.example/?utm_source=x", "https://other.example/?utm_source=x"), None);
+}
+
+#[test]
+fn websocket_rules_block_websocket_requests() {
+    let e = compile_texts(&[("l", "||ads.example^$websocket\n", "standard")]);
+    assert!(blocks(&e, "wss://ads.example/feed", "https://news.example/", "websocket"));
+    assert!(!blocks(&e, "https://ads.example/x.js", "https://news.example/", "script"));
+}
+
+#[test]
+fn resources_json_loads_and_is_used_by_new_engines() {
+    let dir = std::env::temp_dir().join(format!("maglev-res-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("res.json");
+    // adblock-rust's own shape; the content is base64 of `window.__r = 1;`.
+    fs::write(
+        &path,
+        r#"[{"name":"loaded.js","aliases":[],"kind":{"mime":"application/javascript"},"content":"d2luZG93Ll9fciA9IDE7"}]"#,
+    )
+    .unwrap();
+    assert_eq!(load_resources(&path.to_string_lossy()).unwrap(), 1);
+    let e = compile_texts(&[("l", "example.com##+js(loaded)\n", "standard")]);
+    assert!(cosmetic_with(&e, "https://example.com/").script.contains("__r"));
+    // Another file: refused, and the loaded ones stay.
+    fs::write(dir.join("bad.json"), "not json").unwrap();
+    assert!(load_resources(&dir.join("bad.json").to_string_lossy()).is_err());
+    assert!(cosmetic_with(&compile_texts(&[("l", "example.com##+js(loaded)\n", "standard")]), "https://example.com/").script.contains("__r"));
+    *RESOURCES.lock() = None;
+    let _ = fs::remove_dir_all(&dir);
 }

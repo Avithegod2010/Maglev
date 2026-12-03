@@ -102,4 +102,8 @@ object NativeCore {
     // Element hiding (phase 2). Pure reads of the engine in use, safe on any thread.
     @JvmStatic external fun nativeFiltersCosmetic(url: String): String
     @JvmStatic external fun nativeFiltersHiddenIds(classesJson: String, idsJson: String, exceptionsJson: String): String
+    // Scriptlets and redirects (phase 3).
+    @JvmStatic external fun nativeFiltersResources(path: String): String
+    @JvmStatic external fun nativeFiltersRedirect(url: String, sourceUrl: String, type: String, method: String): String
+    @JvmStatic external fun nativeFiltersRewrite(url: String, sourceUrl: String): String
 }

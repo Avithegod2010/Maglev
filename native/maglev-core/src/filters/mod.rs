@@ -29,6 +29,7 @@ use adblock::lists::{
     parse_filter, FilterFormat, FilterParseError, FilterSet, ParseOptions, RuleTypes,
 };
 use adblock::request::Request;
+use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use arc_swap::ArcSwapOption;
 use parking_lot::Mutex;
@@ -80,7 +81,14 @@ pub struct ListSpec {
     pub path: String,
     #[serde(default)]
     pub format: String,
+    /// A list Maglev ships itself (uBO's own lists). Only these may use scriptlets that need the "trusted" permission.
+    #[serde(default)]
+    pub trusted: bool,
 }
+
+/// The one permission bit Maglev uses: a scriptlet marked `requiresTrust` in uBO's resources carries it, and only a
+/// list parsed with it may inject that scriptlet. A custom list the user added is never given it.
+pub const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 
 fn format_of(name: &str) -> FilterFormat {
     if name.eq_ignore_ascii_case("hosts") {
@@ -90,12 +98,15 @@ fn format_of(name: &str) -> FilterFormat {
     }
 }
 
-fn parse_options(format: FilterFormat) -> ParseOptions {
-    // Permissions stay at the default (none): no list is trusted with a privileged scriptlet before phase 3.
+fn parse_options(format: FilterFormat, trusted: bool) -> ParseOptions {
     ParseOptions {
         format,
         rule_types: RuleTypes::All,
-        ..ParseOptions::default()
+        permissions: if trusted {
+            TRUSTED
+        } else {
+            PermissionMask::default()
+        },
     }
 }
 
@@ -112,12 +123,44 @@ fn read_text(path: &str) -> Result<String, FilterError> {
 
 /// Builds an engine from list texts that are already in memory: `(id, text, format)`.
 pub fn compile_texts(lists: &[(&str, &str, &str)]) -> Engine {
+    compile_texts_trusted(lists, &[])
+}
+
+/// Same, with the lists named in `trusted` parsed with the trusted permission.
+pub fn compile_texts_trusted(lists: &[(&str, &str, &str)], trusted: &[&str]) -> Engine {
     let mut set = FilterSet::new(false);
-    for (_, text, format) in lists {
+    for (id, text, format) in lists {
         let f = format_of(format);
-        set.add_filter_list(preprocess::preprocess(text), parse_options(f));
+        set.add_filter_list(preprocess::preprocess(text), parse_options(f, trusted.contains(id)));
     }
-    Engine::new_with_filter_set(set)
+    let mut engine = Engine::new_with_filter_set(set);
+    use_loaded_resources(&mut engine);
+    engine
+}
+
+/// The scriptlet and redirect resources Kotlin loaded from the APK (`load_resources`). An engine doesn't keep them in
+/// its file, so each engine, compiled or read back, gets them again.
+static RESOURCES: Mutex<Option<Arc<Vec<Resource>>>> = Mutex::new(None);
+
+fn use_loaded_resources(engine: &mut Engine) {
+    let loaded = RESOURCES.lock().clone();
+    if let Some(r) = loaded {
+        engine.use_resources(r.iter().cloned());
+    }
+}
+
+/// Reads `[Resource]` JSON (adblock-rust's own shape: `name`, `aliases`, `kind`, base64 `content`, `dependencies`,
+/// `permission`) and keeps it for every engine built or loaded from now on. Returns how many it holds.
+pub fn load_resources(path: &str) -> Result<usize, FilterError> {
+    let bytes = fs::read(path).map_err(|_| {
+        FilterError::new("FILTERS_UNREADABLE", "The filter resources couldn't be read.")
+    })?;
+    let list: Vec<Resource> = serde_json::from_slice(&bytes).map_err(|_| {
+        FilterError::new("FILTERS_UNREADABLE", "The filter resources couldn't be read.")
+    })?;
+    let n = list.len();
+    *RESOURCES.lock() = Some(Arc::new(list));
+    Ok(n)
 }
 
 /// Maglev's engine file: magic, the adblock version line, then adblock-rust's own bytes (which carry their
@@ -147,6 +190,7 @@ pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     }
     let mut engine = Engine::default();
     engine.deserialize(&rest[nl + 1..]).map_err(|_| format())?;
+    use_loaded_resources(&mut engine);
     Ok(engine)
 }
 
@@ -206,7 +250,12 @@ pub fn compile_to_file(
             .zip(texts.iter())
             .map(|(s, t)| (s.id.as_str(), t.as_str(), s.format.as_str()))
             .collect();
-        compile_texts(&lists)
+        let trusted: Vec<&str> = specs
+            .iter()
+            .filter(|s| s.trusted)
+            .map(|s| s.id.as_str())
+            .collect();
+        compile_texts_trusted(&lists, &trusted)
     };
     // The texts can be large; free them before the engine is written and read back.
     drop(texts);
@@ -294,6 +343,39 @@ pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
     }
 }
 
+/// The body to serve in place of a blocked request, as a `data:` URL, when the matching rule is a `$redirect` or
+/// `$redirect-rule` whose resource is loaded. `None` for a plain block, an allowed request, or a missing resource.
+pub fn redirect_with(engine: &Engine, url: &str, source: &str, kind: &str, method: &str) -> Option<String> {
+    let req = Request::new(url, source, kind, if method.is_empty() { "GET" } else { method }).ok()?;
+    let r = engine.check_network_request(&req);
+    if r.should_block() {
+        r.redirect
+    } else {
+        None
+    }
+}
+
+pub fn redirect(url: &str, source: &str, kind: &str, method: &str) -> Option<String> {
+    ACTIVE
+        .load_full()
+        .and_then(|e| redirect_with(&e, url, source, kind, method))
+}
+
+/// The address a main-frame navigation should go to instead, when a `$removeparam` rule strips something. `None` when
+/// the address stays as it is (or the request is blocked, which is judged elsewhere).
+pub fn rewrite_with(engine: &Engine, url: &str, source: &str) -> Option<String> {
+    let req = Request::new(url, source, "document", "GET").ok()?;
+    let r = engine.check_network_request(&req);
+    if r.should_block() {
+        return None;
+    }
+    r.rewritten_url.filter(|u| u != url)
+}
+
+pub fn rewrite(url: &str, source: &str) -> Option<String> {
+    ACTIVE.load_full().and_then(|e| rewrite_with(&e, url, source))
+}
+
 /// What a frame needs to hide things: the answer to `nativeFiltersCosmetic`.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Cosmetic {
@@ -307,6 +389,9 @@ pub struct Cosmetic {
     pub exceptions: Vec<String>,
     /// A `$generichide` exception matches: the page asks for no generic selectors.
     pub generichide: bool,
+    /// The scriptlets to run in the page's world before its own scripts, as one piece of JavaScript. Empty when none
+    /// match or when the resources they need aren't loaded.
+    pub script: String,
 }
 
 fn sorted(set: HashSet<String>) -> Vec<String> {
@@ -315,8 +400,7 @@ fn sorted(set: HashSet<String>) -> Vec<String> {
     v
 }
 
-/// The cosmetic resources of one address against an engine. Scriptlets (`injected_script`) are left out until the
-/// resources that make them work are shipped.
+/// The cosmetic resources of one address against an engine.
 pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
     let r = engine.url_cosmetic_resources(url);
     Cosmetic {
@@ -325,6 +409,7 @@ pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
         procedural: sorted(r.procedural_actions),
         exceptions: sorted(r.exceptions),
         generichide: r.generichide,
+        script: r.injected_script,
     }
 }
 

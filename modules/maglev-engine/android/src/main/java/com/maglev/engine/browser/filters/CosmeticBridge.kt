@@ -42,6 +42,7 @@ class CosmeticBridge(
     private var cacheSerial = -1L
     private val urlCalls = Window(MAX_URL_CALLS)
     private val idCalls = Window(MAX_ID_CALLS)
+    private val socketCalls = Window(MAX_SOCKET_CALLS)
 
     /**
      * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
@@ -73,6 +74,19 @@ class CosmeticBridge(
     /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
     @JavascriptInterface
     fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions)
+
+    /**
+     * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
+     * page's switch like everything else here; false when blocking is off, no engine is in use, or the cap is hit.
+     */
+    @JavascriptInterface
+    fun blockSocket(url: String?, pageUrl: String?): Boolean {
+        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
+        if (!socketCalls.take()) return false
+        val host = pageHost()
+        if (host == null || !blockingFor(host)) return false
+        return FilterStore.check(url, pageUrl, "websocket", "GET") == 1
+    }
 
     internal fun answerUrl(url: String?, top: Boolean): String {
         if (url == null || url.length > MAX_URL_CHARS || !urlCalls.take()) return EMPTY
@@ -153,6 +167,8 @@ class CosmeticBridge(
         out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
         out.put("exceptions", capped(raw.optJSONArray("exceptions"), MAX_SELECTORS))
         out.put("generichide", raw.optBoolean("generichide"))
+        // A script over its own cap is left out; the CSS and the rest still go.
+        raw.optString("script").takeIf { it.isNotEmpty() && it.length <= MAX_SCRIPT_CHARS }?.let { out.put("script", it) }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
         return if (s.length > MAX_REPLY_CHARS) EMPTY else s
@@ -189,6 +205,8 @@ class CosmeticBridge(
         const val MAX_REPLY_CHARS = 256 * 1024
         const val MAX_ARG_CHARS = 64 * 1024
         const val MAX_URL_CHARS = 2048
+        const val MAX_SCRIPT_CHARS = 192 * 1024
+        const val MAX_SOCKET_CALLS = 100
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120
         const val WINDOW_MS = 10_000L

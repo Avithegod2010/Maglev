@@ -3,6 +3,7 @@ package com.maglev.engine.browser
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -1595,11 +1596,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (host != null && blockingOn(page)) {
                 val type = RequestType.guess(false, request.requestHeaders, url)
                 val source = docUrl ?: page?.let { "https://$it/" } ?: url
-                if (FilterStore.check(url, source, type, request.method ?: "GET") == 1) {
+                val method = request.method ?: "GET"
+                if (FilterStore.check(url, source, type, method) == 1) {
                     blockedPage.incrementAndGet()
                     blockedTotal.incrementAndGet()
                     scheduleFlush()
-                    return emptyResponse()
+                    // A `$redirect` rule answers with its resource; any other block is an empty response.
+                    return RedirectResponse.responseFor(url, source, type, method) ?: emptyResponse()
                 }
             }
             noteNetwork(url, request.requestHeaders)
@@ -1656,6 +1659,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Like Chrome's HTTPS-Upgrades: a redirect hop stays inside the pending try; any other new navigation replaces it.
             val pending = upgrade
             val url = uri.toString()
+            // `$removeparam`: a GET navigation to a page with blocking on loads the address without the tracking parameters.
+            // Only the main frame: a WebView can't send a subresource anywhere else. Nothing waits here, this is the UI thread.
+            if ((scheme == "http" || scheme == "https") && (request.method ?: "GET").equals("GET", ignoreCase = true) && blockingOn(uri.host)) {
+                val clean = FilterStore.rewriteUrl(url, url)
+                if (clean != null) {
+                    redirectInFlight = false
+                    mainHandler.post { if (!destroyed) webView.loadUrl(clean) }
+                    return true
+                }
+            }
             if (scheme == "http") {
                 if (request.isRedirect && pending != null) {
                     if (pending.hosts.any { HttpsFirst.isLoop(it, url) } || url in pending.seen) {

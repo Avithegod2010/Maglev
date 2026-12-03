@@ -497,6 +497,16 @@ Phase 2 as built (`CosmeticBridge.kt`, `CosmeticScripts.kt`, `nativeFiltersCosme
 - A `WebSocket` wrapper scriptlet for `$websocket` rules. Main-frame `$removeparam` in `shouldOverrideUrlLoading`.
 - Rough size: 2 to 3 weeks, then upkeep as uBO adds scriptlets.
 
+Phase 3 as built (see [engine-boundary.md](../engine-boundary.md)), and what is not done:
+- Resources: `scripts/build-filter-resources.js` builds `filter-resources.json` in CI from uBO 1.77.4's redirect resources (read as text, never run) and brave/adblock-resources `dist/resources.json`, both pinned to a commit in `scripts/filter-resources.lock.json`. Rust keeps them (`nativeFiltersResources`) and gives them to every engine compiled or loaded.
+- **Not done: uBO's own scriptlets** (`set-constant`, `abort-on-property-read`, and the rest). brave/adblock-resources holds only Brave's 34 scriptlets. uBO's are an ES-module graph (`src/js/resources/scriptlets.js`) that adblock-rust 0.13.6 can't read directly (its assembler reads the old templated format and is deprecated), so they need a converter checked on a phone. Until then a list's `+js(set-constant, ...)` injects nothing; the pipeline, the permission rule, the injection and the tests are in place for when that file exists.
+- Scriptlets run in the page's world through the same start script, with `(0, eval)` and a `<script>` element as the fallback; a page whose CSP forbids both runs without them.
+- Privileged scriptlets: `ListSpec.trusted` is true only for the five uBO list ids (`FilterCatalog.trustedIds`); adblock-rust's `PermissionMask` bit 1 is the trusted permission, and a custom list never has it.
+- `$redirect` answers with the resource body, `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin` (`RedirectResponse`).
+- `$websocket`: the start script wraps `window.WebSocket` and asks `MaglevFilters.blockSocket`; judged by the frame's address as the source.
+- Main-frame `$removeparam` in `shouldOverrideUrlLoading` (GET, blocking on, loads the stripped address).
+- Licences: uBO (GPL-3.0) matches Maglev's GPL-3.0; brave/adblock-resources is MPL-2.0 (section 3.3 allows it inside a GPL-3.0 work); both are in About through `scripts/gen-licenses.js`.
+
 ## Phase 1 phone checks
 
 Phase 1 is done when each of these passes on a real phone (Android 16, plus one 2 GB phone for the measurements) and the evidence is in the PR. Maestro flows are stale, so these are device scripts under `scripts/device/` or written steps with logcat output.
