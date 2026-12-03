@@ -294,9 +294,11 @@ object SafStorageManager {
 
         if (!renameSupported(context, tmp.uri)) {
             removeTemp(context, tmpKey)
-            onTarget?.invoke(first)
-            clearTarget(first)?.let { return CopyOutcome(it, null, null) }
-            return writeDirect(context, dir, first, source)
+            return synchronized(lockFor(dir.uri)) {
+                onTarget?.invoke(first)
+                clearTarget(first)?.let { return CopyOutcome(it, null, null) }
+                writeDirect(context, dir, first, source)
+            }
         }
 
         val err = writeVerified(context, tmp, source, first)
@@ -305,35 +307,40 @@ object SafStorageManager {
             return CopyOutcome(err, null, null)
         }
 
-        // The temp now holds every byte. From here it is deleted only once the final name holds them too.
-        val target = targetName()
-        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target)
-        onTarget?.invoke(target)
-        clearTarget(target)?.let {
-            // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
-            removeTemp(context, tmpKey)
-            return CopyOutcome(it, null, null)
-        }
-        val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
-        if (renamed != null) {
+        // Name choice, clearing the old file and the rename run under one lock per folder, so two copies that finish
+        // with the same name cannot pick the same free name or delete the file the other just placed. The byte copy
+        // above stays outside it.
+        return synchronized(lockFor(dir.uri)) {
+            // The temp now holds every byte. From here it is deleted only once the final name holds them too.
+            val target = targetName()
+            if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target)
+            onTarget?.invoke(target)
+            clearTarget(target)?.let {
+                // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
+                removeTemp(context, tmpKey)
+                return CopyOutcome(it, null, null)
+            }
+            val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
+            if (renamed != null) {
+                StorageManager.forgetTemp(context, tmpKey)
+                return CopyOutcome(null, renamed, DocumentFile.fromSingleUri(context, renamed)?.name ?: target)
+            }
+            // A provider can fail the call after doing the rename: the temp then already has its final name.
+            val now = DocumentFile.fromSingleUri(context, tmp.uri)
+            if (now?.name != null && !SafCopyTemp.isTempName(now.name)) {
+                StorageManager.forgetTemp(context, tmpKey)
+                return CopyOutcome(null, now.uri, now.name)
+            }
+            val direct = writeDirect(context, dir, target, source)
+            if (direct.error == null) {
+                removeTemp(context, tmpKey)
+                return direct
+            }
+            // Neither the rename nor a direct write worked. The verified temp stays so the bytes are not lost, and it is
+            // taken off the startup cleanup record so nothing deletes it behind the user's back.
             StorageManager.forgetTemp(context, tmpKey)
-            return CopyOutcome(null, renamed, DocumentFile.fromSingleUri(context, renamed)?.name ?: target)
+            return CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as ${tmp.name}.", null, null)
         }
-        // A provider can fail the call after doing the rename: the temp then already has its final name.
-        val now = DocumentFile.fromSingleUri(context, tmp.uri)
-        if (now?.name != null && !SafCopyTemp.isTempName(now.name)) {
-            StorageManager.forgetTemp(context, tmpKey)
-            return CopyOutcome(null, now.uri, now.name)
-        }
-        val direct = writeDirect(context, dir, target, source)
-        if (direct.error == null) {
-            removeTemp(context, tmpKey)
-            return direct
-        }
-        // Neither the rename nor a direct write worked. The verified temp stays so the bytes are not lost, and it is
-        // taken off the startup cleanup record so nothing deletes it behind the user's back.
-        StorageManager.forgetTemp(context, tmpKey)
-        return CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as ${tmp.name}.", null, null)
     }
 
     /**
