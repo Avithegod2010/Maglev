@@ -133,12 +133,24 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
 }
 
 /**
- * How far an MP3 conversion is, 0 to 1, or null when there is no real number. The engine reports thousandths and
- * holds at 990 until the file is copied and renamed, so 990 and up (and an unknown value) are not progress.
+ * True while a download is turning its sound into an MP3: from the moment its parts are in, until the engine has the
+ * finished file. The whole stretch says "Making MP3…", so the row never falls back to a bare "Finishing" in the middle.
+ */
+export function isMakingMp3(d: DownloadSnapshot): boolean {
+  return d.state === 'verifying' && !!d.audioConvert && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
+}
+
+/** The engine's mark for "the file is in place, waiting for the engine to take it" (thousandths). */
+const MUX_DONE = 1000;
+
+/**
+ * How far an MP3 conversion is, 0 to 1, or null when there is no real number yet (the conversion has not reported, or
+ * it is done and the engine is taking the file). The engine reports thousandths for the whole conversion: the decode
+ * and encode, then the copy out of app storage; 1000 means the file is in place.
  */
 export function audioConvertFraction(d: DownloadSnapshot): number | null {
-  if (d.state !== 'verifying' || !d.audioConvert) return null;
-  return typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < 990 ? d.muxProgress / 1000 : null;
+  if (!isMakingMp3(d)) return null;
+  return typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < MUX_DONE ? d.muxProgress / 1000 : null;
 }
 
 /** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. A conversion with a real percent is not. */
@@ -283,13 +295,15 @@ export function downloadStatus(
       return held(reasonFor(d.pausedBy, ctx)?.short ?? 'Paused', 'muted');
     }
     case 'verifying': {
-      // An MP3 conversion reports how far it is (thousandths). The engine holds at 990 until the file is copied and
-      // renamed, and an unknown value is not a number, so both of those say Finishing.
-      const converting = audioConvertFraction(d);
-      if (converting !== null) {
-        return mk('Making MP3…', 'muted', Math.floor(Math.round(converting * 1000) / 10), d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+      // An MP3 conversion says so for its whole length. The percent shows once the conversion has reported one; before
+      // that, and when the number is unknown, the bar loops with no number. Only the last moment, with the file in
+      // place and the engine about to take it, says Finishing.
+      const size = d.size && d.size > 0 ? formatBytes(d.size) : '—';
+      if (isMakingMp3(d)) {
+        const converting = audioConvertFraction(d);
+        return mk('Making MP3…', 'muted', converting === null ? null : Math.floor(Math.round(converting * 1000) / 10), size, 'size');
       }
-      return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+      return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);

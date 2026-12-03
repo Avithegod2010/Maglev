@@ -664,7 +664,7 @@ export interface DownloadSnapshot {
   extractAudio?: boolean;
   /** Set when the download's sound is converted after downloading. Only MP3 exists. `kbps` 0 is variable bit rate. */
   audioConvert?: { format: 'mp3'; kbps: number; title: string; artist: string; coverPath: string } | null;
-  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Finishing" with no number). */
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
   muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
