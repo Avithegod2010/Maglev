@@ -4402,7 +4402,13 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let id = resolved.info_hash.clone();
-            engine.meta.lock().insert(&id, TorrentMeta { timing: Timing::new(), queued, ..Default::default() });
+            // Like a real add, stamp `added_at`. With the default 0 a governance tick that lands between this
+            // insert and the add taking effect treats the entry as an orphan, sweeps it, and then rebuilds it
+            // from the paused handle as a user pause.
+            engine.meta.lock().insert(
+                &id,
+                TorrentMeta { added_at: now_secs(), timing: Timing::new(), queued, ..Default::default() },
+            );
             engine
                 .run(Duration::from_secs(10), engine.add_resolved(&resolved, &AddOptions::default()))
                 .unwrap()

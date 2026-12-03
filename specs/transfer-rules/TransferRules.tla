@@ -151,6 +151,13 @@ KickAfter(inFlightGivesUp) == NoLoop /\ ~(inFlightGivesUp /\ tick /= "idle")
 
 TickVars == <<tick, touched, planAct, planRun, planBy>>
 
+\* The plan and the touched flag are read only while a tick is in flight, so they are cleared when it
+\* ends. Keeping old values in an idle state changes nothing that can happen next, but it multiplies
+\* the states TLC has to walk, and the temporal check walks each one many times.
+ClearPlan == planAct' = FALSE /\ planRun' = FALSE /\ planBy' = "none"
+\* touched' for a pause or resume: it matters only to a tick that has planned and not yet applied.
+TouchedAfterTap == touched' = (tick = "planned")
+
 \* Kotlin pushes a rule block (e.g. mobile data, VPN dropped, low battery, schedule, low storage).
 \* Rust stores it and asks for a tick; the tick does the pausing.
 RuleTurnsOn(t) ==
@@ -178,7 +185,7 @@ YouPause ==
   /\ running' = FALSE
   /\ allowedAnyway' = FALSE
   /\ allowedAnywaySeeding' = FALSE
-  /\ touched' = TRUE
+  /\ TouchedAfterTap
   /\ UNCHANGED <<phase, blocks, owed, tick, planAct, planRun, planBy, kick, maint, MoveVars>>
 
 \* The user taps Resume (without override): clears paused_by, and the next tick decides.
@@ -187,7 +194,7 @@ YouResume ==
   /\ userPaused' = FALSE
   /\ pausedBy' = "none"
   /\ owed' = TRUE
-  /\ touched' = TRUE
+  /\ TouchedAfterTap
   /\ kick' = (kick \/ KickAfter(FALSE))
   /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy, maint, MoveVars>>
 
@@ -199,7 +206,7 @@ YouResumeAnyway ==
   /\ allowedAnyway' = TRUE
   /\ allowedAnywaySeeding' = (phase = "seeding")
   /\ owed' = TRUE
-  /\ touched' = TRUE
+  /\ TouchedAfterTap
   /\ kick' = (kick \/ KickAfter(FALSE))
   /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy, maint, MoveVars>>
 
@@ -225,8 +232,8 @@ EngineRestarts ==
   /\ move' = "none"
   /\ movedRunning' = FALSE
   /\ waiting' = "none"
-  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding,
-                 planAct, planRun, planBy>>
+  /\ ClearPlan
+  /\ UNCHANGED <<phase, running, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding>>
 
 \* The tick takes the tick lock, snapshots the facts under the meta lock and runs plan().
 \* The snapshot drops a download's "Resume anyway" once it has finished.
@@ -254,10 +261,13 @@ TickApplies ==
   /\ IF planAct /\ ~(ChecksUser /\ touched)
        THEN /\ pausedBy' = planBy
             /\ tick' = "applying"
+            /\ UNCHANGED <<touched, planAct, planRun, planBy>>
        ELSE /\ tick' = "idle"
             /\ UNCHANGED pausedBy
+            /\ touched' = FALSE
+            /\ ClearPlan
   /\ UNCHANGED <<phase, running, userPaused, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy, kick, maint, MoveVars>>
+                 owed, kick, maint, MoveVars>>
 
 \* The awaited librqbit pause or unpause returns. The shipped design pauses again when the
 \* user paused while the unpause was in flight (their own pause found it still paused).
@@ -265,8 +275,10 @@ TickFinishes ==
   /\ tick = "applying"
   /\ running' = IF ChecksUser /\ pausedBy = "user" THEN FALSE ELSE planRun
   /\ tick' = "idle"
+  /\ touched' = FALSE
+  /\ ClearPlan
   /\ UNCHANGED <<phase, userPaused, pausedBy, allowedAnyway, allowedAnywaySeeding, blocks,
-                 owed, touched, planAct, planRun, planBy, kick, maint, MoveVars>>
+                 owed, kick, maint, MoveVars>>
 
 \* Remove files, Find more peers or forget files' data on a live torrent: take the tick lock
 \* (no tick in flight), pause librqbit, do the work. paused_by is not touched.
