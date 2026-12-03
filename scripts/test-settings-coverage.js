@@ -39,6 +39,7 @@ const ALLOW = {
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
+  "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };

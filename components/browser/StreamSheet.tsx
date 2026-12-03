@@ -141,6 +141,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+  const previewFolder = sortEnabled ? (variant && variant.height === null ? sortFolders.music : sortFolders.videos) : null;
 
   if (!it) return null;
   const adding = phase === 'adding';
@@ -160,6 +163,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
+      sort: sortEnabled,
       stream: buildSelection(probe.kind, probe, variant, audioId),
     });
     if (res.ok) {
@@ -241,7 +245,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               editable={!adding}
               accessibilityLabel="File name"
             />
-            <SaveToRow disabled={adding} onError={setMessage} />
+            <SaveToRow
+              previewFolder={previewFolder}
+              disabled={adding}
+              onError={setMessage}
+            />
           </>
         ) : null}
 

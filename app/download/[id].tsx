@@ -8,7 +8,8 @@ import { useEngineActions, useEngineTelemetry } from '../../context/EngineContex
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
-import { empty, notices } from '../../constants/copy';
+import { empty, notices, sortByTypeCopy } from '../../constants/copy';
+import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import {
   CANT_RESUME_HINT,
   LINK_COPIED_TEXT,
@@ -78,8 +79,9 @@ function barTone(d: DownloadSnapshot): ProgressTone {
  */
 export default function DownloadScreen() {
   const { colors } = useTheme();
+  const { settings } = useSettings();
   // Compact or Detailed, from Settings > Appearance > Download page.
-  const compact = useSettings().settings.appearance.telemetryDensity === 'COMPACT';
+  const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -330,7 +332,8 @@ export default function DownloadScreen() {
   const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const caption = downloadCaption(d, blockCtx);
-  const status = downloadStatus(d, undefined, blockCtx, flow);
+  const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'
@@ -429,6 +432,15 @@ export default function DownloadScreen() {
       ) : null}
       {d.state === 'downloading' && !d.resumable && !whyModel?.note ? <Text style={[styles.hint, styles.hintTight]}>{CANT_RESUME_HINT}</Text> : null}
 
+      {d.sortFallback && d.sortedInto ? (
+        <View style={styles.block}>
+          <Banner
+            tone="info"
+            title={sortByTypeCopy.detailBanner.title(rootLeaf)}
+            body={sortByTypeCopy.detailBanner.body(d.sortedInto)}
+          />
+        </View>
+      ) : null}
       {d.notice ? (
         <View style={styles.block}>
           <Banner tone="info" title={d.notice} />

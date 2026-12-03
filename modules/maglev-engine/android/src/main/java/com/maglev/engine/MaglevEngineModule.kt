@@ -1057,7 +1057,7 @@ class MaglevEngineModule : Module() {
                     "permissionPersisted" to persisted,
                 ),
             )
-            if (saves) EngineHost.emitStorageStatus()
+            if (saves) EngineHost.emitStorageStatus(probeTypes = true)
         }
     }
 

@@ -5,6 +5,7 @@ import { resolvingLine } from '../detail/fileHealthMachine.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
 import { downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
+import { sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
 
 export type TransferFilter = 'all' | 'downloading' | 'seeding' | 'paused' | 'done' | 'errors';
@@ -179,7 +180,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -228,6 +229,8 @@ export interface StatusOpts {
   shortAmount?: boolean | ((fullChars: number) => boolean);
   /** How long the current run of 0 speed has lasted (ms), from the flow clock. */
   quietMs?: number;
+  /** Visible root download folder leaf name for sort-fallback row copy. */
+  rootName?: string;
 }
 
 /**
@@ -324,7 +327,13 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (t.pausedBy === 'storage_full') return held(pausedReason(t.pausedBy, ctx), 'danger');
       return held(pausedReason(t.pausedBy, ctx), 'muted');
     case 'COMPLETED':
-      return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
+      return line(
+        t.sortFallback ? sortByTypeCopy.transferRow.savedToRoot(opts.rootName || 'Maglev') : doneLead(t.activeSecs, t.finishedAt),
+        'accent',
+        null,
+        total,
+        'size',
+      );
     case 'MOVING':
       return line('Moving files', 'accent', t.moveProgress != null ? Math.round(t.moveProgress * 100) : null, total, 'size');
     case 'ERROR':
