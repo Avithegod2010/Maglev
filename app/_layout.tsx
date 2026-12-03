@@ -41,12 +41,12 @@ const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
 
 /**
  * Screens a launch link can open that call the engine as soon as they mount (a shared magnet or
- * .torrent, a shared web link, a notification's torrent). Launched straight into one of these, the
+ * .torrent, a shared web link, a notification's torrent, the Quick card's or the queue notification's choose-videos). Launched straight into one of these, the
  * app waits for the engine as before instead of painting the cached shell, so the link is handled
  * once the engine can answer rather than failing with "Engine not started" (the bridge does not
  * queue calls made before start).
  */
-const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|download-options|torrent\/|download\/)/;
+const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|download-options|choose-videos|torrent\/|download\/)/;
 
 /** Runs the subtitle requests. Renders nothing; does no work while there are none. */
 function SubtitleRequestRunner() {

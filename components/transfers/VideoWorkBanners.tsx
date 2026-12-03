@@ -5,7 +5,7 @@ import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { PLAYLIST_COPY as C, quickShareCopy, signInCopy } from '../../constants/copy';
 import { Banner, Button } from '../ui';
-import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
+import { addedCount, canTryWithAccount, needAccountCount, retryableEntries } from '../../utils/videoPlaylist';
 import { videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -13,16 +13,11 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 const POLL_MS = 4000;
 
 
-/** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
-function needAccountCount(q: VideoQueue): number {
-  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
-}
-
 /**
  * The reason line when the list stopped itself, built from the code that stopped it. Null when it didn't, and the bare
  * "The list stopped" when the code has no reason of its own (or the site that asked is unknown).
  */
-function listStoppedLine(q: VideoQueue): string | null {
+export function listStoppedLine(q: VideoQueue): string | null {
   if (!q.listStoppedBy) return null;
   const by = q.listStoppedBy;
   const reason =
@@ -32,16 +27,6 @@ function listStoppedLine(q: VideoQueue): string | null {
         : null
       : (signInCopy.listStoppedReasons as Record<string, string | undefined>)[by] ?? null;
   return reason ? signInCopy.queueListStoppedLine(reason) : signInCopy.queueListStopped;
-}
-
-/**
- * Running the needy entries again at once would fail the same way after a rate limit, private browsing, an unreadable
- * file or a browser that can't share its sign-in, so the button shows only when nothing but a missing account stopped
- * the list (or the list didn't stop itself).
- */
-function canTryWithAccount(q: VideoQueue): boolean {
-  if (q.state === 'running' || needAccountCount(q) === 0) return false;
-  return !q.listStoppedBy || q.stoppedWhy === 'account';
 }
 
 /**

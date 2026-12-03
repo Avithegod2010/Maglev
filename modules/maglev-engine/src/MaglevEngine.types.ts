@@ -1379,6 +1379,10 @@ export interface VideoQueue {
   usedSite?: string | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
+  /** What the queue was started with, so a plain Try again keeps it. */
+  quality?: VideoQueueQuality;
+  signIn?: 'auto' | 'off';
+  folder?: string | null;
 }
 
 export interface VideoJob {

@@ -544,6 +544,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin: a Quick card that closed while its add ran does not queue more work on its stopped worker', /out\.duplicate -> \{[\s\S]*?if \(isDestroyed\) return[\s\S]*?worker\.execute/.test(read(`${ktDir}share/QuickShareActivity.kt`)));
   check('rust: the downloads list is saved one writer at a time through a temp file of its own', read('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
 
+  // ---- the queue screen's Try again keeps the picks, the quality and the account choice
+  const PL = await import('../utils/videoPlaylist.ts');
+  const stopped = { state: 'done', listStoppedBy: 'SIGN_IN_MISSING', stoppedWhy: 'account', entries: [{ id: 'a', result: 'failed', code: 'SIGN_IN_MISSING' }, ...[2, 3, 4].map((n) => ({ id: `e${n}`, result: 'listStopped' })), { id: 'ok', result: 'added' }] };
+  check('queue retry: a list that stopped itself retries its stopped entries too, not only the failed one', PL.retryableEntries(stopped.entries).length === 4);
+  check('queue retry: Try these with my account shows for a list stopped for a missing account, not for another stop', PL.canTryWithAccount(stopped) && !PL.canTryWithAccount({ ...stopped, stoppedWhy: 'other' }) && !PL.canTryWithAccount({ ...stopped, state: 'running' }));
+  const chooseSrc = read('app/choose-videos.tsx');
+  const queueSrc = chooseSrc.slice(chooseSrc.indexOf('function QueueView'));
+  check('queue retry: the plain retry starts with the queue\'s own quality, folder, sign-in mode and site', /quality: queue\.quality \?\?/.test(queueSrc) && queueSrc.includes('queue.folder') && queueSrc.includes("queue.signIn ?? 'auto'") && queueSrc.includes('usedSite: queue.usedSite'));
+  check('queue retry: the queue screen offers Try these with my account and Stop using my account through the bridge', queueSrc.includes('videoQueueRetryWithAccount(id)') && queueSrc.includes('videoQueueStopAccount(id)') && queueSrc.includes('signInCopy.queueTryWithAccount') && queueSrc.includes('listStoppedLine(queue)'));
+  check('queue retry: the queue list sends quality, signIn and folder', /"quality" to q\.optString\("quality"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)) && /"folder" to/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
+  check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueSrc));
+  check('launch: /choose-videos waits for the engine like the other launch targets', /ENGINE_FIRST_ROUTE = [^\n]*choose-videos/.test(read('app/_layout.tsx')));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);
