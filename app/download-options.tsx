@@ -370,6 +370,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         const base = {
           headers: engineHeaders(picked.video),
           pageUrl: url,
+          fromRead: true,
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };

@@ -148,6 +148,9 @@ pub struct DownloadOptions {
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"m4a"` or none: keep the site's AAC sound as it is. Not with `parts`.
     pub audio_format: Option<String>,
+    /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
+    /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
+    pub from_read: bool,
     /// For MP3: the quality tier. 0 / none is Normal (variable, about 190 kbps); 128 is Small (variable, about 130 kbps).
     pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
@@ -271,6 +274,10 @@ pub struct DlRecord {
     /// whole; on disk a secret-looking query is cut off (`persisted`). Records from before this field load as None.
     #[serde(default)]
     pub page_url: Option<String>,
+    /// Started from a video-site read, so the app may read `page_url` again for a fresh link on any site, not only a
+    /// listed one. Downloads the browser found, plain links and records from before this field are false.
+    #[serde(default)]
+    pub from_read: bool,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction) are in.
@@ -318,6 +325,7 @@ impl Default for DlRecord {
             allow_lan: false,
             lan_pinned: Vec::new(),
             page_url: None,
+            from_read: false,
             stream: None,
             mux_needed: false,
             extract_audio: false,
@@ -1723,6 +1731,8 @@ impl Downloads {
                 start_paused: opts.paused && block.is_none(),
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
+                // Only meaningful with a page to read again; without one there is nothing to mark.
+                from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
                 extract_audio: opts.extract_audio,
                 audio_convert: (opts.audio_format.as_deref() == Some("mp3")).then(|| AudioConvert {
                     format: "mp3".to_string(),
@@ -2076,6 +2086,7 @@ impl Downloads {
                     "paused_by": if matches!(r.state, State::Paused(_)) { r.paused_tag.clone() } else { None },
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
+                    "from_read": r.from_read,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -3644,6 +3655,37 @@ mod tests {
         // A record saved before the field existed loads with none.
         let old = parse_store(json!({ "downloads": [ { "id": "dl_old" } ] }).to_string().as_bytes());
         assert_eq!(old.records[0].page_url, None);
+    }
+
+    #[test]
+    fn the_read_mark_survives_the_store_and_defaults_to_false() {
+        let rec = DlRecord { id: "dl_a".into(), page_url: Some("https://site.test/p".into()), from_read: true, ..DlRecord::default() };
+        let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
+        assert!(parse_store(file.to_string().as_bytes()).records[0].from_read);
+        // A record saved before the field existed loads as not marked.
+        let old = parse_store(json!({ "downloads": [ { "id": "dl_old", "page_url": "https://site.test/p" } ] }).to_string().as_bytes());
+        assert!(!old.records[0].from_read);
+        // A newer record read by an older build: the field is simply unknown there (no deny_unknown_fields).
+        assert!(!DlRecord::default().from_read);
+        assert!(!parse_options("{}").unwrap().from_read);
+        assert!(parse_options(r#"{"from_read":true}"#).unwrap().from_read);
+    }
+
+    #[tokio::test]
+    async fn the_mark_is_set_only_with_a_page_and_shows_in_the_download_json() {
+        let dir = std::env::temp_dir().join(format!("maglev-dl-fromread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"page_url":"https://site.test/p","from_read":true}"#).unwrap();
+        d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"from_read":true}"#).unwrap();
+        d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true,"page_url":"https://site.test/p"}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["url_display"].as_str().is_some_and(|u| u.ends_with(n))).unwrap().clone();
+        assert_eq!(by("a.bin")["from_read"], true);
+        assert_eq!(by("b.bin")["from_read"], false);
+        assert_eq!(by("c.bin")["from_read"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

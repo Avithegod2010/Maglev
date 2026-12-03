@@ -402,6 +402,8 @@ object VideoSiteInfo {
         val opts = LinkedHashMap<String, Any?>()
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
+        // Every caller adds from a read, so the download can be read again for a fresh link on any site.
+        opts["fromRead"] = true
         opts["name"] = fileName(info, o)
         if (folder != null) opts["folder"] = folder
         val a = o.audio

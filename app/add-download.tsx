@@ -471,6 +471,7 @@ export default function AddDownloadScreen() {
       const base = {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
+        fromRead: true,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
       };

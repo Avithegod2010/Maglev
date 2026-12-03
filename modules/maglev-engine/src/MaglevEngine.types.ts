@@ -599,6 +599,8 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
   pageUrl?: string | null;
+  /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
+  fromRead?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -714,6 +716,11 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
+  /**
+   * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from
+   * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
+   */
+  fromRead?: boolean;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**
