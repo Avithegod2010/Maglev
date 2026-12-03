@@ -10,6 +10,7 @@ import {
 import { useSettings } from '../../context/SettingsContext';
 import { useMaglevEngine as useEngine } from '../../context/EngineContext';
 import { Banner, Button, ListRow, Toggle } from '../../components/ui';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, Section, SettingsPage, friendlyPath } from '../../components/settings/SettingsParts';
 import { RenameTypeFolderSheet } from '../../components/settings/RenameTypeFolderSheet';
 import { banners, notices, sortByTypeCopy } from '../../constants/copy';
@@ -129,19 +130,21 @@ export default function StorageSettings() {
         />
       </Card>
       {sortByType.enabled ? (
-        <Section title="Type folders" caption={sortByTypeCopy.section.caption}>
-          {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
-          <Card>
-            {SORT_CATEGORY_IDS.map((id) => (
-              <ListRow
-                key={id}
-                title={folders[id]}
-                subtitle={sortByTypeCopy.subtitles[id]}
-                onPress={() => setEditingCategory(id)}
-              />
-            ))}
-          </Card>
-        </Section>
+        <FocusAnchor anchorKey={rowKey('Type folders')}>
+          <Section title="Type folders" caption={sortByTypeCopy.section.caption}>
+            {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
+            <Card>
+              {SORT_CATEGORY_IDS.map((id) => (
+                <ListRow
+                  key={id}
+                  title={folders[id]}
+                  subtitle={sortByTypeCopy.subtitles[id]}
+                  onPress={() => setEditingCategory(id)}
+                />
+              ))}
+            </Card>
+          </Section>
+        </FocusAnchor>
       ) : null}
       <Card>
         <ListRow
