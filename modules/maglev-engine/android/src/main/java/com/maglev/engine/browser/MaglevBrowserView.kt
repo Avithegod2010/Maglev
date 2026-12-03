@@ -1352,10 +1352,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * [gesture] is the page's own flag for a window (`isUserGesture` of `onCreateWindow`), sent only for a window so the
      * screen can tell a tapped one from a script's; [openerTabId] names this view's tab for the child it may open.
      */
-    private fun emitRequest(url: String, kind: String, gesture: Boolean = false) {
+    private fun emitRequest(url: String, kind: String, gesture: Boolean = false, blocked: Boolean = false) {
         val m = linkedMapOf<String, Any?>("url" to url, "kind" to kind, "sourceUrl" to sourceUrl())
         if (kind == "window") {
             m["gesture"] = gesture
+            m["blocked"] = blocked
             m["openerTabId"] = tabId
         }
         onPopupRequest(m)
@@ -1401,7 +1402,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         when (decide(false, "window")) {
             PopupRules.OPEN -> onNewWindow(mapOf("url" to url, "gesture" to false, "openerTabId" to tabId))
             PopupRules.ASK -> emitRequest(url, "window", gesture)
-            else -> emitBlocked(url, "window")
+            // A tapped window the policy refuses still reaches the screen: a sign-in tab opens it ("Continue with
+            // Google" is a window.open), any other tab counts it as blocked there. Only the screen knows which tab it is.
+            else -> if (gesture) emitRequest(url, "window", true, blocked = true) else emitBlocked(url, "window")
         }
     }
 

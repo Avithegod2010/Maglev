@@ -785,7 +785,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       void openTabChecked({ url: e.url, opener: id });
     },
-    onPopupRequest: (id, e) => setPopups((p) => popupsApi.request(p, id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl })),
+    onPopupRequest: (id, e) => {
+      // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
+      if (e.kind === 'window' && e.gesture && signInForTab(id)) {
+        const r = tabs.openFromTab(id, e.url);
+        if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+        return;
+      }
+      if (e.blocked) {
+        implRef.current.onPopupBlocked(id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl });
+        return;
+      }
+      setPopups((p) => popupsApi.request(p, id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl }));
+    },
     onPopupBlocked: (id, e) => {
       setPopups((p) => popupsApi.noteBlocked(p, id));
       // The link and its source site go to the blocked pop-ups log (never in Private browsing). A pop-up refused
