@@ -14,11 +14,11 @@ import { Banner, Button, Chip, EmptyBlock, Screen, TextField } from '../componen
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
-import { SpaceStrip } from '../components/add/SpaceStrip';
+import { SelectionCard } from '../components/add/SelectionCard';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
-import { admissionCaption } from '../utils/admissionCopy';
+import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
 import { providerMap } from '../components/search/meta';
@@ -552,16 +552,22 @@ export default function AddTorrentScreen() {
     // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
     const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
     const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
+    const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
     const admission: AdmissionOutcome | null =
       freeBytes !== null && selectedBytes > 0
         ? admit({
             freeBytes,
             pendingNeed,
-            stagingFactor: freeSpace?.mode === 'staging' ? 2 : 1,
+            stagingFactor,
             selectionBytes: selectedBytes,
           })
         : null;
     const doesntFit = admission?.result === 'DoesntFit';
+    const room = admission ? roomBytes(admission, stagingFactor) : 0;
+    const biggestFirst = () => {
+      haptic('select');
+      setSelected((prev) => untickBiggestUntilFits(meta.files, prev, room));
+    };
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, selectedBytes);
     const prioFile = prioIndex === null ? null : meta.files.find((f) => f.index === prioIndex) ?? null;
 
@@ -592,7 +598,6 @@ export default function AddTorrentScreen() {
             ))}
           </View>
         ) : null}
-        <SpaceStrip selectedBytes={selectedBytes} totalBytes={meta.totalBytes} free={freeSpace} tooBig={doesntFit} />
         {meta.files.length > 1 ? (
           <TextField
             leadingIcon="search"
@@ -608,34 +613,23 @@ export default function AddTorrentScreen() {
             testID="add-torrent-file-filter"
           />
         ) : null}
-        <View style={styles.selectRow}>
-          <View style={styles.selectSummary}>
-            <Text style={styles.meta}>
-              {selected.size} of {meta.files.length} selected · {formatBytes(selectedBytes)}
-            </Text>
-            {hasFileQuery ? (
-              <Text style={styles.meta}>
-                {visibleFiles.length} {visibleFiles.length === 1 ? fileFilterCopy.match : fileFilterCopy.matches}
-              </Text>
-            ) : null}
-          </View>
-          <View style={styles.selectActions}>
-            <Button
-              label="All"
-              variant="ghost"
-              disabled={allVisibleSelected}
-              accessibilityLabel={hasFileQuery ? fileFilterCopy.selectAllMatching : fileFilterCopy.selectAll}
-              onPress={selectAllVisible}
-            />
-            <Button
-              label="None"
-              variant="ghost"
-              disabled={!anyVisibleSelected}
-              accessibilityLabel={hasFileQuery ? fileFilterCopy.deselectAllMatching : fileFilterCopy.deselectAll}
-              onPress={selectNoneVisible}
-            />
-          </View>
-        </View>
+        <SelectionCard
+          selectedCount={selected.size}
+          fileCount={meta.files.length}
+          selectedBytes={selectedBytes}
+          totalBytes={meta.totalBytes}
+          admission={admission}
+          pendingNeed={pendingNeed}
+          stagingFactor={stagingFactor}
+          free={freeSpace}
+          hasFileQuery={hasFileQuery}
+          matchCount={visibleFiles.length}
+          allDisabled={allVisibleSelected}
+          noneDisabled={!anyVisibleSelected}
+          onAll={selectAllVisible}
+          onNone={selectNoneVisible}
+          onBiggestFirst={biggestFirst}
+        />
       </View>
     );
 
@@ -672,6 +666,7 @@ export default function AddTorrentScreen() {
               file={item}
               checked={selected.has(item.index)}
               first={firsts.has(item.index)}
+              fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
               onToggle={toggleFile}
               onLongPress={handleFileLongPress}
             />
@@ -696,10 +691,6 @@ export default function AddTorrentScreen() {
           windowSize={7}
         />
         <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
-          {admission && admissionCaption(admission, pendingNeed) ? (
-            // Balanced: two even lines, not a full line and one word left over.
-            <Text style={styles.caption} textBreakStrategy="balanced">{admissionCaption(admission, pendingNeed)}</Text>
-          ) : null}
           <Button
             label={
               selected.size === 0
@@ -851,9 +842,6 @@ const makeStyles = (c: ThemeColors) =>
     name: { ...type.mono, fontSize: type.size.lg, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-    selectRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
-    selectSummary: { flexShrink: 1, gap: spacing.xs },
-    selectActions: { flexDirection: 'row' },
     footer: { marginTop: spacing.sm, gap: spacing.md },
     destRow: {
       flexDirection: 'row',
@@ -868,7 +856,6 @@ const makeStyles = (c: ThemeColors) =>
     },
     destText: { flex: 1 },
     dest: { ...type.mono, fontSize: type.size.md, color: c.text, marginTop: 2 },
-    caption: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginBottom: spacing.sm },
     bar: {
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.md,
