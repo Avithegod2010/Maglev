@@ -122,7 +122,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   // A read again behind the open form: `checking` while it runs, `updated` when Download asked for it and it landed.
-  const [refresh, setRefresh] = useState<'checking' | 'updated' | null>(null);
+  const [refresh, setRefresh] = useState<'checking' | null>(null);
   // Your account: what the last read said, whether the Your account row shows, and the person's pick for this screen.
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
@@ -137,6 +137,11 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addingRef = useRef(false);
   const refreshingRef = useRef(false);
+  // Download was tapped while the answer was being checked again: it starts by itself when the new answer is in, so a
+  // tap is never lost and never runs on links the check is about to replace.
+  const startAfterReadRef = useRef(false);
+  const [startAfterRead, setStartAfterRead] = useState(false);
+  const [startTick, setStartTick] = useState(0);
   // Read when an answer lands: a re-read must not undo what you typed or ignore your subtitle languages, and the
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
@@ -203,6 +208,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
    */
   const startRead = useCallback(
     async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false, mode?: SignInMode) => {
+      // A check never starts under a Download that is already adding: it would replace the links that add is using.
+      if (quiet && addingRef.current) return;
       cancelRead();
       const mine = ++token.current;
       const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -231,6 +238,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
       const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
+        if (startAfterReadRef.current) {
+          startAfterReadRef.current = false;
+          setStartAfterRead(false);
+        }
         if (quiet && !fromDownload && !mode) {
           // The form stays as it is; the next Download tries again.
           setRefresh(null);
@@ -275,7 +286,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
       setBaseName((n) => (n && nameTouchedRef.current ? n : suggestedBaseName(built, start)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
-      setRefresh(quiet && fromDownload && !mode ? 'updated' : null);
+      // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
+      const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
+      setRefresh(null);
+      if (startNow) {
+        startAfterReadRef.current = true;
+        setStartAfterRead(true);
+        setStartTick((n) => n + 1);
+      }
       const use = res.signIn ?? null;
       setSignInUse(use);
       setAccountOn(accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
@@ -317,7 +335,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   useEffect(() => {
     if (phase !== 'open' || !readAt || adding || langOpen || subsOpen) return;
     const t = setTimeout(() => {
-      if (!refreshingRef.current) void startRead(true, null, true);
+      if (!refreshingRef.current && !addingRef.current) void startRead(true, null, true);
     }, msUntilStale(readAt, Date.now()));
     return () => clearTimeout(t);
   }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
@@ -375,12 +393,22 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
 
   /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
   const download = async () => {
-    if (!info || !picked || addingRef.current || refreshingRef.current || needsLanguage) return;
+    if (!info || !picked || addingRef.current || needsLanguage) return;
+    if (refreshingRef.current) {
+      // The answer is being checked again: wait for it, then start (see the effect below).
+      startAfterReadRef.current = true;
+      setStartAfterRead(true);
+      return;
+    }
     if (!answerIsFresh(readAt, Date.now())) {
-      // The links may have expired: read again behind the form and say so, then Download is tapped once more.
+      // The links may have expired: read again behind the form, then the download starts by itself.
+      startAfterReadRef.current = true;
+      setStartAfterRead(true);
       void startRead(true, null, true, true);
       return;
     }
+    startAfterReadRef.current = false;
+    setStartAfterRead(false);
     addingRef.current = true;
     try {
       setRefresh(null);
@@ -446,6 +474,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setAdding(false);
     }
   };
+
+  // The check a tap waited for is in: start the download it asked for, on the new answer.
+  useEffect(() => {
+    if (startTick === 0 || !startAfterReadRef.current || refreshingRef.current || addingRef.current || !info || !picked) return;
+    void download();
+    // Runs once per finished check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startTick, info]);
 
   // ---------- Waiting for a tap ----------
   if (phase === 'ask') {
@@ -546,7 +582,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const siteName = siteDisplayName(url, info);
   const thumbUri = info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
-  const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
+  const blocked = adding || doesntFit || nameProblem !== null || needsLanguage;
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -700,7 +736,6 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
         </View>
 
-        {refresh === 'updated' ? <Banner tone="info" title={C.updated} /> : null}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
         {addError ? (
@@ -720,7 +755,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
 
       <View style={styles.footer}>
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
-        <Button label={C.download} size="lg" fullWidth loading={adding} disabled={blocked} onPress={() => void download()} />
+        <Button label={C.download} size="lg" fullWidth loading={adding || startAfterRead} disabled={blocked} onPress={() => void download()} />
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>

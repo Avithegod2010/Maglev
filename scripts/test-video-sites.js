@@ -661,6 +661,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: flac and wav names pick their source, and an extension no source fits falls back to the old row', RR.pickSameOption(V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 })] }), 'T.flac').ext === 'flac' && RR.pickSameOption(sc2, 'T.opus')?.id === 'audio-hls_aac_160k');
 
   }
+  // ---- MP3 progress covers the whole conversion; Download options waits for its re-check
+  const DCP = await import('../utils/downloadCopy.ts');
+  const mp3Row = (muxProgress) => ({ id: 'a', name: 'S.mp3', state: 'verifying', audioConvert: { format: 'mp3', kbps: 0, title: '', artist: '', coverPath: '' }, muxProgress, size: 4100000, downloaded: 4100000, downBps: 0, eta: -1, folder: '/x' });
+  const mp3Lead = (m) => DCP.downloadStatus(mp3Row(m), null, undefined, {}).lead;
+  check('mp3 row: says Making MP3 before the conversion has reported, with no number', mp3Lead(null) === 'Making MP3…' && mp3Lead(-1) === 'Making MP3…' && DCP.audioConvertFraction(mp3Row(null)) === null);
+  check('mp3 row: a percent shows all the way through, including the copy at 900 to 990', DCP.audioConvertFraction(mp3Row(500)) === 0.5 && DCP.audioConvertFraction(mp3Row(950)) === 0.95 && mp3Lead(990) === 'Making MP3…' && DCP.downloadStatus(mp3Row(995), null, undefined, {}).pct === '99%');
+  check('mp3 row: only 1000 (file in place) says Finishing, and a plain join still does', mp3Lead(1000) === 'Finishing' && DCP.downloadStatus({ ...mp3Row(null), audioConvert: null }, null, undefined, {}).lead === 'Finishing');
+  const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
+  const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');
+  check('kotlin: decode fills 0 to 900 and the copy out of app storage reports the rest, one chunk at a time', convKt.includes('const val DECODE_PERMILLE_CAP = 900') && /copyDurably\(work, tmp, isCancelled, onProgress\)/.test(routeKt) && routeKt.includes('SYNC_PERMILLE') && routeKt.includes('onProgress(1000)'));
+  check('rust: an event that leaves a download in Verifying keeps its conversion percent', /if before != State::Verifying \{\s*rec\.mux_progress = None;/.test(read('native/maglev-core/src/http_dl/driver.rs')));
+  check('download options: a tap during the re-check waits and then starts, and the old two-tap banner is gone', /refreshingRef\.current\) \{[^}]*startAfterReadRef\.current = true/.test(optsScreen) && optsScreen.includes('startAfterReadRef') && !optsScreen.includes("'updated'") && !/refresh === 'checking';\s*return/.test(optsScreen));
+  check('download options: the stale timer and a quiet re-check never start under a running add', /!refreshingRef\.current && !addingRef\.current\) void startRead/.test(optsScreen) && /quiet && addingRef\.current\) return/.test(optsScreen));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

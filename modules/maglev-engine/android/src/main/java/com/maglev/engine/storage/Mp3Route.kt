@@ -39,7 +39,10 @@ internal object Mp3Route {
     data class Report(val route: String, val bytes: Long)
 
     private const val WORK_DIR = "join"
-    private const val COPY_BUFFER = 1024 * 1024
+    private const val COPY_BUFFER = 256 * 1024
+
+    /** The share of the bar reached once the file is copied and synced; 1000 comes after the rename. */
+    private const val SYNC_PERMILLE = 990
 
     internal fun isAppStorage(context: Context, folder: File): Boolean {
         val roots = ArrayList<File>()
@@ -74,14 +77,20 @@ internal object Mp3Route {
         tmp.delete()
         work?.delete()
         try {
+            val t0 = android.os.SystemClock.elapsedRealtime()
             if (work == null) {
                 Mp3Converter.convert(source, tmp, spec, isCancelled, onProgress)
+                val t1 = android.os.SystemClock.elapsedRealtime()
+                onProgress(SYNC_PERMILLE)
                 syncFile(tmp)
+                android.util.Log.i("Mp3Route", "mp3 $id: decode ${t1 - t0} ms, sync ${android.os.SystemClock.elapsedRealtime() - t1} ms")
             } else {
                 // No sync here: the work file is thrown away after the copy, and a cut-short run starts over. The copy can
                 // take a while on shared storage; the bar stays at the decode's last value until the rename.
                 Mp3Converter.convert(source, work, spec, isCancelled, onProgress)
-                copyDurably(work, tmp)
+                val t1 = android.os.SystemClock.elapsedRealtime()
+                copyDurably(work, tmp, isCancelled, onProgress)
+                android.util.Log.i("Mp3Route", "mp3 $id: decode ${t1 - t0} ms, copy ${android.os.SystemClock.elapsedRealtime() - t1} ms")
                 work.delete()
             }
             if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
@@ -123,10 +132,27 @@ internal object Mp3Route {
         FileOutputStream(f, true).use { it.fd.sync() }
     }
 
-    private fun copyDurably(from: File, to: File) {
+    /**
+     * Copies [from] to [to] and syncs it. The copy is the slow step on shared storage, so it reports its share of the
+     * bar (from the decode's end up to [SYNC_PERMILLE]) one chunk at a time, and stops when the download is removed.
+     */
+    private fun copyDurably(from: File, to: File, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
+        val total = from.length()
         FileInputStream(from).use { input ->
             FileOutputStream(to).use { out ->
-                input.copyTo(out, COPY_BUFFER)
+                val buf = ByteArray(COPY_BUFFER)
+                var done = 0L
+                while (true) {
+                    if (isCancelled()) throw Mp3Converter.Cancelled()
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    if (total > 0) {
+                        val span = SYNC_PERMILLE - Mp3Converter.DECODE_PERMILLE_CAP
+                        onProgress(Mp3Converter.DECODE_PERMILLE_CAP + (span * done / total).toInt().coerceIn(0, span))
+                    }
+                }
                 out.flush()
                 out.fd.sync()
             }

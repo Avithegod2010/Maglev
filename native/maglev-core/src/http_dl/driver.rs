@@ -1997,7 +1997,10 @@ impl Downloads {
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
-            rec.mux_progress = None;
+            // Only on the way in: an event that leaves a running conversion in `Verifying` must not wipe its percent.
+            if before != State::Verifying {
+                rec.mux_progress = None;
+            }
         }
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
