@@ -238,7 +238,16 @@ object PlaylistQueue {
      * done, that you stopped, that filled the disk, that stopped itself for another reason, or that has no entry to run.
      * The grants are written first, with no VideoWork lock held (`SignInFiles.lock`, then `VideoWork.lock`, as the model).
      */
-    fun retryWithAccount(c: Context, id: String): Map<String, Any?> {
+    fun retryWithAccount(c: Context, id: String): Map<String, Any?> = synchronized(retryLock) { retryWithAccountLocked(c, id) }
+
+    /**
+     * One retry at a time. A second tap that arrives while the first is writing grants waits, then finds the queue running
+     * and is refused before it writes anything, so its refusal can never revoke the grants the first one just made.
+     * Taken before every other lock and never inside one, so it can't deadlock with them.
+     */
+    private val retryLock = Any()
+
+    private fun retryWithAccountLocked(c: Context, id: String): Map<String, Any?> {
         val refused = Json.failure("INVALID_STATE", "These can't be run again.")
         val q0 = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return refused
         val sites = retrySites(q0) ?: return refused
