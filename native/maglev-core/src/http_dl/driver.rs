@@ -1710,6 +1710,10 @@ impl Downloads {
     }
 
     fn save(&self) {
+        // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
+        // one, and a removed download would come back after a restart.
+        static SAVE_LOCK: Mutex<()> = Mutex::new(());
+        let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
         let file = StoreFile {
             version: 1,

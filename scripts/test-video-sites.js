@@ -539,6 +539,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
   check('refresh: a stream-only audio download picks the Audio only playlist row again, whether saved as m4a or mp3', R.pickSameOption(SC, 'Song.m4a')?.stream !== undefined && R.pickSameOption(SC, 'Song.mp3')?.id === R.pickSameOption(SC, 'Song.m4a')?.id);
 
+  check('kotlin: a subtitle language is a plain code before it reaches a file name, and a queue gives every entry its own id', read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(lang)') && read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(l)') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('usedIds.add(eid)'));
+  check('kotlin: work ids from the bridge never reach a path unless they are ours', read(`${ktDir}videosites/VideoWork.kt`).includes('safeId(id)'));
+  check('kotlin: a Quick card that closed while its add ran does not queue more work on its stopped worker', /out\.duplicate -> \{[\s\S]*?if \(isDestroyed\) return[\s\S]*?worker\.execute/.test(read(`${ktDir}share/QuickShareActivity.kt`)));
+  check('rust: the downloads list is saved one writer at a time through a temp file of its own', read('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);

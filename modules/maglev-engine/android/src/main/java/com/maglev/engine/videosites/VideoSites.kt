@@ -1148,6 +1148,8 @@ object VideoSites {
         }
     }
 
+    private val SUBTITLE_LANG = Regex("[A-Za-z0-9_-]{1,20}")
+
     /** `{language: [{ext, url, …}]}` → `{language: [ext]}`; live chat and other non-text tracks are left out. */
     private fun trimSubtitles(subs: JSONObject?): JSONObject? {
         if (subs == null) return null
@@ -1155,7 +1157,8 @@ object VideoSites {
         val keys = subs.keys()
         while (keys.hasNext()) {
             val lang = keys.next()
-            if (lang == "live_chat" || lang.length > 20) continue
+            // A language becomes part of the saved file's name, so only plain code characters pass (never `/` or `..`).
+            if (lang == "live_chat" || !SUBTITLE_LANG.matches(lang)) continue
             val tracks = subs.optJSONArray(lang) ?: continue
             val exts = JSONArray()
             val seen = HashSet<String>()
@@ -1331,7 +1334,7 @@ object VideoSites {
                         it.addOption("--no-playlist")
                         it.addOption("--write-subs")
                         it.addOption("--write-auto-subs")
-                        it.addOption("--sub-langs", languages.joinToString(","))
+                        it.addOption("--sub-langs", languages.filter { l -> SUBTITLE_LANG.matches(l) }.joinToString(","))
                         it.addOption("--sub-format", "vtt/srt/best")
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
