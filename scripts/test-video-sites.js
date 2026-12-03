@@ -607,6 +607,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('rungLabel: Best and Smallest only on two or more rungs', AL.rungLabel(yt4[0], 'original', 'variable', 100).includes('160 kbps · Best · ') && AL.rungLabel(yt4[3], 'original', 'variable', 100).includes('50 kbps · Smallest · ') && !/Best|Smallest/.test(AL.rungLabel(yt4[1], 'original', 'variable', 100)) && !/Best|Smallest/.test(AL.rungLabel(one[0], 'original', 'variable', 100)));
   check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'Audio · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === '160 kbps · —');
   check('rungEstimate: an MP3 is always an estimate: constant bitrate times length, variable at most 190 or the source', JSON.stringify(AL.rungEstimate(r1(o160), 'mp3', '192', 100)) === '{"bytes":2400000,"exact":false}' && AL.rungEstimate(r1(o160), 'mp3', 'variable', 100).bytes === 2000000 && AL.rungEstimate(r1(SRC('h', 'aac', 320)), 'mp3', 'variable', 100).bytes === 2375000 && AL.rungEstimate(r1(o160), 'mp3', '192', null).bytes === null);
+  // A rung with no source (the sound taken out of a combined video has no ladder) must size an MP3, never throw.
+  const bare = (kbps = null) => ({ kbps, lossless: false, sources: [], best: true, smallest: true });
+  let bareOk = true;
+  try {
+    bareOk = AL.rungEstimate(bare(), 'mp3', 'variable', 100).bytes === 2375000 && AL.rungEstimate(bare(96), 'mp3', 'variable', 100).bytes === 1200000 && AL.rungEstimate(bare(), 'mp3', '192', 100).bytes === 2400000 && AL.rungEstimate(bare(), 'mp3', 'variable', null).bytes === null && AL.rungEstimate(bare(), 'm4a', 'variable', 100).bytes === null && AL.rungEstimate(bare(), 'm4a', 'variable', 100).exact === false && AL.sourceFor(bare()) === undefined && AL.rungLabel(bare(), 'mp3', 'variable', 100).includes('Audio');
+  } catch (e) { bareOk = false; }
+  check('rungEstimate: a rung with no source sizes an MP3 (variable at most 190 or its own kbps, fixed as chosen) and gives no size for other formats', bareOk);
+  let xOk = false;
+  try {
+    // The Download options path for X: no sound-only sources, so the MP3 is sized from a rung built without any.
+    const xi = V.buildVideoSiteInfo(fixture('x'));
+    const dur = xi.durationSec ?? 100;
+    xOk = xi.audioSources.length === 0 && ['variable', '128', '320'].every((m) => { const b = AL.rungEstimate(bare(), 'mp3', m, dur).bytes; return b === null || Number.isFinite(b); });
+  } catch (e) { xOk = false; }
+  check('the X fixture with MP3 Variable gives a number or null without throwing', xOk);
   check('mp3AboveSource: the source kbps when a fixed bitrate is higher, else null', AL.mp3AboveSource(r1(o160), '320') === 160 && AL.mp3AboveSource(r1(o160), '128') === null && AL.mp3AboveSource(r1(o160), 'variable') === null && AL.mp3AboveSource(AL.audioLadder([SRC('f', 'flac', 900)], 'original')[0], '320') === null && AL.mp3AboveSource(r1(SRC('n', 'aac', null)), '320') === null);
   check('notes: the Opus note is plain English', AL.OPUS_NOTE === "Some car stereos and older players can't play Opus." && AL.mp3AboveSourceNote(160) === 'Higher than the source (160 kbps): bigger, not better');
 

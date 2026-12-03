@@ -144,8 +144,11 @@ export function pickRung(ladder: readonly AudioRung[], quality: AudioQualityPref
   return ladder.find((r) => !r.lossless && r.kbps !== null && r.kbps <= cap) ?? ladder[ladder.length - 1];
 }
 
-/** The file a rung saves: its first source (the ladder was already cut to the format). */
-export function sourceFor(rung: AudioRung): AudioSource {
+/**
+ * The file a rung saves: its first source (the ladder was already cut to the format). A rung built without sources
+ * (the sound taken out of a combined video has no ladder) has none, so callers must handle undefined.
+ */
+export function sourceFor(rung: AudioRung): AudioSource | undefined {
   return rung.sources[0];
 }
 
@@ -176,7 +179,7 @@ export function audioSaveOf(source: AudioSource, pref: AudioFormatPref, mp3: Mp3
 /** Roughly what the MP3 weighs: its bitrate times the length. Variable averages about 190 kbps, never more than the source. */
 function mp3Bytes(rung: AudioRung, mp3: Mp3BitratePref, durationSec: number | null): number | null {
   const fixed = mp3Kbps(mp3);
-  const kbps = fixed > 0 ? fixed : Math.min(190, sourceFor(rung).kbps ?? rung.kbps ?? 190);
+  const kbps = fixed > 0 ? fixed : Math.min(190, sourceFor(rung)?.kbps ?? rung.kbps ?? 190);
   return durationSec ? Math.round((kbps * 1000 * durationSec) / 8) : null;
 }
 
@@ -184,12 +187,13 @@ function mp3Bytes(rung: AudioRung, mp3: Mp3BitratePref, durationSec: number | nu
 export function rungEstimate(rung: AudioRung, format: AudioFormatPref, mp3: Mp3BitratePref, durationSec: number | null): { bytes: number | null; exact: boolean } {
   if (format === 'mp3') return { bytes: mp3Bytes(rung, mp3, durationSec), exact: false };
   const s = sourceFor(rung);
+  if (!s) return { bytes: null, exact: false };
   return { bytes: s.estBytes, exact: s.estBytes !== null && s.sizeExact };
 }
 
 /** "160 kbps · Best · 4.1 MB", "Lossless (FLAC) · 31 MB", "Audio · 3 MB" when the bitrate is unknown, and "—" for an unknown size. */
 export function rungLabel(rung: AudioRung, format: AudioFormatPref, mp3: Mp3BitratePref, durationSec: number | null): string {
-  const head = rung.lossless ? `Lossless (${sourceFor(rung).codec === 'wav' ? 'WAV' : 'FLAC'})` : rung.kbps !== null ? `${rung.kbps} kbps` : 'Audio';
+  const head = rung.lossless ? `Lossless (${sourceFor(rung)?.codec === 'wav' ? 'WAV' : 'FLAC'})` : rung.kbps !== null ? `${rung.kbps} kbps` : 'Audio';
   const est = rungEstimate(rung, format, mp3, durationSec);
   const parts = [head];
   if (rung.best) parts.push('Best');
