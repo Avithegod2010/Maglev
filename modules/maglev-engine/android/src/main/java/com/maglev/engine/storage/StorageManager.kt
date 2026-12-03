@@ -142,9 +142,11 @@ object StorageManager {
         val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
         if (!isStagingPath(context, outputFolder)) return 0L
         val prefix = id?.let { copiedPrefix(context, it) }?.takeIf { it.isNotEmpty() }
+        val written = id?.let { copiedFiles(context, it) }
         return StagingCleanup.free(stagingDir(context), File(outputFolder), relPaths) { rel, f ->
-            val destRel = if (prefix != null) "$prefix/$rel" else rel
-            SafStorageManager.copyMatches(context, tree, destRel, f)
+            // With a record, only the file Maglev wrote counts: a same-size file of the user's proves nothing.
+            val destRel = if (written != null) written[rel] else if (prefix != null) "$prefix/$rel" else rel
+            destRel != null && SafStorageManager.copyMatches(context, tree, destRel, f)
         }
     }
 
@@ -227,6 +229,42 @@ object StorageManager {
         if (p.contains(pendingFinalKey(id))) p.edit().remove(pendingFinalKey(id)).apply()
     }
 
+    private const val KEY_COPIED_FILES = "copied_files:"
+    private val copiedFilesLock = Any()
+
+    /**
+     * What a torrent's copy into the user's tree wrote: the torrent's own relative path of each file mapped to the
+     * path in the tree it was actually saved under (`Videos/Movie (1).mkv` when the user's `Movie.mkv` was in the way).
+     * Null when no copy of this torrent started under this version. A path in here was free or Maglev's own when it
+     * was recorded, which is how a redone copy tells its own earlier file from one the user put there.
+     */
+    fun copiedFiles(context: Context, id: String): Map<String, String>? {
+        val raw = prefs(context).getString(KEY_COPIED_FILES + id, null) ?: return null
+        return try {
+            val o = org.json.JSONObject(raw)
+            val m = LinkedHashMap<String, String>()
+            for (k in o.keys()) m[k] = o.getString(k)
+            m
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Records that [rel] is saved (or about to be, right before the rename) at [actualRel] in the tree. Durable. */
+    fun recordCopiedFile(context: Context, id: String, rel: String, actualRel: String) = synchronized(copiedFilesLock) {
+        val p = prefs(context)
+        val o = try { org.json.JSONObject(p.getString(KEY_COPIED_FILES + id, null) ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+        if (o.optString(rel, "") != actualRel) {
+            o.put(rel, actualRel)
+            p.edit().putString(KEY_COPIED_FILES + id, o.toString()).commit()
+        }
+        Unit
+    }
+
+    /** True once a copy of [id] into the user's tree finished, by any version. */
+    fun wasCopied(context: Context, id: String): Boolean =
+        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") } == true
+
     fun markCopiedPrefix(context: Context, id: String, prefix: String) {
         prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
     }
@@ -251,6 +289,9 @@ object StorageManager {
         clearPendingFinal(context, id)
         val ed = p.edit()
         var touched = false
+        synchronized(copiedFilesLock) {
+            if (p.contains(KEY_COPIED_FILES + id)) { ed.remove(KEY_COPIED_FILES + id); touched = true }
+        }
         if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
         if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())

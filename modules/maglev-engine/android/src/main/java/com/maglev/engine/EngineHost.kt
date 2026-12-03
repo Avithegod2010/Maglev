@@ -1067,6 +1067,10 @@ object EngineHost {
 
     /** Returns candidate relative SAF paths (sorted prefix first, then bare [rel]). */
     private fun safRelCandidates(c: Context, key: String, rel: String, sortedInto: String? = null): List<String> {
+        // A link download's copy is known by its URI. A lookup by name could land on a file of the user's with that name.
+        if (StorageManager.copiedUri(c, key) != null) return emptyList()
+        // Where the copy actually saved this file, which may be `Movie (1).mkv`. Nothing else is Maglev's.
+        StorageManager.copiedFiles(c, key)?.let { return listOfNotNull(it[rel]) }
         val prefix = StorageManager.copiedPrefix(c, key)?.takeIf { it.isNotEmpty() }
             ?: sortedInto?.takeIf { it.isNotBlank() && !StorageManager.hasSortFallback(c, key) }
         return if (prefix != null && !rel.startsWith("$prefix/")) listOf("$prefix/$rel", rel) else listOf(rel)
@@ -1421,8 +1425,20 @@ object EngineHost {
         // Keeping the files of a staged torrent means the copy in the user's folder is the
         // one that stays, so the staged copy goes. The paths must be read before the torrent is gone.
         val staged = if (!deleteFiles) stagedFilesOf(id) else null
+        // Delete with files removes the copies Maglev recorded in the user's folder, and nothing else there.
+        val copies = if (deleteFiles) ctx?.let { StorageManager.copiedFiles(it, id)?.values?.toList() } else null
         val res = call { NativeCore.nativeDelete(id, deleteFiles) }
         if (isOk(res)) {
+            val c = ctx
+            val treeStr = c?.let { StorageManager.customUri(it) }
+            if (copies != null && c != null && treeStr != null) {
+                val tree = android.net.Uri.parse(treeStr)
+                ioScope.launch {
+                    for (rel in copies) {
+                        try { SafStorageManager.deleteFromTree(c, tree, rel) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
+                    }
+                }
+            }
             if (staged != null) freeStagedAsync(id, staged.first, staged.second)
             ctx?.let { StorageManager.clearCopied(it, id) }
             if (copying.contains(id)) cancelledCopies.add(id)
@@ -1532,9 +1548,13 @@ object EngineHost {
             val treeStr = StorageManager.customUri(c)
             if (treeStr != null) {
                 val tree = android.net.Uri.parse(treeStr)
-                for (rel in rels) {
+                val recorded = StorageManager.copiedFiles(c, id)
+                // Never copied: nothing of Maglev's is in the tree, and a file there with the same name is the user's.
+                val copied = recorded != null || StorageManager.wasCopied(c, id)
+                for (rel in if (copied) rels else emptyList()) {
                     val candidates = safRelCandidates(c, id, rel, sortedInto)
-                    val target = candidates.firstOrNull { SafStorageManager.findInTree(c, tree, it) != null } ?: rel
+                    val target = candidates.firstOrNull { SafStorageManager.findInTree(c, tree, it) != null }
+                        ?: if (recorded != null) continue else rel
                     if (!SafStorageManager.deleteFromTree(c, tree, target)) {
                         Log.w(TAG, "could not delete the copy of $target from the chosen folder")
                         lastCopyError = "Couldn't delete a file from your chosen folder"
@@ -2675,15 +2695,21 @@ object EngineHost {
         val (prefix, fellBack) = SafStorageManager.prepareSubfolderInTree(c, tree, sortedInto)
         var error: String? = null
         val copiedRels = ArrayList<String>()
+        // Where an earlier run of this copy saved each file. Only those files may be skipped or replaced.
+        val earlier = StorageManager.copiedFiles(c, id) ?: emptyMap()
         for (f in Json.list(detail["files"])) {
             val rel = f["path"] as? String ?: continue
             if (f["included"] == false) continue
             if (Json.long(f["progress_bytes"]) < Json.long(f["length"])) { error = "Not all files are complete yet"; break }
             val destRel = if (prefix.isNotEmpty()) "$prefix/$rel" else rel
-            copiedRels.add(destRel)
-            // null means the target exists with the source's size. A missing source is an error.
-            val e = SafStorageManager.copyFileIntoTree(c, tree, destRel, File(folder, rel))
-            if (e != null) { error = e; break }
+            // A file of the user's in the way gets a free name; the path written is recorded for every later reader.
+            val r = SafStorageManager.copyTorrentFileIntoTree(c, tree, destRel, File(folder, rel), earlier[rel]) {
+                StorageManager.recordCopiedFile(c, id, rel, it)
+            }
+            if (r.error != null) { error = r.error; break }
+            val written = r.writtenRel ?: destRel
+            StorageManager.recordCopiedFile(c, id, rel, written)
+            copiedRels.add(written)
         }
         if (cancelledCopies.remove(id)) return // deleted while copying
         if (error == null) {
@@ -2803,16 +2829,19 @@ object EngineHost {
         return Triple(folder, rel, sortedInto)
     }
 
-    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String, String?) -> String?): Map<String, Any?> {
+    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String, String?, Boolean) -> String?): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val loc = fileLocation(id, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
-        val sortedRel = safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
-        val err = act(c, loc.first, loc.second, sortedRel)
+        // With a record the tree path is exactly where the copy saved it; without one, the older name guesses apply.
+        val recorded = StorageManager.copiedFiles(c, id)
+        val sortedRel = if (recorded != null) recorded[loc.second]
+            else safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
+        val err = act(c, loc.first, loc.second, sortedRel, recorded != null)
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
-    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex, FileActions::openFile)
-    fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex, FileActions::shareFile)
+    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact -> FileActions.openFile(c, f, r, alt, exact) }
+    fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact -> FileActions.shareFile(c, f, r, alt, exact) }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as

@@ -157,6 +157,35 @@ async function main() {
     check('Transfers delete size uses heldBytes', /heldBytes/.test(tabs.slice(tabs.indexOf('const selectedBytes'), tabs.indexOf('const selectedBytes') + 400)));
   }
 
+  // A torrent copied into a picked folder never replaces a file Maglev didn't write.
+  {
+    const kdir = path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine');
+    const saf = fs.readFileSync(path.join(kdir, 'storage/SafStorageManager.kt'), 'utf8');
+    const sm = fs.readFileSync(path.join(kdir, 'storage/StorageManager.kt'), 'utf8');
+    const host = fs.readFileSync(path.join(kdir, 'EngineHost.kt'), 'utf8');
+    const fa = fs.readFileSync(path.join(kdir, 'storage/FileActions.kt'), 'utf8');
+    const copyOne = host.slice(host.indexOf('private fun copyOne('), host.indexOf('private fun copyStagedDownloads'));
+    check('torrent copy goes through copyTorrentFileIntoTree, not the replacing copyFileIntoTree', /copyTorrentFileIntoTree\(/.test(copyOne) && !/copyFileIntoTree\(/.test(copyOne));
+    const place = saf.slice(saf.indexOf('private fun placeCopy('), saf.indexOf('private fun removeTemp('));
+    check('a copy with no earlier record of its own picks a free name', /replaceExisting\s*->\s*name/.test(place) && /ownName != null\s*->\s*ownName/.test(place) && /FreeName\.pick\(name\)/.test(place));
+    check('only Maglev\'s own earlier file may be deleted by a torrent copy', /if \(!replaceExisting && ownName == null\) return null/.test(place));
+    check('the written path is recorded before the rename', place.indexOf('onTarget?.invoke(target)') > 0 && place.indexOf('onTarget?.invoke(target)') < place.indexOf('renameDocument'));
+    const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
+    check('same-size skip only for the recorded earlier copy', /own != null && source\.length\(\) > 0 && own\.length\(\) == source\.length\(\)/.test(tcopy) && !/existing\.length/.test(tcopy));
+    check('the record lives with the other copy markers and goes with them', /fun copiedFiles\(/.test(sm) && /fun recordCopiedFile\(/.test(sm) && /KEY_COPIED_FILES \+ id\)\) \{ ed\.remove/.test(sm));
+    check('copyOne records where each file landed', /recordCopiedFile\(c, id, rel/.test(copyOne) && /copiedRels\.add\(written\)/.test(copyOne));
+    check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
+    const cand = host.slice(host.indexOf('private fun safRelCandidates('), host.indexOf('private fun viewUri('));
+    check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
+    const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
+    check('Remove file never falls back to the bare name once a record exists', /if \(recorded != null\) continue else rel/.test(rm) && /wasCopied\(c, id\)/.test(rm));
+    check('Open and Share pass the recorded path and skip the bare-name lookup', /recorded\[loc\.second\]/.test(host) && /if \(treeExact\) return null/.test(fa));
+    const del = host.slice(host.indexOf('fun deleteTorrent('), host.indexOf('private fun stagedFilesOf('));
+    check('Delete with files removes only the recorded copies', /copiedFiles\(it, id\)\?\.values/.test(del) && /deleteFromTree\(c, tree, rel\)/.test(del));
+    const dl = host.slice(host.indexOf('private fun copyOneDownload('), host.indexOf('/** Resolves (outputFolder, relPath, sortedInto)'));
+    check('link downloads already copy under a free name', /copyNewFileIntoTree\(/.test(dl) && /replaceExisting = false/.test(saf.slice(saf.indexOf('fun copyNewFileIntoTree('))));
+  }
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nAll play and storage checks passed');
   process.exit(failed ? 1 : 0);
 }
