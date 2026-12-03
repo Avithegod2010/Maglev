@@ -1306,6 +1306,8 @@ export interface VideoQueue {
   stoppedWhy?: 'account' | 'other' | null;
   /** The site the playlist read used your account for, when it did. */
   usedSite?: string | null;
+  /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
+  usesAccount?: boolean;
 }
 
 export interface VideoJob {

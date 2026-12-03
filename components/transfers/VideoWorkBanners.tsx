@@ -12,8 +12,6 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 
 const POLL_MS = 4000;
 
-/** A queue the bridge sends with `usesAccount`: true on a running queue that holds a grant to use your account. */
-type QueueRow = VideoQueue & { usesAccount?: boolean };
 
 /** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
 function needAccountCount(q: VideoQueue): number {
@@ -147,8 +145,7 @@ export function VideoWorkBanners() {
   if (queues.length === 0 && jobs.length === 0) return null;
   return (
     <View style={styles.wrap}>
-      {queues.map((row) => {
-        const q: QueueRow = row;
+      {queues.map((q) => {
         const busy = !!busyQueues[q.id];
         if (q.state === 'running') {
           return (
@@ -208,19 +205,22 @@ export function VideoWorkBanners() {
               key={j.id}
               tone="warning"
               title={titles[key] ?? C.jobFailedTitle}
-              body={j.title || j.url}
+              body={j.title ? `\u201C${j.title}\u201D` : j.url}
               actionLabel={action?.label}
               onAction={action?.onPress}
               onDismiss={() => void dismiss(j.id)}
             />
           );
         }
+        // The headline always says what happened; the video's own title sits under it in quotes, so a title that
+        // reads like an alert ("Please don't buy a new phone !!") is never mistaken for one from Maglev or the phone.
+        const reason = videoSiteErrorMessage(j.code ?? undefined, j);
         return (
           <Banner
             key={j.id}
             tone="danger"
-            title={j.title || C.jobFailedTitle}
-            body={videoSiteErrorMessage(j.code ?? undefined, j)}
+            title={C.jobFailedTitle}
+            body={j.title ? `\u201C${j.title}\u201D\n${reason}` : reason}
             actionLabel={action?.label}
             onAction={action?.onPress}
             onDismiss={() => void dismiss(j.id)}
