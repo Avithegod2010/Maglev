@@ -22,8 +22,8 @@ export function isEngineStopped(e: unknown): boolean {
 
 /** Body for a stopped engine: the real reason, or a plain fallback when the engine gave none. */
 export function engineStoppedBody(e: unknown): string {
-  const x = e as { code?: string; message?: string } | null;
-  const m = x?.message;
+  const x = e as { code?: string; message?: string; debugMessage?: string } | null;
+  const m = x?.debugMessage ?? x?.message;
   // The bare "isn't running yet" text is what a failed restart replaces; do not show it as a reason.
   if (!m || (x?.code === 'NOT_INITIALIZED' && /isn't running/.test(m))) return empty.engineStopped.noReason;
   return m;

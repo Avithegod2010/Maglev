@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { consumeTrustedShare, maglevEngine, sanitizeFileName } from 'maglev-engine';
+import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
@@ -19,6 +19,9 @@ import { effectiveLanguages } from '../utils/subtitles/prefs';
 import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
+import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
+import { isSignInCode, openSignInTab, startFailureText } from '../utils/signIn';
+import { signInCopy } from '../constants/copy';
 import {
   OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
   subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
@@ -27,7 +30,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteOption,
+  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteErrorDetails, type VideoSiteOption,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 
@@ -53,8 +56,21 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string }>();
+  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string }>();
+  const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
+  const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
+  // The Quick card's Sign in to {site} arrives with a one-shot ticket. The ticket leaves the route first, so a remount,
+  // a rotation or the read after Back to the video never fires it again; then the engine says which site it was for.
+  const ticketTaken = useRef(false);
+  useEffect(() => {
+    if (!ticket || ticketTaken.current) return;
+    ticketTaken.current = true;
+    router.setParams({ signInTicket: undefined });
+    void maglevEngine.signInTakeTicket(ticket).then((res) => {
+      if (res.ok && res.site) openSignInTab(router, res.site, url);
+    });
+  }, [ticket, router, url]);
   const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
   const since = typeof params.since === 'string' && /^\d{1,15}$/.test(params.since) ? Number(params.since) : null;
   // A second link opened while this screen is on top may only change the params: the key starts the screen over, so
@@ -74,6 +90,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [phase, setPhase] = useState<Phase>(url ? 'ask' : 'error');
   const [errorCode, setErrorCode] = useState<string | null>(url ? null : 'SITE_FAILED');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<VideoSiteErrorDetails | null>(null);
   // The trimmed read and when it was read. The info is rebuilt from it when the sound language changes.
   const [raw, setRaw] = useState<unknown>(null);
   const [readAt, setReadAt] = useState(0);
@@ -99,6 +116,13 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [addStopped, setAddStopped] = useState(false);
   // A read again behind the open form: `checking` while it runs, `updated` when Download asked for it and it landed.
   const [refresh, setRefresh] = useState<'checking' | 'updated' | null>(null);
+  // Your account: what the last read said, whether the Your account row shows, and the person's pick for this screen.
+  const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
+  const [accountSite, setAccountSite] = useState<string | null>(null);
+  const [accountOn, setAccountOn] = useState(false);
+  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one.
+  const accountModeRef = useRef<SignInMode | null>(null);
+  const nextTime = useNextTimeQuestion(signInUse);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
   const token = useRef(0);
@@ -150,7 +174,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
    * choices stay); it only shows an error when [fromDownload], because the person tapped Download for it.
    */
   const startRead = useCallback(
-    async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false) => {
+    async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false, mode?: SignInMode) => {
       cancelRead();
       const mine = ++token.current;
       const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -172,26 +196,28 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
-      const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null);
+      if (mode) accountModeRef.current = mode;
+      const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
-      const fail = (code: string, message?: string | null) => {
-        if (quiet && !fromDownload) {
+      const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
+        if (quiet && !fromDownload && !mode) {
           // The form stays as it is; the next Download tries again.
           setRefresh(null);
           return;
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, message));
+        setErrorText(videoSiteErrorMessage(code, details));
+        setErrorDetails(details ?? null);
         setPhase('error');
       };
       if (!res.ok) {
         // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
         const limitHit = timedOut || res.code === 'CANCELLED';
-        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.message);
+        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.details);
         return;
       }
       let parsed: { _type?: string; formats?: unknown } | null = null;
@@ -221,7 +247,17 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
       setBaseName((n) => (n && nameTouchedRef.current ? n : suggestedBaseName(built, start)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
-      setRefresh(quiet && fromDownload ? 'updated' : null);
+      setRefresh(quiet && fromDownload && !mode ? 'updated' : null);
+      const use = res.signIn ?? null;
+      setSignInUse(use);
+      setAccountOn(accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
+      // The Your account row shows when the read used your account, the site is listed, or Maglev knows you're signed
+      // in. Once shown it stays, so choosing Don't use doesn't take the row away.
+      if (use?.site) {
+        void maglevEngine.signInStatus(use.site).then((st) => {
+          if (mine === token.current && (use.used || (st.ok && (st.listed || st.known)))) setAccountSite(use.site);
+        });
+      }
       setPhase('open');
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
@@ -361,7 +397,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       if (res.ok) {
         haptic('commit');
         // The subtitles are fetched in the background and saved next to the video when it finishes.
-        if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id);
+        if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id, accountModeRef.current === 'off' ? 'off' : 'auto');
         router.dismissTo('/');
         return;
       }
@@ -373,7 +409,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.message) || notices.inline.startDownloadFailed);
+      setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
     } finally {
       addingRef.current = false;
       setAdding(false);
@@ -405,6 +441,20 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   }
 
   // ---------- Error ----------
+  if (phase === 'error' && errorCode && isSignInCode(errorCode)) {
+    return (
+      <Screen title={C.title} onBack={close} scroll>
+        <SignInErrorBlock
+          code={errorCode}
+          details={errorDetails}
+          pageUrl={url}
+          onTryWithAccount={() => void startRead(true, null, false, false, 'on')}
+          onRetry={() => void startRead(true, null, false, false, 'auto')}
+          onClose={close}
+        />
+      </Screen>
+    );
+  }
   if (phase === 'error' || !info || !picked) {
     const action = videoSiteErrorAction(errorCode ?? undefined);
     const canRetry = action.primary === 'retry' || action.secondary === 'retry';
@@ -461,6 +511,23 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             {meta ? <Text style={styles.meta}>{meta}</Text> : null}
           </View>
         </View>
+
+        {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
+        {accountSite ? (
+          <ChipGroup
+            label={signInCopy.optionsRow}
+            options={[{ value: 'off', label: signInCopy.optionsDontUse }, { value: 'on', label: signInCopy.optionsUse }] as const}
+            value={accountOn ? 'on' : 'off'}
+            onChange={(next) => {
+              haptic('select');
+              if ((next === 'on') !== accountOn && !adding && refresh !== 'checking') {
+                setAccountOn(next === 'on');
+                void startRead(true, null, true, true, next);
+              }
+            }}
+          />
+        ) : null}
+        {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
 
         {choices.hasVideo && choices.hasAudio ? (
           <SegmentedControl<DownloadMode>
@@ -569,7 +636,6 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
         </View>
 
-        {refresh === 'checking' ? <Banner tone="info" title={C.readAgain} /> : null}
         {refresh === 'updated' ? <Banner tone="info" title={C.updated} /> : null}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}

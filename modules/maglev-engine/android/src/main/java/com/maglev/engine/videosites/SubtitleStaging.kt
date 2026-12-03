@@ -52,8 +52,11 @@ object SubtitleStaging {
     private fun dir(context: Context, id: String) = File(root(context), id)
     private fun holderOf(id: String) = "subs-$id"
 
-    /** Starts the fetch for [downloadId] and returns at once. [languages] are the site's own codes, as the read listed them. */
-    fun start(context: Context, url: String, languages: List<String>, downloadId: String) {
+    /**
+     * Starts the fetch for [downloadId] and returns at once. [languages] are the site's own codes, as the read listed them.
+     * [signIn] is `auto` (the default) or `off`: the fetch uses your account only when the site asks and is listed.
+     */
+    fun start(context: Context, url: String, languages: List<String>, downloadId: String, signIn: String? = null) {
         if (languages.isEmpty() || !downloadId.matches(Regex("[A-Za-z0-9_-]+"))) return
         val holder = holderOf(downloadId)
         // The reservation is made under the same lock as the folder, so a discard can't land between them and leave a fetch
@@ -67,8 +70,10 @@ object SubtitleStaging {
         }
         EngineHost.ioScope.launch {
             val got = try {
-                VideoSites.fetchSubtitles(context, url, languages, File(dir(context, downloadId), FILES), holder)
+                VideoSites.fetchSubtitles(context, url, languages, File(dir(context, downloadId), FILES), holder, signIn)
             } catch (t: Throwable) {
+                // The code only: yt-dlp's own text can hold the cookies of a read with your account.
+                Log.w(TAG, "subtitles fetch ended: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
                 emptyList()
             }
             synchronized(lock) {
@@ -163,7 +168,7 @@ object SubtitleStaging {
                     try {
                         SubtitleFiles.save(context, video, "$base.$tail", f.readBytes(), replace = true)
                     } catch (t: Throwable) {
-                        Log.w(TAG, "could not write a subtitle: ${t.message}")
+                        Log.w(TAG, "could not write a subtitle: ${t.javaClass.simpleName}")
                         wrote = false
                     }
                 }

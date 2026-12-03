@@ -192,12 +192,30 @@ export interface VideoSiteInfo {
 export type VideoSiteErrorCode =
   | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE'
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
-  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS';
+  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS'
+  | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
 
-/** Plain-English messages. The native side sends the same ones; these cover a missing or unknown message. */
+/** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
+export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
+  'SITE_NEEDS_LOGIN', 'SITE_SIGN_IN_REFUSED', 'SITE_BLOCKED_WITH_SIGN_IN', 'SITE_RATE_LIMITED', 'SIGN_IN_PRIVATE',
+  'SIGN_IN_BROWSER_UNSUPPORTED', 'SIGN_IN_MISSING', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_UNAVAILABLE',
+];
+
+/** What a failed read says beside its code (`EngineResult.details`, a failed job's or queue entry's `site` and `source`). */
+export interface VideoSiteErrorDetails {
+  site?: string | null;
+  source?: 'browser' | 'file' | null;
+}
+
+/**
+ * Plain-English bodies by code (decision: copy only from codes). Kotlin's `QuickShareText.errorBody` holds the same
+ * words; `scripts/test-video-sites.js` keeps them equal. Where a site is named, this is the text for "no site named"
+ * and `videoSiteErrorMessage` puts the site in.
+ */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SITE_NOT_SUPPORTED: "No video Maglev can read here. Open it in Maglev's browser to find the video.",
-  SITE_NEEDS_LOGIN: "This site only shows the video to signed-in people. Open it in Maglev's browser, sign in and play it.",
+  SITE_NEEDS_LOGIN: 'This site only shows this video to people who are signed in.',
   SITE_FAILED: "Couldn't read this video. Try again.",
   /** The page has no video at all (a text or picture post). Nothing to retry and nothing to find in the browser. */
   SITE_NO_VIDEO: "There's nothing here to download.",
@@ -219,6 +237,15 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
   READ_TIMEOUT: "The site didn't answer in time. Try again.",
   LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
+  SITE_SIGN_IN_REFUSED: "Your account can't watch this video. It may be for members only or private.",
+  SITE_BLOCKED_WITH_SIGN_IN: "YouTube blocked this video even with your account. Signing in again won't help. Try again later.",
+  SITE_RATE_LIMITED: 'YouTube is limiting your account or connection for up to an hour. Try again later.',
+  SIGN_IN_PRIVATE:
+    "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser.",
+  SIGN_IN_BROWSER_UNSUPPORTED: "Maglev's browser can't share its sign-in on this phone.",
+  SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
+  SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
+  SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -227,7 +254,7 @@ export function offersReaderUpdate(code: string | undefined): boolean {
 }
 
 /** What an error screen offers: open the page in Maglev's browser, read again, close, or update video support. */
-export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update';
+export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update' | 'open';
 
 /**
  * The main action and the second one for each read error. Try again only where a second read can work (a failed or
@@ -237,8 +264,19 @@ export type VideoSiteErrorStep = 'browser' | 'retry' | 'close' | 'update';
  */
 export function videoSiteErrorAction(code: string | undefined): { primary: VideoSiteErrorStep; secondary: VideoSiteErrorStep | null } {
   switch (code) {
-    case 'SITE_NOT_SUPPORTED':
+    // A sign-in code is answered on Download options, which reads again and shows the code's block (`signInBlock`).
     case 'SITE_NEEDS_LOGIN':
+    case 'SITE_SIGN_IN_REFUSED':
+    case 'SITE_BLOCKED_WITH_SIGN_IN':
+    case 'SIGN_IN_PRIVATE':
+    case 'SIGN_IN_MISSING':
+    case 'SIGN_IN_FILE_UNREADABLE':
+    case 'SIGN_IN_BROWSER_UNSUPPORTED':
+    case 'SIGN_IN_UNAVAILABLE':
+      return { primary: 'open', secondary: 'close' };
+    case 'SITE_RATE_LIMITED':
+      return { primary: 'close', secondary: null };
+    case 'SITE_NOT_SUPPORTED':
     case 'SITE_NO_FORMAT':
     case 'SITE_STREAM_ONLY':
     case 'SITE_UNAVAILABLE':
@@ -276,9 +314,31 @@ export function isNoVideoError(code: string | undefined): boolean {
   return code === 'SITE_NO_VIDEO';
 }
 
-export function videoSiteErrorMessage(code: string | undefined, message?: string | null): string {
-  if (message && message.trim()) return message;
-  return VIDEO_SITE_MESSAGES[(code ?? '') as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+/** True for a code Maglev holds copy for. Any other code reads as the fixed fallback, so a screen can pick its own. */
+export function isVideoSiteErrorCode(code: string | undefined | null): code is VideoSiteErrorCode {
+  return !!code && Object.prototype.hasOwnProperty.call(VIDEO_SITE_MESSAGES, code);
+}
+
+/**
+ * What a person reads for an error: the copy Maglev holds for its code, with the site named where the code needs
+ * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
+ * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
+ */
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null): string {
+  const known = (code ?? '') as VideoSiteErrorCode;
+  const site = details?.site?.trim() || null;
+  switch (known) {
+    case 'SITE_NEEDS_LOGIN':
+      return `${site ?? 'This site'} only shows this video to people who are signed in.`;
+    case 'SITE_SIGN_IN_REFUSED':
+      return `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+    case 'SIGN_IN_MISSING':
+      return details?.source === 'file'
+        ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
+        : `${site ?? 'This site'} only shows this video to people who are signed in.`;
+    default:
+      return VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+  }
 }
 
 interface RawFormat {
@@ -940,6 +1000,8 @@ const LANGUAGE_NAMES: Record<string, string> = {
 export function languageName(code: string | null | undefined): string {
   const c = (code ?? '').trim();
   if (!c) return '';
+  const regional = regionalName(c);
+  if (regional) return regional;
   try {
     const DN = (Intl as unknown as { DisplayNames?: new (l: string[], o: { type: string }) => { of(x: string): string | undefined } }).DisplayNames;
     if (DN) {
@@ -950,6 +1012,25 @@ export function languageName(code: string | null | undefined): string {
     // Fall through to the table.
   }
   return LANGUAGE_NAMES[c.toLowerCase().split('-')[0]] ?? c;
+}
+
+/**
+ * Sites dub into both written forms of Chinese (and into Brazilian and European Portuguese, Latin American and
+ * Spain Spanish). Without Intl.DisplayNames (Hermes has none) the base-language table would name both "Chinese", so
+ * the sound-language sheet showed two identical rows.
+ */
+function regionalName(code: string): string | null {
+  const parts = code.toLowerCase().replace(/_/g, '-').split('-');
+  const rest = parts.slice(1);
+  if (parts[0] === 'zh') {
+    if (rest.includes('hant') || rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo')) return 'Chinese (Traditional)';
+    if (rest.includes('hans') || rest.some((p) => p === 'cn' || p === 'sg')) return 'Chinese (Simplified)';
+  }
+  if (parts[0] === 'pt' && rest.includes('br')) return 'Portuguese (Brazil)';
+  if (parts[0] === 'pt' && rest.includes('pt')) return 'Portuguese (Portugal)';
+  if (parts[0] === 'es' && rest.includes('419')) return 'Spanish (Latin America)';
+  if (parts[0] === 'es' && rest.includes('es')) return 'Spanish (Spain)';
+  return null;
 }
 
 /** A track's name for the list: its language, or "Track 3" when it has none. */

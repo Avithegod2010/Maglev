@@ -301,7 +301,7 @@ export default function TransfersScreen() {
   const onResumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],
@@ -316,7 +316,7 @@ export default function TransfersScreen() {
           const main = res.ok ? pickMainFile(res.files).main : null;
           if (!main) return toDetail();
           return maglevEngine.openFile(id, main.index).then((opened) => {
-            if (!opened.ok) showNotice({ message: opened.message || 'No app can open this file.' });
+            if (!opened.ok) showNotice({ message: opened.debugMessage || 'No app can open this file.' });
           });
         })
         .catch(toDetail);
@@ -349,7 +349,7 @@ export default function TransfersScreen() {
   const onKeepTrying = useCallback(
     (id: string) => {
       void maglevEngine.setHealth(id, '').then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],

@@ -14,6 +14,7 @@ import {
   type BrowserPageEvent,
   type BrowserRefusalReason,
   type FoundItem,
+  maglevEngine,
   type MaglevBrowserRef,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -33,7 +34,8 @@ import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
 import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
-import { useTabs } from '../components/browser/useTabs';
+import { isMainSignInTab, signInForTab, useTabs } from '../components/browser/useTabs';
+import { SignInBar } from '../components/browser/SignInBar';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
 import { HistorySuggestions } from '../components/browser/HistorySuggestions';
 import { StartPage } from '../components/browser/StartPage';
@@ -93,12 +95,18 @@ const UNDO_MS = 5000;
 /** Browser screens currently mounted (the Browse tab and the /browser route can both be). */
 let mountedScreens = 0;
 
+/** A bare lower-case site name such as `vimeo.com`, or null. The route can carry anything, so nothing else gets a sign-in tab. */
+function normalSite(raw: string): string | null {
+  const site = raw.trim().toLowerCase();
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
+}
+
 /** inTab: shown inside the tab bar, which already pads for the system navigation area, so the bottom inset is skipped. */
 export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string }>();
+  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string }>();
   const { showNotice, downloads, probeUrl, startDownload } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
@@ -260,6 +268,50 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     else router.replace('/');
   }, [router]);
 
+  // Sign-in tabs: the tabs whose first finished page still needs a cookie note, and the note's token per site.
+  const pendingBegin = useRef(new Set<string>());
+  const signInTokens = useRef(new Map<string, string>());
+  const [signInBusy, setSignInBusy] = useState(false);
+  const activeSignInSite = signInForTab(activeId);
+
+  // The cookie note for a sign-in tab: Kotlin keeps which cookies the site has now, so the tap can tell a sign-in from a visit.
+  const beginSignInNote = useCallback((id: string) => {
+    const site = signInForTab(id);
+    if (!site || !isMainSignInTab(id)) return;
+    maglevEngine
+      .signInBeginTab(site)
+      .then((r) => {
+        if (r.ok) signInTokens.current.set(site, r.tabToken);
+        else signInTokens.current.delete(site);
+      })
+      .catch(() => signInTokens.current.delete(site));
+  }, []);
+
+  // "Signed in? Back to the video": Kotlin records the sign-in only when a new cookie appeared. The tabs close and the
+  // screen that opened this one reads again either way, so a failed call here just leaves it on the sign-in block.
+  const finishSignIn = useCallback(
+    async (site: string) => {
+      if (signInBusy) return;
+      setSignInBusy(true);
+      const token = signInTokens.current.get(site) ?? null;
+      signInTokens.current.delete(site);
+      try {
+        await maglevEngine.signInRecordTab(site, token);
+      } catch {
+        // Nothing is recorded; the opener still reads again.
+      }
+      tabs.closeSignIn(site);
+      setSignInBusy(false);
+      leave();
+    },
+    [signInBusy, tabs, leave],
+  );
+
+  // Leaving the screen any other way (swipe back, a link) must not leave a sign-in tab behind in the shared tab set.
+  // closeSignIn never changes, so this runs on unmount only.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => tabs.closeSignIn(null), []);
+
   // A tab that sleeps or closes loses its page state and any waiting pop-up (a waiting card counts as Blocked).
   useEffect(() => {
     if (!tabsState) return;
@@ -382,6 +434,18 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const t = toBrowserUrl(params.url, prefs.searchEngine);
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
+    // The sign-in tab: its own tab for the site (never the blank one, never private), at the page the caller chose.
+    const signInSite = typeof params.signInFor === 'string' ? normalSite(params.signInFor) : null;
+    if (signInSite && t.kind === 'url') {
+      const r = tabs.openSignIn(signInSite, t.url);
+      if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+      if (!r.id) return;
+      // The note is taken after this page has loaded, so the cookies the page itself sets on a first visit don't count.
+      signInTokens.current.delete(signInSite);
+      pendingBegin.current.add(r.id);
+      if (r.reused) view(r.id)?.loadUrl(t.url);
+      return;
+    }
     const fromLink = params.source === 'link';
     const cur = tabs.ref.current ? activeTab(tabs.ref.current) : null;
     if (cur && isBlank(cur) && params.newTab !== '1') {
@@ -390,7 +454,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // ---- tabs ----
   const closeWithUndo = useCallback(
@@ -533,7 +597,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       view()?.goBack();
       return true;
     }
-    if (next === 'leave') return false;
+    if (next === 'leave') {
+      // Leaving from a sign-in tab closes it without recording a sign-in.
+      const site = signInForTab(activeId);
+      if (site) tabs.closeSignIn(site);
+      return false;
+    }
     tabs.close(activeId);
     return true;
   }, [editing, leaveEditing, findOpen, closeFind, switcherOpen, linkTarget, mediaHit, prompt, popupDismiss, tabs, activeId, page?.canGoBack, view]);
@@ -646,7 +715,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
       // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
-      if (getBrowserPrefs().privateBrowsing) privateSession.note(e.url);
+      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
+      if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
+      // A sign-in tab's pages (a login form, a consent screen) are not browsing history.
+      if (signInForTab(id)) skipRecord = true;
       // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting.
       if (e.loading === false && !skipRecord) {
         recordVisit({ url: e.url, title: e.title ?? '' }).catch(() => {});
@@ -661,12 +733,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
     },
     onFound: (id, e) => {
-      if (getBrowserPrefs().privateBrowsing) for (const it of e.items) privateSession.note(it.url);
+      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items)));
     },
     onBlockedCount: (id, e) => patch(id, (d) => void (d.blocked = e.page)),
     onDownloadRequest: (id, e) => {
-      if (getBrowserPrefs().privateBrowsing) privateSession.note(e.url);
+      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
       patch(id, (x) => void (x.page = x.page && x.page.loading ? { ...x.page, loading: false } : x.page));
@@ -705,8 +777,29 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       d.notes.add(e.note);
       showNotice({ message: e.note === 'drm' ? notices.browser.drm : notices.browser.blob }, 5000);
     },
-    onNewWindow: (id, e) => void openTabChecked({ url: e.url, opener: id }),
-    onPopupRequest: (id, e) => setPopups((p) => popupsApi.request(p, id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl })),
+    onNewWindow: (id, e) => {
+      // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
+      // ordinary tab, as before.
+      if (e.gesture && signInForTab(id)) {
+        const r = tabs.openFromTab(id, e.url);
+        if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+        return;
+      }
+      void openTabChecked({ url: e.url, opener: id });
+    },
+    onPopupRequest: (id, e) => {
+      // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
+      if (e.kind === 'window' && e.gesture && signInForTab(id)) {
+        const r = tabs.openFromTab(id, e.url);
+        if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+        return;
+      }
+      if (e.blocked) {
+        implRef.current.onPopupBlocked(id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl });
+        return;
+      }
+      setPopups((p) => popupsApi.request(p, id, { url: e.url, kind: e.kind, sourceUrl: e.sourceUrl }));
+    },
     onPopupBlocked: (id, e) => {
       setPopups((p) => popupsApi.noteBlocked(p, id));
       // The link and its source site go to the blocked pop-ups log (never in Private browsing). A pop-up refused
@@ -1091,7 +1184,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     allowAdsHosts={prefs.allowAdsHosts}
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
-                    privateMode={prefs.privateBrowsing}
+                    privateMode={prefs.privateBrowsing && !signInForTab(t.id)}
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
@@ -1211,6 +1304,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           />
         ) : null}
       </View>
+
+      {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
 
       <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} transfers={transfers} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items) => void runBatchFor(items)} />

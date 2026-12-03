@@ -538,6 +538,13 @@ class QuickShareActivity : Activity() {
                 CardAction.CHOOSE_VIDEOS -> v.chooseVideos()
                 CardAction.GET_PLAYLIST -> v.getPlaylist()
                 CardAction.UPDATE -> v.update()
+                CardAction.SIGN_IN -> v.signIn()
+                CardAction.TRY_ACCOUNT -> v.tryWithAccount()
+                CardAction.OPEN_OPTIONS -> v.openOptions()
+                CardAction.OTHER_WAYS -> v.otherWays()
+                CardAction.PRIVATE_SETTINGS -> v.privateSettings()
+                CardAction.ASK_YES -> v.answerNextTime(true)
+                CardAction.ASK_NO -> v.answerNextTime(false)
                 CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
                 CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS -> Unit
             }
@@ -552,7 +559,8 @@ class QuickShareActivity : Activity() {
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.COPY_DETAILS -> copyDetails()
             CardAction.MORE_OPTIONS, CardAction.OPEN_BROWSER, CardAction.CHOOSE_VIDEOS, CardAction.GET_PLAYLIST,
-            CardAction.READ_VIDEO, CardAction.UPDATE -> Unit
+            CardAction.READ_VIDEO, CardAction.UPDATE, CardAction.SIGN_IN, CardAction.TRY_ACCOUNT, CardAction.OPEN_OPTIONS,
+            CardAction.OTHER_WAYS, CardAction.PRIVATE_SETTINGS, CardAction.ASK_YES, CardAction.ASK_NO -> Unit
         }
     }
 

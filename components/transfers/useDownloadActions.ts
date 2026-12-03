@@ -54,7 +54,7 @@ export function useDownloadActions(): DownloadActions {
   const open = useCallback(
     (id: string) => {
       void maglevEngine.openDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: openFailureText(res.code, res.message) });
+        if (!res.ok) showNotice({ message: openFailureText(res.code, res.debugMessage) });
       });
     },
     [showNotice],
@@ -62,7 +62,7 @@ export function useDownloadActions(): DownloadActions {
   const openFolder = useCallback(
     (id: string) => {
       void maglevEngine.openDownloadFolder(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || OPEN_FOLDER_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
       });
     },
     [showNotice],
@@ -70,7 +70,7 @@ export function useDownloadActions(): DownloadActions {
   const share = useCallback(
     (id: string) => {
       void maglevEngine.shareDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || SHARE_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: res.debugMessage || SHARE_FAILED_TEXT });
       });
     },
     [showNotice],
@@ -79,7 +79,7 @@ export function useDownloadActions(): DownloadActions {
   const allowDevice = useCallback(
     (id: string) => {
       void maglevEngine.allowLanHost(id).then((res) => {
-        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, res.message) });
+        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, res.debugMessage) });
         else retry(id);
       });
     },
@@ -88,7 +88,7 @@ export function useDownloadActions(): DownloadActions {
   const resumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],

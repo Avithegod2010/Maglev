@@ -11,6 +11,7 @@ import com.maglev.engine.browser.BlocklistException
 import com.maglev.engine.browser.BlocklistInfo
 import com.maglev.engine.browser.BlocklistStore
 import com.maglev.engine.browser.BrowserData
+import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -36,6 +37,13 @@ import com.maglev.engine.update.UpdateAudit
 import com.maglev.engine.update.UpdatePicker
 import com.maglev.engine.update.UpdateStore
 import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.signin.SignInCodes
+import com.maglev.engine.videosites.signin.SignInCookies
+import com.maglev.engine.videosites.signin.SignInException
+import com.maglev.engine.videosites.signin.SignInSites
+import com.maglev.engine.videosites.signin.SignInSources
+import com.maglev.engine.videosites.signin.SignInStore
+import com.maglev.engine.videosites.signin.SignInTickets
 import com.maglev.engine.videosites.VideoSitesUpdater
 import com.maglev.engine.util.Json
 import expo.modules.interfaces.permissions.PermissionsResponseListener
@@ -148,7 +156,11 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    private fun videoSitesLookup(promise: Promise, readAtOf: String? = null, lookup: (android.content.Context) -> String) {
+    /**
+     * A read's bridge answer: `{ ok: true, json, readAt?, signIn }`, or `{ ok: false, code, message, details? }` where
+     * `details` is the error's `site` and `source` (a sign-in error). Off the main thread.
+     */
+    private fun videoSitesLookup(promise: Promise, readAtOf: String? = null, lookup: (android.content.Context) -> VideoSites.Answer) {
         val c = context
         if (c == null) {
             promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
@@ -156,14 +168,45 @@ class MaglevEngineModule : Module() {
         }
         EngineHost.ioScope.launch {
             val result: Map<String, Any?> = try {
-                val json = lookup(c)
-                val body = linkedMapOf<String, Any?>("ok" to true, "json" to json)
+                val answer = lookup(c)
+                val body = linkedMapOf<String, Any?>("ok" to true, "json" to answer.json)
                 if (readAtOf != null) body["readAt"] = VideoSites.readAt(c, readAtOf.trim()) ?: System.currentTimeMillis()
+                body["signIn"] = answer.signIn.toMap()
                 body
             } catch (e: VideoSites.VideoSitesException) {
-                Json.failure(e.code, e.message ?: e.code)
+                Json.failure(e.code, e.message ?: e.code, e.details())
+            } catch (e: com.maglev.engine.videosites.signin.SignInException) {
+                val d = linkedMapOf<String, Any?>()
+                e.site?.let { d["site"] = it }
+                e.source?.let { d["source"] = it.wire }
+                Json.failure(e.code, e.code, d)
             } catch (t: Throwable) {
                 Json.failure(VideoSites.FAILED, "Couldn't read this video. Try again.")
+            }
+            promise.resolve(result)
+        }
+    }
+
+    /**
+     * A sign-in call, off the main thread: [block]'s map comes back with `ok: true`; a sign-in error becomes
+     * `{ ok: false, code, message: code, details? }`. Never a cookie name or value, and never a message that isn't a code.
+     */
+    private fun signInWork(promise: Promise, block: (android.content.Context) -> Map<String, Any?>) {
+        val c = context
+        if (c == null) {
+            promise.resolve(Json.failure(VideoSites.UNAVAILABLE, "Video sites aren't available in this build."))
+            return
+        }
+        EngineHost.ioScope.launch {
+            val result: Map<String, Any?> = try {
+                linkedMapOf<String, Any?>("ok" to true).also { it.putAll(block(c)) }
+            } catch (e: com.maglev.engine.videosites.signin.SignInException) {
+                val d = linkedMapOf<String, Any?>()
+                e.site?.let { d["site"] = it }
+                e.source?.let { d["source"] = it.wire }
+                Json.failure(e.code, e.code, d)
+            } catch (t: Throwable) {
+                Json.failure("INTERNAL", t.javaClass.simpleName)
             }
             promise.resolve(result)
         }
@@ -547,6 +590,7 @@ class MaglevEngineModule : Module() {
 
         // region Video sites (prototype)
         videoSitesFunctions()
+        signInFunctions()
         selfUpdatingFunctions { context }
 
         // endregion
@@ -575,6 +619,14 @@ class MaglevEngineModule : Module() {
         // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
         AsyncFunction("clearCookies") { urls: List<String>, promise: Promise ->
             var removed = 0
+            // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
+            // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
+            runCatching {
+                val c = context
+                val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
+                if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
+            }
+            // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
             runCatching {
                 val cm = android.webkit.CookieManager.getInstance()
                 for (url in urls) {
@@ -789,6 +841,94 @@ class MaglevEngineModule : Module() {
     // AsyncFunction lambda is inlined into it. These member extensions move groups of functions into their own
     // methods. Called from definition(); behaviour is unchanged.
 
+    /**
+     * Sign-in for video sites (specs/video-sites-cookies, "Bridge → New"). Every function resolves `{ ok: true, … }` or
+     * `{ ok: false, code, message, details? }`, runs off the main thread, and never returns a cookie name or value.
+     */
+    private fun ModuleDefinitionBuilder.signInFunctions() {
+        // The site an input (a site or a link) means, or SIGN_IN_BAD_SITE.
+        fun site(input: String?): String = SignInSites.siteOf(input)
+            ?: throw SignInException(SignInCodes.BAD_SITE)
+
+        AsyncFunction("signInStatus") { siteOrUrl: String, promise: Promise ->
+            signInWork(promise) { c -> SignInSources.snapshot(c, site(siteOrUrl)).toMap() }
+        }
+
+        AsyncFunction("signInSites") { promise: Promise ->
+            signInWork(promise) { c ->
+                val sites = SignInStore.listSites(c).map {
+                    linkedMapOf<String, Any?>("site" to it.site, "status" to SignInSources.status(c, it.site), "addedAt" to it.addedAt.toDouble())
+                }
+                val file = SignInStore.fileInfo(c)?.let {
+                    linkedMapOf<String, Any?>(
+                        "importedAt" to it.importedAt.toDouble(), "sites" to it.sites, "cookies" to it.cookies, "unreadable" to it.unreadable,
+                    )
+                }
+                mapOf("sites" to sites, "file" to file)
+            }
+        }
+
+        AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
+            signInWork(promise) { c ->
+                val s = site(siteOrUrl)
+                SignInStore.addSite(c, s)
+                mapOf("site" to s)
+            }
+        }
+
+        AsyncFunction("signInDeclineSite") { siteOrUrl: String, promise: Promise ->
+            signInWork(promise) { c ->
+                SignInStore.declineSite(c, site(siteOrUrl))
+                emptyMap()
+            }
+        }
+
+        // The sign-in tab's first page has loaded: notes (in memory) which cookies the jar holds for the site.
+        AsyncFunction("signInBeginTab") { siteOrUrl: String, promise: Promise ->
+            signInWork(promise) { _ -> mapOf("tabToken" to SignInTickets.beginTab(site(siteOrUrl))) }
+        }
+
+        // "Signed in? Back to the video": records "signed in here" only when a new cookie appeared during the tab.
+        AsyncFunction("signInRecordTab") { siteOrUrl: String, tabToken: String?, promise: Promise ->
+            signInWork(promise) { c -> mapOf("recorded" to SignInTickets.recordTab(c, site(siteOrUrl), tabToken)) }
+        }
+
+        // Download options, opened by the Quick card's Sign in: the site its one-shot ticket was issued for, or null.
+        AsyncFunction("signInTakeTicket") { ticket: String?, promise: Promise ->
+            signInWork(promise) { _ -> mapOf("site" to SignInTickets.take(ticket)) }
+        }
+
+        // Stop using the site (and, with signOut, sign Maglev's browser out of it and its auth domains). Order: the list and
+        // the grants under SignInFiles.lock, then the cookies with no lock held.
+        AsyncFunction("signInRemoveSite") { siteOrUrl: String, signOut: Boolean?, promise: Promise ->
+            signInWork(promise) { c ->
+                val s = SignInSites.siteOf(siteOrUrl) ?: siteOrUrl.trim().lowercase()
+                SignInStore.removeSite(c, s)
+                val signedOut = if (signOut == true) SignInCookies.expire(c, listOf(s) + SignInSites.authDomains(s)) else 0
+                mapOf("signedOut" to signedOut)
+            }
+        }
+
+        AsyncFunction("signInImportCookies") { contentUri: String, promise: Promise ->
+            signInWork(promise) { c ->
+                val r = SignInStore.importFromUri(c, contentUri)
+                mapOf("sites" to r.sites, "cookies" to r.cookies, "skipped" to r.skipped)
+            }
+        }
+
+        AsyncFunction("signInRemoveCookies") { promise: Promise ->
+            signInWork(promise) { c ->
+                SignInStore.removeFile(c)
+                emptyMap()
+            }
+        }
+
+        // True when private views get their own profile: the TS per-host wipe is skipped then (private cookies never reach the Default jar).
+        AsyncFunction("browserPrivateIsolation") { promise: Promise ->
+            signInWork(promise) { _ -> mapOf("profiles" to PrivateProfiles.supported()) }
+        }
+    }
+
     private fun ModuleDefinitionBuilder.videoSitesFunctions() {
 
         // The page's video files as trimmed yt-dlp JSON text: `{ ok: true, json }`. Errors: SITE_NOT_SUPPORTED,
@@ -796,28 +936,30 @@ class MaglevEngineModule : Module() {
         // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
         // registered here, on the caller's thread, so a cancel that arrives before the read starts still stops it.
         // [fresh] skips the 10-minute read cache (a refresh of expired links, or Try again).
-        AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, promise: Promise ->
+        // [signIn] is "auto" (default), "on" or "off"; see specs/video-sites-cookies. The answer also carries `signIn`
+        // (`{used, site, source, stale}`), and a sign-in error carries `details.site` (and `details.source`).
+        AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, signIn: String?, promise: Promise ->
             val holder = readId ?: VideoSites.newHolder()
             VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.resolve(it, url, holder, fresh == true) }
+            videoSitesLookup(promise) { VideoSites.read(it, url, holder, fresh == true, null, signIn) }
         }
 
         // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the
         // Quick card handed its running read to: the hold moves to [readId] in one step, so the read never has no holder.
         // The answer carries [readAt], when it was read, so the screen knows when it goes stale (10 minutes).
-        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, since: Double?, promise: Promise ->
+        AsyncFunction("videoSitesOptions") { url: String, readId: String, takeOver: String?, fresh: Boolean?, since: Double?, signIn: String?, promise: Promise ->
             VideoSites.reserve(readId)
             // The 3-minute limit counts from [since], when the Quick card began the read, so a hand-over doesn't restart it.
             VideoSites.limitRead(readId, since?.toLong())
             // The hand-over, the claim and the cache read are one step under one lock inside resolve.
-            videoSitesLookup(promise, readAtOf = url) { VideoSites.resolve(it, url, readId, fresh == true, takeOver) }
+            videoSitesLookup(promise, readAtOf = url) { VideoSites.read(it, url, readId, fresh == true, takeOver, signIn) }
         }
 
         // The site's subtitles for a download just added, saved next to the video when it finishes. Returns at once;
         // a failure shows on the finished notice and never touches the video.
-        AsyncFunction("videoSitesSubtitles") { url: String, languages: List<String>, downloadId: String ->
+        AsyncFunction("videoSitesSubtitles") { url: String, languages: List<String>, downloadId: String, signIn: String? ->
             val c = context
-            if (c != null) com.maglev.engine.videosites.SubtitleStaging.start(c, url, languages, downloadId)
+            if (c != null) com.maglev.engine.videosites.SubtitleStaging.start(c, url, languages, downloadId, signIn)
             mapOf("ok" to true)
         }
 
@@ -826,10 +968,10 @@ class MaglevEngineModule : Module() {
         }
 
         // A playlist's entries, 100 at a time from [start] (1-based).
-        AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, promise: Promise ->
+        AsyncFunction("videoSitesResolvePlaylist") { url: String, start: Int?, readId: String?, signIn: String?, promise: Promise ->
             val holder = readId ?: VideoSites.newHolder()
             VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.resolvePlaylist(it, url, start ?: 1, holder) }
+            videoSitesLookup(promise) { VideoSites.readPlaylist(it, url, start ?: 1, holder, signIn) }
         }
 
         // The playlist queue and the Quick card's background jobs: kept on disk, run under the foreground service.
@@ -846,7 +988,34 @@ class MaglevEngineModule : Module() {
         }
 
         AsyncFunction("videoWorkDismiss") { id: String, promise: Promise ->
-            videoWork(promise) { com.maglev.engine.videosites.VideoWork.dismiss(it, id) }
+            videoWork(promise) {
+                val r = com.maglev.engine.videosites.VideoWork.dismiss(it, id)
+                // After the VideoWork step: a dismissed queue's grant ends with it. A kill in between leaves a grant for a
+                // queue that doesn't run, which nothing can use and the next start's sweep drops.
+                if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
+                r
+            }
+        }
+
+        // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
+        AsyncFunction("videoQueueRetryWithAccount") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
+        }
+
+        // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.
+        AsyncFunction("videoQueueStopAccount") { id: String, promise: Promise ->
+            videoWork(promise) { c ->
+                val running = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
+                    val q = com.maglev.engine.videosites.VideoWork.load(c, id)
+                    q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
+                }
+                // Under SignInFiles.lock, after the VideoWork lock is released: no step holds both.
+                if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
+                    mapOf("ok" to true)
+                } else {
+                    Json.failure("INVALID_STATE", "That list isn't using your account.")
+                }
+            }
         }
 
         // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.

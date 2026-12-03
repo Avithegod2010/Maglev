@@ -2,7 +2,7 @@
  * The process-wide private browsing session (see privateHosts.ts for what it does and cannot do).
  * Real pieces bound here: the kv store, the WebView cookie jar, the cache clear and Search's hosts.
  */
-import { clearBrowserData, clearCookies } from 'maglev-engine';
+import { clearBrowserData, clearCookies, maglevEngine } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { getSearchPrefs } from '../prefs/search';
 import { PROVIDERS } from '../search/aggregate';
@@ -28,4 +28,8 @@ export const privateSession = createPrivateSession({
     await clearBrowserData({ cookies: false, cache: true });
   },
   keepHosts,
+  profilesIsolate: async () => {
+    const r = await maglevEngine.browserPrivateIsolation();
+    return r.ok && r.profiles;
+  },
 });

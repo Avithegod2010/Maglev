@@ -158,7 +158,7 @@ export default function AddTorrentScreen() {
           break;
         default:
           setAddStopped(isEngineStopped(res));
-          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : res.message || notices.addTorrent.addFailed);
+          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : res.debugMessage || notices.addTorrent.addFailed);
           setPhase('error');
       }
     },
@@ -307,10 +307,10 @@ export default function AddTorrentScreen() {
   };
 
   /** Message for a failed add result. Marks a stopped engine so the banner can offer "Start engine". */
-  const failAdd = (res: { code?: string; message?: string }): string | undefined => {
+  const failAdd = (res: { code?: string; debugMessage?: string }): string | undefined => {
     const stopped = isEngineStopped(res);
     setAddStopped(stopped);
-    return stopped ? engineStoppedBody(res) : res.message;
+    return stopped ? engineStoppedBody(res) : res.debugMessage;
   };
 
   const startEngineAndRetry = async () => {
