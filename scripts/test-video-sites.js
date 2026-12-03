@@ -17,6 +17,18 @@ function check(name, cond, extra) {
 }
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+/** Every .kt file under a folder of the engine module, joined. */
+const ktUnder = (rel) => {
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+      if (e.isDirectory()) walk(`${d}/${e.name}`);
+      else if (e.name.endsWith('.kt')) out.push(read(`${d}/${e.name}`));
+    }
+  };
+  walk(rel);
+  return out.join('\n');
+};
 const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`));
 
 (async () => {
@@ -261,18 +273,43 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   // ---- error copy
   const M = V.VIDEO_SITE_MESSAGES;
-  check('login error asks to sign in and offers the browser', /signed-in/.test(M.SITE_NEEDS_LOGIN) && V.errorOffersBrowser('SITE_NEEDS_LOGIN'));
+  check('login error says who shows it and answers on Download options (Open), not the browser', /signed in/.test(M.SITE_NEEDS_LOGIN) && !V.errorOffersBrowser('SITE_NEEDS_LOGIN') && V.videoSiteErrorAction('SITE_NEEDS_LOGIN').primary === 'open');
   check('unsupported site offers the browser', V.errorOffersBrowser('SITE_NOT_SUPPORTED') && /Open it in Maglev's browser/.test(M.SITE_NOT_SUPPORTED));
   check('a failed read offers Try again, not the browser', !V.errorOffersBrowser('SITE_FAILED') && M.SITE_FAILED === "Couldn't read this video. Try again.");
-  check('a native message wins, a missing one falls back', V.videoSiteErrorMessage('SITE_FAILED', 'Custom') === 'Custom' && V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', '') === M.SITE_NEEDS_LOGIN && V.videoSiteErrorMessage('???') === M.SITE_FAILED);
+  check('the words come from the code, never from a message; an unknown code falls back', V.videoSiteErrorMessage('SITE_FAILED', { message: 'Custom' }) === M.SITE_FAILED && V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', {}) === M.SITE_NEEDS_LOGIN && V.videoSiteErrorMessage('???') === M.SITE_FAILED && V.videoSiteErrorMessage(undefined) === M.SITE_FAILED && V.videoSiteErrorMessage('SIGN_IN_MISSING', { site: 'x.com', source: 'file' }) === 'The cookies file you imported has nothing for x.com.');
+  check('the site is named where the code needs one', V.videoSiteErrorMessage('SITE_NEEDS_LOGIN', { site: 'youtube.com' }) === 'youtube.com only shows this video to people who are signed in.' && V.videoSiteErrorMessage('SITE_SIGN_IN_REFUSED', { site: 'vimeo.com' }) === "Your vimeo.com account can't watch this video. It may be for members only or private.");
+  check('every sign-in code has copy and a Close or Open step', V.SIGN_IN_ERROR_CODES.every((c) => typeof M[c] === 'string' && ['open', 'close'].includes(V.videoSiteErrorAction(c).primary)));
   check('no jargon in any message', Object.values(M).every((m) => !/yt-dlp|python|codec|format|extractor|ffmpeg/i.test(m)));
 
   // ---- wiring (source checks)
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
+  const ktAll = ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites');
+  const quickText = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt');
   // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
-  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'READ_TIMEOUT')) check(`kotlin has ${code}`, kt.includes(`"${code}"`));
-  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NEEDS_LOGIN', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY']) {
+  // The sign-in codes live in videosites/signin/ (SignInCodes) and VideoSites.classify, so the whole folder is searched.
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'READ_TIMEOUT')) check(`kotlin has ${code}`, ktAll.includes(`"${code}"`) || ktAll.includes(`= "${code}"`));
+  for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
+  }
+  // The card's and the notification's body is QuickShareText.errorBody. Every code's TS body is in it (a code that names the
+  // site holds the words after the site), and its titles are quickShareCopy.video.errorTitles.
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'SITE_FAILED')) {
+    // The tail of the sentence is the part Kotlin holds as plain text (it builds the site's name in front of it).
+    const tail = M[code].slice(-40).replace(/"/g, '\\"');
+    check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && quickText.includes(tail), M[code]);
+  }
+  const Q = await import('../constants/copy.ts');
+  const titles = Q.quickShareCopy.video.errorTitles;
+  for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
+  check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
+  check('the card title of a missing cookies file is its own', titles.SIGN_IN_MISSING_FILE === Q.signInCopy.notInCookiesFile && titles.SITE_NEEDS_LOGIN === Q.signInCopy.needsTitleShort);
+  // Kotlin's main step for each code is the app's (a code that no branch names is a failed read: Try again).
+  const stepsKt = quickText.slice(quickText.indexOf('object VideoErrorSteps')).replace(/\/\/[^\n]*/g, '');
+  const ktStep = {};
+  for (const m of stepsKt.matchAll(/((?:"[A-Z_]+",?\s*)+)->\s*ErrorStep\.(\w+)/g)) for (const c of m[1].matchAll(/"([A-Z_]+)"/g)) ktStep[c[1]] = m[2];
+  const appStep = { browser: 'BROWSER', retry: 'RETRY', close: 'CLOSE', update: 'UPDATE', open: 'OPEN' };
+  for (const code of Object.keys(M).filter((c) => c !== 'SITE_FAILED')) {
+    check(`the app's main step for ${code} is Kotlin's`, (ktStep[code] ?? 'RETRY') === appStep[V.videoSiteErrorAction(code).primary], ktStep[code]);
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));

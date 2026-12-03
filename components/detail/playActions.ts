@@ -25,14 +25,14 @@ export async function playFile(
     const plan = playPlan(file, torrent);
     if (plan.kind === 'open') {
       const res = await maglevEngine.openFile(id, file.index);
-      return res.ok ? { ok: true } : { ok: false, message: res.message || notices.inline.openFileFailed };
+      return res.ok ? { ok: true } : { ok: false, message: res.debugMessage || notices.inline.openFileFailed };
     }
     if (plan.kind === 'blocked') return { ok: false, message: plan.reason === 'storageFull' ? playCopy.storageFull : playCopy.needsResume };
     if (plan.resumeFirst && !(await resume())) return { ok: false, message: notices.inline.resumeFailed };
     const url = await maglevEngine.streamUrl(id, file.index);
-    if (!url.ok) return { ok: false, message: url.message || notices.inline.streamFailed };
+    if (!url.ok) return { ok: false, message: url.debugMessage || notices.inline.streamFailed };
     const res = await maglevEngine.openStream(url.url, url.mime, fileName(file.path));
-    if (!res.ok) return { ok: false, message: res.message || notices.inline.noPlayer };
+    if (!res.ok) return { ok: false, message: res.debugMessage || notices.inline.noPlayer };
     return { ok: true, resumed: plan.resumeFirst };
   } catch {
     return { ok: false, message: playCopy.failed };

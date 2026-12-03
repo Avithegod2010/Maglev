@@ -79,7 +79,7 @@ object YtDlpInstall {
                     Os.rename(prev.path, file(context).path)
                     Log.i(TAG, "start-up: put the previous yt-dlp back (the new one never finished its test run)")
                 } catch (t: Throwable) {
-                    Log.w(TAG, "start-up: couldn't put the previous yt-dlp back: ${t.message}")
+                    Log.w(TAG, "start-up: couldn't put the previous yt-dlp back: ${t.javaClass.simpleName}")
                 }
             }
             downloadFile(context).delete()
@@ -114,7 +114,7 @@ object YtDlpInstall {
                 }
                 Os.rename(next.path, current.path)
             } catch (t: Throwable) {
-                Log.w(TAG, "couldn't swap in the new yt-dlp: ${t.message}")
+                Log.w(TAG, "couldn't swap in the new yt-dlp: ${t.javaClass.simpleName}")
                 prevTmp.delete()
                 next.delete()
                 if (prev.isFile && !current.isFile) runCatching { Os.rename(prev.path, current.path) }
@@ -132,7 +132,7 @@ object YtDlpInstall {
                 Log.w(TAG, "the new yt-dlp failed its test run; the previous one is back")
                 Outcome.ROLLED_BACK
             } catch (t: Throwable) {
-                Log.w(TAG, "couldn't put the previous yt-dlp back: ${t.message}")
+                Log.w(TAG, "couldn't put the previous yt-dlp back: ${t.javaClass.simpleName}")
                 Outcome.FAILED
             }
         } finally {
@@ -152,7 +152,7 @@ object YtDlpInstall {
             val first = out.out.trim().lineSequence().firstOrNull()?.trim().orEmpty()
             out.exitCode == 0 && first.isNotEmpty() && (expectedVersion == null || first.startsWith(expectedVersion))
         } catch (t: Throwable) {
-            Log.w(TAG, "yt-dlp test run failed: ${t.message?.take(300)}")
+            Log.w(TAG, "yt-dlp test run failed: ${t.javaClass.simpleName}")
             false
         } finally {
             stop.cancel(false)
@@ -231,7 +231,7 @@ object YtDlpInstall {
             }
             Os.rename(tmp.path, target.path)
         } catch (t: Throwable) {
-            Log.w(TAG, "couldn't save the yt-dlp update status: ${t.message}")
+            Log.w(TAG, "couldn't save the yt-dlp update status: ${t.javaClass.simpleName}")
         }
     }
 

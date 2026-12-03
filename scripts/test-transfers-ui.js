@@ -63,8 +63,8 @@ async function main() {
   check('seeding is unchanged', s.lead === 'Done · Seeding' && !s.pct && s.slot === 'upload');
   s = model.torrentStatus(torrent({ state: 'PAUSED', pausedBy: 'user', downloadedBytes: 0 }), '—');
   check('paused with nothing downloaded: no percent, size on the right', left(s) === 'Paused' && s.value === '1.2 GB' && s.slot === 'size', JSON.stringify(s));
-  s = model.torrentStatus(torrent({ state: 'ERROR', error: { code: 'X', message: 'Disk error' } }), '—');
-  check('error: message, percent, amount, danger', left(s) === 'Disk error · 34%' && s.value === '412 MB of 1.2 GB' && s.tone === 'danger', JSON.stringify(s));
+  s = model.torrentStatus(torrent({ state: 'ERROR', error: { code: 'DISK_FULL', message: 'engine text that must not show' } }), '—');
+  check('error: words from the code, percent, amount, danger', left(s) === 'Storage full · 34%' && s.value === '412 MB of 1.2 GB' && s.tone === 'danger', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'CHECKING', progressPercent: 40 }), '—');
   check('checking files: no ellipsis, percent, size', left(s) === 'Checking files · 40%' && s.value === '1.2 GB', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'MOVING', moveProgress: 0.4 }), '—');

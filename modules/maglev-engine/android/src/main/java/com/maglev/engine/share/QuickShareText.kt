@@ -62,6 +62,27 @@ object QuickShareText {
     const val ALREADY_BODY = "It's in Transfers."
     const val SHOW = "Show"
 
+    // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
+    const val NEEDS_TITLE_SHORT = "Needs your account"
+    const val SIGN_IN_CAPTION = "Opens Maglev's browser. Come back here when you're done."
+    const val TRY_WITH_ACCOUNT = "Try again with my account"
+    const val ANOTHER_ACCOUNT = "Sign in with another account"
+    const val OTHER_WAYS = "Other ways to sign in"
+    const val OPEN_COOKIES_FILE = "Open cookies file"
+    const val OPEN_SETTINGS = "Open settings"
+    const val OPEN = "Open"
+    const val YES = "Yes"
+    const val NO = "No"
+    const val YT_RISK = "Using your account for lots of downloads can get it limited or banned by YouTube."
+    const val PRIVATE_SIGN_IN_TITLE = "Private browsing is on"
+    const val PRIVATE_SIGN_IN_BODY = "On this phone, signing in only lasts until you leave the browser."
+    fun signInTo(site: String) = "Sign in to $site"
+    fun signedInTo(site: String) = "Signed in to $site"
+    fun askNextTime(site: String) = "Use your account on $site automatically next time?"
+
+    /** The site's name in a sentence, or "This site" when the read didn't name one. */
+    private fun siteOr(site: String?) = site?.takeIf { it.isNotEmpty() } ?: "This site"
+
     /** The quality line before the read: the setting, never a claim about the video. */
     fun upTo(quality: String) = "Up to $quality"
 
@@ -86,14 +107,25 @@ object QuickShareText {
     fun tooLong(host: String) = "$host took too long to answer"
     fun freeUp(size: String) = "Free up $size to download it."
 
-    /** Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". */
-    fun errorTitle(code: String?): String = when (code) {
+    /**
+     * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
+     * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
+     */
+    fun errorTitle(code: String?, source: String? = null): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
         "SITE_PROTECTED" -> "This video is locked"
         "SITE_UNAVAILABLE" -> "This video isn't available"
-        "SITE_NEEDS_LOGIN" -> "Sign-in needed"
+        "SITE_NEEDS_LOGIN" -> "Needs your account"
+        "SITE_SIGN_IN_REFUSED" -> "Your account can't watch this"
+        "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked it"
+        "SITE_RATE_LIMITED" -> "Too many videos for now"
+        "SIGN_IN_PRIVATE" -> "Private browsing is on"
+        "SIGN_IN_BROWSER_UNSUPPORTED" -> "Can't use Maglev's browser"
+        "SIGN_IN_MISSING" -> if (source == "file") "Not in your cookies file" else "Needs your account"
+        "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again"
+        "SIGN_IN_UNAVAILABLE" -> "Couldn't use your account"
         "SITE_NO_VIDEO" -> "No video in this post"
         "STREAM_LIVE" -> "This is a live stream"
         "SITE_UPCOMING" -> "This video hasn't started yet"
@@ -105,14 +137,26 @@ object QuickShareText {
         else -> "Couldn't read this video"
     }
 
-    /** The error's body. An unknown code gets the failed read's. */
-    fun errorBody(code: String?): String = when (code) {
+    /**
+     * The error's body. An unknown code gets the failed read's. [site] is the site that asked for an account
+     * (`details.site`) and [source] where the account would have come from (`details.source`); neither is ever yt-dlp's text.
+     */
+    fun errorBody(code: String?, site: String? = null, source: String? = null): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to find the video."
         "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos."
         "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
         "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."
         "SITE_UNAVAILABLE" -> "It may be private, removed or blocked where you are."
-        "SITE_NEEDS_LOGIN" -> "This site only shows the video to signed-in people. Open it in Maglev's browser, sign in and play it."
+        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this video to people who are signed in."
+        "SITE_SIGN_IN_REFUSED" -> "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
+        "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked this video even with your account. Signing in again won't help. Try again later."
+        "SITE_RATE_LIMITED" -> "YouTube is limiting your account or connection for up to an hour. Try again later."
+        "SIGN_IN_PRIVATE" -> "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser."
+        "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
+        "SIGN_IN_MISSING" ->
+            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this video to people who are signed in."
+        "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
+        "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
         "SITE_NO_VIDEO" -> "There's nothing here to download."
         "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
         "SITE_UPCOMING" -> "Try again once it's out."
@@ -126,8 +170,11 @@ object QuickShareText {
     }
 }
 
-/** What a read error offers: Maglev's browser, a new read, Close, or the video support update. */
-enum class ErrorStep { BROWSER, RETRY, CLOSE, UPDATE }
+/**
+ * What a read error offers: Maglev's browser, a new read, Close, the video support update, or Open (Download options for
+ * the link, where the sign-in block is).
+ */
+enum class ErrorStep { BROWSER, RETRY, CLOSE, UPDATE, OPEN }
 
 /**
  * The main and second action for each read error. Mirrors `videoSiteErrorAction` in utils/videoSites.ts: Try again
@@ -136,7 +183,11 @@ enum class ErrorStep { BROWSER, RETRY, CLOSE, UPDATE }
  */
 object VideoErrorSteps {
     fun of(code: String?): Pair<ErrorStep, ErrorStep?> = when (code) {
-        "SITE_NOT_SUPPORTED", "SITE_NEEDS_LOGIN", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "PLAYLIST_EMPTY" ->
+        // A sign-in code opens Download options, which reads again and shows the code's block (RATE_LIMITED has no way on).
+        "SITE_NEEDS_LOGIN", "SITE_SIGN_IN_REFUSED", "SITE_BLOCKED_WITH_SIGN_IN", "SIGN_IN_PRIVATE", "SIGN_IN_MISSING",
+        "SIGN_IN_FILE_UNREADABLE", "SIGN_IN_BROWSER_UNSUPPORTED", "SIGN_IN_UNAVAILABLE" -> ErrorStep.OPEN to ErrorStep.CLOSE
+        "SITE_RATE_LIMITED" -> ErrorStep.CLOSE to null
+        "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
         "SITE_PROTECTED", "SITE_UPCOMING", "SITE_NO_VIDEO", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
         "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER

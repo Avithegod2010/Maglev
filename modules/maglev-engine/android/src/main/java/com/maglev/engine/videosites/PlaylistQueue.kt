@@ -9,6 +9,9 @@ import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.util.Json
+import com.maglev.engine.videosites.signin.SignInException
+import com.maglev.engine.videosites.signin.SignInGrants
+import com.maglev.engine.videosites.signin.SignInSites
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -29,6 +32,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - After Android closed Maglev, an entry left at `adding` is looked up in Transfers by its page link first (compared
  *   the way the engine saves it, [VideoWork.pageLinkMatches]): there it's `added`; otherwise it's read and added again.
  *   So nothing is added twice.
+ * - A read can end on a code every later entry would get too (a rate limit, private browsing, a cookies file that can't be
+ *   read, a browser that can't share its sign-in, no sign-in for the site): [stopItself] (`ListStopsItself`) gives the
+ *   entry its failure and every entry left `listStopped`, saves the reason, and ends the queue as done, not as stopped by
+ *   you. [retryWithAccount] (`YouRetryWithAccount`) runs the entries that needed your account again, under a grant.
+ * - A queue's grant to use your account (`SignInGrants`, model `QueueAccount.tla`) is written before the queue, and ends
+ *   with it: done, stopped, full or dismissed.
  */
 object PlaylistQueue {
     private const val TAG = "MaglevQueue"
@@ -42,17 +51,36 @@ object PlaylistQueue {
     @Volatile private var currentHolder: String? = null
     @Volatile private var currentQueue: String? = null
 
-    private val FINAL = setOf("added", "duplicate", "failed", "timeout", "no_space", "stopped")
+    private const val SIGN_PRIVATE = "SIGN_IN_PRIVATE"
+    private const val SIGN_MISSING = "SIGN_IN_MISSING"
+    private const val SIGN_FILE_UNREADABLE = "SIGN_IN_FILE_UNREADABLE"
+    private const val SIGN_BROWSER_UNSUPPORTED = "SIGN_IN_BROWSER_UNSUPPORTED"
+
+    private val FINAL = setOf("added", "duplicate", "failed", "timeout", "no_space", "stopped", "listStopped")
+    private val IN_FLIGHT = setOf("waiting", "reading", "adding")
+
+    /** Codes that every later entry would get too: the list stops itself (`ListStopsItself`). */
+    private val STOPS_LIST = setOf(
+        VideoSites.RATE_LIMITED, SIGN_PRIVATE, SIGN_MISSING, SIGN_FILE_UNREADABLE, SIGN_BROWSER_UNSUPPORTED,
+    )
+    /** The codes that say an entry needs your account: Try these with my account runs them again. */
+    private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
     private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio")
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, folder?, entries: [{id, title, url}]}` with only the picked entries.
+     * `{title, pageUrl, quality, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url}]}` with only the picked
+     * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
+     * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
+     * `usedSite` it is refused and nothing is written.
      */
     fun start(c: Context, spec: Map<String, Any?>): Map<String, Any?> {
         val entries = Json.list(spec["entries"])
         if (entries.isEmpty()) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
         val quality = (spec["quality"] as? String)?.takeIf { it in QUALITIES } ?: "720p"
+        val useAccount = spec["useAccount"] == true
+        val usedSite = (spec["usedSite"] as? String)?.takeIf { it.isNotBlank() }?.let { SignInSites.siteOf(it) }
+        if (useAccount && usedSite == null) return Json.failure("INVALID_ARGUMENT", "Pick the site the account is for.")
         val id = VideoWork.newId("queue")
         val arr = JSONArray()
         for ((i, e) in entries.withIndex()) {
@@ -73,13 +101,25 @@ object PlaylistQueue {
             .put("title", (spec["title"] as? String) ?: "")
             .put("pageUrl", (spec["pageUrl"] as? String) ?: "")
             .put("quality", quality)
+            .put("signIn", if (spec["signIn"] == VideoSites.SIGN_IN_OFF) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO)
             .put("state", "running")
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
+        if (usedSite != null) q.put("usedSite", usedSite)
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
+        // The grant first, then the queue (a grant after it could be lost to Android closing Maglev in between, and the queue
+        // would run again with no yes). A grant that can't be written means no queue: never one that silently has no yes.
+        if (useAccount && usedSite != null) {
+            try {
+                SignInGrants.grant(c, id, usedSite)
+            } catch (e: SignInException) {
+                return Json.failure(e.code, e.code, mapOf("site" to usedSite))
+            }
+        }
         try {
             synchronized(VideoWork.lock) { VideoWork.save(c, q) }
         } catch (t: Throwable) {
+            if (useAccount) SignInGrants.revokeQueue(c, id)
             return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
         }
         // The app is on screen, so Android lets the service start; it keeps running while the queue has work.
@@ -98,6 +138,8 @@ object PlaylistQueue {
             VideoWork.save(c, q)
         }
         if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+        // After the VideoWork step: the queue's grant ends with it.
+        SignInGrants.revokeQueue(c, id)
         VideoNotices.queueEnded(c, VideoWork.load(c, id) ?: return mapOf("ok" to true))
         EngineHost.pollNow()
         return mapOf("ok" to true)
@@ -110,7 +152,7 @@ object PlaylistQueue {
             try {
                 loop(c)
             } catch (t: Throwable) {
-                Log.w(TAG, "queue runner stopped: ${t.message}")
+                Log.w(TAG, "queue runner stopped: ${t.javaClass.simpleName}")
             } finally {
                 running.set(false)
                 EngineHost.pollNow()
@@ -149,7 +191,123 @@ object PlaylistQueue {
             q.put("state", "full")
             VideoWork.save(c, q)
         }
+        SignInGrants.revokeQueue(c, qid)
         VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
+    }
+
+    /**
+     * `ListStopsItself`: entry [eid]'s read ended on [code], which every later entry would get too. Under [VideoWork.lock]
+     * and only while the queue runs (after your Stop the write is refused, as for any answer): the entry keeps its failure,
+     * every entry still waiting, reading or adding becomes `listStopped`, the reason is saved, and the queue ends as done.
+     * [SIGN_MISSING] is the one reason that Try these with my account can fix (`stoppedWhy` is `account`).
+     */
+    private fun stopItself(c: Context, qid: String, eid: String, code: String, site: String?, source: String?) {
+        val ended = synchronized(VideoWork.lock) {
+            val q = VideoWork.load(c, qid) ?: return@synchronized false
+            if (q.optString("state") != "running") return@synchronized false
+            for (x in entries(q)) {
+                if (x.optString("id") == eid) {
+                    markEntryFailed(x, code, site, source)
+                } else if (x.optString("result") in IN_FLIGHT) {
+                    x.put("result", "listStopped")
+                }
+            }
+            q.put("state", "done").put("listStoppedBy", code).put("stoppedWhy", if (code == SIGN_MISSING) "account" else "other")
+            if (site != null) q.put("listStoppedSite", site) else q.remove("listStoppedSite")
+            VideoWork.save(c, q)
+            true
+        }
+        if (!ended) return
+        SignInGrants.revokeQueue(c, qid)
+        VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
+        EngineHost.pollNow()
+    }
+
+    /** An entry's failure: its code, and the site that asked for an account and where it would have come from. */
+    private fun markEntryFailed(x: JSONObject, code: String, site: String?, source: String?) {
+        x.put("result", "failed").put("code", code)
+        if (site != null) x.put("site", site) else x.remove("site")
+        if (source != null) x.put("source", source) else x.remove("source")
+    }
+
+    /**
+     * `videoQueueRetryWithAccount` (`YouRetryWithAccount`): on a queue that is done, writes one grant per site the entries
+     * need (each entry that ended on [VideoSites.NEEDS_LOGIN] or `SIGN_IN_MISSING` kept its `site`; one with none uses the
+     * playlist page's), then, under [VideoWork.lock], sets the queue's `signIn` to `auto`, those entries and the entries the
+     * list stopped after `SIGN_IN_MISSING` back to waiting, and runs the queue again. `INVALID_STATE` for a queue that isn't
+     * done, that you stopped, that filled the disk, that stopped itself for another reason, or that has no entry to run.
+     * The grants are written first, with no VideoWork lock held (`SignInFiles.lock`, then `VideoWork.lock`, as the model).
+     */
+    fun retryWithAccount(c: Context, id: String): Map<String, Any?> = synchronized(retryLock) { retryWithAccountLocked(c, id) }
+
+    /**
+     * One retry at a time. A second tap that arrives while the first is writing grants waits, then finds the queue running
+     * and is refused before it writes anything, so its refusal can never revoke the grants the first one just made.
+     * Taken before every other lock and never inside one, so it can't deadlock with them.
+     */
+    private val retryLock = Any()
+
+    private fun retryWithAccountLocked(c: Context, id: String): Map<String, Any?> {
+        val refused = Json.failure("INVALID_STATE", "These can't be run again.")
+        val q0 = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return refused
+        val sites = retrySites(q0) ?: return refused
+        if (sites.isEmpty()) return refused
+        try {
+            for (site in sites) SignInGrants.grant(c, id, site)
+        } catch (e: SignInException) {
+            return Json.failure(e.code, e.code, mapOf("site" to (e.site ?: "")))
+        }
+        val ok = synchronized(VideoWork.lock) {
+            val q = VideoWork.load(c, id) ?: return@synchronized false
+            val again = retrySites(q) ?: return@synchronized false
+            if (again.isEmpty()) return@synchronized false
+            val stoppedForAccount = q.optString("listStoppedBy") == SIGN_MISSING
+            for (x in entries(q)) {
+                val r = x.optString("result")
+                if ((r == "failed" && x.optString("code") in NEEDS_ACCOUNT) || (r == "listStopped" && stoppedForAccount)) {
+                    x.put("result", "waiting")
+                    x.remove("code"); x.remove("site"); x.remove("source")
+                }
+            }
+            q.put("signIn", VideoSites.SIGN_IN_AUTO).put("state", "running")
+            q.remove("listStoppedBy"); q.remove("listStoppedSite"); q.remove("stoppedWhy")
+            VideoWork.save(c, q)
+            true
+        }
+        if (!ok) {
+            // Refused after the grants: they belong to a queue that doesn't run, so they go now.
+            SignInGrants.revokeQueue(c, id)
+            return refused
+        }
+        VideoNotices.cancel(c, id)
+        BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
+        kick(c)
+        return mapOf("ok" to true)
+    }
+
+    /**
+     * The sites [q]'s retry would need your account for, or null when it isn't offered: the queue isn't done, it stopped
+     * itself for another reason, or it has no entry to run. Pure; reads the queue only.
+     */
+    private fun retrySites(q: JSONObject): Set<String>? {
+        if (q.optString("kind") != "queue" || q.optString("state") != "done") return null
+        if (q.optString("stoppedWhy") == "other") return null
+        val page = SignInSites.siteOf(q.optString("pageUrl"))
+        val stoppedForAccount = q.optString("listStoppedBy") == SIGN_MISSING
+        val stoppedSite = q.optString("listStoppedSite").ifEmpty { null }
+        val out = LinkedHashSet<String>()
+        var any = false
+        for (x in entries(q)) {
+            val r = x.optString("result")
+            if (r == "failed" && x.optString("code") in NEEDS_ACCOUNT) {
+                any = true
+                (x.optString("site").ifEmpty { null } ?: page)?.let { out.add(it) }
+            } else if (r == "listStopped" && stoppedForAccount) {
+                any = true
+                (stoppedSite ?: page)?.let { out.add(it) }
+            }
+        }
+        return if (any) out else null
     }
 
     private fun downloads(): List<Map<String, Any?>> {
@@ -178,6 +336,8 @@ object PlaylistQueue {
                         VideoWork.save(c, fresh)
                     }
                 }
+                // After the VideoWork step: the queue's grant ends with it.
+                SignInGrants.revokeQueue(c, qid)
                 VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
                 continue
             }
@@ -192,7 +352,7 @@ object PlaylistQueue {
                 runEntry(c, q, e)
             } catch (t: Throwable) {
                 // One entry going wrong in an unexpected way still gets a result, so the queue moves on and finishes.
-                Log.w(TAG, "entry failed: ${t.message}")
+                Log.w(TAG, "entry failed: ${t.javaClass.simpleName}")
                 val eid = e.optString("id")
                 update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", VideoSites.FAILED) }
             }
@@ -220,12 +380,15 @@ object PlaylistQueue {
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, ENTRY_LIMIT_MS, TimeUnit.MILLISECONDS)
         val json: String? = try {
-            VideoSites.resolve(c, url, holder)
+            // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
+            // queue has a grant for, checked again where the cookies file is written.
+            VideoSites.read(c, url, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
         } catch (x: VideoSites.VideoSitesException) {
             when {
                 timedOut.get() -> update(c, qid, eid) { _, y -> y.put("result", "timeout") }
                 x.code == VideoSites.CANCELLED -> Unit // Stop adding: the entry already says so
-                else -> update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", x.code) }
+                x.code in STOPS_LIST -> stopItself(c, qid, eid, x.code, x.site, x.source)
+                else -> update(c, qid, eid) { _, y -> markEntryFailed(y, x.code, x.site, x.source) }
             }
             null
         } finally {
@@ -279,8 +442,15 @@ object PlaylistQueue {
                     "url" to e.optString("url"),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
+                    "site" to (if (e.has("site")) e.optString("site") else null),
+                    "source" to (if (e.has("source")) e.optString("source") else null),
                 )
             },
+            // Why the list stopped itself (an error code), and the site it concerned, for "The list stopped. {reason}".
+            "listStoppedBy" to (if (q.has("listStoppedBy")) q.optString("listStoppedBy") else null),
+            "listStoppedSite" to (if (q.has("listStoppedSite")) q.optString("listStoppedSite") else null),
+            "stoppedWhy" to (if (q.has("stoppedWhy")) q.optString("stoppedWhy") else null),
+            "usedSite" to (if (q.has("usedSite")) q.optString("usedSite") else null),
         )
     }
 }
