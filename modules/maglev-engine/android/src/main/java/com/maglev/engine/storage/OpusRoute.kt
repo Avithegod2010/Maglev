@@ -39,14 +39,20 @@ internal object OpusRoute {
     private const val NATIVE_NO_SPACE = 1
     private const val NATIVE_OPEN_NO_SPACE = -1L
 
-    /** Progress stops here; 1000 is reported once the file is durably in place and renamed. */
-    private const val PERMILLE_CAP = 990
+    /**
+     * The rewrap reports 0 to this (the same 900 the MP3 decode stops at), the copy out of app storage 900 to 990 (see
+     * [Mp3Route.copyDurably]), and 1000 comes once the file is in place and renamed. The row shows a real number
+     * the whole way, so a slow copy to shared storage never looks like a stuck bar.
+     */
+    private const val PERMILLE_CAP = Mp3Converter.DECODE_PERMILLE_CAP
+
+    /** The share of the bar reached once the file is written and synced. */
+    private const val SYNC_PERMILLE = 990
 
     /** A packet is at most a few KB; the buffer grows when a sample is larger. */
     private const val SAMPLE_BUFFER = 64 * 1024
 
     private const val WORK_DIR = "join"
-    private const val COPY_BUFFER = 1024 * 1024
 
     /** What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none. */
     class Spec(val title: String, val artist: String, val cover: ByteArray)
@@ -91,15 +97,17 @@ internal object OpusRoute {
         try {
             if (work == null) {
                 rewrap(source, tmp, spec, isCancelled, onProgress)
+                onProgress(SYNC_PERMILLE)
                 syncFile(tmp)
             } else {
-                // No sync here: the work file is thrown away after the copy, and a cut-short run starts over.
+                // No sync here: the work file is thrown away after the copy, and a cut-short run starts over. The copy can
+                // take a while on shared storage, so it reports its own share of the bar.
                 rewrap(source, work, spec, isCancelled, onProgress)
-                copyDurably(work, tmp)
+                Mp3Route.copyDurably(work, tmp, isCancelled, onProgress)
                 work.delete()
             }
             if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
-            // Only now is the file whole and in place; the rewrap reported at most 990 until here.
+            // Only now is the file whole and in place; the bar was at 990 at most until here.
             onProgress(1000)
             return Report(if (work == null) "save folder" else "app storage", output.length())
         } catch (e: StreamMuxer.MuxException) {
@@ -185,8 +193,8 @@ internal object OpusRoute {
                     bytesRead += n
                 }
                 val p = when {
-                    durationUs > 0 && timeUs >= 0 -> (timeUs * 1000 / durationUs).toInt()
-                    sourceBytes > 0 -> (bytesRead * 1000 / sourceBytes).toInt()
+                    durationUs > 0 && timeUs >= 0 -> (timeUs * PERMILLE_CAP / durationUs).toInt()
+                    sourceBytes > 0 -> (bytesRead * PERMILLE_CAP / sourceBytes).toInt()
                     else -> -1
                 }.coerceIn(-1, PERMILLE_CAP)
                 if (p >= 0 && p != lastPermille) {
@@ -227,15 +235,5 @@ internal object OpusRoute {
 
     private fun syncFile(f: File) {
         FileOutputStream(f, true).use { it.fd.sync() }
-    }
-
-    private fun copyDurably(from: File, to: File) {
-        FileInputStream(from).use { input ->
-            FileOutputStream(to).use { out ->
-                input.copyTo(out, COPY_BUFFER)
-                out.flush()
-                out.fd.sync()
-            }
-        }
     }
 }
