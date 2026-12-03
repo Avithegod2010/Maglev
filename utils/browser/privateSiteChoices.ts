@@ -25,24 +25,34 @@ function related(a: string, b: string): boolean {
   return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
 }
 
-/** Adds `host`'s current entries to the record, unless it is already there (the first state is the one to restore). */
+/**
+ * Adds `host`'s current entries to the record, unless it is already there (the first state is the one to restore).
+ *
+ * An entry that also covers a site already in the record is left out: that site's record holds the entry as it was
+ * before the session, and the entry may since have been changed in the private tab. Recording it again would bring a
+ * private change back on restore (allow ads on m.example.com, then on example.com: example.com would remember the
+ * m.example.com allowance as if it had always been there).
+ */
 export function noteBefore(record: SiteChoiceRecord, host: string, prefs: Pick<BrowserPrefs, ListKey>): SiteChoiceRecord {
   const h = host.toLowerCase();
   if (!h || record[h]) return record;
+  const recorded = Object.keys(record);
   const before = {} as Record<ListKey, string[]>;
-  for (const k of LISTS) before[k] = prefs[k].filter((e) => related(e, h));
+  for (const k of LISTS) before[k] = prefs[k].filter((e) => related(e, h) && !recorded.some((r) => related(e, r)));
   return { ...record, [h]: before };
 }
 
-/** The lists with every recorded site put back: entries related to it are dropped, then its saved entries return. */
+/**
+ * The lists with every recorded site put back: every entry related to any recorded site is dropped, then the saved
+ * entries return. Dropping for all sites before adding any keeps one site's restore from undoing another's.
+ */
 export function restoreLists(record: SiteChoiceRecord, prefs: Pick<BrowserPrefs, ListKey>): Pick<BrowserPrefs, ListKey> {
-  const out = { popupAllowHosts: [...prefs.popupAllowHosts], popupBlockHosts: [...prefs.popupBlockHosts], allowAdsHosts: [...prefs.allowAdsHosts] };
-  for (const [host, before] of Object.entries(record)) {
-    for (const k of LISTS) {
-      const kept = out[k].filter((e) => !related(e, host));
-      for (const e of before[k] ?? []) if (!kept.includes(e)) kept.push(e);
-      out[k] = kept;
-    }
+  const hosts = Object.keys(record);
+  const out = {} as Pick<BrowserPrefs, ListKey>;
+  for (const k of LISTS) {
+    const kept = prefs[k].filter((e) => !hosts.some((h) => related(e, h)));
+    for (const h of hosts) for (const e of record[h][k] ?? []) if (!kept.includes(e)) kept.push(e);
+    out[k] = kept;
   }
   return out;
 }

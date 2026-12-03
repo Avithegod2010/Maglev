@@ -191,8 +191,21 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const blocked = sc.noteBefore({}, 'b.net', { popupAllowHosts: ['b.net'], popupBlockHosts: [], allowAdsHosts: [] });
     const back = sc.restoreLists(blocked, { popupAllowHosts: [], popupBlockHosts: ['b.net'], allowAdsHosts: [] });
     check('a site that was allowed before is allowed again', back.popupAllowHosts.includes('b.net') && !back.popupBlockHosts.includes('b.net'));
+    // A subdomain then its parent: the second record must not keep the first private change as the "before" state.
+    const empty = { popupAllowHosts: [], popupBlockHosts: [], allowAdsHosts: [] };
+    let nested = sc.noteBefore({}, 'm.example.com', empty);
+    nested = sc.noteBefore(nested, 'example.com', { ...empty, allowAdsHosts: ['m.example.com'] });
+    const nestedBack = sc.restoreLists(nested, { ...empty, allowAdsHosts: ['m.example.com', 'example.com'] });
+    check('a subdomain then its parent both go back to the state before the session', nestedBack.allowAdsHosts.length === 0);
+    // The parent's other subdomains, untouched in the session, keep their choices.
+    let sib = sc.noteBefore({}, 'm.example.com', { ...empty, allowAdsHosts: ['shop.example.com'] });
+    sib = sc.noteBefore(sib, 'example.com', { ...empty, allowAdsHosts: ['shop.example.com', 'm.example.com'] });
+    const sibBack = sc.restoreLists(sib, { ...empty, allowAdsHosts: ['shop.example.com', 'm.example.com', 'example.com'] });
+    check('a choice from before the session on a related site stays', sibBack.allowAdsHosts.join() === 'shop.example.com');
     const browserTsx = fs.readFileSync(path.join(root, 'app/browser.tsx'), 'utf8');
-    check('every site choice in the browser records first', (browserTsx.match(/beforeSiteChoice\(/g) || []).length === 3);
+    check('every site choice in the browser records first', (browserTsx.match(/beforeSiteChoice\(/g) || []).length === 4);
+    const always = /const popupAlways = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[/.exec(browserTsx);
+    check('Always allow on a pop-up records the site before changing the lists', !!always && /beforeSiteChoice\([\s\S]*updateBrowserPrefs/.test(always[0]));
     check('the restore runs wherever the private wipe runs', (browserTsx.match(/endPrivateSiteChoices\(\)/g) || []).length === 2 && /endPrivateSiteChoices\(\)/.test(fs.readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8')));
   }
 
