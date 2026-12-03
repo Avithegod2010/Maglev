@@ -186,7 +186,7 @@ const USER_ACTION_METHODS: readonly string[] = [
 export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
-  'version', 'sortPreview', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
+  'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
 ];
@@ -636,6 +636,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const res = await this.route<any>('pickDownloadFolder');
     if (res && res.ok === false) return { cancelled: true };
     return res;
+  }
+  public async useDefaultDownloadFolder(): Promise<void> {
+    await this.route<any>('useDefaultDownloadFolder');
   }
   public async pickFolder(): Promise<PickFolderResult> {
     const res = await this.route<any>('pickFolder');
