@@ -232,7 +232,11 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     startingRef.current = true;
     setStarting(true);
     setStartError('');
-    const list = entries.filter((e) => picked.has(e.url)).map((e) => ({ id: e.id, title: e.title, url: e.url }));
+    // One add takes at most `addLimit` videos; the screen says so before the tap (`capNote`).
+    const list = entries
+      .filter((e) => picked.has(e.url))
+      .slice(0, C.addLimit)
+      .map((e) => ({ id: e.id, title: e.title, url: e.url }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
@@ -359,9 +363,10 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
             {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
           </>
         ) : null}
+        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
         <Button
-          label={count === 0 ? C.pickAtLeastOne : C.download(count)}
+          label={count === 0 ? C.pickAtLeastOne : C.download(Math.min(count, C.addLimit))}
           size="lg"
           fullWidth
           loading={starting}
