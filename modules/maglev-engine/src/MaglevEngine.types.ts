@@ -722,14 +722,14 @@ export interface DownloadOptions {
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
   /**
-   * Download a single combined video file and copy its audio track out into `name` (`.m4a`, no re-encoding)
-   * when all bytes arrive. Not with `stream` or `parts`.
+   * Download a single combined video file, or one HLS/DASH track (`stream`), and copy its audio track out into `name`
+   * (`.m4a`, no re-encoding) when all bytes arrive. A stream with a separate sound track keeps only the sound. Not with `parts`.
    */
   extractAudio?: boolean;
   /**
    * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
    * encoder, so the core decodes the sound and encodes it with LAME. It implies `extractAudio`, so it is not allowed
-   * with `stream` or `parts`. `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
+   * with `parts` (a `stream` is fine). `'m4a'` or absent keeps the site's sound as it is. Takes longer and loses a little quality.
    */
   audioFormat?: 'm4a' | 'mp3';
   /** For MP3: the quality tier, both variable bit rate. `0` / absent is "Normal" (about 190 kbps); `128` is "Small" (about 130 kbps, always the smaller file). Any other value is refused. */

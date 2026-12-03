@@ -797,7 +797,8 @@ class QuickVideoFlow(
         private const val SIGN_UNAVAILABLE = "SIGN_IN_UNAVAILABLE"
         /** The failures of an unlisted page's read that prove a video is there, so they keep their own message. */
         private val PAGE_KEEPS = setOf(
-            "SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED,
+            "SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
+            "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED,
             VideoSites.SIGN_IN_REFUSED, VideoSites.BLOCKED_WITH_SIGN_IN, VideoSites.RATE_LIMITED, SIGN_MISSING, SIGN_PRIVATE,
             SIGN_BROWSER_UNSUPPORTED, SIGN_FILE_UNREADABLE, SIGN_UNAVAILABLE,
         )

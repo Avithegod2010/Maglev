@@ -32,6 +32,7 @@ import {
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
   videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteErrorDetails, type VideoSiteOption,
 } from '../utils/videoSites';
+import { startVideoSiteStream } from '../utils/videoSiteStream';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
 type Phase = 'ask' | 'reading' | 'open' | 'error';
@@ -81,7 +82,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { defaultStoragePath, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { defaultStoragePath, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
   const [videoPrefs] = useBrowserPrefs();
@@ -366,22 +367,30 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       const coverFile = coverPath(cover);
       let res;
       try {
-        res = await startDownload(picked.video.url, {
+        const base = {
           headers: engineHeaders(picked.video),
           pageUrl: url,
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
           ...(folderPath ? { folder: folderPath } : {}),
-          ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
-          ...(asMp3
-            ? {
-                audioFormat: 'mp3' as const,
-                mp3Bitrate: mp3Bitrate(mp3Quality),
-                audioTitle: info.title,
-                ...(info.uploader ? { audioArtist: info.uploader } : {}),
-                ...(coverFile ? { audioCoverPath: coverFile } : {}),
-              }
-            : {}),
-        });
+        };
+        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 options go along, since the
+        // sound is converted after the stream is saved, just as for a plain file.
+        const withMp3 = asMp3
+          ? {
+              audioFormat: 'mp3' as const,
+              mp3Bitrate: mp3Bitrate(mp3Quality),
+              audioTitle: info.title,
+              ...(info.uploader ? { audioArtist: info.uploader } : {}),
+              ...(coverFile ? { audioCoverPath: coverFile } : {}),
+            }
+          : {};
+        res = picked.stream
+          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
+          : await startDownload(picked.video.url, {
+              ...base,
+              ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
+              ...withMp3,
+            });
       } finally {
         dropCover(cover);
       }
@@ -483,7 +492,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
-    mp3: audioMode && audioFormat === 'mp3' ? mp3Quality : null,
+    mp3: mp3Mode ? mp3Quality : null,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = siteDisplayName(url, info);

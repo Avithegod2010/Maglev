@@ -213,6 +213,7 @@ async function main() {
     'app/download/[id].tsx': 'engine message of a link download action',
     'app/add-download.tsx': 'link probe and add errors (Rust, plain English); the video-site read reads its code copy',
     'components/transfers/useDownloadActions.ts': 'Rust message of a transfer action',
+    'utils/videoSiteStream.ts': 'writes a fixed debug line when no stream variant matches a row; the screen shows STREAM_UNSUPPORTED copy',
     'utils/addErrorNotice.ts': 'the stopped-engine notice reads the reason a failed restart gives (Rust, plain English)',
     'components/transfers/resumeRules.ts': 'the file-health hold shows the engine\'s own sentence',
     'components/browser/foundBatch.ts': 'carries the add error of a batch item',

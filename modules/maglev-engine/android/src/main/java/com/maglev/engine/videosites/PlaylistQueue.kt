@@ -411,8 +411,8 @@ object PlaylistQueue {
         synchronized(VideoWork.lock) {
             val fresh = VideoWork.load(c, qid) ?: return
             if (fresh.optString("state") != "running") return
-            val opts = VideoSiteInfo.addOptions(info, option, url, q.optString("folder").ifEmpty { null })
-            val res = EngineHost.addDownload(option.video.url, opts)
+            val folder = q.optString("folder").ifEmpty { null }
+            val res = if (option.stream != null) VideoStreams.add(info, option, url, folder) else EngineHost.addDownload(option.video.url, VideoSiteInfo.addOptions(info, option, url, folder))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }

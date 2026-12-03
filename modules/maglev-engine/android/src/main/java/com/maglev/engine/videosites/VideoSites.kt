@@ -1039,7 +1039,8 @@ object VideoSites {
 
     /**
      * A read that answered but holds nothing Maglev can save: a live or upcoming stream, a video locked on every format,
-     * or one sent only in small pieces (HLS or DASH). Null when it has a plain file, or no formats at all (the
+     * or one sent only in small pieces (HLS or DASH) that the stream path can't save. Null when it has a plain file or a
+     * stream it can save, or no formats at all (the
      * screen then says what it says for no video). Pure: works on the trimmed JSON.
      */
     fun checkReadable(trimmed: JSONObject): VideoSitesException? {
@@ -1053,15 +1054,20 @@ object VideoSites {
         var plain = 0
         var pieces = 0
         var locked = 0
+        var savable = 0
         for (i in 0 until formats.length()) {
             val f = formats.optJSONObject(i) ?: continue
             if (f.optBoolean("has_drm", false)) { locked++; continue }
             val p = f.optString("protocol", "")
             if (p == "https" || p == "http") plain++
-            else if (p.startsWith("m3u8") || p == "http_dash_segments") pieces++
+            else if (p.startsWith("m3u8") || p == "http_dash_segments") {
+                pieces++
+                if (VideoSiteInfo.streamSavable(f)) savable++
+            }
         }
         if (locked == formats.length()) return VideoSitesException(PROTECTED, "The site locks this video, so Maglev can't save it.")
-        if (plain == 0 && pieces > 0) {
+        // Pieces Maglev can save through the stream path are a readable page (SoundCloud); only the rest is stream-only.
+        if (plain == 0 && pieces > 0 && savable == 0) {
             return VideoSitesException(
                 STREAM_ONLY,
                 "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.",
@@ -1081,7 +1087,7 @@ object VideoSites {
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",
-        "has_drm", "dynamic_range",
+        "has_drm", "dynamic_range", "manifest_url",
     )
 
     /**

@@ -25,6 +25,8 @@ object VideoSiteInfo {
         val audio: Part?,
         /** True only when every part's size is the file's real length; false for an estimate, an unknown size, Audio only taken out of a video, or a page off the video list. */
         val sizeExact: Boolean = false,
+        /** `hls` or `dash` when [video] is a playlist (a site that only streams): saved by [VideoStreams], not as a file. Null for a file. */
+        val stream: String? = null,
     )
 
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>)
@@ -56,6 +58,51 @@ object VideoSiteInfo {
     private fun isFile(f: JSONObject): Boolean {
         val url = str(f, "url") ?: return false
         return url.startsWith("https://", ignoreCase = true) && str(f, "protocol") == "https"
+    }
+
+    /** `hls` for `m3u8` and `m3u8_native`, `dash` for `http_dash_segments`, else null. As `streamKindOf` in utils/videoSites.ts. */
+    internal fun streamKindOf(f: JSONObject): String? {
+        val p = str(f, "protocol") ?: ""
+        if (p == "m3u8" || p == "m3u8_native") return "hls"
+        return if (p == "http_dash_segments") "dash" else null
+    }
+
+    /** The playlist address: `url` for HLS, `manifest_url` for DASH (its `url` is a fragment base). Null unless https. */
+    internal fun streamUrlOf(f: JSONObject): String? {
+        val u = if (streamKindOf(f) == "dash") str(f, "manifest_url") else str(f, "url")
+        return if (u != null && u.startsWith("https://", ignoreCase = true)) u else null
+    }
+
+    /** A playlist that is not locked. As `isStream` in utils/videoSites.ts. */
+    internal fun isStream(f: JSONObject): Boolean = streamKindOf(f) != null && streamUrlOf(f) != null && !f.optBoolean("has_drm", false)
+
+    /** The sound a saved stream can be copied into an `.m4a` from: AAC (the same test `buildVideoSiteInfo` uses for its Audio only row). */
+    private val PLAYABLE_SOUND = Regex("^(mp4a|aac)", RegexOption.IGNORE_CASE)
+
+    /**
+     * Whether a format is a stream the stream path can save as it is: a playlist that is not locked, carrying a picture
+     * with its sound or a sound alone. A picture-only playlist is not (its sound would have to be joined). The read
+     * check ([VideoSites.checkReadable]) uses this to tell a stream-only site it can save from one it can't.
+     */
+    internal fun streamSavable(f: JSONObject): Boolean {
+        if (!isStream(f)) return false
+        return when (kindOf(f)) {
+            Kind.AUDIO -> PLAYABLE_SOUND.containsMatchIn(str(f, "acodec") ?: "")
+            Kind.SINGLE -> true
+            Kind.VIDEO -> false
+        }
+    }
+
+    private fun streamPart(f: JSONObject): Part {
+        val headers = LinkedHashMap<String, String>()
+        f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
+        return Part(streamUrlOf(f) ?: "", headers, null)
+    }
+
+    /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
+    private fun streamSizeOf(f: JSONObject, duration: Double?): Long? {
+        val kbps = num(f, "tbr") ?: num(f, "abr") ?: return null
+        return if (duration != null) Math.round(kbps * 1000 * duration / 8) else null
     }
 
     private enum class Kind { AUDIO, VIDEO, SINGLE }
@@ -258,6 +305,26 @@ object VideoSiteInfo {
                 if (o.estBytes == p.estBytes && o.height != null && (p.height == null || o.height < p.height)) from = o
             }
             from?.let { options += Option("audio-extract-${it.id}", null, true, true, "m4a", it.estBytes, it.video, null, false) }
+        }
+        // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that
+        // kind stands in, saved by the stream path. Plain files always win. As the same step in buildVideoSiteInfo.
+        val streams = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isStream(it.f) }
+        if (options.none { !it.audioOnly }) {
+            val pictures = streams.filter { kindOf(it.f) == Kind.SINGLE }
+            val rows = LinkedHashSet<Int?>().also { set -> pictures.forEach { set += shortEdge(it.f) } }
+                .filter { it == null || it <= MAX_VIDEO_HEIGHT }.sortedByDescending { it ?: -1 }.take(MAX_QUALITIES)
+                .mapNotNull { h ->
+                    val c = best(pictures.filter { shortEdge(it.f) == h }) ?: return@mapNotNull null
+                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+                }
+            options.addAll(0, rows)
+        }
+        if (options.none { it.audioOnly }) {
+            // AAC and MP3 tracks play as saved; others (Opus in Ogg) are left out rather than saved as a file that won't play.
+            val sounds = streams.filter { kindOf(it.f) == Kind.AUDIO && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }
+            best(sounds)?.let { c ->
+                options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+            }
         }
         val id = if (r.has("id") && !r.isNull("id")) r.opt("id").toString().trim() else ""
         return Info(
