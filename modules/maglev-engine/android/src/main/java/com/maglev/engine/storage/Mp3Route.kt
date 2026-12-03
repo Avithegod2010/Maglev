@@ -84,7 +84,14 @@ internal object Mp3Route {
                 copyDurably(work, tmp)
                 work.delete()
             }
-            if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
+            // The check at the top ran minutes ago. Claim the name now in one step that fails if anything took it meanwhile
+            // (createNewFile is exclusive), so the rename below only ever replaces our own empty placeholder and never
+            // another file. The name belongs to the download's record, so a taken name fails the job instead of moving on.
+            if (!output.createNewFile()) throw StreamMuxer.MuxException("The output file already exists")
+            if (!tmp.renameTo(output)) {
+                output.delete()
+                throw StreamMuxer.MuxException(FAILED)
+            }
             // Only now is the file whole and in place; the conversion reported at most 990 until here.
             onProgress(1000)
             return Report(if (work == null) "save folder" else "app storage", output.length())
