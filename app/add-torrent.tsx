@@ -20,7 +20,7 @@ import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { admissionCaption } from '../utils/admissionCopy';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
-import { banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
+import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
 import { riskyNotice } from '../utils/watch/logic';
@@ -33,6 +33,8 @@ import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/Subtitl
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+
+const fileFilterCopy = addTorrentFilterCopy;
 
 /** The add flow states. */
 type Phase = 'input' | 'validating' | 'invalid' | 'resolving' | 'timeout' | 'error' | 'duplicate' | 'preview' | 'adding' | 'added';
@@ -595,14 +597,14 @@ export default function AddTorrentScreen() {
           <TextField
             leadingIcon="search"
             clearable
-            clearLabel="Clear file filter"
+            clearLabel={fileFilterCopy.clear}
             size="lg"
             mono
             value={fileQuery}
             onChangeText={setFileQuery}
-            placeholder="Filter files"
+            placeholder={fileFilterCopy.placeholder}
             returnKeyType="search"
-            accessibilityLabel="Filter files by name"
+            accessibilityLabel={fileFilterCopy.label}
             testID="add-torrent-file-filter"
           />
         ) : null}
@@ -613,7 +615,7 @@ export default function AddTorrentScreen() {
             </Text>
             {hasFileQuery ? (
               <Text style={styles.meta}>
-                {visibleFiles.length} {visibleFiles.length === 1 ? 'match' : 'matches'}
+                {visibleFiles.length} {visibleFiles.length === 1 ? fileFilterCopy.match : fileFilterCopy.matches}
               </Text>
             ) : null}
           </View>
@@ -622,14 +624,14 @@ export default function AddTorrentScreen() {
               label="All"
               variant="ghost"
               disabled={allVisibleSelected}
-              accessibilityLabel={hasFileQuery ? 'Select all matching files' : 'Select all files'}
+              accessibilityLabel={hasFileQuery ? fileFilterCopy.selectAllMatching : fileFilterCopy.selectAll}
               onPress={selectAllVisible}
             />
             <Button
               label="None"
               variant="ghost"
               disabled={!anyVisibleSelected}
-              accessibilityLabel={hasFileQuery ? 'Deselect all matching files' : 'Deselect all files'}
+              accessibilityLabel={hasFileQuery ? fileFilterCopy.deselectAllMatching : fileFilterCopy.deselectAll}
               onPress={selectNoneVisible}
             />
           </View>
@@ -682,7 +684,7 @@ export default function AddTorrentScreen() {
                 icon="search"
                 title={empty.addTorrent.noMatchingFiles.title}
                 body={empty.addTorrent.noMatchingFiles.body}
-                secondary={{ label: 'Clear filter', onPress: clearFileQuery }}
+                secondary={{ label: fileFilterCopy.clearButton, onPress: clearFileQuery }}
               />
             ) : (
               <EmptyBlock icon="file" title={empty.addTorrent.noFiles.title} body={empty.addTorrent.noFiles.body} />

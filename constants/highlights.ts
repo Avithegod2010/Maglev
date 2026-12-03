@@ -50,7 +50,7 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     experimental: true,
     points: [
       'Share a video and download it without leaving your app',
-      'Save the sound as MP3',
+      'Save sound in best quality, Opus, M4A or MP3',
       'Download playlists, and videos from almost any site',
       'Sign in for videos that need your account',
       'Give a stuck download a new link',
