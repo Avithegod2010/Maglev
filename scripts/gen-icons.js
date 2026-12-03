@@ -77,6 +77,7 @@ const MAP = {
   // settings and status
   interface: 'layout',
   network: 'globe',
+  browser: 'compass',
   wifi: 'wifi',
   power: 'battery-full',
   schedule: 'calendar',

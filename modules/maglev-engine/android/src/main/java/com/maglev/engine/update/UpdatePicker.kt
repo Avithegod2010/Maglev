@@ -34,7 +34,7 @@ import org.json.JSONObject
  * both run every APK check and write nothing to the trusted memory:
  *  - the crash backup: 1.1.2's list reader ([ReleasePicker]), used only when the signed check throws (a bug in it),
  *    never when it simply finds nothing;
- *  - the manual check, Settings > Updates > "Check GitHub without the update signature".
+ *  - the manual check, Settings > Updates > "Check for updates another way".
  */
 object UpdatePicker {
     private const val TAG = "MaglevUpdatePicker"

@@ -129,23 +129,23 @@ export default function StorageSettings() {
           }
         />
       </Card>
-      {sortByType.enabled ? (
-        <FocusAnchor anchorKey={rowKey('Type folders')}>
-          <Section title="Type folders" caption={sortByTypeCopy.section.caption}>
-            {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
-            <Card>
-              {SORT_CATEGORY_IDS.map((id) => (
-                <ListRow
-                  key={id}
-                  title={folders[id]}
-                  subtitle={sortByTypeCopy.subtitles[id]}
-                  onPress={() => setEditingCategory(id)}
-                />
-              ))}
-            </Card>
-          </Section>
-        </FocusAnchor>
-      ) : null}
+      {/* Always shown, greyed out while Sort by type is off, so a search for these rows still has somewhere to land. */}
+      <FocusAnchor anchorKey={rowKey('Type folders')}>
+        <Section title="Type folders" caption={sortByType.enabled ? sortByTypeCopy.section.caption : sortByTypeCopy.section.captionOff}>
+          {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
+          <Card>
+            {SORT_CATEGORY_IDS.map((id) => (
+              <ListRow
+                key={id}
+                title={folders[id]}
+                subtitle={sortByTypeCopy.subtitles[id]}
+                disabled={!sortByType.enabled}
+                onPress={() => setEditingCategory(id)}
+              />
+            ))}
+          </Card>
+        </Section>
+      </FocusAnchor>
       <Card>
         <ListRow
           title={hideCopy.title}

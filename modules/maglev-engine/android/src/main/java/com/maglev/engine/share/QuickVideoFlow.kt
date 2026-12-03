@@ -77,7 +77,7 @@ class QuickVideoFlow(
     /** "host" (a known video host and path), or "page" (a server check said page or 403): the quiet read. */
     private var via = "host"
     private val quality = QuickSharePrefs.videoQuality(app)
-    /** The Quick card's switch: starts on the Download saves setting and changes this download only. */
+    /** The Quick card's switch: starts on the Save as setting and changes this download only. */
     private var audio = QuickSharePrefs.videoType(app) == "audio"
     private val phoneLanguage = QuickSharePrefs.soundLanguage(app)
 
@@ -179,7 +179,7 @@ class QuickVideoFlow(
         host.launch("maglev://download-options?url=" + Uri.encode(url), url)
     }
 
-    /** Other ways to sign in, Open cookies file: Settings → Sites that use your account, with that section open. */
+    /** Use a cookies file, Open cookies file: Settings → Sites that use your account, with that section open. */
     fun otherWays() = host.launch("maglev://settings/video-sites-sign-in?other=1", null)
 
     /** Open settings for a private-browsing refusal: Settings → Browser → Privacy and site data. */

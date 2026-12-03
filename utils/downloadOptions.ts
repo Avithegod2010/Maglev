@@ -125,7 +125,7 @@ export const OPTIONS_COPY = {
   video: 'Video',
   audio: 'Audio',
   youllGet: "You'll get",
-  saves: 'Download saves',
+  saves: 'Save as',
   sound: 'Sound',
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',

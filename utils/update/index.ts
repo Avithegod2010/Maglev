@@ -309,7 +309,7 @@ async function runCheckNow(opts: { manual: boolean }): Promise<boolean> {
 }
 
 /**
- * Settings > Updates > "Check GitHub without the update signature", after its warning. Reads tags and GitHub's own
+ * Settings > Updates > "Check for updates another way", after its warning. Reads tags and GitHub's own
  * digests; every APK check still runs before an install. What it finds is shown, never kept for a restart, never
  * installed on its own and can't be skipped: nothing it reads sticks.
  */

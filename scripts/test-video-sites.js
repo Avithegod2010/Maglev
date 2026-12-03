@@ -426,11 +426,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('hook is mounted once, in the root layout', read('app/_layout.tsx').includes('useVideoSiteRefresh()') && !read('app/(tabs)/_layout.tsx').includes('useVideoSiteRefresh'));
   const dset = read('app/settings/downloads.tsx');
   const uset = read('app/settings/updates.tsx');
+  const vset = read('app/settings/video-sites.tsx') + read('components/settings/VideoSiteUpdates.tsx');
   const idx = read('utils/settingsIndex.ts');
-  check('settings: Video sites moved from Downloads to Updates, after Lists', !dset.includes('Video sites') && !dset.includes('VideoSitesRow')
-    && uset.indexOf('<SectionHeader title="Lists" />') < uset.indexOf('<VideoSitesSection />') && uset.includes('title="Video site reader"') && uset.includes('Keep video sites working') && uset.includes('Update on mobile data') && uset.includes('videoSitesUpdate()'));
+  check('settings: the video site update rows live on the Video sites page, not on Updates or Downloads', !dset.includes('Video sites') && !dset.includes('VideoSitesRow')
+    && !uset.includes('Keep video sites working') && !uset.includes('VideoSitesSection') && vset.includes('<VideoSiteUpdates />') && vset.includes('title="Video site helper"') && vset.includes('Keep video sites working') && vset.includes('Update on mobile data') && vset.includes('videoSitesUpdate()'));
   check('settings: prefs default on / off and reach native', /videoSitesAuto: true, videoSitesMobile: false/.test(read('utils/prefs/update.ts')) && hook.includes('videoSitesConfigure(videoSitesAuto, videoSitesMobile)'));
-  check('settings rows are searchable', ['video-sites-auto', 'video-sites-mobile', 'video-sites-reader'].every((id) => idx.includes(`"${id}"`)));
+  check('settings rows are searchable', ['video-sites-keep-working', 'video-sites-update-mobile', 'video-sites-helper'].every((id) => idx.includes(`"${id}"`)));
 
   // ---- A site that only streams (SoundCloud): no plain m4a, so the best AAC playlist is the Audio only row
   const sc = V.buildVideoSiteInfo(fixture('soundcloud'));

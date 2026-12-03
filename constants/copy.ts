@@ -342,9 +342,9 @@ export const historyCopy = {
     private: 'Private browsing',
     privateSubtitle: "Don't keep history or open tabs, and clear cookies and cached pages from sites you visit when you leave the browser. Site storage and third-party cookies can stay.",
     privateIndicator: 'Private browsing is on',
-    keepSiteChoices: 'Keep site choices from private tabs',
+    keepSiteChoices: 'Keep pop-up and ad choices from private tabs',
     keepSiteChoicesSubtitle:
-      'Pop-ups and ads you allow or block for a site in a private tab. When off, those sites go back to how they were when you leave private browsing.',
+      'Off: sites you allow or block in a private tab go back to normal when you leave private browsing.',
     save: 'Save history',
     saveSubtitle: 'Keeps the pages you open on this phone.',
     suggest: 'Suggest from history',
@@ -422,9 +422,9 @@ export const browserTabs = {
   },
   settings: {
     section: 'Pop-ups and redirects',
-    ask: 'Ask',
-    block: 'Block without asking',
-    allow: 'Allow',
+    ask: 'Ask me',
+    block: 'Always block',
+    allow: 'Always allow',
     allowedSites: 'Sites allowed to open pop-ups',
     remove: 'Remove',
     darkPages: 'Dark pages',
@@ -634,7 +634,8 @@ export const sortByTypeCopy = {
   },
   section: {
     title: 'Type folders',
-    caption: 'Only new downloads are sorted. Files you already have stay where they are. A folder you pick under Save to is used as it is.',
+    caption: 'Only new downloads are sorted. Files you already have stay where they are. A folder you pick for one download is used as it is.',
+    captionOff: 'Turn on Sort by type to rename these.',
   },
   subtitles: {
     videos: 'Films, episodes, clips and subtitles',
@@ -889,8 +890,8 @@ export const updateCopy = {
     `Maglev ${version} needs Android ${needs}. This phone stays on ${stays}, the last version for Android ${here}.`,
   /** Settings > Updates: the manual check that reads GitHub's tags and digests, not the signed update information. */
   unsigned: {
-    title: 'Check GitHub without the update signature',
-    subtitle: 'Only when Maglev says it couldn\'t verify the update information.',
+    title: 'Check for updates another way',
+    subtitle: 'Use this only if the usual check fails. Maglev will ask first.',
     dialogTitle: 'Check without the signature?',
     dialogBody:
       "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
@@ -1262,7 +1263,7 @@ export const signInCopy = {
   tryWithAccount: 'Try again with my account',
   signedInTo: (site: string) => `Signed in to ${site}`,
   anotherAccount: 'Sign in with another account',
-  otherWays: 'Other ways to sign in',
+  otherWays: 'Use a cookies file',
   otherWaysCaption: "For sites that won't sign in here",
   askNextTime: (site: string) => `Use your account on ${site} automatically next time?`,
   yes: 'Yes',

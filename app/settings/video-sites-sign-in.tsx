@@ -23,8 +23,8 @@ interface ImportResult {
 
 /**
  * Settings, Video sites, Sites that use your account. One row per site with its status word, Add a site, and the
- * Other ways to sign in block (a cookies.txt file from a computer). It opens expanded with `?other=1`, which the error
- * screens' Other ways to sign in and Open cookies file buttons use, and when a search result points at it.
+ * Use a cookies file block (a cookies.txt file from a computer). It opens expanded with `?other=1`, which the error
+ * screens' Use a cookies file and Open cookies file buttons use, and when a search result points at it.
  */
 export default function VideoSitesSignIn() {
   const { colors } = useTheme();
