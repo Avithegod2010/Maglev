@@ -202,7 +202,8 @@ class QuickVideoFlow(
 
     fun pickQuality(i: Int) {
         if (phase != Phase.VIDEO || !asks) return
-        picked = i
+        // The chip's place in the list is not its row's place when the audio rows are left out of the chips.
+        picked = askIndexes().getOrNull(i) ?: return
         host.render()
     }
 
@@ -223,6 +224,16 @@ class QuickVideoFlow(
 
     /** True when the read has a row that saves as audio. A card that hasn't read yet assumes it does. */
     private fun hasAudio(): Boolean = video?.info?.options?.any { it.audioOnly } ?: true
+
+    /** True when the read has a picture row. A card that hasn't read yet assumes it does. */
+    private fun hasVideo(): Boolean = video?.info?.options?.any { !it.audioOnly } ?: true
+
+    /** The Video | Audio switch is only a choice when the read has both kinds. */
+    private fun hasSwitch(): Boolean = hasAudio() && hasVideo()
+
+    /** The rows "Ask each time" lists as chips: with the switch on the card, Audio is the switch's job, not a chip's. */
+    private fun askIndexes(): List<Int> =
+        video?.info?.options?.withIndex()?.filter { !hasSwitch() || !it.value.audioOnly }?.map { it.index } ?: emptyList()
 
     private fun downloadEnabled(): Boolean {
         if (leaving) return false
@@ -247,7 +258,7 @@ class QuickVideoFlow(
      * `YouTapDownload`. The job is written to disk before the card closes. A read still running goes to the job; a
      * fresh answer is added as it is; a stale one (10 minutes old) is read again by the job.
      */
-    fun download() {
+    fun download(anyway: Boolean = false) {
         if (!downloadEnabled()) return
         leaving = true
         addFailed = false
@@ -262,7 +273,7 @@ class QuickVideoFlow(
         val link = url
         host.render()
         worker.execute {
-            val id = VideoJobs.create(app, link, title, q, cardHolder, answer, at)
+            val id = VideoJobs.create(app, link, title, q, cardHolder, answer, at, anyway = anyway)
             ui.post {
                 if (id != null) {
                     // The read is the job's now: closing the card must not kill it.
@@ -423,6 +434,9 @@ class QuickVideoFlow(
         when (r) {
             is Result.Video -> {
                 video = r
+                // A read with only one kind decides the mode: audio-only pages (SoundCloud) save as audio whatever Save as says,
+                // and a silent video can't be saved as audio.
+                if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
                 if (picture == null) r.info.thumbnail?.let { fetchPicture(it) }
@@ -621,12 +635,12 @@ class QuickVideoFlow(
                     site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: VideoSiteInfo.fileName(info, info.options[0]).substringBeforeLast('.'),
                     null, false, null,
                     if (ask) null else pick?.let { QuickShareText.youllGet(if (it.audioOnly) QuickShareText.M4A_AUDIO else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
-                    if (ask) info.options.mapIndexed { i, o -> VChip(chipLabel(o), picked == i) } else emptyList(),
+                    if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, row,
                     if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
-                    // One choice isn't a switch: a read with no audio row leaves it out.
-                    if (hasAudio()) segment() else emptyList(),
+                    // One choice isn't a switch: a read with only pictures or only audio leaves it out.
+                    if (hasSwitch()) segment() else emptyList(),
                     question = v.askSite?.takeIf { !askDone && !leaving }?.let { askedSite ->
                         Question(
                             QuickShareText.askNextTime(askedSite),

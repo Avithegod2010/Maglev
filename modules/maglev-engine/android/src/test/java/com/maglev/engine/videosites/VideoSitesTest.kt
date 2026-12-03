@@ -1,7 +1,9 @@
 package com.maglev.engine.videosites
 
 import com.maglev.engine.videosites.signin.Cookie
+import com.maglev.engine.videosites.signin.SignInSites
 import com.maglev.engine.videosites.signin.SignInSource
+import com.maglev.engine.videosites.signin.SignInStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +11,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
+        val tab = "\t"
+        val text = "# Netscape HTTP Cookie File\n" +
+            ".youtube.com${tab}TRUE${tab}/${tab}TRUE${tab}0${tab}SID${tab}x\n" +
+            "#HttpOnly_.google.com${tab}TRUE${tab}/${tab}TRUE${tab}0${tab}HSID${tab}y\n" +
+            "example.org${tab}FALSE${tab}/${tab}FALSE${tab}0${tab}a${tab}b\n"
+        val sites = SignInStore.parseNetscape(text, 0).cookies.mapNotNull { SignInSites.siteOf(it.domain) }.distinct().sorted()
+        assertEquals(listOf("example.org", "google.com", "youtube.com"), sites)
+        assertEquals("youtube.com", SignInSites.siteOf(".youtube.com"))
+    }
+
     @Test fun unsupportedSite() =
         assertEquals(VideoSites.NOT_SUPPORTED, VideoSites.classify("ERROR: Unsupported URL: https://a.test/x").code)
 

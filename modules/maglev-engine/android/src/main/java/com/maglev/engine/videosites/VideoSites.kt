@@ -493,7 +493,10 @@ object VideoSites {
         try {
             synchronized(readsLock) {
                 claimLocked(holder)
-                val handed = takeOver != null && handOverLocked(takeOver, holder)
+                // A hold already on a live read (the card's read handed to a job before the job began) is that read's: a
+                // second read would overwrite the holder's entry and leave the first one nobody can cancel.
+                val handed = (takeOver != null && handOverLocked(takeOver, holder)) ||
+                    readsByHolder[holder]?.let { !it.finished && !it.killing } == true
                 // A read taken over is joined as it is; otherwise a fresh cache entry answers before any running read.
                 // A read with your account has its own cache (`signin/reads/`), looked in where its source is known.
                 hit = if (!handed && !fresh && mode != SIGN_IN_ON) cachedAnswer(context, clean) else null
