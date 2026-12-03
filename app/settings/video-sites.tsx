@@ -1,6 +1,10 @@
-import React from 'react';
-import { Stack } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { maglevEngine } from 'maglev-engine';
+import { signInCopy } from '../../constants/copy';
+import { ListRow } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
+import { signInRowCaption } from '../../utils/signInSettings';
 import { useBrowserPrefs, type SoundLanguage, type StreamQuality, type VideoType } from '../../utils/prefs/browser';
 
 const TYPES: readonly { value: VideoType; label: string }[] = [
@@ -31,6 +35,19 @@ const LANGUAGES: readonly { value: SoundLanguage; label: string }[] = [
  */
 export default function VideoSitesSettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
+  const router = useRouter();
+  const [signedSites, setSignedSites] = useState<string[]>([]);
+  // The list changes on its own page and in the sign-in tab, so the caption is read again on every return.
+  useFocusEffect(
+    useCallback(() => {
+      maglevEngine
+        .signInSites()
+        .then((r) => {
+          if (r.ok) setSignedSites(r.sites.map((x) => x.site));
+        })
+        .catch(() => {});
+    }, []),
+  );
 
   return (
     <SettingsPage title="Video sites">
@@ -60,6 +77,13 @@ export default function VideoSitesSettings() {
           options={LANGUAGES}
           value={prefs.soundLanguage}
           onChange={(soundLanguage) => setPrefs({ soundLanguage })}
+        />
+      </Card>
+      <Card>
+        <ListRow
+          title={signInCopy.settingsRow}
+          subtitle={signInRowCaption(signedSites)}
+          onPress={() => router.push('/settings/video-sites-sign-in' as never)}
         />
       </Card>
     </SettingsPage>
