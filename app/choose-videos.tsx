@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { maglevEngine, type VideoQueue } from 'maglev-engine';
+import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { PLAYLIST_COPY as C } from '../constants/copy';
-import { Button, EmptyBlock, ProgressBar, Screen, Sheet, TextField } from '../components/ui';
+import { PLAYLIST_COPY as C, signInCopy } from '../constants/copy';
+import { Button, EmptyBlock, ListRow, ProgressBar, Screen, Sheet, TextField, Toggle } from '../components/ui';
+import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
+import { isSignInCode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
-import { isVideoSiteErrorCode, videoSiteErrorMessage } from '../utils/videoSites';
+import { isVideoSiteErrorCode, videoSiteErrorMessage, type VideoSiteErrorDetails } from '../utils/videoSites';
 import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, defaultPlaylistQuality, entryResultLabel, formatPlaylistDuration,
   rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
@@ -48,6 +50,13 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const [prefs] = useBrowserPrefs();
   const [phase, setPhase] = useState<'reading' | 'ready' | 'error'>('reading');
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<VideoSiteErrorDetails | null>(null);
+  // The site your account was used for when reading the list, while it isn't on the list of sites: Download then offers
+  // the two switches. Null when the read didn't need your account, or the site is already listed.
+  const [accountSite, setAccountSite] = useState<string | null>(null);
+  const [useAccount, setUseAccount] = useState(true);
+  const [alsoNextTime, setAlsoNextTime] = useState(false);
   const [title, setTitle] = useState('');
   const [entries, setEntries] = useState<VideoPlaylistEntry[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -67,8 +76,10 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
 
   const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
 
-  const read = useCallback(async () => {
+  const read = useCallback(async (mode?: SignInMode) => {
     if (!url) {
+      setErrorCode('PLAYLIST_EMPTY');
+      setErrorDetails(null);
       setError(videoSiteErrorMessage('PLAYLIST_EMPTY'));
       setPhase('error');
       return;
@@ -76,9 +87,12 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     const mine = ++token.current;
     setPhase('reading');
     nextStart.current = 1;
-    const res = await maglevEngine.videoSitesResolvePlaylist(url, 1);
+    setAccountSite(null);
+    const res = await maglevEngine.videoSitesResolvePlaylist(url, 1, undefined, mode);
     if (mine !== token.current) return;
     if (!res.ok) {
+      setErrorCode(res.code ?? null);
+      setErrorDetails(res.details ?? null);
       setError(videoSiteErrorMessage(res.code, res.details));
       setPhase('error');
       return;
@@ -90,6 +104,8 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       info = null;
     }
     if (!info || info.entries.length === 0) {
+      setErrorCode('PLAYLIST_EMPTY');
+      setErrorDetails(null);
       setError(videoSiteErrorMessage('PLAYLIST_EMPTY'));
       setPhase('error');
       return;
@@ -101,7 +117,16 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setMore(info.truncated);
     setMoreFailed(false);
     setPicked(new Set(info.entries.filter((e) => !e.unavailable).map((e) => e.url)));
+    setUseAccount(true);
+    setAlsoNextTime(false);
     setPhase('ready');
+    // The switches only make sense for a site that isn't on the list yet (a listed site already uses your account).
+    const used = res.signIn?.used ? res.signIn.site : null;
+    if (used) {
+      void maglevEngine.signInStatus(used).then((st) => {
+        if (mine === token.current && st.ok && !st.listed) setAccountSite(used);
+      });
+    }
   }, [url]);
 
   useEffect(() => {
@@ -181,7 +206,14 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setStarting(true);
     setStartError('');
     const list = entries.filter((e) => picked.has(e.url)).map((e) => ({ id: e.id, title: e.title, url: e.url }));
-    const res = await maglevEngine.videoQueueStart({ title, pageUrl: url, quality: chosen, entries: list });
+    const res = await maglevEngine.videoQueueStart({
+      title,
+      pageUrl: url,
+      quality: chosen,
+      entries: list,
+      // `useAccount` only ever travels with the site it is for.
+      ...(accountSite ? { usedSite: accountSite, useAccount } : {}),
+    });
     startingRef.current = false;
     setStarting(false);
     if (!res.ok) {
@@ -189,6 +221,8 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       setStartError(isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed);
       return;
     }
+    // Also use it next time: the site joins the list. The queue is already running, so a refusal here costs nothing.
+    if (accountSite && alsoNextTime) await maglevEngine.signInAddSite(accountSite);
     haptic('commit');
     router.replace({ pathname: '/choose-videos', params: { queue: res.id } });
   };
@@ -203,6 +237,20 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
           </View>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
         </View>
+      </Screen>
+    );
+  }
+  if (phase === 'error' && errorCode && isSignInCode(errorCode)) {
+    return (
+      <Screen title={C.title} onBack={onClose} scroll>
+        <SignInErrorBlock
+          code={errorCode}
+          details={errorDetails}
+          pageUrl={url}
+          onTryWithAccount={() => void read('on')}
+          onRetry={() => void read('auto')}
+          onClose={onClose}
+        />
       </Screen>
     );
   }
@@ -271,6 +319,19 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
         }}
       />
       <View style={styles.bottom}>
+        {accountSite ? (
+          <>
+            <ListRow
+              title={signInCopy.queueUseAccount(count)}
+              accessory={<Toggle value={useAccount} onValueChange={setUseAccount} accessibilityLabel={signInCopy.queueUseAccount(count)} disabled={starting} />}
+            />
+            <ListRow
+              title={signInCopy.queueNextTime(accountSite)}
+              accessory={<Toggle value={alsoNextTime} onValueChange={setAlsoNextTime} accessibilityLabel={signInCopy.queueNextTime(accountSite)} disabled={starting} />}
+            />
+            {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
+          </>
+        ) : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
         <Button
           label={count === 0 ? C.pickAtLeastOne : C.download(count)}
