@@ -13,6 +13,7 @@ tabStore.bind({
   deleteSaved: deleteSavedTabs,
   saveHistory: () => getBrowserPrefs().saveHistory,
   isPrivate: () => getBrowserPrefs().privateBrowsing,
+  isEphemeral: (id) => signInForTab(id) !== null,
   subscribePrefs: subscribeBrowserPrefs,
   wipeCount: getHistoryWipeCount,
 });
@@ -90,6 +91,7 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
   const r = tabStore.open({ url });
   if (r.id) {
     signInTabs.set(r.id, { site, child: false });
+    tabStore.resave();
     signInChanged();
   }
   return { id: r.id, reused: false, result: r.result };
@@ -101,6 +103,7 @@ function openFromTab(opener: string, url: string): ReturnType<typeof tabStore.op
   const site = signInForTab(opener);
   if (r.id && site) {
     signInTabs.set(r.id, { site, child: true });
+    tabStore.resave();
     signInChanged();
   }
   return r;

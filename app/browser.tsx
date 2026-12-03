@@ -717,8 +717,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
-      // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting.
-      if (e.loading === false && !skipRecord) {
+      // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting. A sign-in
+      // tab's pages (a login form, a consent screen) are not browsing history.
+      if (e.loading === false && !skipRecord && !signInForTab(id)) {
         recordVisit({ url: e.url, title: e.title ?? '' }).catch(() => {});
       }
       const cur = tabs.ref.current ? getTab(tabs.ref.current, id) : undefined;
