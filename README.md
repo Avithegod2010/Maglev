@@ -138,35 +138,13 @@ Full 10-app matrix with sources on the [comparison page](https://harshdayal.dev/
 
 ## Sponsor
 
-Maglev is free, open source, and has no ads. Support development with GitHub Sponsors or UPI:
+Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev is free, open source and has no ads. If it has earned a spot on your phone, you can chip in here:
 
-<div align="center">
-
-<table>
-  <tr>
-    <td width="50%" align="center" valign="middle">
-      <p><strong>Global</strong></p>
-      <p>
-        <a href="https://github.com/sponsors/Kaos599"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-Kaos599-CCFF00?style=for-the-badge&logo=githubsponsors&logoColor=05070A&labelColor=0D1117" alt="Sponsor Kaos599 on GitHub"></a>
-      </p>
-      <p>Monthly or one-time sponsorship via GitHub.</p>
-      <br>
-      <p>
-        <img src="https://img.shields.io/badge/Ko--fi-Coming_Soon-1F2937?style=for-the-badge&logo=kofi&logoColor=8B949E&labelColor=0D1117" alt="Ko-fi coming soon">
-      </p>
-      <p>One-time tips via Ko-fi (coming soon).</p>
-    </td>
-    <td width="50%" align="center" valign="middle">
-      <p><strong>UPI</strong></p>
-      <p>
-        <img src="assets/readme/support-upi.svg" alt="Support Maglev with UPI: scan QR or pay dayal.28@superyes" width="230">
-      </p>
-      <p><strong>UPI ID:</strong> <code>dayal.28@superyes</code></p>
-    </td>
-  </tr>
-</table>
-
-</div>
+<p align="center">
+  <a href="https://github.com/sponsors/Kaos599"><img src="assets/readme/support-btn-github.svg" alt="Sponsor on GitHub: monthly or one-time" width="312"></a><br>
+  <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-kofi.svg" alt="Scan to tip on Ko-fi, or open ko-fi.com/kaos599" width="312"></a><img src="assets/readme/support-upi.svg" alt="Pay with any UPI app: scan the code or use dayal.28@superyes" width="312">
+</p>
+<p align="center">Ko-fi: <a href="https://ko-fi.com/kaos599">ko-fi.com/kaos599</a><br>UPI ID: <code>dayal.28@superyes</code></p>
 
 ---
 

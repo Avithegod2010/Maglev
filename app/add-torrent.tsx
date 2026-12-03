@@ -24,6 +24,8 @@ import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
 import { riskyNotice } from '../utils/watch/logic';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
+import { buildSavePreview, categoryIdForFolder, largestSelectedFileName } from '../utils/sortDestination';
+import { sortByTypeCopy } from '../constants/copy';
 import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
@@ -58,7 +60,7 @@ export default function AddTorrentScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string }>();
-  const { telemetry, downloads, defaultStoragePath, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { telemetry, downloads, defaultStoragePath, storageStatus, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -74,6 +76,7 @@ export default function AddTorrentScreen() {
   const [addStopped, setAddStopped] = useState(false);
   const lastAdd = useRef<(() => void) | null>(null);
   const [freeSpace, setFreeSpace] = useState<FreeSpace | null>(null);
+  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   /** Files marked "Download first". Skip is an unchecked file. */
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
   const [prioIndex, setPrioIndex] = useState<number | null>(null);
@@ -335,8 +338,19 @@ export default function AddTorrentScreen() {
           }))
         : null;
     let res;
+    const categoryId =
+      !folder && settings.storage.sortByType.enabled
+        ? categoryIdForFolder(settings.storage.sortByType.folders, previewFolder)
+        : null;
     try {
-      res = await maglevEngine.addTorrent(sourceRef.current, { onlyFiles, filePriorities, paused, outputFolder: folder?.uri ?? null /* null: the default folder; a picked folder is this download only */ });
+      res = await maglevEngine.addTorrent(sourceRef.current, {
+        onlyFiles,
+        filePriorities,
+        paused,
+        outputFolder: folder?.uri ?? null /* null: the default folder; a picked folder is this download only */,
+        sort: !folder && settings.storage.sortByType.enabled,
+        ...(categoryId ? { category: categoryId } : {}),
+      });
     } catch (e) {
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase(meta ? 'preview' : 'timeout');
@@ -376,7 +390,12 @@ export default function AddTorrentScreen() {
     token.current++; // the pending resolveMetadata result (CANCELLED) is ignored
     let res;
     try {
-      res = await maglevEngine.addTorrent(source, { onlyFiles: null, filePriorities: null, outputFolder: folder?.uri ?? null });
+      res = await maglevEngine.addTorrent(source, {
+        onlyFiles: null,
+        filePriorities: null,
+        outputFolder: folder?.uri ?? null,
+        sort: !folder && settings.storage.sortByType.enabled,
+      });
     } catch (e) {
       setStarting(false);
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
@@ -433,8 +452,47 @@ export default function AddTorrentScreen() {
   const riskyBanner = riskyHere ? (
     <Banner tone="warning" title={watchCopy.riskyBanner(riskyHere.names.join(', '))} body={riskyHere.reason} />
   ) : null;
-  const destination = folder?.label ?? defaultStoragePath;
-  const destShort = friendlyFolder(destination);
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+
+  useEffect(() => {
+    if ((phase !== 'preview' && phase !== 'adding') || !meta || folder || !sortEnabled) {
+      setPreviewFolder(null);
+      return;
+    }
+    const chosen = meta.files
+      .filter((f) => selected.has(f.index))
+      .map((f) => ({ path: f.path, length: f.length }));
+    if (chosen.length === 0) {
+      setPreviewFolder(null);
+      return;
+    }
+    let alive = true;
+    maglevEngine
+      .sortPreview({ files: chosen })
+      .then((r) => {
+        if (alive) setPreviewFolder(r.known ? r.folder : null);
+      })
+      .catch(() => {
+        if (alive) setPreviewFolder(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [phase, meta, selected, folder, sortEnabled, sortFolders]);
+
+  const largestFile = meta ? largestSelectedFileName(meta.files, selected, (i) => meta.files[i].index) : null;
+  const rootDisplay = settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
+  const savePreview = buildSavePreview({
+    sortEnabled,
+    customFolderLabel: folder ? friendlyFolder(folder.label) : null,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder,
+    storageStatus,
+    rootDisplay,
+    torrentSubfolder: meta && meta.files.length > 1 ? meta.name : null,
+    largestFileName: largestFile,
+  });
 
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
@@ -507,7 +565,8 @@ export default function AddTorrentScreen() {
         <View style={styles.destRow}>
           <View style={styles.destText}>
             <Text style={styles.meta}>Save to</Text>
-            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${destination}`}>{destShort}</Text>
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${savePreview.destination}`}>{savePreview.destination}</Text>
+            {savePreview.note ? <Text style={styles.meta}>{savePreview.note}</Text> : null}
           </View>
           <Button label="Change" variant="secondary" disabled={adding} onPress={handleChangeFolder} />
         </View>
@@ -590,6 +649,7 @@ export default function AddTorrentScreen() {
           infoHash={isMagnetSource ? parseSource(sourceRef.current)?.infoHash ?? null : null}
           starting={starting}
           onStartNow={startNow}
+          sortNote={sortEnabled && !folder ? sortByTypeCopy.preview.pickedWhenItStarts : null}
           onCancel={() => {
             token.current++;
             setPhase('input');

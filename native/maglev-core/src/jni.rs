@@ -934,3 +934,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Abort(
     let slot = ENCODERS.lock().remove(&handle);
     let _ = catch_unwind(AssertUnwindSafe(move || drop(slot)));
 }
+
+/// Computes the type folder preview from a file name, content type, or chosen torrent file list.
+/// Returns plain JSON `{"folder": ... | null, "known": bool}`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSortPreview(
+    mut env: JNIEnv,
+    _class: JClass,
+    request_json: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &request_json) {
+        Some(json) => guarded(|| {
+            let folders = ENGINE.lock().clone().map(|e| e.sort_folders()).unwrap_or_default();
+            crate::sort::sort_preview_json_with_folders(&json, &folders)
+        }),
+        None => r#"{"folder":null,"known":false}"#.to_string(),
+    };
+    reply(&mut env, &out)
+}

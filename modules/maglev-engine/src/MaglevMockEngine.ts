@@ -34,6 +34,9 @@ import type {
   ScheduleConfig,
   ScheduleStatus,
   Snapshot,
+  SortPreviewFile,
+  SortPreviewRequest,
+  SortPreviewResult,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -66,8 +69,12 @@ import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
   DEFAULT_SETTINGS,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
   type KotlinOnlySettings,
   type MaglevSettings,
+  type SortByTypeFolders,
+  type SortCategoryId,
   SPEED_PRESET_MAP,
 } from './MaglevSettings.types.ts';
 import { ipFilter } from './MaglevIpFilter.ts';
@@ -166,6 +173,113 @@ function bytesToB64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 const SUBTITLE_EXT = /\.(srt|ass|ssa|vtt)$/i;
+
+// ---- sortPreview classifier (dev and web copy of native/maglev-core/src/sort.rs) ----
+const MOCK_EXT_FOLDER: Record<string, string> = {
+  // Videos + subtitles
+  mp4: 'Videos', mkv: 'Videos', avi: 'Videos', mov: 'Videos', webm: 'Videos', m4v: 'Videos',
+  wmv: 'Videos', flv: 'Videos', ts: 'Videos', m2ts: 'Videos', mts: 'Videos', mpg: 'Videos',
+  mpeg: 'Videos', '3gp': 'Videos', ogv: 'Videos', vob: 'Videos', divx: 'Videos',
+  srt: 'Videos', ass: 'Videos', ssa: 'Videos', vtt: 'Videos', sub: 'Videos', idx: 'Videos', sup: 'Videos',
+  // Music
+  mp3: 'Music', flac: 'Music', ogg: 'Music', oga: 'Music', opus: 'Music', wav: 'Music',
+  m4a: 'Music', aac: 'Music', wma: 'Music', alac: 'Music', aiff: 'Music', ape: 'Music', mka: 'Music',
+  // Images
+  jpg: 'Images', jpeg: 'Images', png: 'Images', gif: 'Images', webp: 'Images', bmp: 'Images',
+  heic: 'Images', heif: 'Images', avif: 'Images', svg: 'Images', tif: 'Images', tiff: 'Images',
+  // Documents
+  pdf: 'Documents', txt: 'Documents', md: 'Documents', rtf: 'Documents', doc: 'Documents', docx: 'Documents',
+  odt: 'Documents', xls: 'Documents', xlsx: 'Documents', ods: 'Documents', csv: 'Documents', ppt: 'Documents',
+  pptx: 'Documents', odp: 'Documents', epub: 'Documents', mobi: 'Documents', azw3: 'Documents', djvu: 'Documents',
+  cbz: 'Documents', cbr: 'Documents', nfo: 'Documents', html: 'Documents', htm: 'Documents',
+  // Archives (disc images iso/img/dmg; bin/cue intentionally go to Other)
+  zip: 'Archives', rar: 'Archives', '7z': 'Archives', tar: 'Archives', gz: 'Archives', bz2: 'Archives',
+  xz: 'Archives', zst: 'Archives', tgz: 'Archives', iso: 'Archives', img: 'Archives', dmg: 'Archives',
+  // Apps
+  apk: 'Apps', xapk: 'Apps', apks: 'Apps', apkm: 'Apps', aab: 'Apps',
+};
+
+function mockFolderFromContentType(contentType: string): string | null {
+  const mime = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  if (!mime || mime === 'application/octet-stream' || mime.startsWith('binary/')) return null;
+  if (mime.startsWith('video/')) return 'Videos';
+  if (mime.startsWith('audio/')) return 'Music';
+  if (mime.startsWith('image/')) return 'Images';
+  if (
+    mime === 'application/pdf' ||
+    mime.startsWith('text/') ||
+    mime === 'application/epub+zip' ||
+    mime === 'application/rtf' ||
+    mime === 'application/msword' ||
+    mime === 'application/vnd.ms-excel' ||
+    mime === 'application/vnd.ms-powerpoint' ||
+    mime.startsWith('application/vnd.openxmlformats-officedocument.') ||
+    mime.startsWith('application/vnd.oasis.opendocument.')
+  ) {
+    return 'Documents';
+  }
+  if (
+    mime === 'application/zip' ||
+    mime === 'application/x-rar-compressed' ||
+    mime === 'application/vnd.rar' ||
+    mime === 'application/x-7z-compressed' ||
+    mime === 'application/gzip' ||
+    mime === 'application/x-gzip' ||
+    mime === 'application/x-tar'
+  ) {
+    return 'Archives';
+  }
+  if (mime === 'application/vnd.android.package-archive') return 'Apps';
+  return null;
+}
+
+function resolveMockFolder(category: string, folders: SortByTypeFolders): string {
+  const key = category.toLowerCase() as SortCategoryId;
+  return folders[key] ?? category;
+}
+
+function mockClassifyFile(name: string, contentType: string | null | undefined, folders: SortByTypeFolders): string {
+  const base = (name.split(/[\\/]/).pop() ?? name).trim();
+  const dot = base.lastIndexOf('.');
+  if (dot > 0 && dot + 1 < base.length) {
+    const extFolder = MOCK_EXT_FOLDER[base.slice(dot + 1).toLowerCase()];
+    if (extFolder) return resolveMockFolder(extFolder, folders);
+  }
+  if (contentType) {
+    const ctFolder = mockFolderFromContentType(contentType);
+    if (ctFolder) return resolveMockFolder(ctFolder, folders);
+  }
+  return resolveMockFolder('Other', folders);
+}
+
+function mockSortPreview(
+  request: SortPreviewRequest,
+  folders: SortByTypeFolders = DEFAULT_SORT_FOLDERS,
+): SortPreviewResult {
+  if (Array.isArray(request.files)) {
+    if (request.files.length === 0) return { folder: null, known: false };
+    let best: SortPreviewFile = request.files[0];
+    let bestSize = 'size' in best ? best.size : best.length;
+    for (let i = 1; i < request.files.length; i++) {
+      const f = request.files[i];
+      const size = 'size' in f ? f.size : f.length;
+      if (size > bestSize) {
+        best = f;
+        bestSize = size;
+      }
+    }
+    const bestName = 'name' in best ? best.name : best.path;
+    return { folder: mockClassifyFile(bestName, null, folders), known: true };
+  }
+  const name = request.name?.trim() || '';
+  const contentType = request.contentType?.trim() || '';
+  if (name) return { folder: mockClassifyFile(name, contentType || null, folders), known: true };
+  if (contentType) {
+    const folder = mockFolderFromContentType(contentType);
+    if (folder) return { folder: resolveMockFolder(folder, folders), known: true };
+  }
+  return { folder: null, known: false };
+}
 /** Stable 32-bit FNV-1a, used only to make the mock hash look like a hash. */
 function fnv1a(text: string, seed: number): number {
   let h = seed >>> 0;
@@ -1498,6 +1612,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { engine: 'simulator', version: 'dev' };
   }
 
+  public async sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult> {
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return mockSortPreview(request, folders);
+  }
+
   public async pickDownloadFolder(): Promise<PickFolderResult> {
     return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
   }
@@ -1515,7 +1634,13 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async getStorageStatus(): Promise<StorageStatus> {
-    return { path: this.getDefaultStoragePath(), fallback: false, safLost: false };
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return {
+      path: this.getDefaultStoragePath(),
+      fallback: false,
+      safLost: false,
+      typeFolders: SORT_CATEGORY_IDS.map((id) => ({ id, name: folders[id], usable: true })),
+    };
   }
 
   public async openFile(id: string, _fileIndex: number): Promise<EngineResult> {

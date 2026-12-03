@@ -482,6 +482,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("version") { promise: Promise ->
             native(promise) { NativeCore.nativeVersion() }
         }
+        AsyncFunction("sortPreview") { request: Map<String, Any?>, promise: Promise ->
+            native(promise) { NativeCore.nativeSortPreview(Json.toJson(Json.snakeify(request))) }
+        }
 
         // endregion
 
@@ -1296,7 +1299,7 @@ class MaglevEngineModule : Module() {
                     "permissionPersisted" to persisted,
                 ),
             )
-            if (saves) EngineHost.emitStorageStatus()
+            if (saves) EngineHost.emitStorageStatus(probeTypes = true)
         }
     }
 

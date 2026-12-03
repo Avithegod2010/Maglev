@@ -6,6 +6,10 @@ import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSetti
 import type { StatsSection } from '../stats/store.ts';
 import type { AddTorrentOptions, DownloadOptions, EngineResult } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import {
+  DEFAULT_SORT_FOLDERS,
+  type SortCategoryId,
+} from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
+import {
   PART_PREFS,
   mergeDeviceBound,
   type Backup,
@@ -129,6 +133,8 @@ export interface RestoreResult {
   /** Engine ids added by this restore: what "Start all" resumes. */
   addedTorrentIds: string[];
   addedDownloadIds: string[];
+  /** Type folders whose custom names weren't valid and reverted to default during restore. */
+  resetSortFolders: SortCategoryId[];
 }
 
 /** Applies the chosen parts. Never throws: a failed item is counted, not raised. */
@@ -145,12 +151,14 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     defaultFolderCount: 0,
     addedTorrentIds: [],
     addedDownloadIds: [],
+    resetSortFolders: [],
   };
 
   if (parts.has('settings') && backup.settings) {
     try {
       deps.applySettings(mergeDeviceBound(backup.settings, deps.currentSettings));
       result.settingsApplied = true;
+      result.resetSortFolders = backup.resetSortFolders ? [...backup.resetSortFolders] : [];
     } catch {
       // settings stay as they were
     }

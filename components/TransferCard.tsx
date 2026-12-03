@@ -22,6 +22,8 @@ import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
 import { sameCardIcon, type CardIconModel } from "./subtitles/flow";
 import { torrentCardGlyph } from "../utils/cardIcon";
 import { DEFAULT_NAME_LINES, type NameLines } from "../utils/prefs/transfers";
+import { useSettings } from "../context/SettingsContext";
+import { friendlySavePath, rootFolderLeaf } from "../utils/sortDestination";
 
 const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: "Pause", kind: "pause" };
 
@@ -147,6 +149,8 @@ function TransferCardImpl({
 }: TransferCardProps) {
   const router = useRouter();
   const { colors } = useTheme();
+  const { settings } = useSettings();
+  const rootName = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(t.outputFolder ?? ''));
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
   // The time left only changes label when it moves more than 10% or crosses a step.
@@ -166,7 +170,7 @@ function TransferCardImpl({
     hasPlay: showPlay,
     hasAction: !!action && !selectionMode,
   }, t.state === "DOWNLOADING" && !t.lastKnown);
-  const status = torrentStatus(t, etaLabel, blockCtx, statusOpts);
+  const status = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
   const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(

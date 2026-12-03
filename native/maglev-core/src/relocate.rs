@@ -147,15 +147,41 @@ pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
     )
 }
 
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Creates (or reuses) `dir` and checks that a file can be written there.
 pub fn probe_writable(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let probe = dir.join(format!(".maglev-write-test-{}", std::process::id()));
+    let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".maglev-write-test-{}-{seq}", std::process::id()));
     {
         let mut f = std::fs::File::create(&probe)?;
         f.write_all(b"x")?;
     }
-    std::fs::remove_file(&probe)
+    match std::fs::remove_file(&probe) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Resolves `<base>/<type_folder>`, checking that a file can be created there.
+/// Non-ENOSPC errors (e.g. permission denied or a regular file in the way) fall back cleanly
+/// to `<base>` with `sort_fallback = true`. ENOSPC propagates so storage-full isn't masked.
+pub fn resolve_type_subfolder(
+    base: &Path,
+    type_folder: &str,
+) -> std::io::Result<(PathBuf, Option<String>, bool)> {
+    let clean = crate::config::clean_folder_name(type_folder);
+    if clean.is_empty() {
+        return Ok((base.to_path_buf(), None, false));
+    }
+    let candidate = base.join(&clean);
+    match probe_writable(&candidate) {
+        Ok(()) => Ok((candidate, Some(clean), false)),
+        Err(e) if matches!(e.raw_os_error(), Some(28) | Some(122)) => Err(e),
+        Err(_) => Ok((base.to_path_buf(), Some(clean), true)),
+    }
 }
 
 /// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
@@ -522,6 +548,31 @@ mod tests {
         // a path under a regular file cannot be created
         write(&dir.join("file"), b"x");
         assert!(probe_writable(&dir.join("file/sub")).is_err());
+        let (fallback_dir, into, fallback) = resolve_type_subfolder(&dir, "file").unwrap();
+        assert_eq!(fallback_dir, dir);
+        assert_eq!(into.as_deref(), Some("file"));
+        assert!(fallback);
+        let (ok_dir, ok_into, ok_fb) = resolve_type_subfolder(&dir, "Videos").unwrap();
+        assert_eq!(ok_dir, dir.join("Videos"));
+        assert_eq!(ok_into.as_deref(), Some("Videos"));
+        assert!(!ok_fb);
+        assert!(ok_dir.is_dir());
+
+        // Concurrent probes of the same folder must never collide or false-fail.
+        let handles: Vec<_> = (0..12)
+            .map(|_| {
+                let d = ok_dir.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..8 {
+                        probe_writable(&d).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&ok_dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

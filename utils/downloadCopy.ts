@@ -9,6 +9,7 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { sortByTypeCopy } from '../constants/copy.ts';
 
 export type DownloadTone = 'muted' | 'accent' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -84,6 +85,7 @@ export function isGovernancePause(pausedBy: string | null | undefined): boolean 
 
 type ErrorKind =
   | 'fileChanged'
+  | 'changedWhileDownloading'
   | 'notAFile'
   | 'checksum'
   | 'permission'
@@ -108,6 +110,7 @@ function isFinal4xx(status: number | null | undefined): boolean {
 /** Sorts an engine error code into what the card does about it. Unknown codes land in `other`. */
 function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined, httpStatus?: number | null): ErrorKind {
   if (c === 'FILE_CHANGED') return 'fileChanged';
+  if (c === 'CHANGED_WHILE_DOWNLOADING') return 'changedWhileDownloading';
   if (c === 'NOT_A_FILE') return 'notAFile';
   if (c === 'CHECKSUM_MISMATCH') return 'checksum';
   if (c === 'PERMISSION') return 'permission';
@@ -243,7 +246,7 @@ export function downloadStatus(
   d: DownloadSnapshot,
   etaLabel?: string,
   ctx: BlockContext = {},
-  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number } = {},
+  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number; rootName?: string } = {},
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
   const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
@@ -290,6 +293,11 @@ export function downloadStatus(
     }
     case 'finished':
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
+      if (d.sortFallback) {
+        const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
+        const lead = sortByTypeCopy.transferRow.savedToRoot(rootLeaf);
+        return d.size ? mk(lead, 'accent', null, formatBytes(d.size), 'size') : mk(lead, 'accent', null);
+      }
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
@@ -336,7 +344,9 @@ export function smoothDownloadsSpeed(
 function errorLine(d: DownloadSnapshot): string {
   switch (errorKind(d.error?.code, d.error?.httpStatus)) {
     case 'fileChanged':
-      return 'The file changed on the server · Restart';
+      return 'That link points to a different file · Start over';
+    case 'changedWhileDownloading':
+      return 'The file changed on the server while downloading · Download again';
     case 'notAFile':
       return 'This link opens a web page, not a file';
     case 'checksum':
@@ -390,7 +400,7 @@ const A = {
   resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: 'Resume anyway' },
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
-  restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
   downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
@@ -432,6 +442,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
           return [A.restart];
+        // The finished file is kept but can't be trusted, so it is never offered to open.
+        case 'changedWhileDownloading':
+          return [A.downloadAgain];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':

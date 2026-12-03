@@ -2,10 +2,12 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
+import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { saveTo } from '../../constants/copy';
 import { Chip, TextField } from '../ui';
 import { friendlyPath } from '../settings/SettingsParts';
+import { buildSavePreview } from '../../utils/sortDestination';
 import { saveFolder, subfolderName } from './saveTo';
 
 /**
@@ -13,12 +15,35 @@ import { saveFolder, subfolderName } from './saveTo';
  * `startDownload` as `folder` and never touches the engine's target, so the next download is not affected.
  * `value` is null for the default folder, else the typed subfolder name.
  */
-export function SaveToChoice({ value, onChange, root, disabled }: { value: string | null; onChange: (next: string | null) => void; root: string; disabled?: boolean }) {
+export function SaveToChoice({
+  value,
+  onChange,
+  root,
+  previewFolder = null,
+  disabled,
+}: {
+  value: string | null;
+  onChange: (next: string | null) => void;
+  root: string;
+  previewFolder?: string | null;
+  disabled?: boolean;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { defaultStoragePath } = useMaglevEngine();
+  const { defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { settings } = useSettings();
+  const sortEnabled = settings.storage.sortByType.enabled;
   const folder = value != null ? saveFolder(root, value) : null;
-  const shown = friendlyPath(folder ?? (value != null ? root : defaultStoragePath));
+  const preview = buildSavePreview({
+    sortEnabled: sortEnabled && value == null,
+    customFolderLabel: null,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder,
+    storageStatus,
+    rootDisplay: settings.downloadFolder?.displayName ?? defaultStoragePath,
+  });
+  const shown = value != null ? friendlyPath(folder ?? root) : preview.destination;
+  const noteText = value != null ? saveTo.onlyThis : (preview.note ?? saveTo.onlyThis);
   return (
     <View style={styles.box}>
       <Text style={styles.meta}>{saveTo.title}</Text>
@@ -42,7 +67,7 @@ export function SaveToChoice({ value, onChange, root, disabled }: { value: strin
           accessibilityLabel={saveTo.namePlaceholder}
         />
       ) : null}
-      <Text style={styles.meta}>{saveTo.onlyThis}</Text>
+      <Text style={styles.meta}>{noteText}</Text>
     </View>
   );
 }

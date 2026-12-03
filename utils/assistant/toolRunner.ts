@@ -124,7 +124,8 @@ function plainEngineError(code: string): string {
     case 'LINK_EXPIRED': return 'The link has expired. Paste a fresh link.';
     case 'AUTH_REQUIRED': return 'The site wants you to sign in first.';
     case 'LINK_REFUSED': return 'The site refused this link. Open its page again, then retry.';
-    case 'FILE_CHANGED': return 'The file on the server changed, so it has to start over.';
+    case 'FILE_CHANGED': return 'That link points to a different file, so it has to start over.';
+    case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
     case 'NOT_A_FILE': return 'That link is a web page, not a file.';
     case 'CHECKSUM_MISMATCH': return "The file didn't match its checksum.";

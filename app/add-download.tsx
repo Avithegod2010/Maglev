@@ -19,6 +19,7 @@ import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices } from '../constants/copy';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
+import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
@@ -64,7 +65,7 @@ export default function AddDownloadScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const params = useLocalSearchParams<{ url?: string; source?: string; from?: string }>();
-  const { defaultStoragePath, downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { defaultStoragePath, storageStatus, downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
 
   const [text, setText] = useState('');
@@ -91,6 +92,7 @@ export default function AddDownloadScreen() {
   const [addStopped, setAddStopped] = useState(false);
   const [folderLabel, setFolderLabel] = useState<string | null>(null);
   const [folderPath, setFolderPath] = useState<string | null>(null);
+  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   const [streamItem, setStreamItem] = useState<FoundItem | null>(null);
   const [baseName, setBaseName] = useState('');
   // A link to a video page: the qualities found on it, and the one picked.
@@ -356,6 +358,44 @@ export default function AddDownloadScreen() {
   const picked = displayedOptions.find((o) => o.id === optionId) ?? null;
   const activeSoundTier: SoundQuality = soundOverride ?? defaultSoundQuality(picked, site?.audioOptions ?? []);
   const { doesntFit, noSpace } = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready');
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+  const previewInputName =
+    site && picked
+      ? `${sanitizeFileName(baseName.trim()) || 'video'}.${picked.extractAudio ? (picked.ext === 'mp3' ? 'mp3' : 'm4a') : picked.ext}`
+      : probe
+        ? (baseName.trim() ? baseName.trim() + splitName(probe.name).ext : '') || probe.name
+        : null;
+
+  useEffect(() => {
+    if ((phase !== 'ready' && phase !== 'adding') || !sortEnabled || folderPath || !previewInputName) {
+      setPreviewFolder(null);
+      return;
+    }
+    let alive = true;
+    maglevEngine
+      .sortPreview({ name: previewInputName })
+      .then((r) => {
+        if (alive) setPreviewFolder(r.known ? r.folder : null);
+      })
+      .catch(() => {
+        if (alive) setPreviewFolder(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [phase, sortEnabled, sortFolders, folderPath, previewInputName]);
+
+  const savePreview = buildSavePreview({
+    sortEnabled,
+    customFolderLabel: folderLabel,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder,
+    storageStatus,
+    rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
+  });
+  const previewCategoryId = !folderPath && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
+  const explicitCategoryId = previewCategoryId && previewCategoryId !== 'other' ? previewCategoryId : null;
 
   const onChangeText = (next: string) => {
     token.current++;
@@ -423,6 +463,8 @@ export default function AddDownloadScreen() {
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...(renamed ? { name: renamed } : {}),
         ...(folderPath ? { folder: folderPath } : {}),
+        sort: !folderPath && sortEnabled,
+        ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
         segments: parts,
       });
       if (res.ok) {
@@ -474,6 +516,7 @@ export default function AddDownloadScreen() {
         fromRead: true,
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...(folderPath ? { folder: folderPath } : {}),
+        sort: !folderPath && sortEnabled,
       };
       // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
       const res = picked.stream
@@ -714,9 +757,10 @@ export default function AddDownloadScreen() {
         <View style={styles.destRow}>
           <View style={styles.destText}>
             <Text style={styles.meta}>Save to</Text>
-            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${friendlyPath(folderLabel ?? defaultStoragePath)}`}>
-              {friendlyPath(folderLabel ?? defaultStoragePath)}
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${savePreview.destination}`}>
+              {savePreview.destination}
             </Text>
+            {savePreview.note ? <Text style={styles.meta}>{savePreview.note}</Text> : null}
           </View>
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void handleChangeFolder()} />
         </View>
@@ -771,9 +815,10 @@ export default function AddDownloadScreen() {
         <View style={styles.destRow}>
           <View style={styles.destText}>
             <Text style={styles.meta}>Save to</Text>
-            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${friendlyPath(folderLabel ?? defaultStoragePath)}`}>
-              {friendlyPath(folderLabel ?? defaultStoragePath)}
+            <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Save to ${savePreview.destination}`}>
+              {savePreview.destination}
             </Text>
+            {savePreview.note ? <Text style={styles.meta}>{savePreview.note}</Text> : null}
           </View>
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void handleChangeFolder()} />
         </View>

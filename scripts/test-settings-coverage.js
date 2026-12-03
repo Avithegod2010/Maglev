@@ -26,6 +26,7 @@ const ALLOW = {
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",
   "about: l.title": "list of project links",
   "about: copy.sponsors.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
+  "about: copy.kofi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
   "about: upi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
   "licenses: l.name": "one row per open-source licence",
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
@@ -40,6 +41,7 @@ const ALLOW = {
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
+  "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };

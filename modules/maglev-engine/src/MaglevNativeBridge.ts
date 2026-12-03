@@ -37,6 +37,8 @@ import type {
   ScheduleConfig,
   ScheduleStatus,
   Snapshot,
+  SortPreviewRequest,
+  SortPreviewResult,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -184,7 +186,7 @@ const USER_ACTION_METHODS: readonly string[] = [
 export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
-  'version', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
+  'version', 'sortPreview', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
 ];
@@ -622,6 +624,13 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async version(): Promise<{ engine: string; version: string }> {
     const res = await this.route<{ engine?: string; version?: string }>('version');
     return { engine: res?.engine ?? 'unavailable', version: res?.version ?? '' };
+  }
+  public async sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult> {
+    const res = await this.route<{ folder?: string | null; known?: boolean; ok?: boolean }>('sortPreview', request);
+    if (res && res.ok !== false && typeof res.known === 'boolean') {
+      return { folder: typeof res.folder === 'string' ? res.folder : null, known: res.known };
+    }
+    return { folder: null, known: false };
   }
   public async pickDownloadFolder(): Promise<PickFolderResult> {
     const res = await this.route<any>('pickDownloadFolder');

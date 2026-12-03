@@ -9,7 +9,7 @@ export type TorrentState =
   | 'COMPLETED'
   | 'MOVING';
 
-import type { DownloadFolder } from './MaglevSettings.types.ts';
+import type { DownloadFolder, SortByTypeFolders, SortCategoryId } from './MaglevSettings.types.ts';
 
 export * from './MaglevSettings.types.ts';
 
@@ -99,6 +99,10 @@ export interface TorrentTelemetry {
   bytesMobile?: number;
   /** Seconds a torrent with metadata has waited with no peer and no byte, null otherwise. */
   stalledSecs?: number | null;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export interface AggregatedTelemetry {
@@ -207,6 +211,8 @@ export type EngineErrorCode =
   | 'LINK_REFUSED'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
+  /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
+  | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
@@ -218,6 +224,8 @@ export type EngineErrorCode =
   | 'STORAGE_UNAVAILABLE'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
+  /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
+  | 'COPY_FAILED'
   /** A redirect pointed at a device on the local network. */
   | 'LOCAL_REDIRECT'
   /** The link is blocked by the user's own rules. */
@@ -312,6 +320,11 @@ export type EngineResult<T = object> =
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
 
+export interface NativeSortByType {
+  enabled: boolean;
+  folders: SortByTypeFolders;
+}
+
 export interface NativeConfig {
   listen_port: number;
   enable_upnp: boolean;
@@ -330,6 +343,7 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  sort_by_type: NativeSortByType;
 }
 
 /** `unreadable`: the setting is on but the file is missing, empty or has no rule we can read. */
@@ -423,6 +437,10 @@ export interface Snapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -473,6 +491,22 @@ export interface TorrentExport {
   bytes: number;
 }
 
+export type SortPreviewFile =
+  | { path: string; length: number }
+  | { name: string; size: number };
+
+export interface SortPreviewRequest {
+  name?: string | null;
+  contentType?: string | null;
+  files?: SortPreviewFile[] | null;
+}
+
+export interface SortPreviewResult {
+  /** Type folder name (e.g. "Videos"), or null when the type is not yet known. */
+  folder: string | null;
+  known: boolean;
+}
+
 /** Whether a file is as expected, gone, or changed outside Maglev. */
 export type FileHealthState = 'ok' | 'missing' | 'changed';
 
@@ -509,6 +543,10 @@ export interface AddTorrentOptions {
   /** 0 or absent = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** Override sort-by-type for this add. Absent follows settings unless outputFolder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface FreeSpace {
@@ -581,7 +619,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -644,6 +682,10 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this download, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -729,6 +771,11 @@ export interface DownloadOptions {
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
   /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
+  /**
    * Download a single combined video file, or one HLS/DASH track (`stream`), and copy its audio track out into `name`
    * (`.m4a`, no re-encoding) when all bytes arrive. A stream with a separate sound track keeps only the sound. Not with `parts`.
    */
@@ -746,6 +793,10 @@ export interface DownloadOptions {
   audioArtist?: string;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface UrlProbe {
@@ -761,10 +812,17 @@ export interface TorrentCompletedEvent {
 export interface NotificationActionEvent {
   action: NotificationActionName;
 }
+export interface TypeFolderHealth {
+  id: SortCategoryId;
+  name: string;
+  usable: boolean;
+}
+
 export interface StorageStatus {
   path: string;
   fallback: boolean;
   safLost: boolean;
+  typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
@@ -943,6 +1001,7 @@ export interface MaglevEngineApi {
   /** What this phone can decode and display (CodecProbe.kt). Cached natively for the process. */
   getPlaybackSupport(): Promise<PlaybackSupport>;
   streamUrl(id: string, fileIndex: number): Promise<EngineResult<{ url: string; mime: string }>>;
+  sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
@@ -1142,7 +1201,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Events
