@@ -52,6 +52,8 @@ object BrowserData {
                     }
                 }
                 if (cookies) {
+                    // Private profiles nothing uses any more (a delete that failed earlier) go with the rest.
+                    PrivateProfiles.deleteUnused()
                     val cm = CookieManager.getInstance()
                     cm.removeAllCookies {
                         cm.flush()

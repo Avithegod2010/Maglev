@@ -570,6 +570,7 @@ youtubedl-android throws `YoutubeDLException(err)` with yt-dlp's whole stderr as
 - When the `privateMode` prop changes on a view that has already loaded a page, the view builds a new WebView (the path the renderer-crash recovery already uses) with the right profile and loads the current address in it.
 - If `setProfile` throws, that view is not used for private browsing: it falls back to the marker (below) before it loads anything.
 - `PrivateProfiles.sweep`, at `EngineHost`'s start before any WebView exists in the process: `ProfileStore.getInstance().getAllProfileNames()`, then `deleteProfile(name)` for every name starting with `private-`. A throw (a living WebView uses it, or it was loaded) leaves it for the next start.
+- When the last private view is destroyed (or leaves private mode), `PrivateProfiles.viewClosed(name)` posts `deleteProfile(name)` to the main thread, so it runs after that view's WebView is destroyed. A throw leaves the profile for `sweep` and for "Clear browsing data", which deletes every `private-*` profile that no live private view uses (`PrivateProfiles.deleteUnused`). The live session's profile is never deleted while a view uses it.
 - `privateSession.wipe` skips its per-host wipe (`browserPrivateIsolation().profiles`).
 
 **Fallback** (no `MULTI_PROFILE`, or a view whose `setProfile` threw): `private.json` is `{epoch, dirty}` and Kotlin keeps a live count of private views in memory.

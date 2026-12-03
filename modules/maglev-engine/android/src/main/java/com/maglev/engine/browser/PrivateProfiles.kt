@@ -49,8 +49,55 @@ object PrivateProfiles {
         "$PREFIX${android.os.Process.myPid()}-$session"
     }
 
-    /** A private view was destroyed, or left private mode, or never got its profile. */
-    fun viewClosed() = synchronized(lock) { if (open > 0) open-- }
+    /**
+     * A private view was destroyed, or left private mode, or never got its profile. [name] is the profile it had, if any.
+     * When it was the last private view, that session's profile is deleted: its cookies and storage would otherwise stay
+     * on disk until the next start. The delete is posted to the main thread, so it runs after the caller's own main-thread
+     * work, which includes destroying the WebView that used the profile (`deleteProfile` throws while a living WebView uses
+     * it). A failed delete is kept for [sweep] and for [deleteUnused].
+     */
+    fun viewClosed(name: String? = null) {
+        val last = synchronized(lock) {
+            if (open > 0) open--
+            open == 0 && name != null
+        }
+        if (last && name != null) onMain { deleteIfUnused(name) }
+    }
+
+    /** The profile name the open private views share, or null when none is open. */
+    private fun liveName(): String? = synchronized(lock) { if (open > 0) "$PREFIX${android.os.Process.myPid()}-$session" else null }
+
+    /** Main thread. Deletes [name] unless a view of the live session uses it. */
+    private fun deleteIfUnused(name: String) {
+        if (name == liveName()) return
+        try {
+            ProfileStore.getInstance().deleteProfile(name)
+        } catch (t: Throwable) {
+            Log.w(TAG, "profile kept: ${t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * "Clear browsing data": deletes every private profile no live view uses (an earlier session whose delete failed).
+     * The live session's profile is left alone because its WebViews are still running; it goes when its last view closes.
+     */
+    fun deleteUnused() {
+        if (!supported()) return
+        onMain {
+            try {
+                val store = ProfileStore.getInstance()
+                for (name in store.allProfileNames) {
+                    if (isPrivateName(name)) deleteIfUnused(name)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "clear skipped: ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun onMain(block: () -> Unit) {
+        Handler(Looper.getMainLooper()).post { block() }
+    }
 
     /**
      * `ProfileDelete`, at `EngineHost`'s start before any WebView exists in the process: deletes every profile whose name

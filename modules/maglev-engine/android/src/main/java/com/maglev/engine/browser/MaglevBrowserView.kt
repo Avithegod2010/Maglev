@@ -377,8 +377,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** This view stops being private: gives back its profile count and its count on the marker (the last one cleans up). */
     private fun releasePrivacy() {
-        if (profileName != null) {
-            PrivateProfiles.viewClosed()
+        val name = profileName
+        if (name != null) {
+            PrivateProfiles.viewClosed(name)
             profileName = null
         }
         privateRefused = false
