@@ -29,7 +29,7 @@ export function shortDate(ms: number): string {
 /** The line under the cookies-file button for an import the engine refused, by its code; never the engine's own text. */
 export function importErrorLine(code: string | undefined): string {
   const lines = signInCopy.importErrors as Record<string, string>;
-  return (code && lines[code]) || signInCopy.importErrors.COOKIES_FILE_UNREADABLE;
+  return (code && lines[code]) || signInCopy.importErrors.SAVE_FAILED;
 }
 
 /** A site row is a warning when the status says the account can't be used yet. */

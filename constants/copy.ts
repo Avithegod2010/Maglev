@@ -1271,6 +1271,8 @@ export const signInCopy = {
     COOKIES_FILE_JSON: 'This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead.',
     COOKIES_FILE_NOT_NETSCAPE: "This isn't a cookies.txt file. Export it in Netscape format.",
     COOKIES_FILE_EMPTY: 'That file has no cookies Maglev can use. They may have run out.',
+    /** The engine could not save a good file just now, or answered a code this screen doesn't know. */
+    SAVE_FAILED: "Maglev couldn't save it just now. Try again.",
   },
   replace: 'Replace',
   removeFile: 'Remove',
