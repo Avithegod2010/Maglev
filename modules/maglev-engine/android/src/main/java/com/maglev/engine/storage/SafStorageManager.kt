@@ -44,15 +44,18 @@ object SafStorageManager {
     fun displayName(context: Context, treeUri: Uri): String =
         DocumentFile.fromTreeUri(context, treeUri)?.name ?: treeUri.lastPathSegment ?: "Selected folder"
 
+    /** Shown when the picked folder can't be opened at all. The export maps this one to "pick the folder again". */
+    const val FOLDER_GONE = "Folder is no longer available"
+
     /**
      * Copies [source] into the tree at [relativePath] (segments separated by `/`).
-     * Skips files that already exist with the same size. Blocking, call from IO.
-     * Returns null only when the target exists with the source size. A missing source is a failure.
-     * Returns null on success or a plain-English error.
+     * Skips files that already exist with the same size unless [replace] is set. Blocking, call from IO.
+     * Returns null on success (or when the target exists with the source size) and a plain-English error otherwise.
+     * A missing source is a failure.
      */
-    fun copyFileIntoTree(context: Context, treeUri: Uri, relativePath: String, source: File): String? {
+    fun copyFileIntoTree(context: Context, treeUri: Uri, relativePath: String, source: File, replace: Boolean = false): String? {
         if (!source.exists()) return "Missing file: $relativePath"
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return "Folder is no longer available"
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return FOLDER_GONE
         val parts = relativePath.split('/').filter { it.isNotEmpty() }
         if (parts.isEmpty()) return null
         var dir: DocumentFile = root
@@ -65,47 +68,175 @@ object SafStorageManager {
         }
         val name = parts.last()
         val existing = dir.findFile(name)
-        if (existing != null && existing.isFile && existing.length() == source.length() && source.length() > 0) return null
-        existing?.delete()
-        val target = dir.createFile(mimeFor(name), name) ?: return "Could not create $name"
-        return try {
-            context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
-                source.inputStream().use { it.copyTo(out, 256 * 1024) }
-            } ?: return "Could not write $name"
-            if (target.length() != source.length()) "Copy of $name is incomplete" else null
-        } catch (e: Exception) {
-            e.message ?: "Copy failed for $name"
-        }
+        if (!replace && existing != null && existing.isFile && existing.length() == source.length() && source.length() > 0) return null
+        return placeCopy(context, dir, name, source, replaceExisting = true, pendingKey = null).error
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */
     data class CopyOutcome(val error: String?, val uri: Uri?, val name: String?)
 
     /**
-     * Copies [source] into the root of the tree as a NEW file. It never overwrites or adopts an existing file: when
-     * [name] is taken the copy gets a free name (`a (1).zip`). On success the created document is returned so the
-     * caller can remember exactly it. A copy that fails deletes only the document it created itself.
-     * Blocking, call from IO.
+     * Copies [source] into the root of the tree as a NEW file. It never overwrites an existing file: when [name] is
+     * taken the copy gets a free name (`a (1).zip`). The bytes go to a temp document first and the rename to the final
+     * name happens only once every byte matches [source], so a stopped copy never leaves a half file under a real name.
+     * [pendingKey] lets a retry after process death adopt the file an earlier run already renamed. Blocking, call from IO.
      */
-    fun copyNewFileIntoTree(context: Context, treeUri: Uri, name: String, source: File): CopyOutcome {
+    fun copyNewFileIntoTree(context: Context, treeUri: Uri, name: String, source: File, pendingKey: String? = null): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome("Folder is no longer available", null, null)
-        val finalName = FreeName.pick(name) { root.findFile(it) != null }
-        val target = root.createFile(mimeFor(finalName), finalName)
-            ?: return CopyOutcome("Could not create $finalName", null, null)
-        // From here on the document is ours: a failure removes it.
-        fun fail(message: String): CopyOutcome {
-            try { target.delete() } catch (_: Exception) {}
-            return CopyOutcome(message, null, null)
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome(FOLDER_GONE, null, null)
+        if (pendingKey != null) {
+            // The earlier run renamed its verified temp and died before it was marked copied: the file is ours.
+            val pending = StorageManager.pendingFinal(context, pendingKey)
+            if (pending != null) {
+                val done = root.findFile(pending)
+                if (done != null && done.isFile && done.length() == source.length()) {
+                    return CopyOutcome(null, done.uri, done.name ?: pending)
+                }
+                StorageManager.clearPendingFinal(context, pendingKey)
+            }
         }
+        return placeCopy(context, root, name, source, replaceExisting = false, pendingKey = pendingKey)
+    }
+
+    /** True when the provider lets Maglev rename the document at [uri] (some SD cards and cloud providers don't). */
+    private fun renameSupported(context: Context, uri: Uri): Boolean = try {
+        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+            c.moveToFirst() && (c.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0
+        } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Streams [source] into the document at [uri] and returns null when the written size matches. */
+    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String): String? {
         return try {
-            context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
                 source.inputStream().use { it.copyTo(out, 256 * 1024) }
-            } ?: return fail("Could not write $finalName")
-            if (target.length() != source.length()) fail("Copy of $finalName is incomplete") else CopyOutcome(null, target.uri, target.name ?: finalName)
+                out.flush()
+            } ?: return "Couldn't write $label in your folder."
+            if (doc.length() != source.length()) "Copy of $label didn't finish. Maglev will try again." else null
         } catch (e: Exception) {
-            fail(e.message ?: "Copy failed for $finalName")
+            e.message ?: "Copy failed for $label"
         }
+    }
+
+    /** The old direct write: create [name] and fill it. Used when the provider can't rename. Deletes only what it made. */
+    private fun writeDirect(context: Context, dir: DocumentFile, name: String, source: File): CopyOutcome {
+        val target = dir.createFile(mimeFor(name), name) ?: return CopyOutcome("Couldn't create $name in your folder.", null, null)
+        val err = writeVerified(context, target, source, name)
+        if (err != null) {
+            try { target.delete() } catch (_: Exception) {}
+            return CopyOutcome(err, null, null)
+        }
+        return CopyOutcome(null, target.uri, target.name ?: name)
+    }
+
+    /**
+     * Shared copy: temp document, verify, rename. [replaceExisting] replaces a file of the same name right before
+     * the rename; otherwise a free name is chosen. An existing folder with the target name is never touched.
+     * A temp that held a verified full copy is deleted only after the final name holds the same bytes.
+     */
+    private fun placeCopy(
+        context: Context,
+        dir: DocumentFile,
+        name: String,
+        source: File,
+        replaceExisting: Boolean,
+        pendingKey: String?,
+    ): CopyOutcome {
+        fun targetName(): String = if (replaceExisting) name else FreeName.pick(name) { dir.findFile(it) != null }
+        // Removes the old file of the same name, never a folder.
+        fun clearTarget(target: String): String? {
+            if (!replaceExisting) return null
+            val old = dir.findFile(target) ?: return null
+            if (!old.isFile) return "A folder named $target is in the way. Rename or remove it, then Maglev will try again."
+            return if (try { old.delete() } catch (_: Exception) { false }) null else "Couldn't replace $target in your folder."
+        }
+
+        val first = targetName()
+        if (replaceExisting) {
+            val blocker = dir.findFile(first)
+            if (blocker != null && !blocker.isFile) return CopyOutcome(
+                "A folder named $first is in the way. Rename or remove it, then Maglev will try again.", null, null,
+            )
+        }
+        val tag = java.util.UUID.randomUUID().toString().take(8)
+        val tmp = dir.createFile(mimeFor(first), SafCopyTemp.tempName(first, tag))
+            ?: return CopyOutcome("Couldn't create $first in your folder.", null, null)
+        val tmpKey = tmp.uri.toString()
+        StorageManager.recordTemp(context, tmpKey)
+
+        if (!renameSupported(context, tmp.uri)) {
+            removeTemp(context, tmpKey)
+            clearTarget(first)?.let { return CopyOutcome(it, null, null) }
+            return writeDirect(context, dir, first, source)
+        }
+
+        val err = writeVerified(context, tmp, source, first)
+        if (err != null) {
+            removeTemp(context, tmpKey)
+            return CopyOutcome(err, null, null)
+        }
+
+        // The temp now holds every byte. From here it is deleted only once the final name holds them too.
+        val target = targetName()
+        if (pendingKey != null) StorageManager.markPendingFinal(context, pendingKey, target)
+        clearTarget(target)?.let {
+            // The old file is still there, so nothing was lost; the source also stays until a copy succeeds.
+            removeTemp(context, tmpKey)
+            return CopyOutcome(it, null, null)
+        }
+        val renamed = try { DocumentsContract.renameDocument(context.contentResolver, tmp.uri, target) } catch (_: Exception) { null }
+        if (renamed != null) {
+            StorageManager.forgetTemp(context, tmpKey)
+            return CopyOutcome(null, renamed, DocumentFile.fromSingleUri(context, renamed)?.name ?: target)
+        }
+        // A provider can fail the call after doing the rename: the temp then already has its final name.
+        val now = DocumentFile.fromSingleUri(context, tmp.uri)
+        if (now?.name != null && !SafCopyTemp.isTempName(now.name)) {
+            StorageManager.forgetTemp(context, tmpKey)
+            return CopyOutcome(null, now.uri, now.name)
+        }
+        val direct = writeDirect(context, dir, target, source)
+        if (direct.error == null) {
+            removeTemp(context, tmpKey)
+            return direct
+        }
+        // Neither the rename nor a direct write worked. The verified temp stays so the bytes are not lost, and it is
+        // taken off the startup cleanup record so nothing deletes it behind the user's back.
+        StorageManager.forgetTemp(context, tmpKey)
+        return CopyOutcome("Couldn't finish saving $target in your folder. The copy is kept as ${tmp.name}.", null, null)
+    }
+
+    /**
+     * Deletes the temp document Maglev recorded at [uriStr], but only while it still carries the temp marker, so a
+     * provider that keeps the same URI across a rename can't lose a finished file. True when nothing is left to do.
+     */
+    private fun removeTemp(context: Context, uriStr: String): Boolean {
+        val uri = Uri.parse(uriStr)
+        val doc = try { DocumentFile.fromSingleUri(context, uri) } catch (_: Exception) { null }
+        val name = try { doc?.name } catch (_: Exception) { null }
+        val gone = when {
+            doc == null || name == null -> true // no such document any more
+            !SafCopyTemp.isTempName(name) -> true // renamed into a real file: leave it
+            else -> deleteDocument(context, uri)
+        }
+        if (gone) StorageManager.forgetTemp(context, uriStr)
+        return gone
+    }
+
+    /**
+     * Removes temp documents an earlier run recorded and never finished. [recorded] is a snapshot taken before any
+     * copy of this run started, so a copy in progress is never in it. Only recorded URIs are touched, never a name
+     * match. Blocking, call from IO. Returns how many leftovers were removed.
+     */
+    fun sweepRecordedTemps(context: Context, recorded: Set<String>): Int {
+        var removed = 0
+        for (uriStr in recorded) {
+            val before = DocumentFile.fromSingleUri(context, Uri.parse(uriStr))?.name
+            if (removeTemp(context, uriStr) && SafCopyTemp.isTempName(before)) removed++
+        }
+        return removed
     }
 
     /** Deletes one document by its URI. True when it is gone (a missing document counts). */

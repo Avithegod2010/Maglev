@@ -35,6 +35,15 @@ async function main() {
   check('toGovernance carries vpnOnly', toGovernance(on).vpnOnly === true && toGovernance(DEFAULT_SETTINGS).vpnOnly === false);
   check('vpn_required is the vpnOnly reason', GOVERNANCE_REASONS.vpnOnly === 'vpn_required');
 
+  const fs = await import('fs');
+  const path = await import('path');
+  const eng = fs.readFileSync(path.join(process.cwd(), 'native/maglev-core/src/engine.rs'), 'utf8');
+  const tickSoon = eng.slice(eng.indexOf('async fn tick_soon'), eng.indexOf('pub fn recheck'));
+  check('tick_soon never skips while a move is running (#325)', !tickSoon.includes('self.moves') && tickSoon.includes('self.tick().await'));
+  const doMove = eng.slice(eng.indexOf('async fn do_move'), eng.indexOf('fn apply_limits'));
+  check('do_move drops tick_lock before execute_moves (#325)',
+    /\{\s*let _tick = self\.tick_lock\.lock\(\)\.await;[\s\S]*?ensure_paused[\s\S]*?\}\s*let only_files[\s\S]*?execute_moves/.test(doMove));
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

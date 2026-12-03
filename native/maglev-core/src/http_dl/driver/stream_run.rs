@@ -226,9 +226,11 @@ impl Downloads {
         stream::probe(&ctx, clean.as_str()).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
 
-    /// Kotlin finished (or failed) joining `<name>.video.part` and `<name>.audio.part` into `<name>`.
+    /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
     pub fn finish_mux(self: &Arc<Self>, id: &str, ok: bool, message: Option<&str>) -> Result<(), EngineError> {
-        let (state, needed) = self.update(id, |r, _| (r.state, r.mux_needed)).ok_or_else(EngineError::not_found)?;
+        let (state, needed, extract) = self
+            .update(id, |r, _| (r.state, r.mux_needed, r.extract_audio))
+            .ok_or_else(EngineError::not_found)?;
         if state != State::Verifying || !needed {
             return Err(EngineError::new(
                 ErrorCode::InvalidState,
@@ -239,11 +241,23 @@ impl Downloads {
             self.dispatch(id, Event::HashOk);
         } else {
             if let Some(m) = message {
-                warn!("joining video and audio failed: {}", m.chars().take(200).collect::<String>());
+                let kind = if extract { "extracting audio" } else { "joining video and audio" };
+                warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
             }
-            self.dispatch(id, Event::MuxFailed);
+            self.dispatch_inner(id, Event::MuxFailed, None, message);
         }
         Ok(())
+    }
+
+    /// Kotlin reports how far the sound conversion has come, in thousandths. Negative means unknown. Ignored when the
+    /// download is not waiting for its conversion, so a late report can never mark a finished download as busy.
+    pub fn set_mux_progress(self: &Arc<Self>, id: &str, permille: i32) -> Result<(), EngineError> {
+        self.update(id, |r, _| {
+            if r.state == State::Verifying && r.mux_needed {
+                r.mux_progress = u16::try_from(permille).ok().map(|p| p.min(1000));
+            }
+        })
+        .ok_or_else(EngineError::not_found)
     }
 
     /// A new playlist link for a download in `needs_link`. When the segment list has the same size the download

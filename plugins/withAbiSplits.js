@@ -4,8 +4,8 @@ const ABIS = ['armeabi-v7a', 'arm64-v8a', 'x86_64'];
 const MARKER = 'maglev-abi-splits';
 
 /**
- * ABIs to build. MAGLEV_ABIS (comma list) narrows it; CI sets arm64-v8a on everyday
- * pushes to skip two thirds of the native compile. Unset means all three (releases).
+ * ABIs to build. MAGLEV_ABIS (comma list) narrows it; CI sets arm64-v8a for com.maglev.pr builds (pull requests into
+ * dev and other branches) to skip two thirds of the native compile. Unset means all three (releases).
  */
 function resolveAbis(value) {
   const list = String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -16,6 +16,8 @@ function resolveAbis(value) {
   return list;
 }
 
+// The universal APK holds every ABI built. With only one, it would be that ABI's APK again under another versionCode,
+// so a one-ABI build makes just the split APK.
 const splitsBlock = (abis) => `
     // ${MARKER}
     splits {
@@ -23,7 +25,7 @@ const splitsBlock = (abis) => `
             reset()
             // An app bundle refuses ABI splits (issuetracker 402800800); bundleRelease builds the APK set instead.
             enable !gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }
-            universalApk true
+            universalApk ${abis.length > 1}
             include ${abis.map((a) => `"${a}"`).join(', ')}
         }
     }

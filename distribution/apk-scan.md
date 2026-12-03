@@ -65,7 +65,9 @@ Store reviewers can flag a blanket allow. Possible fix: keep cleartext off in th
   assistant would need the `NonFreeNet` anti-feature, and the search sources may count as `NonFreeNet` too. Not
   assessed further here.
 - **Obtainium:** needs only the GitHub release with APKs attached. Works today with the link in the README.
-- **Accrescent:** uses the `.apks` set already attached to each release. Reads the same fastlane metadata.
+- **Accrescent:** not listed. Accrescent isn't accepting new developers, and its rules forbid an app that updates
+  itself, so releases no longer carry the `.apks` set. The release workflow still builds it, with the release key,
+  when started by hand with `accrescent: true`.
 
 ## Sources
 
