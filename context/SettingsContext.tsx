@@ -53,7 +53,11 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them now and on every change.
     const push = () => {
       const p = getBrowserPrefs();
-      void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage);
+      void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage, {
+        audioQuality: p.audioQuality,
+        audioFormat: p.audioFormat,
+        mp3Bitrate: p.mp3Bitrate,
+      });
     };
     push();
     return subscribeBrowserPrefs(push);

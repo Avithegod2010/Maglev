@@ -1446,3 +1446,29 @@ export const RELINK = {
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
+
+/** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
+export const audioCopy = {
+  qualityLabel: 'Audio quality',
+  qualityCaption: 'Maglev takes this bitrate, or the closest one below it.',
+  qualities: {
+    best: 'Best',
+    '160': 'Up to 160 kbps',
+    '128': 'Up to 128 kbps',
+    '96': 'Up to 96 kbps',
+    '64': 'Up to 64 kbps',
+    smallest: 'Smallest',
+  },
+  formatLabel: 'Audio format',
+  formatCaption: "Original keeps the site's file as it is. Opus is the best sound for its size. M4A and MP3 play everywhere.",
+  formats: { original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' },
+  mp3Label: 'MP3 bitrate',
+  mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
+  mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
+  /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
+  soundQuality: 'Sound quality',
+  format: 'Format',
+  mp3Bitrate: 'MP3 bitrate',
+  /** The MP3 is set above what the site's sound has, so it only gets bigger. */
+  mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
+} as const;
