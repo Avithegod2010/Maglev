@@ -112,6 +112,13 @@ async function main() {
   check('variation selector stays with its base', cleanSortFolderName('a'.repeat(63) + '\u2764\uFE0F') === 'a'.repeat(63));
   check('plain emoji still stop at 200 bytes', Array.from(cleanSortFolderName('\u{1F3AC}'.repeat(70))).length === 50);
 
+  // Sort by type is on for a new install only: saved settings from before it existed (an update, an old backup) keep it off.
+  const { migrateSettings } = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+  const { DEFAULT_SETTINGS } = await import('../modules/maglev-engine/src/MaglevSettings.types.ts');
+  check('a new install starts with Sort by type on', DEFAULT_SETTINGS.storage.sortByType.enabled === true);
+  check('settings saved by 1.2 load it off', migrateSettings({ version: 1, settings: { storage: {} } }).storage.sortByType.enabled === false);
+  check('a saved choice of on stays on', migrateSettings({ settings: { storage: { sortByType: { enabled: true } } } }).storage.sortByType.enabled === true);
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

@@ -1358,18 +1358,34 @@ object EngineHost {
     }
 
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */
+    /**
+     * The core reads a .torrent only from an absolute path. A `file://` address (the picker's cached copy, or a file
+     * another app opened in Maglev) becomes its path, a `content://` one is copied into the cache, and an https one is
+     * downloaded. Anything else goes to the core as it is.
+     */
     private fun localizeSource(source: String): Pair<String, Map<String, Any?>?> {
-        val c = ctx
-        if (c == null || !TorrentFetcher.isHttps(source)) return source to null
+        val c = ctx ?: return source to null
+        if (isLocalUri(source)) {
+            val path = com.maglev.engine.share.QuickShareAdd.localize(c, source)
+            return if (path != null) path to null else source to Json.failure("INVALID_SOURCE", "could not read the local .torrent")
+        }
+        if (!TorrentFetcher.isHttps(source)) return source to null
         val (path, failure) = TorrentFetcher.fetch(c, source)
         return if (path != null) path to null else source to failure
     }
+
+    private fun isLocalUri(source: String): Boolean =
+        source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
+
+    /** Only a copy Maglev made (downloaded or read from a content address) is removed: a `file://` path is the user's file. */
+    private fun isTempCopy(source: String): Boolean =
+        TorrentFetcher.isHttps(source) || source.startsWith("content://", ignoreCase = true)
 
     fun resolveMetadata(source: String, timeoutMs: Long): Map<String, Any?> {
         val (src, failure) = localizeSource(source)
         if (failure != null) return failure
         val res = call { NativeCore.nativeResolveMetadata(src, timeoutMs) }
-        if (src != source) File(src).delete()
+        if (src != source && isTempCopy(source)) File(src).delete()
         return res
     }
 

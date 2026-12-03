@@ -52,6 +52,17 @@ export default function BrowserPrivacySettings() {
             accessory={<Toggle value={prefs.privateBrowsing} onValueChange={onPrivateChange} accessibilityLabel={historyCopy.settings.private} />}
           />
           <ListRow
+            title={historyCopy.settings.keepSiteChoices}
+            subtitle={historyCopy.settings.keepSiteChoicesSubtitle}
+            accessory={
+              <Toggle
+                value={prefs.keepPrivateSiteChoices}
+                onValueChange={(keepPrivateSiteChoices) => setPrefs({ keepPrivateSiteChoices })}
+                accessibilityLabel={historyCopy.settings.keepSiteChoices}
+              />
+            }
+          />
+          <ListRow
             title={historyCopy.settings.save}
             subtitle={historyCopy.settings.saveSubtitle}
             accessory={<Toggle value={prefs.saveHistory} onValueChange={(saveHistory) => setPrefs({ saveHistory })} accessibilityLabel={historyCopy.settings.save} />}

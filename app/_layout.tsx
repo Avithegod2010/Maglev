@@ -16,7 +16,7 @@ import { ShareHandoff } from '../components/ShareHandoff';
 import { syncScheduleToNative } from '../utils/prefs/schedule';
 import { syncFeedAutomationToNative } from '../utils/prefs/feedAutomation';
 import { initHistory } from '../utils/history';
-import { privateSession } from '../utils/browser/privateSession';
+import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateSession';
 import { startUpdates } from '../utils/update';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
@@ -103,6 +103,8 @@ function AppNavigation() {
     initHistory().catch(() => {});
     // A private session that was killed leaves its host list behind: wipe those cookies now.
     void privateSession.wipe();
+    // Site choices from that session go back as they were too.
+    endPrivateSiteChoices();
   }, []);
 
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
