@@ -3,13 +3,48 @@ import { StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
-import { PLAYLIST_COPY as C, quickShareCopy } from '../../constants/copy';
-import { Banner } from '../ui';
+import { PLAYLIST_COPY as C, quickShareCopy, signInCopy } from '../../constants/copy';
+import { Banner, Button } from '../ui';
 import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
 import { videoSiteErrorMessage } from '../../utils/videoSites';
+import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 
 const POLL_MS = 4000;
+
+/** A queue the bridge sends with `usesAccount`: true on a running queue that holds a grant to use your account. */
+type QueueRow = VideoQueue & { usesAccount?: boolean };
+
+/** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
+function needAccountCount(q: VideoQueue): number {
+  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
+}
+
+/**
+ * The reason line when the list stopped itself, built from the code that stopped it. Null when it didn't, and the bare
+ * "The list stopped" when the code has no reason of its own (or the site that asked is unknown).
+ */
+function listStoppedLine(q: VideoQueue): string | null {
+  if (!q.listStoppedBy) return null;
+  const by = q.listStoppedBy;
+  const reason =
+    by === 'SIGN_IN_MISSING'
+      ? q.listStoppedSite
+        ? signInCopy.listStoppedNotSignedIn(q.listStoppedSite)
+        : null
+      : (signInCopy.listStoppedReasons as Record<string, string | undefined>)[by] ?? null;
+  return reason ? signInCopy.queueListStoppedLine(reason) : signInCopy.queueListStopped;
+}
+
+/**
+ * Running the needy entries again at once would fail the same way after a rate limit, private browsing, an unreadable
+ * file or a browser that can't share its sign-in, so the button shows only when nothing but a missing account stopped
+ * the list (or the list didn't stop itself).
+ */
+function canTryWithAccount(q: VideoQueue): boolean {
+  if (q.state === 'running' || needAccountCount(q) === 0) return false;
+  return !q.listStoppedBy || q.stoppedWhy === 'account';
+}
 
 /**
  * One line for each playlist queue and failed background video that has not been dismissed. The lists come from the
@@ -19,6 +54,9 @@ export function VideoWorkBanners() {
   const router = useRouter();
   const [queues, setQueues] = useState<VideoQueue[]>([]);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
+  // Queue ids whose retry the engine refused, and the ones with a call in flight (one tap at a time).
+  const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
+  const [busyQueues, setBusyQueues] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     const res = await maglevEngine.videoWorkList();
@@ -56,12 +94,43 @@ export function VideoWorkBanners() {
     [load],
   );
 
+  const withBusy = useCallback(async (id: string, run: () => Promise<void>) => {
+    setBusyQueues((b) => ({ ...b, [id]: true }));
+    try {
+      await run();
+    } finally {
+      setBusyQueues((b) => ({ ...b, [id]: false }));
+    }
+  }, []);
+
+  const tryWithAccount = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        const res = await maglevEngine.videoQueueRetryWithAccount(id);
+        setRetryRefused((r) => ({ ...r, [id]: !res.ok }));
+        await load();
+      }),
+    [load, withBusy],
+  );
+
+  // The list stays as it is; the entries left read without your account unless the site is listed.
+  const stopAccount = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        await maglevEngine.videoQueueStopAccount(id);
+        await load();
+      }),
+    [load, withBusy],
+  );
+
   const openQueue = (id: string) => router.push({ pathname: '/choose-videos', params: { queue: id } });
 
   const jobAction = (j: VideoJob): { label: string; onPress: () => void } | null => {
     switch (j.action) {
       case 'open_browser':
         return { label: quickShareCopy.video.openInBrowser, onPress: () => openBrowser(router, { url: j.url }) };
+      case 'open':
+        return { label: C.openJob, onPress: () => router.push({ pathname: '/download-options', params: { url: j.url } }) };
       case 'try_again':
         return { label: C.tryAgain, onPress: () => router.push({ pathname: '/add-download', params: { url: j.url } }) };
       case 'free_space':
@@ -78,7 +147,9 @@ export function VideoWorkBanners() {
   if (queues.length === 0 && jobs.length === 0) return null;
   return (
     <View style={styles.wrap}>
-      {queues.map((q) => {
+      {queues.map((row) => {
+        const q: QueueRow = row;
+        const busy = !!busyQueues[q.id];
         if (q.state === 'running') {
           return (
             <Banner
@@ -88,6 +159,9 @@ export function VideoWorkBanners() {
               body={q.title}
               actionLabel={C.openJob}
               onAction={() => openQueue(q.id)}
+              extraAction={
+                q.usesAccount ? <Button label={signInCopy.queueStopAccount} variant="secondary" disabled={busy} onPress={() => void stopAccount(q.id)} /> : undefined
+              }
             />
           );
         }
@@ -98,15 +172,25 @@ export function VideoWorkBanners() {
             : q.state === 'stopped'
               ? C.summary.stopped(added, q.total)
               : C.summary.done(added, q.total, retryableEntries(q.entries).length);
+        const need = needAccountCount(q);
+        const lines = [
+          q.title,
+          need > 0 ? signInCopy.queueNeedAccount(need) : null,
+          listStoppedLine(q),
+          retryRefused[q.id] ? signInCopy.queueRetryFailed : null,
+        ].filter((l): l is string => !!l);
         return (
           <Banner
             key={q.id}
             tone={q.state === 'done' && added === q.total ? 'success' : 'warning'}
             title={title}
-            body={q.title}
+            body={lines.join('\n')}
             actionLabel={C.showDetails}
             onAction={() => openQueue(q.id)}
             onDismiss={() => void dismiss(q.id)}
+            extraAction={
+              canTryWithAccount(q) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" disabled={busy} onPress={() => void tryWithAccount(q.id)} /> : undefined
+            }
           />
         );
       })}
@@ -114,6 +198,22 @@ export function VideoWorkBanners() {
         const action = j.state === 'failed' ? jobAction(j) : null;
         if (j.state !== 'failed') {
           return <Banner key={j.id} tone="info" title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting} body={j.title || j.url} />;
+        }
+        // A sign-in code names the problem in the title and the video under it; Open lands on Download options.
+        if (isSignInCode(j.code)) {
+          const key = j.code === 'SIGN_IN_MISSING' && j.source === 'file' ? 'SIGN_IN_MISSING_FILE' : (j.code as string);
+          const titles = quickShareCopy.video.errorTitles as Record<string, string | undefined>;
+          return (
+            <Banner
+              key={j.id}
+              tone="warning"
+              title={titles[key] ?? C.jobFailedTitle}
+              body={j.title || j.url}
+              actionLabel={action?.label}
+              onAction={action?.onPress}
+              onDismiss={() => void dismiss(j.id)}
+            />
+          );
         }
         return (
           <Banner
