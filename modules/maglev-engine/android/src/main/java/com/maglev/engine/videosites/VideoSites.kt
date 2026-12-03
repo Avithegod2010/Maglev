@@ -1120,6 +1120,7 @@ object VideoSites {
                 for (k in FORMAT_KEYS) {
                     if (f.has(k) && !f.isNull(k)) keep.put(k, f.get(k))
                 }
+                dropSecretHeaders(keep.optJSONObject("http_headers"))
                 formats.put(keep)
             }
         }
@@ -1127,6 +1128,18 @@ object VideoSites {
         trimSubtitles(src.optJSONObject("subtitles"))?.let { out.put("subtitles", it) }
         trimSubtitles(src.optJSONObject("automatic_captions"))?.let { out.put("automatic_captions", it) }
         return out
+    }
+
+    /**
+     * An older yt-dlp puts the account's `Cookie` (and sometimes `Authorization`) in each format's `http_headers`. Those
+     * would travel to the screen and into a saved add, so they are removed here, case-insensitively; the download adds the
+     * account's cookies itself.
+     */
+    private fun dropSecretHeaders(headers: JSONObject?) {
+        if (headers == null) return
+        for (k in headers.keys().asSequence().toList()) {
+            if (k.equals("Cookie", ignoreCase = true) || k.equals("Authorization", ignoreCase = true)) headers.remove(k)
+        }
     }
 
     /** `{language: [{ext, url, …}]}` → `{language: [ext]}`; live chat and other non-text tracks are left out. */
