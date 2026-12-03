@@ -646,7 +646,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "EasyList",
     "browser-blocklists",
     "Browser · Filter lists",
-    ["ads", "easylist", "ad list", "filter list"],
+    ["easylist", "ad list", "filter list"],
     "Ads",
   ),
   e(
@@ -654,7 +654,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "uBlock Origin filters",
     "browser-blocklists",
     "Browser · Filter lists",
-    ["ublock", "ubo", "ads", "pop-ups", "filter list"],
+    ["ublock", "ubo", "pop-ups", "filter list"],
     "Ads",
   ),
   e(
@@ -718,7 +718,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Update now",
     "browser-blocklists",
     "Browser · Filter lists",
-    ["block list", "filter lists", "refresh", "fetch", "ads", "download", "update lists"],
+    ["block list", "filter lists", "refresh", "fetch", "download", "update lists"],
   ),
   e(
     "browser-allowed-ads",
