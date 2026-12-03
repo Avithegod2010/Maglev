@@ -622,7 +622,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(picked.ext)}</Text>}
+          trailing={<Text style={styles.ext}>{dotExt(mp3Mode ? 'mp3' : picked.ext)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
