@@ -4,16 +4,19 @@
 //! and return a JSON `Result` envelope string. Nothing here throws a Java exception.
 //! The Kotlin externs are `@JvmStatic`, so each function receives a `JClass`.
 
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, LazyLock};
 
-use jni::objects::{JByteBuffer, JClass, JString};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JShortArray, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 
 use crate::engine::MaglevEngine;
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
+use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::simd::MATRIX_SIZE;
 
 static ENGINE: Mutex<Option<Arc<MaglevEngine>>> = Mutex::new(None);
@@ -799,6 +802,153 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDownloadLimits
             with_engine(|e| result_envelope(e.set_download_limits(&id, &j)))
         }),
         _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Kotlin's progress of a sound conversion, in thousandths (negative = unknown). Returns the usual envelope; Kotlin
+/// ignores it, because a download that is gone or no longer waiting is nothing to act on.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMuxProgress(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    permille: jint,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.set_mux_progress(&id, permille)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+// ---- MP3 encoder handles ---------------------------------------------------------------------------------------
+//
+// Not JSON: a conversion sends many small chunks of sound, so these calls take and return plain values like
+// `nativeGetPieceBitfield`. A handle is a number, not a pointer, so a stale one is refused instead of crashing.
+
+type EncoderSlot = Arc<Mutex<Mp3Encoder>>;
+
+static ENCODERS: LazyLock<Mutex<HashMap<i64, EncoderSlot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_ENCODER: AtomicI64 = AtomicI64::new(1);
+
+fn encoder(handle: i64) -> Option<EncoderSlot> {
+    ENCODERS.lock().get(&handle).cloned()
+}
+
+/// The reply of `nativeMp3Encode` and `nativeMp3Finish`: 0 done, 1 the storage is full, 2 anything else.
+const MP3_OK: jint = 0;
+const MP3_NO_SPACE: jint = 1;
+const MP3_FAILED: jint = 2;
+
+fn mp3_reply(r: Result<(), Mp3Error>) -> jint {
+    match r {
+        Ok(()) => MP3_OK,
+        Err(Mp3Error::NoSpace) => MP3_NO_SPACE,
+        Err(_) => MP3_FAILED,
+    }
+}
+
+/// Opens `path` (which must not exist) for an MP3 and returns a handle: 0 when that failed (bad settings or an
+/// unwritable folder), -1 when the storage is full. `title`, `artist` and `cover` may be empty.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Open(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    sample_rate: jint,
+    channels: jint,
+    kbps: jint,
+    title: JString,
+    artist: JString,
+    cover: JByteArray,
+) -> jlong {
+    let (Some(path), Some(title), Some(artist)) =
+        (read_str(&mut env, &path), read_str(&mut env, &title), read_str(&mut env, &artist))
+    else {
+        return 0;
+    };
+    let cover = env.convert_byte_array(&cover).unwrap_or_default();
+    if sample_rate <= 0 || channels <= 0 || kbps < 0 {
+        return 0;
+    }
+    let spec = Mp3Spec { sample_rate: sample_rate as u32, channels: channels as u32, kbps: kbps as u32, title, artist, cover };
+    catch_unwind(AssertUnwindSafe(|| match Mp3Encoder::create(std::path::Path::new(&path), &spec) {
+        Ok(enc) => {
+            let handle = NEXT_ENCODER.fetch_add(1, Ordering::Relaxed);
+            ENCODERS.lock().insert(handle, Arc::new(Mutex::new(enc)));
+            handle
+        }
+        Err(Mp3Error::NoSpace) => -1,
+        Err(_) => 0,
+    }))
+    .unwrap_or(0)
+}
+
+/// Encodes the first `count` samples of `pcm` (16-bit, interleaved for stereo) and writes the result to the file.
+/// Not 0 means the encoder failed (1 the storage is full) or the handle is unknown; the caller then aborts.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Encode(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    pcm: JShortArray,
+    count: jint,
+) -> jint {
+    let Some(slot) = encoder(handle) else { return MP3_FAILED };
+    let have = env.get_array_length(&pcm).unwrap_or(0);
+    if count < 0 || count > have {
+        return MP3_FAILED;
+    }
+    let mut samples = vec![0i16; count as usize];
+    if env.get_short_array_region(&pcm, 0, &mut samples).is_err() {
+        return MP3_FAILED;
+    }
+    catch_unwind(AssertUnwindSafe(|| mp3_reply(slot.lock().encode(&mut samples)))).unwrap_or(MP3_FAILED)
+}
+
+/// Writes the last frames and the header and closes the file. The handle is gone afterwards, whatever the result.
+/// Replies like `nativeMp3Encode`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Finish(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jint {
+    let Some(slot) = ENCODERS.lock().remove(&handle) else { return MP3_FAILED };
+    catch_unwind(AssertUnwindSafe(|| match Arc::try_unwrap(slot) {
+        Ok(m) => mp3_reply(m.into_inner().finish()),
+        // Another call still holds it (a bug in the caller): refuse rather than wait.
+        Err(_) => MP3_FAILED,
+    }))
+    .unwrap_or(MP3_FAILED)
+}
+
+/// Drops the encoder without finishing it. Kotlin deletes the half-written file. Safe to call twice.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Abort(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    let slot = ENCODERS.lock().remove(&handle);
+    let _ = catch_unwind(AssertUnwindSafe(move || drop(slot)));
+}
+
+/// Computes the type folder preview from a file name, content type, or chosen torrent file list.
+/// Returns plain JSON `{"folder": ... | null, "known": bool}`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSortPreview(
+    mut env: JNIEnv,
+    _class: JClass,
+    request_json: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &request_json) {
+        Some(json) => guarded(|| {
+            let folders = ENGINE.lock().clone().map(|e| e.sort_folders()).unwrap_or_default();
+            crate::sort::sort_preview_json_with_folders(&json, &folders)
+        }),
+        None => r#"{"folder":null,"known":false}"#.to_string(),
     };
     reply(&mut env, &out)
 }

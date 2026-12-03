@@ -41,6 +41,7 @@ object StorageHealth {
     const val UNAVAILABLE = "storage_unavailable"
     const val MARGIN_BYTES = 200L * 1024 * 1024
     const val POLL_MS = 60_000L
+    const val MOVING = "MOVING"
 
     fun remainingNeed(includedBytes: Long, progressBytes: Long): Long = maxOf(0L, includedBytes - progressBytes)
 
@@ -70,11 +71,15 @@ object StorageHealth {
      * down (after Pause all, Shut down or a process kill) is found here on the next poll instead.
      */
     fun remountTargets(torrents: List<HealthTorrent>, mounted: (String) -> Boolean): List<String> =
-        torrents.filter { it.health == UNAVAILABLE && it.folder?.let(mounted) == true }.map { it.id }
+        torrents.filter { it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(mounted) == true }.map { it.id }
 
-    /** FreeSpacePoll: storage_full torrents whose folder now has room. [freeBytes] returns null when unknown. */
+    /**
+     * FreeSpacePoll: storage_full torrents whose folder now has room. [freeBytes] returns null when unknown.
+     * A torrent being moved is skipped: the copy frees space on the old folder, and the move starts the torrent
+     * again itself when it ends. The engine refuses the call anyway; skipping it saves a round trip.
+     */
     fun recoveryTargets(torrents: List<HealthTorrent>, freeBytes: (String) -> Long?): List<String> =
-        torrents.filter { it.health == FULL }.filter { t ->
+        torrents.filter { it.health == FULL && it.state != MOVING }.filter { t ->
             val free = t.folder?.let(freeBytes) ?: return@filter false
             hasRoom(free, t.includedBytes, t.progressBytes)
         }.map { it.id }

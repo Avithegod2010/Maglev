@@ -15,8 +15,8 @@ object FileActions {
 
     fun authority(context: Context) = context.packageName + ".maglev.fileprovider"
 
-    /** Resolves a content URI for a torrent file, or null if it exists nowhere we can reach. */
-    private fun resolveUri(context: Context, outputFolder: String, relPath: String): Uri? {
+    /** Resolves a content URI for a torrent file (or candidate SAF relative paths), or null. */
+    private fun resolveUri(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false): Uri? {
         val f = File(outputFolder, relPath)
         if (f.exists()) {
             return try {
@@ -26,7 +26,13 @@ object FileActions {
             }
         }
         val tree = StorageManager.customUri(context) ?: return null
-        return SafStorageManager.findInTree(context, Uri.parse(tree), relPath)?.uri
+        val parsed = Uri.parse(tree)
+        if (!altSafPath.isNullOrEmpty()) {
+            SafStorageManager.findInTree(context, parsed, altSafPath)?.uri?.let { return it }
+        }
+        // [treeExact]: Maglev recorded where it saved this file, so a file of the same name elsewhere is not it.
+        if (treeExact) return null
+        return SafStorageManager.findInTree(context, parsed, relPath)?.uri
     }
 
     /** What [open] did. */
@@ -38,8 +44,8 @@ object FileActions {
         data class Failed(val message: String) : OpenResult()
     }
 
-    fun open(context: Context, outputFolder: String, relPath: String): OpenResult {
-        val uri = resolveUri(context, outputFolder, relPath) ?: return OpenResult.Failed("File not found")
+    fun open(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false): OpenResult {
+        val uri = resolveUri(context, outputFolder, relPath, altSafPath, treeExact) ?: return OpenResult.Failed("File not found")
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, SafStorageManager.mimeFor(relPath))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -69,15 +75,15 @@ object FileActions {
     }
 
     /** Returns null on success or a plain-English error. */
-    fun openFile(context: Context, outputFolder: String, relPath: String): String? =
-        when (val r = open(context, outputFolder, relPath)) {
+    fun openFile(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false): String? =
+        when (val r = open(context, outputFolder, relPath, altSafPath, treeExact)) {
             OpenResult.Opened -> null
             OpenResult.NoApp -> "No app can open this file"
             is OpenResult.Failed -> r.message
         }
 
-    fun shareFile(context: Context, outputFolder: String, relPath: String): String? {
-        val uri = resolveUri(context, outputFolder, relPath) ?: return "File not found"
+    fun shareFile(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false): String? {
+        val uri = resolveUri(context, outputFolder, relPath, altSafPath, treeExact) ?: return "File not found"
         val send = Intent(Intent.ACTION_SEND)
             .setType(SafStorageManager.mimeFor(relPath))
             .putExtra(Intent.EXTRA_STREAM, uri)

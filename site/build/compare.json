@@ -1,6 +1,6 @@
 {
-  "checkedOn": "2026-11-13",
-  "method": "Values come from each app's official pages (its website, GitHub or GitLab README, F-Droid listing or Google Play listing) as checked on this date. A feature those pages do not list is marked No. For the no-ads, no-tracking and no-purchases rows, a store listing that carries no \"Contains ads\", Tracking or in-app purchases label counts as Yes.",
+  "checkedOn": "2026-12-02",
+  "method": "Values come from each app's official pages (its website, GitHub or GitLab README and source strings, F-Droid listing or Google Play listing) as checked on this date. A feature those pages do not list is marked No. For the no-ads, no-tracking and no-purchases rows, a store listing that carries no \"Contains ads\", Tracking or in-app purchases label counts as Yes.",
   "apps": [
     {
       "id": "maglev",
@@ -10,7 +10,7 @@
       "sources": [
         "https://github.com/Kaos599/Maglev"
       ],
-      "summary": "Almost any link, from video pages to files and torrents, in one free, open source Android app with no ads."
+      "summary": "Downloads video links (yt-dlp), multi-part web files, browser HLS/DASH streams and torrents in one free, GPL-3.0 Android app with 40+ source search, RSS/watches, 21-source subtitles and no ads."
     },
     {
       "id": "libretorrent",
@@ -21,7 +21,7 @@
         "https://github.com/proninyaroslav/libretorrent",
         "https://f-droid.org/packages/org.proninyaroslav.libretorrent/"
       ],
-      "summary": "A full-featured open source torrent client for Android, with RSS, scheduling and file selection."
+      "summary": "A dedicated open source BitTorrent client for Android with BitTorrent 2.0, WebTorrent, torrent creation, Atom/RSS auto-downloading, proxy and IP filtering, and tablet/Android TV layouts."
     },
     {
       "id": "biglybt",
@@ -34,7 +34,7 @@
         "https://f-droid.org/en/packages/com.biglybt.android.client/",
         "https://play.google.com/store/apps/details?id=com.biglybt.android.client&hl=en_US"
       ],
-      "summary": "An ad-free, open source torrent client for Android that can also control desktop BiglyBT and Transmission."
+      "summary": "An ad-free, open source torrent client for Android with BitTorrent v2, swarm merging, Android TV Leanback UI, and remote control for desktop BiglyBT and Transmission."
     },
     {
       "id": "seal",
@@ -45,9 +45,10 @@
         "https://github.com/JunkFood02/Seal",
         "https://github.com/JunkFood02/Seal/blob/main/README.md",
         "https://f-droid.org/packages/com.junkfood.seal/",
-        "https://github.com/JunkFood02/Seal/blob/main/CHANGELOG.md"
+        "https://github.com/JunkFood02/Seal/blob/main/CHANGELOG.md",
+        "https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml"
       ],
-      "summary": "An open source Android app built on yt-dlp for downloading audio and video from the sites yt-dlp supports."
+      "summary": "An open source Android yt-dlp app built for video and audio sites, with playlists, MP3/M4A conversion, SponsorBlock, metadata/thumbnail embedding, cookies login and custom command templates."
     },
     {
       "id": "ytdlnis",
@@ -58,9 +59,10 @@
         "https://github.com/deniscerri/ytdlnis",
         "https://github.com/deniscerri/ytdlnis/blob/main/README.md",
         "https://f-droid.org/packages/com.deniscerri.ytdl/",
-        "https://github.com/deniscerri/ytdlnis/releases"
+        "https://github.com/deniscerri/ytdlnis/releases",
+        "https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml"
       ],
-      "summary": "An open source Android app built on yt-dlp, with queues, scheduling and tools for editing downloaded videos."
+      "summary": "A feature-rich open source yt-dlp app for Android with playlist bulk editing, video cutting/cropping, chapter splitting, SponsorBlock, synced lyrics, cookies login, a bash terminal and custom templates."
     },
     {
       "id": "newpipe",
@@ -73,7 +75,7 @@
         "https://f-droid.org/packages/org.schabi.newpipe/",
         "https://newpipe.net/blog/pinned/release/newpipe-0.24.0/"
       ],
-      "summary": "An open source Android client for YouTube and a few other services, which can also save videos and audio."
+      "summary": "An open source, ad-free client for YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de with background play, PiP popup player, subscriptions and video/audio/caption downloads."
     },
     {
       "id": "flud",
@@ -81,9 +83,10 @@
       "kind": "Closed source",
       "url": "https://play.google.com/store/apps/details?id=com.delphicoder.flud",
       "sources": [
-        "https://play.google.com/store/apps/details?id=com.delphicoder.flud&hl=en_US"
+        "https://play.google.com/store/apps/details?id=com.delphicoder.flud&hl=en_US",
+        "https://delphisoftwares.com/"
       ],
-      "summary": "A torrent client for Android with RSS, file selection and Wi-Fi-only downloads. Its Play listing says it contains ads and in-app purchases."
+      "summary": "A dedicated Android torrent client with sequential downloads, VPN interface binding, proxy and IP filtering, RSS feeds, file selection and a tablet layout. Contains ads with a one-time IAP to remove them."
     },
     {
       "id": "1dm",
@@ -93,7 +96,7 @@
       "sources": [
         "https://play.google.com/store/apps/details?id=idm.internet.download.manager.plus&hl=en"
       ],
-      "summary": "A download manager for Android with a browser, link catching and torrent support, which its Play listing describes as ad free."
+      "summary": "A closed-source Android download manager and ad-block browser with up to 32-part acceleration, link refreshing, batch .txt import, PiP video overlay, HLS support and torrents. Ad free (paid)."
     },
     {
       "id": "adm",
@@ -103,7 +106,7 @@
       "sources": [
         "https://play.google.com/store/apps/details?id=com.dv.adm&hl=en_US"
       ],
-      "summary": "A download manager for Android with a browser, link interception and torrent support. Its Play listing says it contains ads."
+      "summary": "A closed-source Android download manager and browser with up to 16-part acceleration, connection profiles, batch .txt import, a home-screen widget and torrent support. Contains ads and in-app purchases."
     },
     {
       "id": "fdm",
@@ -114,55 +117,247 @@
         "https://play.google.com/store/apps/details?id=org.freedownloadmanager.fdm&hl=en_US",
         "https://www.freedownloadmanager.org/download.htm"
       ],
-      "summary": "A download manager from SoftDeluxe for links, torrents and scheduled downloads. It is not a full web browser, according to its developer."
+      "summary": "A closed-source download manager from SoftDeluxe for multi-section file links, torrents, traffic balancing and scheduling. Play listing declares no data collected and no ads."
     }
   ],
   "rows": [
     {
-      "id": "torrents",
-      "group": "Torrents",
-      "label": "Torrents",
-      "help": "Downloads a file shared by many people at once, from a magnet link or a .torrent file.",
+      "id": "video-sites",
+      "group": "Video downloading",
+      "label": "Video pages from YouTube, Instagram, X, TikTok and many more sites",
+      "help": "Saves videos from YouTube and other video platforms directly from a page link.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "Yes",
-        "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "Yes",
-        "1dm": "Yes",
-        "adm": "Yes",
-        "fdm": "Yes"
-      },
-      "notes": {}
-    },
-    {
-      "id": "magnet",
-      "group": "Torrents",
-      "label": "Magnet links",
-      "help": "Opens a magnet link, which starts a torrent without a separate file.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "Yes",
+        "libretorrent": "No",
         "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "Yes",
-        "1dm": "Yes",
-        "adm": "Yes",
-        "fdm": "Yes"
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "Partial",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
       },
       "notes": {
-        "biglybt": "The Android pages do not mention magnet links. The desktop app supports them."
+        "maglev": "Uses yt-dlp on the phone. Share a link and a card opens right away, over the app you were in. YouTube, Instagram, X, TikTok, SoundCloud, Twitch clips, Bilibili and more work, and a link from any other site yt-dlp can read is tried too. Long-press Download in its browser also works.",
+        "seal": "Built on yt-dlp, supporting 1,000+ video and audio platforms listed by yt-dlp.",
+        "ytdlnis": "Built on yt-dlp, supporting 1,000+ websites listed by yt-dlp.",
+        "newpipe": "Supports YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de, not Instagram, X or general yt-dlp sites.",
+        "1dm": "Its Play listing states that downloading from YouTube is not supported.",
+        "fdm": "Its Play listing states that downloading from YouTube is not supported."
       }
     },
     {
-      "id": "torrent-search",
-      "group": "Torrents",
-      "label": "Search many torrent sources",
-      "help": "One search box that asks several public torrent sites at once.",
+      "id": "video-quality-pick",
+      "group": "Video downloading",
+      "label": "Pick video quality or audio-only",
+      "help": "Choose the resolution or download only the audio track before starting.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "Yes",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Shows up to 8 video qualities, up to 4K, plus Audio only. Lets you pick the sound language when a video has dubs, and joins video and sound parts automatically.",
+        "seal": "Format selection before downloading, preferred video/audio quality limits, format sorting (-S), and merging of separate streams.",
+        "ytdlnis": "Full format selector, preferred format IDs, format ordering, and quick download mode."
+      }
+    },
+    {
+      "id": "audio-mp3",
+      "group": "Video downloading",
+      "label": "Convert audio (such as MP3) and bitrate options",
+      "help": "Re-encodes extracted audio into MP3 or M4A, or picks preferred audio codecs and bitrates.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Audio only saves the site's own sound as M4A, or converts it to MP3 on the phone with title, artist and cover. MP3 has two choices: Normal (about 190 kbps) and Small (about 130 kbps), both variable bit rate.",
+        "seal": "Supports audio extraction, MP3/M4A conversion, preferred Opus/M4A format, and audio bitrate limits.",
+        "ytdlnis": "Supports audio format selection, quality level (0 to 10), and sample rate adjustment."
+      }
+    },
+    {
+      "id": "playlists",
+      "group": "Video downloading",
+      "label": "Download full playlists",
+      "help": "Fetches a whole playlist or channel and lets you pick or bulk-edit items.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "A playlist link opens Choose videos with every video ticked, reads 100 at a time and adds the ticked ones in the background, with a notification for how each one went.",
+        "seal": "README lists one-click playlist downloads and range selection in its strings.",
+        "ytdlnis": "README lists playlist downloads with item-by-item editing, sorting, and bulk format/path/template updates.",
+        "newpipe": "Streams and saves local playlists, but its README does not list bulk-downloading a remote playlist."
+      }
+    },
+    {
+      "id": "embed-metadata",
+      "group": "Video downloading",
+      "label": "Embed metadata, chapters and cover art",
+      "help": "Writes title, artist, chapters and thumbnail cover art into the saved file.",
+      "values": {
+        "maglev": "Partial",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "An MP3 gets title, uploader and cover art as tags. Video files and M4A audio are saved without embedded metadata, and no chapters are written.",
+        "seal": "README lists embedding metadata and video thumbnails into extracted audio via mutagen, plus saving thumbnails separately.",
+        "ytdlnis": "README lists embedding metadata, chapters, cropped cover thumbnails, and editing title and author."
+      }
+    },
+    {
+      "id": "embed-subs",
+      "group": "Video downloading",
+      "label": "Embed or save captions from the video site",
+      "help": "Downloads captions offered by YouTube or the video site and embeds or saves them with the video.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "Yes",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Download options can save the site's own subtitles, each language as its own file next to the video. It also searches 21 free subtitle sources for saved videos and torrents.",
+        "seal": "Downloads site subtitles and auto-generated captions and embeds soft subtitles into the video.",
+        "ytdlnis": "Downloads, embeds or burns in subtitles from the video site, and searches synced lyrics on lrclib.net.",
+        "newpipe": "README lists downloading videos, audios and closed captions."
+      }
+    },
+    {
+      "id": "sponsorblock",
+      "group": "Video downloading",
+      "label": "SponsorBlock segment removal",
+      "help": "Uses SponsorBlock to skip or mark sponsor, intro and outro segments in saved videos.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "seal": "Strings list SponsorBlock segment removal/marking by category (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml).",
+        "ytdlnis": "README lists removing or marking SponsorBlock segments as chapters."
+      }
+    },
+    {
+      "id": "video-editing",
+      "group": "Video downloading",
+      "label": "Cut, crop or split videos by chapters",
+      "help": "Trims timestamps, crops frames or splits a video into separate chapter files in the app.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Partial",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "seal": "Strings list splitting a video into chapters (split_video in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml), not timestamp cutting or cropping.",
+        "ytdlnis": "README lists unlimited timestamp/chapter cuts, merging cuts, cropping, chapter splitting, and compatible re-encoding."
+      }
+    },
+    {
+      "id": "cookies-signin",
+      "group": "Video downloading",
+      "label": "Cookies and sign-in for private yt-dlp videos",
+      "help": "Signs in inside the app or imports cookies.txt so yt-dlp can fetch private or age-gated videos.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Sign in to a site in Maglev's browser and Maglev uses that sign-in for the videos that need it, only on the sites you list. A cookies.txt file from a computer works too, kept encrypted on the phone.",
+        "seal": "Strings list generating cookies in a built-in page and using Netscape cookies.txt (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml).",
+        "ytdlnis": "README lists logging in through its built-in browser for cookies and generating YouTube PO tokens."
+      }
+    },
+    {
+      "id": "custom-ytdlp",
+      "group": "Video downloading",
+      "label": "Custom yt-dlp commands and templates",
+      "help": "Lets you write, save and run raw yt-dlp flags or shell commands.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Yes",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "seal": "README lists executing and managing custom yt-dlp command templates (with import/export).",
+        "ytdlnis": "README lists command templates with syntax highlighting, extra yt-dlp flags, a full bash terminal, and Tasker intents."
+      }
+    },
+    {
+      "id": "subtitles",
+      "group": "Video downloading",
+      "label": "Finds subtitles for saved videos",
+      "help": "Searches 21 external subtitle sources for a video you already downloaded or a video inside a torrent.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -171,149 +366,22 @@
         "ytdlnis": "No",
         "newpipe": "No",
         "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {}
-    },
-    {
-      "id": "search-quality",
-      "group": "Torrents",
-      "label": "Merged results and fake-upload warnings",
-      "help": "Lists one torrent once even when several sources have it, and warns about sources known for fake uploads.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
+        "1dm": "Not listed",
         "adm": "No",
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Both are in the README: results that point to the same torrent are merged, and results from sources known for fake uploads carry a warning.",
-        "libretorrent": "None of the apps' pages describe a search across torrent sites, which the existing search row also records."
+        "maglev": "Searches 21 free sources with no account (Gestdown and Subf2m on by default, 19 regional switches), matches by file fingerprint on Subtis and Napisy24, supports season one-tap matching, and can run automatically for new videos.",
+        "seal": "Embeds subtitles from the video site itself; does not search external subtitle databases for saved files.",
+        "ytdlnis": "Embeds or burns in subtitles from the video site itself; does not search external subtitle databases for saved files.",
+        "1dm": "The Play listing checked does not mention subtitles."
       }
-    },
-    {
-      "id": "search-size-filter",
-      "group": "Torrents",
-      "label": "Filter search results by size",
-      "help": "Hides search results that are smaller or bigger than a size range you set.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "maglev": "Search has a size range slider, from no minimum up to 64 GB and no maximum.",
-        "biglybt": "Its Play page lists \"Sort and filter files in torrent\", which works on the files inside one torrent, not on search results. Checked 2026-11-18.",
-        "newpipe": "Its README lists searching videos and playlists and does not list a size filter. Checked 2026-11-18.",
-        "adm": "Its Play page lists \"search by name, sorting\" for the files inside a torrent and a Torrents and Seeding filter. It does not list a torrent search or a size filter for results. Checked 2026-11-18."
-      }
-    },
-    {
-      "id": "add-indexer",
-      "group": "Torrents",
-      "label": "Add your own Jackett or Prowlarr indexer",
-      "help": "Adds your own indexer to the search, with its API key kept in secure storage.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "maglev": "In the README: \"Add your own Jackett or Prowlarr indexer.\"",
-        "libretorrent": "None of the apps' pages describe a search across torrent sites, which the existing search row also records."
-      }
-    },
-    {
-      "id": "follow-show",
-      "group": "Torrents",
-      "label": "Follow a show from search",
-      "help": "Follow a show from the search results and get new episodes added by rule.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "maglev": "In the README: \"Follow a show from Search\".",
-        "libretorrent": "Lists an Atom/RSS manager with auto-downloading. It does not list following a show from a search.",
-        "biglybt": "Lists RSS feed subscriptions. It does not list following a show from a search.",
-        "flud": "Lists RSS feed support with automatic downloading. It does not list following a show from a search."
-      }
-    },
-    {
-      "id": "rss",
-      "group": "Torrents",
-      "label": "RSS feeds with auto-download rules",
-      "help": "Follows a feed and downloads new items that match rules you set.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "Yes",
-        "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "Partial",
-        "newpipe": "No",
-        "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "ytdlnis": "Watches playlists and channels and downloads new uploads. It is not described as RSS."
-      }
-    },
-    {
-      "id": "file-picks",
-      "group": "Torrents",
-      "label": "Pick files inside a torrent",
-      "help": "Choose which files in a torrent to download, and set which one comes first.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "Yes",
-        "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "Yes",
-        "1dm": "No",
-        "adm": "Yes",
-        "fdm": "Yes"
-      },
-      "notes": {}
     },
     {
       "id": "plain-links",
-      "group": "Downloads",
+      "group": "Link downloading",
       "label": "Plain file links (http/https)",
-      "help": "Downloads a file from a web address, not a torrent.",
+      "help": "Downloads any file directly from an HTTP or HTTPS web address.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -331,10 +399,36 @@
       }
     },
     {
+      "id": "multipart",
+      "group": "Link downloading",
+      "label": "Multi-part link acceleration",
+      "help": "Splits a file into concurrent connections to download faster.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "Partial",
+        "ytdlnis": "Partial",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "Yes",
+        "adm": "Yes",
+        "fdm": "Yes"
+      },
+      "notes": {
+        "maglev": "1 to 8 concurrent parts per HTTP/HTTPS download, stepping down automatically when a server limits parts.",
+        "seal": "Includes embedded aria2c as an external downloader for yt-dlp downloads.",
+        "ytdlnis": "Includes embedded aria2c plugin support for yt-dlp downloads.",
+        "1dm": "Play listing lists up to 32 simultaneous parts per download and up to 30 concurrent downloads.",
+        "adm": "Play listing lists multithreading up to 16 parts and up to 5 simultaneous files.",
+        "fdm": "Play listing says it splits files into several sections and downloads them simultaneously."
+      }
+    },
+    {
       "id": "link-pause",
-      "group": "Downloads",
-      "label": "Pause and resume for links",
-      "help": "Stop a download and pick it up later, even after a restart.",
+      "group": "Link downloading",
+      "label": "Pause, resume and retry links",
+      "help": "Stops a download and picks it up later, even after a restart, with automatic retries.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -348,15 +442,63 @@
         "fdm": "Yes"
       },
       "notes": {
-        "1dm": "Pause and resume work with links it supports. The Play page says so with the words supported links.",
-        "ytdlnis": "Its README lists \"Pause / resume, re-download failed or cancelled items\" for its yt-dlp downloads. It does not list plain file links. Checked 2026-12-01."
+        "maglev": "Pause, resume and configurable auto-retry (1, 5, 15 or 60 min) survive an app or phone restart.",
+        "1dm": "Play listing states pause and resume work with supported links, plus unlimited retry with custom delay.",
+        "ytdlnis": "README lists pause/resume and re-download for its yt-dlp downloads, not plain web files."
+      }
+    },
+    {
+      "id": "refresh-link",
+      "group": "Link downloading",
+      "label": "Refresh an expired download link",
+      "help": "Replaces a timed-out server URL and resumes without restarting from zero.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "Yes",
+        "adm": "No",
+        "fdm": "Yes"
+      },
+      "notes": {
+        "maglev": "Change link on a download's page works at any time, also while it is running or slow. A new link to the same file or a mirror keeps existing progress; a different file asks you first.",
+        "1dm": "Play listing lists refreshing expired links directly or via the built-in browser.",
+        "fdm": "Play listing lists resuming broken and expired download links."
+      }
+    },
+    {
+      "id": "batch-links",
+      "group": "Link downloading",
+      "label": "Import a list of links from a .txt file",
+      "help": "Loads many URLs from a text file into the queue at once.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "Yes",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "Yes",
+        "adm": "Yes",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Takes several .torrent files at once. It does not import a .txt list of URLs.",
+        "ytdlnis": "README lists feeding a .txt file of links, playlists or search queries.",
+        "1dm": "Play listing lists importing and exporting download links via text files.",
+        "adm": "Play listing lists importing a list of links from a text file."
       }
     },
     {
       "id": "background",
-      "group": "Downloads",
+      "group": "Link downloading",
       "label": "Background downloads with a notification",
-      "help": "Downloads keep going when you leave the app, with a notification that shows progress.",
+      "help": "Downloads keep going when you leave the app, with a progress notification.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -370,38 +512,18 @@
         "fdm": "No"
       },
       "notes": {
-        "libretorrent": "Its page does not describe background downloads or notifications.",
-        "biglybt": "Shows a torrent service icon in the status bar.",
-        "ytdlnis": "Its README lists \"Android 16 live notifications for every running download\". Its source strings have a notification for the progress of downloads and an \"Unrestricted battery use\" prompt that \"keeps long downloads from being stopped in the background\" (https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Checked 2026-12-01.",
-        "seal": "Its source strings list a \"Download notification\" setting (\"Notify of downloaded files and progress\") and ask you to set battery use to Unrestricted \"to download in the background\" (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01."
-      }
-    },
-    {
-      "id": "stream-before",
-      "group": "Downloads",
-      "label": "Play while downloading",
-      "help": "Start watching a video before the whole file has arrived.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "Partial",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "flud": "Lists sequential downloads, which fetch pieces in order. It does not say you can stream a video from them."
+        "maglev": "Foreground service with Pause all, Resume all and Shut down actions, plus a live status chip on Android 16 and later.",
+        "libretorrent": "Its README and F-Droid page do not describe background notifications.",
+        "biglybt": "Play changelog notes a torrent service icon in the status bar.",
+        "ytdlnis": "README lists Android 16 live notifications and strings list an unrestricted-battery prompt for long downloads (https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml).",
+        "seal": "Strings list a download progress notification and unrestricted-battery prompt (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml)."
       }
     },
     {
       "id": "open-folder",
-      "group": "Downloads",
+      "group": "Link downloading",
       "label": "Open a download's folder",
-      "help": "Jumps from a finished download to its folder in your file manager.",
+      "help": "Jumps from a finished download straight to its folder in your file manager.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -415,40 +537,16 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "The README lists Open, Share and Open folder on a finished item.",
-        "adm": "Lists opening a completed download. It does not list opening its folder.",
-        "1dm": "Lists \"Open/Share downloaded files\". It does not list opening the folder."
-      }
-    },
-    {
-      "id": "subtitles",
-      "group": "Downloads",
-      "label": "Finds subtitles for saved videos",
-      "help": "Looks up subtitle files for a video you already have and saves one next to it, so players pick it up.",
-      "values": {
-        "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "Not listed",
-        "adm": "No",
-        "fdm": "No"
-      },
-      "notes": {
-        "maglev": "Find subtitles has 21 free sources and saves the subtitle next to the video. The two broadest sources are on by default, the regional ones are switches you turn on, and each source is asked only for languages it covers. Two sources match by file fingerprint; the rest match by name.",
-        "seal": "Its README lists \"Embed subtitles into the downloaded videos\". That uses subtitles the video's own site offers; it does not list a search of subtitle sites for a video you already have. Checked 2026-11-18.",
-        "ytdlnis": "Its README lists embedding and burning in subtitles. That uses subtitles the video's own site offers; it does not list a search of subtitle sites for a video you already have. Checked 2026-11-18.",
-        "1dm": "The Play description excerpts checked on 2026-11-18 do not mention subtitles. The full description did not load in that check, so this stays Not listed."
+        "maglev": "Finished items offer Open, Share and Open folder.",
+        "adm": "Lists opening a completed file, not its folder.",
+        "1dm": "Lists Open/Share downloaded files, not opening the folder."
       }
     },
     {
       "id": "mobile-size",
-      "group": "Downloads",
+      "group": "Link downloading",
       "label": "Asks before a big add on mobile data",
-      "help": "Shows the size and asks first when you add something on mobile data.",
+      "help": "Shows the file size and confirms before adding on mobile data.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -462,14 +560,14 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Search and Feeds show the size and ask \"Add on mobile data?\" before a one-tap add. The README also lists a Wi-Fi only option."
+        "maglev": "Add screens, Search and Feeds display file sizes and ask before starting on mobile data."
       }
     },
     {
       "id": "browser",
       "group": "Browser and streams",
       "label": "Built-in browser",
-      "help": "Browse web pages inside the app, so you can find and save files from them.",
+      "help": "Browse general websites inside the app, with bookmarks and history.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -483,9 +581,10 @@
         "fdm": "No"
       },
       "notes": {
-        "ytdlnis": "Has a built-in browser for logging in, so that cookies can be used for downloads. It is not presented as a general browser.",
-        "fdm": "The developer says FDM is primarily a download manager, not a full-featured web browser.",
-        "seal": "Opens a web page inside the app to generate cookies for sign-in (\"Generate new cookies\", refresh_cookies_desc in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). It is not presented as a general browser. Checked 2026-12-01."
+        "maglev": "Full multi-tab WebView browser with bookmarks, searchable history, Private browsing, Dark pages and a start page.",
+        "ytdlnis": "Uses a built-in browser for signing in to fetch cookies, not general web browsing.",
+        "seal": "Opens a web page inside the app only to sign in and generate cookies (refresh_cookies_desc in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml).",
+        "fdm": "Its developer states FDM is primarily a download manager, though recent Play notes mention an improved built-in browser."
       }
     },
     {
@@ -506,8 +605,9 @@
         "fdm": "No"
       },
       "notes": {
-        "1dm": "Its Play page describes an adblock browser.",
-        "adm": "Its page describes a browser but does not mention ad blocking."
+        "maglev": "Blocks ads and trackers with full filter lists (EasyList, EasyPrivacy and uBlock Origin lists), plus custom lists and per-site exceptions.",
+        "1dm": "Play listing describes an adblock browser with resource filtering and hide-element tool.",
+        "adm": "Play listing describes a browser but does not mention ad blocking."
       }
     },
     {
@@ -533,7 +633,7 @@
       "id": "popup-control",
       "group": "Browser and streams",
       "label": "Pop-up and redirect control",
-      "help": "Holds pop-ups and redirects to another site until you allow them.",
+      "help": "Holds pop-ups and redirects you didn't tap for until you allow or block them.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -547,14 +647,14 @@
         "fdm": "No"
       },
       "notes": {
-        "1dm": "Its Play page describes an adblock browser but does not mention pop-ups or redirects."
+        "1dm": "Play listing describes an adblock browser and custom DNS, without mentioning pop-up or redirect prompts."
       }
     },
     {
       "id": "mining-https",
       "group": "Browser and streams",
       "label": "Blocks crypto-mining scripts and upgrades to HTTPS",
-      "help": "The browser blocks known crypto-mining scripts and opens a page over HTTPS when the site supports it.",
+      "help": "Blocks known mining domains and tries HTTPS before falling back to HTTP.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -568,16 +668,15 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Known mining domains are on the browser's block list, and an http address is opened over https first, with a fall back to http if the site does not answer.",
-        "1dm": "Its Play description lists an adblock browser, tabs, history and incognito mode. It does not mention mining scripts or HTTPS. Checked 2026-11-18.",
-        "adm": "Its Play description lists a browser with tabs, history, bookmarks and a media downloader. It does not mention mining scripts or HTTPS. Checked 2026-11-18."
+        "1dm": "Play listing does not mention crypto-mining filters or automatic HTTPS upgrades.",
+        "adm": "Play listing does not mention crypto-mining filters or automatic HTTPS upgrades."
       }
     },
     {
       "id": "adlist-updates",
       "group": "Browser and streams",
       "label": "Ad list updates itself",
-      "help": "Refreshes the ad and tracker block list in the background, without an app update.",
+      "help": "Refreshes blocklists daily on Wi-Fi without an app update.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -591,7 +690,8 @@
         "fdm": "No"
       },
       "notes": {
-        "1dm": "Its Play page describes ad blocking but does not say the list refreshes."
+        "maglev": "Refreshes daily on Wi-Fi from GitHub with a jsDelivr CDN fallback.",
+        "1dm": "Play listing describes ad blocking without stating automatic daily list updates."
       }
     },
     {
@@ -617,7 +717,7 @@
       "id": "finds-files",
       "group": "Browser and streams",
       "label": "Finds videos and files on a web page",
-      "help": "Lists the videos and files a page plays or links to, so you can pick one to save.",
+      "help": "Lists videos and files a page plays or links to, so you can save them with page cookies.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -631,15 +731,16 @@
         "fdm": "No"
       },
       "notes": {
-        "adm": "Has an advanced media downloader in its browser. The page does not say how it finds files.",
-        "fdm": "Its video add-on is listed for desktop browsers. The Android page does not list this feature."
+        "maglev": "Lists detected files and embedded-player streams in the Files tray, carrying cookies, Referer, Origin and User-Agent.",
+        "adm": "Play listing mentions an advanced media downloader in its browser without details.",
+        "fdm": "Video add-on is listed for desktop browsers, not Android."
       }
     },
     {
       "id": "hls",
       "group": "Browser and streams",
       "label": "Saves HLS (m3u8) streams",
-      "help": "Many sites play video in small pieces listed in an .m3u8 file. This saves them as one video.",
+      "help": "Downloads segmented .m3u8 streams from web pages and joins them into one file.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -653,16 +754,16 @@
         "fdm": "No"
       },
       "notes": {
-        "1dm": "Its Play page says it supports HTTP Live Streaming websites. It does not mention DASH or AES-128.",
-        "seal": "Not named on its page. Seal uses yt-dlp, which handles many streams on supported sites.",
-        "ytdlnis": "Not named on its page. YTDLnis uses yt-dlp, which handles many streams on supported sites."
+        "1dm": "Play listing says it supports HTTP Live Streaming websites, without naming DASH or AES-128.",
+        "seal": "Handled by yt-dlp on supported video sites, not from a general web browser.",
+        "ytdlnis": "Handled by yt-dlp on supported video sites, not from a general web browser."
       }
     },
     {
       "id": "dash",
       "group": "Browser and streams",
       "label": "Saves DASH streams",
-      "help": "Another common way sites split video into pieces, listed in an .mpd file.",
+      "help": "Downloads segmented .mpd streams from web pages and joins video and audio.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -681,7 +782,7 @@
       "id": "aes128",
       "group": "Browser and streams",
       "label": "Saves AES-128 encrypted HLS",
-      "help": "Streams that are scrambled with the standard AES-128 method, and not with DRM.",
+      "help": "Saves streams encrypted with standard AES-128 (never DRM).",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -700,7 +801,7 @@
       "id": "quality",
       "group": "Browser and streams",
       "label": "Picks stream quality and audio language",
-      "help": "Choose the video size and the audio language before a download starts.",
+      "help": "Choose video resolution and audio track language on browser HLS/DASH streams.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -714,8 +815,8 @@
         "fdm": "No"
       },
       "notes": {
-        "ytdlnis": "Chooses video and audio formats for each download. Its page does not describe stream quality or audio language choices in a browser.",
-        "seal": "Has \"Format selection\" (\"Select the format to download before starting the download\"), video and audio quality limits, and merging of separate audio and video streams (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its page does not describe stream quality or audio language choices in a browser. Checked 2026-12-01."
+        "seal": "Picks formats on yt-dlp sites, not browser HLS/DASH streams.",
+        "ytdlnis": "Picks video and audio formats on yt-dlp sites, not browser HLS/DASH streams."
       }
     },
     {
@@ -736,40 +837,323 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Maglev doesn't save live streams yet and says so when it meets one. It may come in a later version."
+        "maglev": "Maglev refuses live streams today and tells you why."
       }
     },
     {
-      "id": "youtube",
-      "group": "Browser and streams",
-      "label": "YouTube downloads",
-      "help": "Saves videos from YouTube itself.",
+      "id": "torrents",
+      "group": "Torrent client",
+      "label": "Torrents",
+      "help": "Downloads files shared over BitTorrent from a .torrent file or magnet link.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
+        "libretorrent": "Yes",
+        "biglybt": "Yes",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "Yes",
+        "adm": "Yes",
+        "fdm": "Yes"
+      },
+      "notes": {}
+    },
+    {
+      "id": "magnet",
+      "group": "Torrent client",
+      "label": "Magnet links",
+      "help": "Starts a torrent directly from a magnet: link.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
         "biglybt": "No",
-        "seal": "Yes",
-        "ytdlnis": "Yes",
-        "newpipe": "Yes",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "Yes",
+        "adm": "Yes",
+        "fdm": "Yes"
+      },
+      "notes": {
+        "biglybt": "Its Android Play and F-Droid pages do not mention magnet links."
+      }
+    },
+    {
+      "id": "file-picks",
+      "group": "Torrent client",
+      "label": "Pick files inside a torrent",
+      "help": "Choose which files to download and mark one to download first.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
+        "biglybt": "Yes",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "No",
+        "adm": "Yes",
+        "fdm": "Yes"
+      },
+      "notes": {}
+    },
+    {
+      "id": "stream-before",
+      "group": "Torrent client",
+      "label": "Sequential download / play while downloading",
+      "help": "Fetches pieces in order so you can start watching a video before it finishes.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Partial",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "flud": "Lists sequential downloading (fetching pieces in order from the start), without naming built-in video playback."
+      }
+    },
+    {
+      "id": "move-while-dl",
+      "group": "Torrent client",
+      "label": "Move files while downloading",
+      "help": "Changes a torrent's destination folder mid-download without losing progress.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "libretorrent": "README lists moving files while downloading and auto-moving completed downloads.",
+        "flud": "Official website (delphisoftwares.com) lists moving files while downloading."
+      }
+    },
+    {
+      "id": "create-torrent",
+      "group": "Torrent client",
+      "label": "Create .torrent files",
+      "help": "Builds a new .torrent file from files or folders on your phone.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "Yes",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
         "flud": "No",
         "1dm": "No",
         "adm": "No",
         "fdm": "No"
       },
       "notes": {
-        "seal": "Through yt-dlp",
-        "ytdlnis": "Through yt-dlp",
-        "newpipe": "NewPipe is a YouTube client. Its page lists downloading videos, audio and subtitles.",
-        "1dm": "Its Play page says downloading from YouTube is not supported.",
-        "fdm": "Its Play page says downloading from YouTube is not supported.",
-        "maglev": "Through yt-dlp, with Video sites. Public Instagram and X videos can work the same way; a video behind a sign-in may not download."
+        "libretorrent": "README lists creating torrents with many and big files."
       }
+    },
+    {
+      "id": "bt-v2",
+      "group": "Torrent client",
+      "label": "BitTorrent v2 (BEP 52)",
+      "help": "Supports BitTorrent v2-only torrents and v2 metadata.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "Yes",
+        "biglybt": "Yes",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Supports BitTorrent v1 and hybrid torrents via librqbit; v2-only magnets are rejected.",
+        "libretorrent": "README lists BitTorrent 2.0 and WebTorrent support.",
+        "biglybt": "Play listing lists v2 Torrent Support (BEP 52)."
+      }
+    },
+    {
+      "id": "ip-filter",
+      "group": "Torrent client",
+      "label": "IP blocklist / filtering",
+      "help": "Loads an IP blocklist file to refuse connections to listed peer addresses.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Settings > Network > Advanced accepts a blocklist file.",
+        "libretorrent": "README lists IP filtering (eMule dat and PeerGuardian).",
+        "flud": "Official website lists loading a blocklist to refuse peer connections."
+      }
+    },
+    {
+      "id": "proxy",
+      "group": "Torrent client",
+      "label": "Proxy support",
+      "help": "Routes peer, tracker or download traffic through a proxy server.",
+      "values": {
+        "maglev": "Partial",
+        "libretorrent": "Yes",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "Yes",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Supports SOCKS5 proxies (peer and web traffic only) in Settings > Network > Advanced; HTTP proxies are not supported.",
+        "libretorrent": "README lists proxy support for trackers and peers.",
+        "flud": "Official website lists proxy support for trackers and peers per connection type.",
+        "1dm": "Play listing lists proxy support with or without authentication."
+      }
+    },
+    {
+      "id": "rss",
+      "group": "Torrent client",
+      "label": "RSS feeds with auto-download rules",
+      "help": "Follows a feed and adds matching releases automatically.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "Yes",
+        "biglybt": "Yes",
+        "seal": "No",
+        "ytdlnis": "Partial",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "ytdlnis": "Watches playlists and channels for new uploads; not described as RSS."
+      }
+    },
+    {
+      "id": "torrent-search",
+      "group": "Torrent client",
+      "label": "Search many torrent sources",
+      "help": "One search box that asks 40+ public torrent sources at once.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {}
+    },
+    {
+      "id": "search-quality",
+      "group": "Torrent client",
+      "label": "Merged results and fake-upload warnings",
+      "help": "Merges duplicate torrents across sources and warns on sources known for fake uploads.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {}
+    },
+    {
+      "id": "search-size-filter",
+      "group": "Torrent client",
+      "label": "Filter search results by size",
+      "help": "Filters search results by slider or exact KB/MB/GB/TB range.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {}
+    },
+    {
+      "id": "add-indexer",
+      "group": "Torrent client",
+      "label": "Add your own Jackett or Prowlarr indexer",
+      "help": "Connects your own indexer to Search with its API key in secure storage.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {}
+    },
+    {
+      "id": "follow-show",
+      "group": "Torrent client",
+      "label": "Follow a show or watch a search",
+      "help": "Follows a show or search query in the background and alerts or downloads new matches.",
+      "values": {
+        "maglev": "Yes",
+        "libretorrent": "No",
+        "biglybt": "No",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "No",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {}
     },
     {
       "id": "wifi",
       "group": "Control",
       "label": "Wi-Fi only option",
-      "help": "Downloads start only on Wi-Fi, so mobile data is not used.",
+      "help": "Holds downloads until connected to Wi-Fi (Maglev can also lock to named Wi-Fi networks).",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -783,9 +1167,9 @@
         "fdm": "Yes"
       },
       "notes": {
-        "libretorrent": "Its settings have \"Only use connections without a quota (for example Wi-Fi or Ethernet).\" (pref_umnetered_connections_only_summary in app/src/main/res/values/strings.xml). Its README does not name Wi-Fi.",
-        "seal": "Its settings have \"Download using cellular\" (\"Allow downloading media when connected to metered networks\"), so downloads wait for Wi-Fi when it is off (download_with_cellular in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not name it. Checked 2026-12-01.",
-        "ytdlnis": "Its settings have \"Download over metered networks\" (\"Otherwise waits for an unmetered network\") (download_over_metered_networks in https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README does not name it. Checked 2026-12-01."
+        "libretorrent": "Strings list unmetered-only networks.",
+        "seal": "Strings list Download using cellular (waits for Wi-Fi when off).",
+        "ytdlnis": "Strings list Download over metered networks (waits for unmetered when off)."
       }
     },
     {
@@ -806,18 +1190,15 @@
         "fdm": "Partial"
       },
       "notes": {
-        "libretorrent": "Its settings have \"Max. ⬇ speed\" and \"Max. ⬆ speed\" (pref_max_download_speed_title, pref_max_upload_speed_title) and a per-torrent \"Speed limit\" in app/src/main/res/values/strings.xml. The README does not list them.",
-        "flud": "Its Play page says there are no speed limits on downloads or uploads.",
-        "fdm": "Says it adjusts traffic usage. It does not describe a fixed speed cap.",
-        "seal": "Its settings have \"Rate limit\" (\"Limit the maximum download speed\") (rate_limit in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01.",
-        "ytdlnis": "Its settings have \"Limit rate\" (\"Maximum download rate (in bytes per second)\") (limit_rate in https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README does not list it. Checked 2026-12-01."
+        "flud": "Flud's official site highlights having no speed caps on downloads or uploads.",
+        "fdm": "Play listing says it adjusts traffic usage rather than naming a fixed cap."
       }
     },
     {
       "id": "schedule",
       "group": "Control",
       "label": "Download scheduling",
-      "help": "Set a time for downloads to start or slow down.",
+      "help": "Sets a schedule for when downloads run or slow down.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -836,7 +1217,7 @@
       "id": "vpn",
       "group": "Control",
       "label": "Only download over a VPN",
-      "help": "Pauses downloads when no VPN is connected.",
+      "help": "Stops downloads whenever no VPN connection is active.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -844,20 +1225,21 @@
         "seal": "No",
         "ytdlnis": "No",
         "newpipe": "No",
-        "flud": "No",
+        "flud": "Yes",
         "1dm": "No",
         "adm": "No",
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Settings > Network has \"Only download over a VPN\"."
+        "maglev": "Settings > Network has Only download over a VPN.",
+        "flud": "Official website (delphisoftwares.com) lists binding Flud to a VPN interface so transfers stop if the tunnel drops."
       }
     },
     {
       "id": "battery",
       "group": "Control",
       "label": "Pauses on low battery",
-      "help": "Stops downloads when the battery is low. Maglev also has a charging-only option.",
+      "help": "Stops downloads when battery is low (Maglev also has charging-only).",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Partial",
@@ -871,16 +1253,15 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Settings > Power has a battery cut-off level and a \"Charging only\" switch.",
-        "libretorrent": "Lists \"Customisable network, battery, and UI settings\". It does not say what the battery settings are.",
-        "adm": "Its Play page lists \"autostop process if the battery charge level is low\"."
+        "libretorrent": "README mentions battery settings without details.",
+        "adm": "Play listing lists autostop if battery charge is low."
       }
     },
     {
       "id": "qs-tile",
       "group": "Control",
       "label": "Quick Settings tile",
-      "help": "A tile in the Android quick settings panel.",
+      "help": "A toggle tile in Android's Quick Settings panel.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -894,15 +1275,38 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Lists a Quick Settings tile in the README, and the app declares one in its Android manifest.",
-        "adm": "Lists a widget on the home screen. It does not list a Quick Settings tile."
+        "adm": "ADM has a home-screen widget instead of a Quick Settings tile."
+      }
+    },
+    {
+      "id": "tv-tablet",
+      "group": "Control",
+      "label": "Tablet or Android TV layout",
+      "help": "A dedicated multi-pane tablet UI or Android TV Leanback interface.",
+      "values": {
+        "maglev": "No",
+        "libretorrent": "Yes",
+        "biglybt": "Yes",
+        "seal": "No",
+        "ytdlnis": "No",
+        "newpipe": "No",
+        "flud": "Yes",
+        "1dm": "No",
+        "adm": "No",
+        "fdm": "No"
+      },
+      "notes": {
+        "maglev": "Phone portrait UI only; runs on tablets and Chromebooks without a split-pane or TV layout.",
+        "libretorrent": "README lists tablet UI and Android TV support.",
+        "biglybt": "Play listing highlights Android TV Leanback UI and tablet/Chromebook optimization.",
+        "flud": "Official website lists a two-pane layout built for tablets."
       }
     },
     {
       "id": "ai",
       "group": "Control",
       "label": "Optional AI assistant",
-      "help": "A chat helper that can search and suggest downloads. It asks before it changes anything, and it works with free models.",
+      "help": "A chat helper that searches, checks storage and waits for your confirmation.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -916,14 +1320,14 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Optional. It runs on your own OpenRouter key, works with free models and can be turned off."
+        "maglev": "Optional and off by default. Uses your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local/custom server."
       }
     },
     {
       "id": "themes",
       "group": "Control",
       "label": "Dark and light themes",
-      "help": "Choose a dark or light look for the app.",
+      "help": "Theme choices for the app interface.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -937,21 +1341,17 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "OLED, Dim and Light themes, plus a retro pixel style.",
-        "libretorrent": "Lists \"dark and black theme\".",
-        "biglybt": "Its Play page lists \"Dark or Light Theme\".",
-        "seal": "Its settings have \"Dark theme\" with a System option, a high contrast dark theme and a dynamic colour theme (dark_theme in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README names only a Material You style UI with a dynamic colour theme. Checked 2026-12-01.",
-        "ytdlnis": "Its settings have Theme options \"Dark\" and \"Light\" and a \"Pure black / white theme\" (https://github.com/deniscerri/ytdlnis/blob/main/app/src/main/res/values/strings.xml). Its README names Material You design with theming options. Checked 2026-12-01.",
-        "flud": "Its Play page lists \"Ability to change theme (Light and Dark)\".",
-        "1dm": "Its Play page lists \"Dark and Light themes\".",
-        "adm": "Its Play page lists \"interface customization and themes\"."
+        "maglev": "OLED, Dim, Light and System themes, 8 accents, Clean/Retro/Mono fonts and 20 launcher icons.",
+        "seal": "Material You dynamic colours, Dark theme and high-contrast dark.",
+        "ytdlnis": "Material You theming with Dark, Light and pure black/white options.",
+        "flud": "Light and dark themes free; true-black OLED and Material You with the ad-removal IAP."
       }
     },
     {
       "id": "in-app-update",
       "group": "Control",
       "label": "Updates itself outside a store",
-      "help": "Checks for a new version and installs it, when installed from GitHub rather than a store.",
+      "help": "Checks for a new version and downloads updates when installed from GitHub.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -965,20 +1365,17 @@
         "fdm": "No"
       },
       "notes": {
-        "seal": "Its changelog (1.9.0) lists auto-update settings. The README and F-Droid page do not mention it.",
-        "ytdlnis": "Only the GitHub build updates itself. Its release notes say the F-Droid and FOSS builds have it turned off.",
-        "newpipe": "Its site says it notifies you about new versions; the download then opens on the GitHub releases page.",
-        "flud": "Updates through Google Play only. Store updates are not counted here.",
-        "1dm": "Updates through Google Play only. Store updates are not counted here.",
-        "adm": "Updates through Google Play only. Store updates are not counted here.",
-        "fdm": "Updates through Google Play only. Store updates are not counted here."
+        "maglev": "Daily background check with signed release info, hash verification, resumable downloads and github.com fallback.",
+        "seal": "Changelog (1.9.0) lists auto-update settings on GitHub builds.",
+        "ytdlnis": "GitHub build updates itself; F-Droid and FOSS builds disable it.",
+        "newpipe": "Notifies about new versions and opens GitHub Releases."
       }
     },
     {
       "id": "backup",
       "group": "Control",
       "label": "Backup and restore",
-      "help": "Saves the app's settings and list to a file you can restore later.",
+      "help": "Exports settings and download lists to a file you can restore on another phone.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Partial",
@@ -992,13 +1389,12 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Settings > Backup saves your settings, search sources, torrents and downloads in one file, and your stats if you tick Include stats. API keys are never included.",
-        "libretorrent": "Its source strings list \"Save backup\" and \"Restore backup\" for RSS channels only. Its README and F-Droid page list no backup of settings or downloads. Checked 2026-11-18.",
-        "ytdlnis": "Its README lists \"Backup and restore almost everything\". Checked 2026-11-18.",
-        "newpipe": "Its README describes exporting and importing a database of history, subscriptions and playlists (Settings > Backup and Restore). It does not say settings are included. Checked 2026-11-18.",
-        "1dm": "Its Play description lists \"Import download links from a text file\" and \"Export download links\", which saves the list of links but not settings. Checked 2026-11-18.",
-        "adm": "Its Play description lists \"backup list of downloads and settings\". Checked 2026-11-18.",
-        "seal": "Its source strings have export and import of the download history and of command templates. The export text says \"Downloaded files and preferences won't be backed up\" (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml). Its README lists no backup. Checked 2026-12-01."
+        "maglev": "Exports settings, search sources, feeds, bookmarks, torrents, downloads and optional stats (never API keys).",
+        "libretorrent": "Strings list backup/restore for RSS channels only.",
+        "seal": "Strings list export/import of download history and command templates only; preferences are not backed up.",
+        "ytdlnis": "README lists backing up and restoring almost everything.",
+        "newpipe": "Exports history, subscriptions and playlists.",
+        "1dm": "Exports download links (Play changelog also mentions cloud backup to Drive/Dropbox)."
       }
     },
     {
@@ -1019,18 +1415,18 @@
         "fdm": "Not listed"
       },
       "notes": {
-        "biglybt": "From the F-Droid listing for the F-Droid build. The Play listing did not show a version.",
-        "seal": "From the F-Droid listing, which says this version requires Android 5.0 (stable 1.13.1; its build file at that tag has minSdk 21). Its main branch now has minSdk 24 (Android 7), so a later release may raise it. Checked 2026-12-01.",
+        "seal": "F-Droid stable 1.13.1 requires Android 5.0; Seal's main branch has minSdk 24 (Android 7) for future releases.",
+        "biglybt": "From the F-Droid listing.",
         "libretorrent": "From the F-Droid listing.",
-        "ytdlnis": "From its README and the F-Droid listing.",
-        "newpipe": "From the F-Droid listing."
+        "ytdlnis": "From README and F-Droid.",
+        "newpipe": "From F-Droid (0.29.0+)."
       }
     },
     {
       "id": "open-source",
       "group": "Price and privacy",
       "label": "Open source",
-      "help": "The source code is public, so anyone can read or change it.",
+      "help": "The source code is public, so anyone can read or build it.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -1044,11 +1440,11 @@
         "fdm": "No"
       },
       "notes": {
-        "biglybt": "Its site says it is GPL licensed. F-Droid lists GPL v2 or later.",
-        "seal": "Licensed under GPLv3 according to its README.",
-        "ytdlnis": "Licensed under GPLv3 according to its README.",
-        "newpipe": "Licensed under GPL v3 or later according to its README.",
-        "libretorrent": "Licensed under GPL v3 according to its README."
+        "biglybt": "GPL v2 or later.",
+        "seal": "GPL-3.0.",
+        "ytdlnis": "GPL-3.0.",
+        "newpipe": "GPL v3 or later.",
+        "libretorrent": "GPL-3.0."
       }
     },
     {
@@ -1069,23 +1465,16 @@
         "fdm": "Yes"
       },
       "notes": {
-        "maglev": "No ads, per the README.",
-        "libretorrent": "F-Droid lists no Ads anti-feature for it.",
-        "seal": "F-Droid lists no Ads anti-feature for it.",
-        "ytdlnis": "F-Droid lists no Ads anti-feature for it.",
-        "newpipe": "Its site says it is used without annoying ads, and F-Droid lists no Ads anti-feature.",
-        "biglybt": "Its site and Play page say it is ad-free.",
-        "1dm": "Its Play page says \"Ad free\".",
-        "flud": "Its Play listing says it contains ads.",
-        "adm": "Its Play listing says it contains ads.",
-        "fdm": "Its Play page shows no \"Contains ads\" label."
+        "flud": "Free version contains ads; one-time IAP removes them.",
+        "adm": "Play listing says Contains ads.",
+        "1dm": "1DM+ is paid and ad free."
       }
     },
     {
       "id": "no-tracking",
       "group": "Price and privacy",
       "label": "No analytics or tracking",
-      "help": "The app does not collect usage data. Maglev sends data only to the sites and sources you use.",
+      "help": "No analytics or tracking SDKs; contacts only the sites and sources you use.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -1099,23 +1488,18 @@
         "fdm": "Yes"
       },
       "notes": {
-        "maglev": "The app has no analytics or ads SDK in its dependencies, and the compare page says so.",
-        "libretorrent": "F-Droid lists no Tracking anti-feature.",
-        "seal": "F-Droid lists no Tracking anti-feature.",
-        "ytdlnis": "F-Droid lists no Tracking anti-feature.",
-        "newpipe": "F-Droid lists no Tracking anti-feature, and its README says the app does not collect data without your consent.",
-        "biglybt": "F-Droid lists a Tracking anti-feature: it connects to version.biglybt.com at start. Its Play page says it may collect app activity and performance data.",
-        "flud": "Its Play data safety section says it may collect app activity, app info and device IDs.",
-        "1dm": "Its Play data safety section says it may collect device IDs.",
-        "adm": "Its Play data safety section says it may share data types with third parties.",
-        "fdm": "Its Play data safety section says no data is collected or shared."
+        "biglybt": "F-Droid flags Tracking anti-feature; Play data safety lists app activity and performance data.",
+        "flud": "Play data safety lists app activity, app info and device IDs.",
+        "1dm": "Play data safety lists device IDs.",
+        "adm": "Play data safety lists sharing data types with third parties.",
+        "fdm": "Play data safety states no data collected or shared."
       }
     },
     {
       "id": "no-iap",
       "group": "Price and privacy",
       "label": "No in-app purchases",
-      "help": "Nothing inside the app is for sale.",
+      "help": "Nothing inside the app is locked behind a purchase.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -1129,22 +1513,14 @@
         "fdm": "Yes"
       },
       "notes": {
-        "libretorrent": "Open source on F-Droid, which lists no paid features.",
-        "seal": "Open source on F-Droid, which lists no paid features.",
-        "ytdlnis": "Open source on F-Droid, which lists no paid features.",
-        "newpipe": "Open source on F-Droid, which lists no paid features.",
-        "biglybt": "Its Play listing shows in-app purchases.",
-        "flud": "Its Play listing shows in-app purchases.",
-        "adm": "Its Play listing shows in-app purchases.",
-        "1dm": "Its Play page shows no in-app purchases label. A separate paid version exists.",
-        "fdm": "Its Play page shows no in-app purchases label."
+        "1dm": "1DM+ is a paid app ($3.99) with no in-app purchases; free ad-supported 1DM also exists."
       }
     },
     {
       "id": "free",
       "group": "Price and privacy",
       "label": "Free",
-      "help": "No price to pay to use the app.",
+      "help": "No upfront price to install and use the app.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -1153,22 +1529,21 @@
         "ytdlnis": "Yes",
         "newpipe": "Yes",
         "flud": "Yes",
-        "1dm": "Yes",
+        "1dm": "No",
         "adm": "Yes",
         "fdm": "Yes"
       },
       "notes": {
-        "flud": "Free with ads; a paid upgrade exists",
-        "1dm": "Free; a paid version exists",
-        "adm": "Free with ads; a paid Pro exists",
-        "fdm": "Free"
+        "1dm": "1DM+ costs $3.99 on Google Play; a separate free 1DM version with ads exists.",
+        "flud": "Free with ads; optional IAP removes ads.",
+        "adm": "Free with ads; Pro version exists."
       }
     },
     {
       "id": "no-account",
       "group": "Price and privacy",
       "label": "No account needed",
-      "help": "You can use the app without signing in.",
+      "help": "Works without creating an account.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
@@ -1182,458 +1557,424 @@
         "fdm": "Yes"
       },
       "notes": {
-        "maglev": "The README does not mention accounts, and the app has no sign-in step.",
-        "newpipe": "Its README says you do not need an account on any service.",
-        "ytdlnis": "Logging in is optional, for private or premium videos.",
-        "libretorrent": "No sign-in is mentioned on its pages.",
-        "flud": "No sign-in is mentioned on its Play page.",
-        "adm": "No sign-in is mentioned on its Play page.",
-        "1dm": "No sign-in is mentioned on its Play page.",
-        "fdm": "No sign-in is mentioned on its Play page."
+        "ytdlnis": "Optional login inside its browser for private or premium video sites."
       }
     }
   ],
   "page": {
-    "title": "Maglev vs LibreTorrent and other Android download apps",
-    "description": "Maglev is a free, open source Android app that downloads almost any link: videos, files and torrents. Here is how it compares with other apps.",
-    "intro": "Maglev is one Android app that downloads almost any link: video pages, files, magnets and torrents. This page compares it with other Android apps, using only what each app's own pages say.",
+    "title": "Maglev vs Seal, YTDLnis, 1DM+, ADM, LibreTorrent and Flud",
+    "description": "Honest comparison of Maglev against Seal, YTDLnis, NewPipe, 1DM+, ADM, FDM, LibreTorrent, BiglyBT and Flud, based on each app's own docs and store listings.",
+    "intro": "Each app below was built for a different job: some are dedicated yt-dlp video tools, some are pure torrent clients, and some are general download managers. This page compares them on their own strengths as well as what Maglev adds.",
     "sections": [
       {
         "heading": "What Maglev is",
         "body": [
-          "Maglev downloads almost any link: video pages, files, magnets and torrents. It also has a browser that lists the files on a page, search across torrent sources, feeds and subtitles. It is free, open source under GPL-3.0, and has no ads.",
-          "It does not save live streams or DRM-protected video, and a video behind a sign-in may not download. When a page is one it cannot save, Maglev says so."
+          "Maglev is an all-in-one Android downloader for video links (YouTube, Instagram, X, Reddit, Vimeo, TikTok), multi-part web files, browser HLS/DASH streams and torrents. It is GPL-3.0 open source with no ads and no analytics.",
+          "Because it covers all three areas, specialist apps beat it in depth on their home turf. Where Maglev says No or Not yet below, the table and guides say so plainly."
         ]
       },
       {
-        "heading": "Compared with torrent apps",
+        "heading": "Compared with video downloaders (Seal, YTDLnis, NewPipe)",
         "body": [
-          "LibreTorrent, BiglyBT and Flud are dedicated torrent clients. They handle magnet links, file selection and RSS feeds, and they do not include a browser or a streaming saver. LibreTorrent is open source, and BiglyBT is open source and ad-free. Flud's Play listing says it contains ads.",
-          "If you only download torrents and want a mature client with no extras, one of these is a reasonable pick. Maglev adds video and file link downloads, a browser and a search across 40 sources, which these apps do not list."
+          "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, embedded captions, and custom yt-dlp command templates. All three read playlists and save MP3. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
+          "NewPipe is a lightweight open-source player and downloader for YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de with background play, PiP popups and local subscriptions.",
+          "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 8 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 21 external subtitle sources for saved videos."
         ]
       },
       {
-        "heading": "Compared with download managers",
+        "heading": "Compared with torrent apps (LibreTorrent, BiglyBT, Flud)",
         "body": [
-          "1DM+, Advanced Download Manager (ADM) and Free Download Manager (FDM) handle links and torrents, with browsers, scheduling and speed controls. 1DM+ is listed as ad free. ADM's Play listing says it contains ads and in-app purchases. FDM is a download manager and, according to its developer, not a full web browser.",
-          "All three are closed source. Maglev is open source, and it adds an ad-free browser that saves streams and an optional assistant. ADM and 1DM+ also list real-time speed changes, and FDM lists traffic controls, so compare the speed options if that matters to you."
+          "LibreTorrent, BiglyBT and Flud are dedicated BitTorrent clients. LibreTorrent is GPL-3.0 on F-Droid with BitTorrent 2.0, WebTorrent, .torrent creation, Atom/RSS auto-downloading and an Android TV/tablet UI. BiglyBT adds swarm merging, v2 torrents, Android TV Leanback UI and desktop remote control. Flud offers sequential downloads, VPN interface binding, proxy and IP filtering, RSS feeds and a two-pane tablet UI (with ads unless removed via IAP).",
+          "Maglev lacks BitTorrent v2-only magnets, .torrent file creation and tablet/TV layouts. In return, it adds 40+ source torrent search (with Jackett/Prowlarr and Watches), multi-part HTTP downloads, video-site links, an ad-blocking browser and 21-source subtitles."
         ]
       },
       {
-        "heading": "Compared with video downloaders",
+        "heading": "Compared with download managers (1DM+, ADM, FDM)",
         "body": [
-          "Seal and YTDLnis are open source Android front ends for yt-dlp. They can download from many sites, including YouTube, and they offer format choices and editing tools. NewPipe is an open source YouTube client that can save videos and audio.",
-          "Maglev also uses yt-dlp for video links, so you can paste or share a YouTube, X or Instagram link and pick a quality. Seal and YTDLnis are built only for video sites, with format choices and editing tools. Maglev also saves HLS and DASH streams from pages you open in its browser, with a quality and audio language choice, which the video downloaders here do not list.",
-          "If video sites are all you need, Seal or YTDLnis are built for it. If you also want files and torrents in the same app, use Maglev."
+          "1DM+, ADM and FDM are mature closed-source download managers for HTTP links and torrents. 1DM+ (paid, ad free) offers up to 32-part acceleration, batch .txt link import, an ad-block browser with userscripts, custom DNS and an overlay PiP player. ADM offers 16-part downloads, connection profiles, batch .txt import and a home-screen widget (with ads/IAP). FDM focuses on multi-section links, torrents and traffic balancing with no ads and no data collected.",
+          "Maglev uses up to 8 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 21-source subtitle lookup."
         ]
       },
       {
-        "heading": "Privacy and ads",
+        "heading": "Privacy and distribution",
         "body": [
-          "Maglev has no ads SDK and no analytics. Its browser blocks ads and trackers with a built-in list of over 42,000 domains that you can update in Settings. It contacts only the sites you open, the sources you search, the block-list addresses and OpenRouter when you use the assistant.",
-          "BiglyBT says it is ad-free, and 1DM+ says it is ad free. Flud and ADM say on their Play pages that they contain ads. The other apps show no ads label on their F-Droid or Play listings. On data, F-Droid flags BiglyBT for tracking, and the Play pages of Flud, 1DM+ and ADM declare some data collection or sharing."
-        ]
-      },
-      {
-        "heading": "When another app is the better pick",
-        "body": [
-          "Pick Seal, YTDLnis or NewPipe if you mainly want YouTube or music from YouTube and want their extra video options. Pick LibreTorrent or BiglyBT if you want a torrent client with nothing else. Pick 1DM+ or ADM if you want a closed source download manager and do not mind its ads or purchases. Pick FDM if you want a desktop-style manager that also runs on Android.",
-          "Maglev is not on Google Play yet, so you install it from GitHub Releases or with Obtainium."
+          "Maglev, Seal, YTDLnis, NewPipe and LibreTorrent are open source under GPL-3.0 with no ads and no tracking. 1DM+ and FDM are closed source without ads (FDM declares no data collected; 1DM+ notes device IDs on Play). Flud and ADM show ads in their free Play builds.",
+          "Maglev is not on Google Play or F-Droid yet; install it from GitHub Releases, Obtainium or the Orion Store."
         ]
       }
     ],
     "faq": [
       {
-        "q": "Is Maglev a good alternative to 1DM?",
-        "a": "Yes, if you want links, torrents and web videos in one free app. Both Maglev and 1DM+ have no ads, scheduling and Wi-Fi-only downloads. The difference: Maglev is open source and also saves DASH and AES-128 HLS streams, while 1DM+ is closed source."
+        "q": "Should I pick Seal or YTDLnis over Maglev for YouTube?",
+        "a": "Pick Seal or YTDLnis if you mostly download from YouTube and want SponsorBlock, full embedded metadata, video editing (in YTDLnis) or custom yt-dlp commands. Pick Maglev if you also want torrents, multi-part web files, browser stream capture and external subtitles in one app."
       },
       {
-        "q": "Is Maglev a good LibreTorrent alternative?",
-        "a": "Yes, if you want torrents with RSS and file selection. Maglev also downloads links, including video links, and searches 40 built-in sources. LibreTorrent is a dedicated torrent client, and it has been around longer."
+        "q": "Is Maglev a good alternative to 1DM+ or ADM?",
+        "a": "Yes, if you want an open-source, ad-free app that handles links, torrents, browser streams and video sites. 1DM+ and ADM support more parts (32 and 16 vs 8) and .txt link import, and both are on Google Play. Maglev adds yt-dlp video links, DASH and AES-128 HLS capture, torrent search and subtitles."
       },
       {
-        "q": "Can Maglev download YouTube videos like Seal or YTDLnis?",
-        "a": "Yes. Maglev uses yt-dlp, like Seal and YTDLnis. Paste or share the link and pick a quality. Seal and YTDLnis are built only for video sites and have more video options. Maglev also does torrents and files."
+        "q": "Is Maglev a good LibreTorrent or Flud alternative?",
+        "a": "Yes, if you want torrents alongside web files, video links and built-in torrent search. If you only want torrents and need BitTorrent 2.0, .torrent creation, F-Droid or a tablet/TV layout, LibreTorrent or Flud is the better fit."
       },
       {
-        "q": "Does Maglev have ads, and do the other apps?",
-        "a": "No, Maglev has no ads. Flud and ADM say on their Google Play pages that they contain ads. BiglyBT and 1DM+ say they are ad free, and the other apps show no ads label on their store pages."
+        "q": "Which app has ads or tracking?",
+        "a": "Maglev, Seal, YTDLnis, NewPipe and LibreTorrent have no ads and no tracking. Flud and ADM contain ads (with paid options to remove them). 1DM+ is ad free for $3.99 (free 1DM has ads), and BiglyBT flags tracking on F-Droid."
       },
       {
         "q": "Can Maglev save HLS and DASH streams?",
-        "a": "Yes, Maglev saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption. You pick the quality and audio language, and it joins the pieces into one file. It cannot save live streams or DRM-protected video."
-      },
-      {
-        "q": "Which app should I choose if I only want torrents?",
-        "a": "LibreTorrent or BiglyBT is a good pick if you only download torrents. Both are open source. Maglev works for torrents too, but it is built for links, streams and torrents together."
+        "a": "Yes. Maglev saves on-demand HLS (including AES-128) and DASH streams from its browser with quality and audio language selection. Live streams and DRM-protected video are not supported."
       }
     ]
   },
   "alternatives": [
     {
-      "slug": "1dm-alternative",
-      "app": "1dm",
-      "title": "Maglev as an alternative to 1DM+",
-      "description": "Maglev and 1DM+ both download links and torrents with no ads. Maglev is open source, saves DASH streams and reads video links from YouTube, X and Instagram. 1DM+ is on Google Play.",
-      "answer": "Maglev and 1DM+ both download links and torrents with no ads. Maglev is open source under GPL-3.0, reads video links from YouTube, X and Instagram, saves DASH streams as well as HLS, and searches torrent sites from one box. 1DM+ is on Google Play, and Maglev is not there yet.",
-      "sections": [
-        {
-          "heading": "What is the same",
-          "body": [
-            "Both apps download links and torrents. Both have a browser with an ad blocker, both schedule downloads, both limit speed and both keep downloads running in the background with a notification. 1DM+'s Play page calls the app ad free. Maglev's browser blocks ads and trackers before they load, using a list of over 42,000 domains.",
-            "Both apps open magnet links for torrents."
-          ]
-        },
-        {
-          "heading": "What Maglev does that 1DM+'s page does not list",
-          "body": [
-            "Maglev is open source, under GPL-3.0, so you can read the code. 1DM+'s Play page does not say it is open source.",
-            "Maglev saves DASH streams, and HLS streams with standard AES-128 encryption. 1DM+'s Play page says it supports HLS websites and does not mention DASH or AES-128. You pick the quality and audio language, and Maglev joins the pieces into one file.",
-            "One search box asks more than 40 public torrent sources at once and merges results that point to the same torrent. Results from sources known for fake uploads carry a warning. You can add your own Jackett or Prowlarr indexer. Maglev can also follow a show from search and add RSS feeds, so new episodes download by rule. 1DM+'s Play page lists none of these.",
-            "Maglev has a setting to download only over a VPN, and it opens a finished download's folder in one tap.",
-            "Maglev finds subtitles for videos you have downloaded, from 21 free sources, and saves one next to the video. 1DM+'s Play page does not list subtitles.",
-            "Maglev's browser blocks known crypto-mining scripts and opens pages over HTTPS when the site supports it. 1DM+'s Play page does not list either. Maglev's backup also holds your settings, search sources, torrents and downloads in one file, and 1DM+'s page lists only exporting download links."
-          ]
-        },
-        {
-          "heading": "When 1DM+ is the better choice",
-          "body": [
-            "Pick 1DM+ if you want an app from Google Play. It installs and updates through the store. Maglev is installed from GitHub Releases or with Obtainium, and its README lists a Google Play build as something still to come.",
-            "Pick 1DM+ if you already use it and only need links, torrents and a browser. It covers those, and you may not need the search and feeds that Maglev adds."
-          ]
-        },
-        {
-          "heading": "How to switch",
-          "body": [
-            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest). Most phones need the arm64-v8a file. You can also add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium) so new versions install as they come out.",
-            "To add a torrent, open a magnet link or a .torrent file from your browser, a chat app, the clipboard or a share. Maglev shows every file in it, and you pick the ones you want before you tap Start.",
-            "Finished files land in Download/Maglev, where any file manager can find them."
-          ]
-        }
-      ],
-      "faq": [
-        {
-          "q": "Is Maglev free like 1DM?",
-          "a": "Yes. Maglev is free software under the GNU General Public License v3.0 and has no ads. The 1DM+ Play page calls the app free and says a paid version exists."
-        },
-        {
-          "q": "Does Maglev have ads?",
-          "a": "No. The app has no ads. Its built-in browser also blocks ads and trackers on the pages you open."
-        },
-        {
-          "q": "Can Maglev download YouTube videos like 1DM+?",
-          "a": "Yes. Maglev reads YouTube links with yt-dlp: paste or share the link and pick a quality. The 1DM+ Play page says YouTube downloads are not supported."
-        },
-        {
-          "q": "Is Maglev on Google Play?",
-          "a": "Not yet. Install it from GitHub Releases or with Obtainium. The README lists a Google Play build among the things still to come."
-        },
-        {
-          "q": "Can Maglev save DASH streams?",
-          "a": "Yes. Maglev saves on-demand DASH streams and HLS streams, including HLS with standard AES-128 encryption. It cannot save live streams or DRM-protected video."
-        }
-      ]
-    },
-    {
-      "slug": "adm-alternative",
-      "app": "adm",
-      "title": "Maglev as an alternative to ADM",
-      "description": "Maglev and ADM both download links and torrents with a browser. Maglev has no ads and is open source. ADM's Play listing says it contains ads.",
-      "answer": "Maglev and ADM both download links and torrents, with a browser and a battery cut-off. ADM's Play listing says it contains ads and in-app purchases. Maglev has no ads, and its code is open under GPL-3.0.",
-      "sections": [
-        {
-          "heading": "What is the same",
-          "body": [
-            "Both apps download links with pause and resume, run torrents, and have a browser. Both keep downloads going in the background with a notification, and both can pause when the battery is low.",
-            "Both can pick the files inside a torrent and schedule downloads."
-          ]
-        },
-        {
-          "heading": "What Maglev adds",
-          "body": [
-            "Maglev has no ads and no in-app purchases. ADM's Play listing says it contains both. Maglev's browser blocks ads and trackers before they load. ADM's page describes a browser but does not mention ad blocking.",
-            "Maglev lists the videos and files a page plays, so you can pick one to save. ADM's page says it has an advanced media downloader, but it does not say how that downloader finds files.",
-            "Maglev saves HLS and DASH streams as one file after you pick the quality and audio language. ADM's page does not list either.",
-            "One Maglev search box covers more than 40 public torrent sources and merges duplicates. ADM's page does not list a torrent search. Maglev also opens a finished download's folder, which ADM's page does not list. ADM's page lists opening the completed download.",
-            "Maglev finds subtitles for videos you have downloaded, from 21 free sources, and saves one next to the video. ADM's page does not list subtitles.",
-            "Maglev's browser blocks known crypto-mining scripts and opens pages over HTTPS when the site supports it. ADM's page does not list either."
-          ]
-        },
-        {
-          "heading": "When ADM is the better choice",
-          "body": [
-            "Pick ADM if you want an app from Google Play. It installs and updates through the store, and Maglev is installed from GitHub Releases or with Obtainium.",
-            "ADM's page lists a home-screen widget. Maglev's README lists a Quick Settings tile."
-          ]
-        },
-        {
-          "heading": "How to switch",
-          "body": [
-            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), or add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium) so updates arrive on their own.",
-            "Paste a link into Maglev, or share it to Maglev from any app. Torrents can be opened from a .torrent file or a magnet link in the same way.",
-            "Finished files land in Download/Maglev. From a finished item you can tap Open, Share or Open folder."
-          ]
-        }
-      ],
-      "faq": [
-        {
-          "q": "Does Maglev have ads, unlike ADM?",
-          "a": "No. ADM's Play listing says it contains ads. Maglev has no ads, and its browser blocks ads and trackers on the pages you open."
-        },
-        {
-          "q": "Is ADM free, and is Maglev free?",
-          "a": "Maglev is free software with no ads and nothing to buy. ADM's Play listing says it is free with ads and that a Pro version exists."
-        },
-        {
-          "q": "Can Maglev save videos from a web page like ADM?",
-          "a": "Yes, for the videos and files a page plays or links to. Maglev saves HLS and DASH streams as one file. It cannot save DRM-protected video or live streams."
-        },
-        {
-          "q": "Is Maglev on Google Play?",
-          "a": "Not yet. Install it from GitHub Releases or with Obtainium."
-        }
-      ]
-    },
-    {
-      "slug": "libretorrent-alternative",
-      "app": "libretorrent",
-      "title": "Maglev as an alternative to LibreTorrent",
-      "description": "Maglev runs torrents like LibreTorrent, and both are open source. Maglev also downloads video links and files, and searches torrent sources in one box.",
-      "answer": "Maglev runs torrents the way LibreTorrent does, and both are open source under GPL-3.0 with no ads. Maglev also downloads video links and files, and searches torrent sources in one box. LibreTorrent's pages do not list web file downloads or a browser.",
-      "sections": [
-        {
-          "heading": "What is the same",
-          "body": [
-            "Both apps open magnet links and .torrent files, let you pick files inside a torrent, and follow RSS feeds with rules. Both have a Wi-Fi only setting, speed limits and a schedule. Both are free software under GPL-3.0 and have no ads.",
-            "LibreTorrent is on F-Droid, and its F-Droid listing flags no ads and no tracking."
-          ]
-        },
-        {
-          "heading": "What Maglev adds",
-          "body": [
-            "Maglev downloads links with pause, resume and retry that survive a restart. LibreTorrent's pages describe HTTP support only for links to .torrent files.",
-            "Maglev has a built-in browser that lists the videos and files on a page, and it saves HLS and DASH streams as one file. LibreTorrent's pages do not list either.",
-            "One search box covers more than 40 public torrent sources, and Maglev can follow a show from the results. LibreTorrent's pages do not list a torrent search.",
-            "Maglev can download only over a VPN and pauses on low battery. LibreTorrent's pages do not list a VPN option. LibreTorrent's pages mention battery settings but do not say what they do.",
-            "Maglev finds subtitles for the videos in a torrent or a link download, from 21 free sources, and saves one next to the video. LibreTorrent's pages do not list subtitles.",
-            "Maglev's backup holds your settings, search sources, torrents and downloads in one file. LibreTorrent's pages list a backup of RSS channels only. Search also has a size range slider; LibreTorrent's pages do not list a torrent search."
-          ]
-        },
-        {
-          "heading": "When LibreTorrent is the better choice",
-          "body": [
-            "Pick LibreTorrent if you only download torrents and want a client that does only that. Its F-Droid listing describes it as a full-featured torrent client with RSS, scheduling and file selection.",
-            "Pick LibreTorrent if you want to install from F-Droid. The Maglev README lists GitHub Releases and Obtainium as the ways to install it."
-          ]
-        },
-        {
-          "heading": "How to switch",
-          "body": [
-            "Open a magnet link or a .torrent file from your browser, a chat app, the clipboard or a share, and Maglev adds it. Choose the files you want and the one to download first, then tap Start. Maglev shows how much space will be left before you start.",
-            "Downloads land in Download/Maglev. Seeding stops at the ratio or time you set. You can edit trackers, copy a magnet link or save the .torrent file from the torrent's page."
-          ]
-        }
-      ],
-      "faq": [
-        {
-          "q": "Is Maglev a good LibreTorrent alternative?",
-          "a": "Yes, if you want torrents together with links and videos in one app. If you only want torrents, LibreTorrent is a good pick, and it is on F-Droid."
-        },
-        {
-          "q": "Does Maglev support magnet links?",
-          "a": "Yes. You can open a magnet link from your browser, a chat app, the clipboard or a share."
-        },
-        {
-          "q": "Does Maglev have RSS feeds?",
-          "a": "Yes. Add any RSS feed, and Maglev adds new episodes that match your rules. You can also follow a show from Search."
-        },
-        {
-          "q": "Does Maglev seed torrents?",
-          "a": "Yes. Seeding stops at the ratio or time you set."
-        },
-        {
-          "q": "Is Maglev free?",
-          "a": "Yes. Maglev is free software under the GNU General Public License v3.0, with no ads."
-        }
-      ]
-    },
-    {
-      "slug": "flud-alternative",
-      "app": "flud",
-      "title": "Maglev as an alternative to Flud",
-      "description": "Maglev and Flud both run torrents with RSS feeds and file selection. Maglev has no ads. Flud's Google Play listing says it contains ads and in-app purchases.",
-      "answer": "Maglev and Flud both run torrents, with magnet links, RSS feeds and file selection. Maglev has no ads, and Flud's Google Play listing says it contains ads and in-app purchases. Maglev is open source. Flud's Play page does not say it is.",
-      "sections": [
-        {
-          "heading": "What is the same",
-          "body": [
-            "Both apps open magnet links and .torrent files, let you choose files inside a torrent, and download new items from RSS feeds. Both have a Wi-Fi only setting and a light and dark theme.",
-            "Flud's Play page lists sequential downloads. Maglev lets you start a video before the whole file has arrived."
-          ]
-        },
-        {
-          "heading": "What Maglev adds",
-          "body": [
-            "Maglev downloads links with pause and resume. Flud's Play page does not list plain web downloads.",
-            "Maglev has a browser that blocks ads and trackers, lists the videos and files a page plays, and saves HLS and DASH streams as one file. Flud's page lists none of these.",
-            "Maglev has speed limits for everything or for one download, and a schedule for when downloads run or slow down. Flud's Play page says there are no speed limits on downloads or uploads, and it does not list a schedule.",
-            "One Maglev search box covers more than 40 public torrent sources. Flud's page does not list a torrent search.",
-            "Maglev finds subtitles for the videos in a torrent or a link download, from 21 free sources, and saves one next to the video. Flud's page does not list subtitles.",
-            "Maglev's backup holds your settings, search sources, torrents and downloads in one file, and Search has a size range slider. Flud's page lists neither."
-          ]
-        },
-        {
-          "heading": "When Flud is the better choice",
-          "body": [
-            "Pick Flud if you want an app from Google Play. Flud updates through Google Play. Maglev is installed from GitHub Releases or with Obtainium, and its README lists a Google Play build as something still to come.",
-            "Pick Flud if you already use it, ads do not bother you, and you only download torrents. For torrents with RSS, file selection and Wi-Fi only downloads, both apps do the job."
-          ]
-        },
-        {
-          "heading": "How to switch",
-          "body": [
-            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), or add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium).",
-            "Open a magnet link or a .torrent file from your browser or a share, and Maglev shows every file in it. Pick the ones you want, then tap Start. Turn on the Wi-Fi only option if you want downloads to wait for Wi-Fi.",
-            "Finished files land in Download/Maglev."
-          ]
-        }
-      ],
-      "faq": [
-        {
-          "q": "Does Maglev have ads, unlike Flud?",
-          "a": "No. Flud's Google Play listing says it contains ads. Maglev has no ads."
-        },
-        {
-          "q": "Does Maglev have RSS feeds like Flud?",
-          "a": "Yes. Add any RSS feed, and Maglev adds new episodes that match your rules."
-        },
-        {
-          "q": "Can Maglev wait for Wi-Fi?",
-          "a": "Yes. Wi-Fi only is one of the settings in Maglev's README."
-        },
-        {
-          "q": "Is Maglev on Google Play?",
-          "a": "Not yet. Install it from GitHub Releases or with Obtainium."
-        }
-      ]
-    },
-    {
       "slug": "seal-alternative",
       "app": "seal",
-      "title": "Maglev as an alternative to Seal",
-      "description": "Looking for a Seal alternative? Maglev is a free, open-source Android yt-dlp downloader that also runs torrents, web files and browser streams.",
-      "answer": "Yes, Maglev is a good Seal alternative if you also want torrents and web files. Both are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Seal only does yt-dlp, and its stable build also runs on Android 5 and 6.",
+      "homeGroups": ["Video downloading"],
+      "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
+      "title": "Maglev vs Seal: honest comparison",
+      "description": "Honest comparison of Maglev and Seal. Both are GPL-3.0 Android yt-dlp apps with no ads. Seal excels at SponsorBlock, metadata and templates; Maglev adds torrents and web files.",
+      "answer": "Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.",
       "sections": [
+        {
+          "heading": "Where Seal is stronger",
+          "body": [
+            "Seal is built purely around yt-dlp and Material Design 3, and it goes further than Maglev on the dedicated video-downloader extras. Both read playlists and save MP3. Seal downloads full playlists in one tap (with range selection), converts audio to MP3 or M4A with bitrate limits, embeds metadata and cover thumbnails via mutagen, downloads and embeds soft subtitles from the video site, skips or marks SponsorBlock segments, splits chapters, supports cookies sign-in and cookies.txt, runs custom yt-dlp command templates, and uses embedded aria2c.",
+            "Seal's current stable release (1.13.1) also runs on Android 5.0 and later and is available directly on F-Droid. Maglev requires Android 7.0+ and is installed from GitHub Releases, Obtainium or the Orion Store."
+          ]
+        },
         {
           "heading": "What is the same",
           "body": [
-            "Both apps are open source under GPL-3.0, have no ads, no tracking and no in-app purchases, and need no account. Both use yt-dlp to fetch video and audio from supported sites, show download progress in a notification, can limit download speed, can hold downloads until you are on Wi-Fi, have a dark theme, and can check for updates outside a store."
+            "Both apps are GPL-3.0 open source, free, have no ads, no tracking and no in-app purchases, and need no account. Both use yt-dlp on the phone for YouTube and other video sites, let you pick video quality or audio-only before starting, show background progress notifications, support rate limits, Wi-Fi-only rules and dark themes, and update outside a store on GitHub builds."
           ]
         },
         {
           "heading": "What Maglev adds",
           "body": [
-            "Maglev downloads torrents and magnet links with file selection, sequential video playback, RSS auto-download rules, and ratio or time seeding limits. Seal does not list torrent or magnet support.",
-            "Maglev downloads plain HTTP and HTTPS file links with pause, resume, and multi-part connections. Seal does not list plain file downloads.",
-            "Maglev includes a built-in browser that blocks ads, trackers, and crypto-mining scripts before they load, lists the videos and files on a page, and saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices. Seal opens a web page only to sign in and make cookies. It does not list a general browser or browser stream capture.",
-            "One search box in Maglev asks 40+ public torrent sources at once, merges duplicates, warns on fake-upload sources, and accepts Jackett or Prowlarr indexers. Maglev also has 21 free subtitle sources for saved videos (two broad ones on by default, regional ones you switch on), download scheduling, and VPN-only and low-battery rules. Seal's README lists embedding subtitles from the video site itself, not a subtitle search for saved videos. Seal backs up download history and command templates, while Maglev's backup also holds settings, search sources and torrents."
-          ]
-        },
-        {
-          "heading": "When Seal is the better choice",
-          "body": [
-            "Pick Seal if you run Android 5 or Android 6. Seal's current stable build (1.13.1) lists Android 5.0 and later, while Maglev requires Android 7.0 or later.",
-            "Pick Seal if you want to install from F-Droid, prefer a Material You dynamic theme, or only need yt-dlp features such as playlist one-click downloads, embedding metadata and thumbnails with mutagen, embedded aria2c, and custom yt-dlp command templates."
+            "Maglev handles torrents and magnet links via Rust librqbit with file selection, sequential playback, moving files mid-download and RSS auto-download rules.",
+            "Maglev downloads plain HTTP/HTTPS files in up to 8 concurrent parts with pause, resume, auto-retry and expired-link refreshing.",
+            "Maglev includes an ad-blocking browser that saves on-demand HLS (including AES-128) and DASH streams from general websites with quality and audio language choices.",
+            "Maglev searches 40+ public torrent sources (with Jackett/Prowlarr support and Watches) and searches 21 external subtitle sources for saved videos and torrents."
           ]
         },
         {
           "heading": "How to switch",
           "body": [
-            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), or get it from the Orion Store.",
-            "Share any video link to Maglev or paste it with +, pick a quality, and downloads save into Download/Maglev."
+            "If you want one app for video links, web files and torrents, download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Share or paste a link, pick a quality, and files land in Download/Maglev."
           ]
         }
       ],
       "faq": [
         {
-          "q": "Is there a Seal alternative that downloads torrents?",
-          "a": "Yes. Maglev downloads torrents and magnet links as well as yt-dlp video links and plain web files. Seal is built for yt-dlp video and audio sites and does not list torrent or magnet support."
+          "q": "What does Seal do that Maglev doesn't?",
+          "a": "Seal supports full playlists, MP3/M4A audio conversion, SponsorBlock, embedding metadata and cover thumbnails, site captions, cookies sign-in, custom yt-dlp command templates, aria2c, F-Droid builds and Android 5.0+."
         },
         {
-          "q": "Can Maglev download YouTube videos like Seal?",
-          "a": "Yes. Maglev uses yt-dlp like Seal. Paste or share a link and pick a quality. Maglev does not save live streams yet."
+          "q": "What does Maglev do that Seal doesn't?",
+          "a": "Maglev adds torrents and magnet links, multi-part web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 21-source subtitle lookup for saved videos."
         },
         {
-          "q": "Is Maglev open source like Seal?",
-          "a": "Yes. Maglev and Seal are both free software under GPL-3.0, with no ads and no tracking."
+          "q": "Can Maglev download YouTube videos and audio like Seal?",
+          "a": "For single videos, yes: Maglev shows up to 8 qualities plus Audio only using yt-dlp on your phone. Like Seal, Maglev reads playlists and saves MP3, and it adds sign-in for videos that need your account. Seal adds SponsorBlock and custom yt-dlp commands."
         },
         {
-          "q": "Is Maglev on F-Droid like Seal?",
-          "a": "Not yet. Maglev installs from GitHub Releases, Obtainium or the Orion Store. Seal is on F-Droid and GitHub Releases."
+          "q": "Are both Seal and Maglev open source with no ads?",
+          "a": "Yes. Both are licensed under GPL-3.0 with no ads and no tracking."
         },
         {
-          "q": "Does Maglev run on the same Android versions as Seal?",
-          "a": "Not quite. Maglev needs Android 7.0 or later. Seal's current stable build (1.13.1) lists Android 5.0 or later."
+          "q": "Which Android versions do Seal and Maglev support?",
+          "a": "Seal's stable 1.13.1 release supports Android 5.0 and up. Maglev requires Android 7.0 or later."
         }
       ]
     },
     {
       "slug": "ytdlnis-alternative",
       "app": "ytdlnis",
-      "title": "Maglev as an alternative to YTDLnis",
-      "description": "Looking for a YTDLnis alternative? Maglev is a free, open-source Android yt-dlp downloader that also runs torrents, web files and browser streams.",
-      "answer": "Yes, Maglev is a good YTDLnis alternative if you also want torrents and web files. Both are free, GPL-3.0 Android 7+ apps with no ads that use yt-dlp. YTDLnis has more video editing and yt-dlp tools; Maglev puts video, files and torrents in one app.",
+      "homeGroups": ["Video downloading"],
+      "groupOrder": ["Video downloading", "Control", "Price and privacy", "Link downloading", "Browser and streams", "Torrent client"],
+      "title": "Maglev vs YTDLnis: honest comparison",
+      "description": "Honest comparison of Maglev and YTDLnis. Both are GPL-3.0 Android 7+ yt-dlp apps with no ads. YTDLnis has editing and a terminal; Maglev adds torrents and web files.",
+      "answer": "Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.",
       "sections": [
+        {
+          "heading": "Where YTDLnis is stronger",
+          "body": [
+            "YTDLnis is packed with yt-dlp and media-editing tools that Maglev does not have. YTDLnis bulk-edits playlists, processes .txt files of links or queries, watches channels and playlists, cuts and crops videos, splits by chapters, removes or marks SponsorBlock segments, embeds or burns in site subtitles, embeds metadata and cropped thumbnails, fetches synced lyrics from lrclib.net, signs in with cookies and YouTube PO tokens, includes a full bash terminal with Python/FFmpeg/aria2c, runs custom command templates, and integrates with Tasker.",
+            "YTDLnis is also on F-Droid and IzzyOnDroid. Maglev installs from GitHub Releases, Obtainium or the Orion Store."
+          ]
+        },
         {
           "heading": "What is the same",
           "body": [
-            "Both apps run on Android 7.0 and later, are open source under GPL-3.0 with no ads and no tracking, and use yt-dlp to download video and audio. Both support scheduling, backup and restore, speed limits, Wi-Fi-only downloads, a dark theme, notifications for running downloads, and self-updates on GitHub builds."
+            "Both apps support Android 7.0 and later, are GPL-3.0 open source with no ads and no tracking, and use yt-dlp on the phone for YouTube and other video platforms. Both offer quality selection, scheduling, backup and restore, speed limits, Wi-Fi-only rules, dark/OLED themes, Android 16 live notifications and self-updates on GitHub builds."
           ]
         },
         {
           "heading": "What Maglev adds",
           "body": [
-            "Maglev runs torrents and magnet links with file selection, RSS auto-download rules, and sequential playback before a download finishes. YTDLnis does not list torrent or magnet support.",
-            "Maglev downloads plain HTTP and HTTPS file links with pause, resume, and multi-part transfers. YTDLnis does not list plain file downloads.",
-            "Maglev includes an ad-blocking browser that lists videos and files on a page and saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices. YTDLnis includes a browser for logging in to fetch cookies, not a general ad-blocking browser or stream capturer.",
-            "Maglev searches 40+ public torrent sources from one box (with Jackett and Prowlarr support), has 21 free subtitle sources for saved videos (two broad ones on by default, regional ones you switch on), and adds VPN-only and low-battery rules. YTDLnis lists embedding and burning subtitles offered by the video site itself, not searching subtitle sites for existing files."
-          ]
-        },
-        {
-          "heading": "When YTDLnis is the better choice",
-          "body": [
-            "Pick YTDLnis if you mainly download from video sites and want its media editing and power-user tools: cutting and cropping videos, splitting by chapters, SponsorBlock removal, synced lyrics from lrclib.net, an interactive bash terminal with FFmpeg and Python, custom yt-dlp command templates, and Tasker intents.",
-            "Pick YTDLnis if you want to install from F-Droid or IzzyOnDroid. Maglev installs from GitHub Releases, Obtainium or the Orion Store."
+            "Maglev downloads torrents and magnet links with file selection, sequential video playback, moving files mid-download and RSS auto-download rules.",
+            "Maglev downloads plain HTTP/HTTPS web files in up to 8 parts with pause, resume, auto-retry and expired-link refreshing.",
+            "Maglev has an ad-blocking browser that saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices.",
+            "Maglev searches 40+ public torrent sources from one box (plus Jackett/Prowlarr) and searches 21 external subtitle sources for saved videos and torrents."
           ]
         },
         {
           "heading": "How to switch",
           "body": [
-            "Download the APK for your phone from the [Maglev releases page](https://github.com/Kaos599/Maglev/releases/latest), add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), or get it from the Orion Store.",
-            "Share any link or .torrent file to Maglev, or browse inside the app to capture page files and streams into Download/Maglev."
+            "Download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Share or paste a link or .torrent file and downloads save into Download/Maglev."
           ]
         }
       ],
       "faq": [
         {
-          "q": "Does Maglev work like YTDLnis?",
-          "a": "For video links, yes. Maglev uses yt-dlp like YTDLnis: share or paste a link and pick a quality. It does not have YTDLnis editing tools such as video cutting, cropping, SponsorBlock removal or a terminal."
-        },
-        {
-          "q": "Is there a YTDLnis alternative that downloads torrents?",
-          "a": "Yes. Maglev downloads torrents and magnet links, plain web files and yt-dlp video links. YTDLnis does not list torrent or magnet support."
-        },
-        {
           "q": "What does YTDLnis have that Maglev does not?",
-          "a": "YTDLnis includes video cutting and cropping, chapter splitting, SponsorBlock removal, synced lyrics lookup, an in-app bash terminal, custom yt-dlp command templates, Tasker intents, and F-Droid and IzzyOnDroid builds."
+          "a": "YTDLnis supports playlists, .txt link lists, audio conversion, video cutting and cropping, chapter splitting, SponsorBlock, synced lyrics from lrclib.net, cookies sign-in, a built-in bash terminal, custom yt-dlp templates, Tasker intents, and F-Droid/IzzyOnDroid builds."
         },
         {
-          "q": "Is Maglev open source like YTDLnis?",
-          "a": "Yes. Maglev and YTDLnis are both free software under GPL-3.0, with no ads and no tracking."
+          "q": "What does Maglev have that YTDLnis does not?",
+          "a": "Maglev adds torrents and magnet links, multi-part plain web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 21-source subtitle lookup for saved videos."
         },
         {
-          "q": "Which Android versions do Maglev and YTDLnis support?",
-          "a": "Both support Android 7.0 and later."
+          "q": "Does Maglev download YouTube videos like YTDLnis?",
+          "a": "For single videos, yes: share or paste a link and pick from up to 8 qualities or Audio only. Maglev also reads playlists and signs in for videos that need your account. YTDLnis adds video cutting and custom yt-dlp templates."
+        },
+        {
+          "q": "Are both YTDLnis and Maglev open source?",
+          "a": "Yes. Both are GPL-3.0 open source with no ads and no tracking."
+        },
+        {
+          "q": "Which Android versions do both apps support?",
+          "a": "Both require Android 7.0 or later."
+        }
+      ]
+    },
+    {
+      "slug": "libretorrent-alternative",
+      "app": "libretorrent",
+      "homeGroups": ["Torrent client"],
+      "groupOrder": ["Torrent client", "Control", "Price and privacy", "Link downloading", "Video downloading", "Browser and streams"],
+      "title": "Maglev vs LibreTorrent: honest comparison",
+      "description": "Honest comparison of Maglev and LibreTorrent. Both are GPL-3.0 Android torrent clients with no ads. LibreTorrent adds BT v2, torrent creation and Android TV; Maglev adds web files, videos and search.",
+      "answer": "Both Maglev and LibreTorrent are free, GPL-3.0 Android torrent clients with no ads, file selection, moving files mid-download and RSS feeds. LibreTorrent is a pure BitTorrent client with BitTorrent 2.0, WebTorrent, .torrent creation and Android TV. Maglev adds multi-part web downloads, yt-dlp video links, an ad-blocking browser and 40+ source search.",
+      "sections": [
+        {
+          "heading": "Where LibreTorrent is stronger",
+          "body": [
+            "LibreTorrent is a mature, dedicated torrent client built on libtorrent4j. It supports BitTorrent 2.0 (BEP 52) and WebTorrent, lets you create .torrent files on your phone, supports HTTP and peer/tracker proxies, and includes dedicated tablet and Android TV layouts plus 35+ translations.",
+            "LibreTorrent is also on F-Droid, whereas Maglev installs from GitHub Releases, Obtainium or the Orion Store."
+          ]
+        },
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps are GPL-3.0 open source on Android 7.0+ with no ads and no tracking. Both handle magnet links and .torrent files, pick files inside a torrent, play sequentially while downloading, move files mid-download, load IP blocklists, follow RSS feeds with rules, and offer speed limits, Wi-Fi-only rules and scheduling."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev downloads plain HTTP/HTTPS web files in up to 8 parts with pause, resume, auto-retry and expired-link refreshing.",
+            "Maglev reads video pages from YouTube, Instagram, X, Reddit, Vimeo, TikTok and many more sites with yt-dlp, and has an ad-blocking browser that saves on-demand HLS and DASH streams.",
+            "Maglev searches 40+ public torrent sources in one box (with Jackett/Prowlarr support and Watches) and searches 21 external subtitle sources for saved videos and torrents.",
+            "Maglev also adds VPN-only pause, low-battery/charging-only rules, a Quick Settings tile, full settings/transfer backup and an optional AI assistant."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Open a magnet link or .torrent file, pick the files you want, and downloads land in Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "What does LibreTorrent have that Maglev doesn't?",
+          "a": "LibreTorrent supports BitTorrent 2.0, WebTorrent, creating .torrent files, full tracker/peer proxies, Android TV and tablet layouts, and F-Droid."
+        },
+        {
+          "q": "What does Maglev add over LibreTorrent?",
+          "a": "Maglev adds multi-part web file downloads, yt-dlp video links, an ad-blocking browser that saves HLS and DASH streams, 40+ source torrent search, Watches, 21-source subtitles and VPN-only rules."
+        },
+        {
+          "q": "Does Maglev have RSS feeds and IP blocklists like LibreTorrent?",
+          "a": "Yes. Maglev supports RSS feeds with auto-download rules and IP blocklist files in Settings > Network > Advanced."
+        },
+        {
+          "q": "Does Maglev seed torrents?",
+          "a": "Yes, and you can stop seeding automatically at a ratio or time limit."
+        },
+        {
+          "q": "Is Maglev free and open source like LibreTorrent?",
+          "a": "Yes. Both are GPL-3.0 with no ads and no tracking."
+        }
+      ]
+    },
+    {
+      "slug": "flud-alternative",
+      "app": "flud",
+      "homeGroups": ["Torrent client"],
+      "groupOrder": ["Torrent client", "Control", "Price and privacy", "Link downloading", "Video downloading", "Browser and streams"],
+      "title": "Maglev vs Flud: honest comparison",
+      "description": "Honest comparison of Maglev and Flud. Both run torrents on Android with VPN binding, IP blocklists, RSS and file selection. Flud is on Play with ads; Maglev is open source with no ads.",
+      "answer": "Both Maglev and Flud run torrents with magnet links, file selection, moving files mid-download, IP blocklists, VPN protection and RSS feeds. Flud is a dedicated Play Store torrent client with a tablet layout and ads (removable via IAP). Maglev is GPL-3.0 open source with no ads and adds web files, video links, a browser and torrent search.",
+      "sections": [
+        {
+          "heading": "Where Flud is stronger",
+          "body": [
+            "Flud is a dedicated BitTorrent client with a two-pane tablet layout, full proxy support for trackers and peers per connection type, and VPN interface binding that acts as a kill switch if the tunnel drops.",
+            "Flud also installs and updates through Google Play, whereas Maglev is not on Google Play yet."
+          ]
+        },
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps handle magnet links and .torrent files, let you pick files inside a torrent, move files while downloading, fetch pieces sequentially, load IP blocklists, pause when VPN drops, follow RSS feeds with rules, and offer Wi-Fi-only downloads and dark/light themes."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev is GPL-3.0 open source with no ads, no in-app purchases and no analytics. Flud's Play listing notes ads, in-app purchases and data safety collection.",
+            "Maglev adds speed limits and schedules (Flud intentionally runs with no speed limits), low-battery and charging-only rules, and full backup/restore.",
+            "Maglev downloads plain HTTP/HTTPS web files in up to 8 parts, reads video links with yt-dlp, includes an ad-blocking browser that saves HLS and DASH streams, searches 40+ torrent sources, and finds subtitles from 21 sources."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Open magnets or .torrent files directly and save into Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "Does Maglev have ads, unlike Flud?",
+          "a": "No. Maglev is GPL-3.0 open source with no ads and no in-app purchases. Flud's free Google Play version has ads and an IAP to remove them."
+        },
+        {
+          "q": "Does Maglev stop when a VPN drops like Flud?",
+          "a": "Yes. Both apps stop transfers if your VPN disconnects (Flud binds to the VPN interface; Maglev has an Only download over a VPN switch)."
+        },
+        {
+          "q": "Does Flud have anything Maglev doesn't?",
+          "a": "Flud has a two-pane tablet UI, per-connection tracker/peer proxy settings and Google Play distribution."
+        },
+        {
+          "q": "Does Maglev have RSS feeds and Wi-Fi-only rules?",
+          "a": "Yes. Both apps support RSS auto-download rules and Wi-Fi-only downloading."
+        }
+      ]
+    },
+    {
+      "slug": "1dm-alternative",
+      "app": "1dm",
+      "homeGroups": ["Link downloading", "Browser and streams"],
+      "groupOrder": ["Link downloading", "Browser and streams", "Torrent client", "Control", "Price and privacy", "Video downloading"],
+      "title": "Maglev vs 1DM+: honest comparison",
+      "description": "Honest comparison of Maglev and 1DM+. Both download multi-part links, torrents and browser media with no ads. 1DM+ has 32 parts and userscripts; Maglev is open source with yt-dlp and DASH.",
+      "answer": "Both Maglev and 1DM+ download multi-part web links and torrents alongside an ad-blocking browser, with no ads. 1DM+ is a paid closed-source Play Store app with up to 32-part downloads, .txt link import, userscripts and a PiP player. Maglev is free, GPL-3.0 open source and adds yt-dlp video links, DASH/AES-128 streams, torrent search and subtitles.",
+      "sections": [
+        {
+          "heading": "Where 1DM+ is stronger",
+          "body": [
+            "1DM+ is built for heavy HTTP download management: up to 32 simultaneous parts per file, up to 30 concurrent downloads, batch import/export of links from .txt files, MD5 checksum checks, HTTP/authenticated proxies and cloud backup to Google Drive or Dropbox.",
+            "1DM+'s browser also supports userscripts, page translation, autofill password management, custom DNS and an overlay video player with Picture-in-Picture and background play, and installs from Google Play ($3.99, ad free)."
+          ]
+        },
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps have no ads, download web links in multiple parts, refresh expired links, run torrents and magnet links, block ads in a multi-tab browser, catch videos and files on pages, save HLS streams, limit speed, schedule downloads, support Wi-Fi-only rules and run in the background."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev is free and open source under GPL-3.0 with zero tracking. 1DM+ is closed source and notes device IDs in Play data safety.",
+            "Maglev reads YouTube, Instagram, X, Reddit, Vimeo and TikTok video links with yt-dlp (1DM+ states YouTube downloads are not supported).",
+            "Maglev saves DASH (.mpd) and AES-128 encrypted HLS streams with quality and audio language choices, blocks crypto-mining scripts, upgrades pages to HTTPS and holds unrequested pop-ups.",
+            "Maglev lets you pick files inside torrents, follow RSS feeds, search 40+ torrent sources in one box, and find subtitles from 21 sources."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Share or paste links, open magnets or .torrent files, and save to Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "What does 1DM+ have that Maglev doesn't?",
+          "a": "1DM+ supports up to 32 parts per download (vs 8 in Maglev), .txt link-list import/export, userscripts, page translation, custom DNS, PiP overlay playback and Google Play distribution."
+        },
+        {
+          "q": "Can Maglev download YouTube videos unlike 1DM+?",
+          "a": "Yes. Maglev uses yt-dlp for YouTube, Instagram, X, Reddit, Vimeo and TikTok links. 1DM+'s Play listing states YouTube downloads are not supported."
+        },
+        {
+          "q": "Is Maglev free and open source unlike 1DM+?",
+          "a": "Yes. Maglev is GPL-3.0 open source and free with no ads. 1DM+ is closed source ($3.99 on Play; free 1DM shows ads)."
+        },
+        {
+          "q": "Can Maglev save DASH and AES-128 HLS streams?",
+          "a": "Yes. Maglev saves on-demand DASH and HLS streams (including AES-128) with quality and audio language selection."
+        }
+      ]
+    },
+    {
+      "slug": "adm-alternative",
+      "app": "adm",
+      "homeGroups": ["Link downloading", "Browser and streams"],
+      "groupOrder": ["Link downloading", "Browser and streams", "Torrent client", "Control", "Price and privacy", "Video downloading"],
+      "title": "Maglev vs ADM: honest comparison",
+      "description": "Honest comparison of Maglev and ADM. Both download multi-part links and torrents with a browser and battery cut-off. ADM has 16 parts and a widget; Maglev is open source with no ads, adblock and yt-dlp.",
+      "answer": "Both Maglev and ADM download multi-part web links and torrents with a browser, scheduling and a low-battery cut-off. ADM supports 16-part acceleration, .txt link import, connection profiles and a home-screen widget, with ads and in-app purchases. Maglev is GPL-3.0 open source with no ads and adds browser ad blocking, HLS/DASH capture, yt-dlp videos and torrent search.",
+      "sections": [
+        {
+          "heading": "Where ADM is stronger",
+          "body": [
+            "ADM is a veteran download manager on Google Play with up to 16-part downloads, importing link lists from .txt files, per-connection profiles (2G/3G/4G/Wi-Fi), saving different file types to separate folders, real-time speed limit sliders, a floating progress bar and a home-screen widget."
+          ]
+        },
+        {
+          "heading": "What is the same",
+          "body": [
+            "Both apps download HTTP/HTTPS links with pause and resume, run torrents and magnet links with file selection, include a tabbed browser with bookmarks and history, schedule downloads, pause on low battery, back up settings and downloads, and run in the background."
+          ]
+        },
+        {
+          "heading": "What Maglev adds",
+          "body": [
+            "Maglev is GPL-3.0 open source with no ads, no in-app purchases and no tracking. ADM's Play listing notes ads, in-app purchases and third-party data sharing.",
+            "Maglev's browser blocks 42,000+ ad, tracker and crypto-mining domains, holds unrequested pop-ups, upgrades to HTTPS and saves on-demand HLS (including AES-128) and DASH streams with quality and audio choices.",
+            "Maglev reads YouTube, Instagram, X, Reddit, Vimeo and TikTok video links with yt-dlp, searches 40+ torrent sources, follows RSS feeds and finds subtitles from 21 sources."
+          ]
+        },
+        {
+          "heading": "How to switch",
+          "body": [
+            "Download Maglev from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), [Obtainium](https://github.com/ImranR98/Obtainium) or the Orion Store. Share or paste links or .torrent files and save into Download/Maglev."
+          ]
+        }
+      ],
+      "faq": [
+        {
+          "q": "What does ADM have that Maglev doesn't?",
+          "a": "ADM supports up to 16 parts per download (vs 8 in Maglev), .txt link-list import, per-type download folders, a home-screen widget, a floating overlay bar and Google Play updates."
+        },
+        {
+          "q": "Does Maglev have ads, unlike ADM?",
+          "a": "No. Maglev is GPL-3.0 open source with no ads and no in-app purchases. ADM's Play listing says it contains ads and in-app purchases."
+        },
+        {
+          "q": "Can Maglev block ads and save HLS/DASH streams?",
+          "a": "Yes. Maglev's browser blocks ads and trackers and saves on-demand HLS (including AES-128) and DASH streams with quality and audio selection."
+        },
+        {
+          "q": "Is Maglev on Google Play?",
+          "a": "Not yet. Install it from GitHub Releases, Obtainium or the Orion Store."
         }
       ]
     }

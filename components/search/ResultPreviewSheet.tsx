@@ -7,7 +7,7 @@ import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { Button, Sheet } from '../ui';
-import { sharingBadge, sharingWords } from './sharing';
+import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
   name: string;
@@ -100,7 +100,7 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   );
 
   const noun = linkKind === 'file' ? 'link' : 'magnet link';
-  const badge = result ? sharingBadge(result.seeders) : null;
+  const hint = result ? sharingHint(result.seeders) : null;
   const lines: [string, string][] = result
     ? [
         ['Size', result.sizeBytes ? formatBytes(result.sizeBytes) : 'Unknown'],
@@ -118,7 +118,7 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             <Text style={styles.value}>{v}</Text>
           </View>
         ))}
-        {badge ? <Text style={styles.warn}>{badge}. This may be slow or never finish.</Text> : null}
+        {hint ? <Text style={styles.warn}>{hint}</Text> : null}
         <Button label={result?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={result?.added} onPress={onAdd} />
         {linkKind || result?.detailUrl ? (
           <View style={styles.row}>

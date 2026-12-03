@@ -42,6 +42,10 @@ cbc = { version = "=0.1.2", features = ["alloc"] }
 adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # One pointer swap for the engine pages read. Already in the graph through librqbit.
 arc-swap = "1"
+# MP3 for "save sound as MP3". Android lists MP3 as decode-only, so the encoder is LAME (LGPL-2.0-or-later), compiled
+# from its own C source into this library by the `cc` build step in the same NDK run as everything else. Static: the
+# source is public and the licence page in About names it. Pinned exactly: this crate vendors LAME 4.0.
+mp3lame-sys = "=0.2.0"
 
 # reqwest 0.13's `rustls` feature hard-wires rustls-platform-verifier, which on Android needs a JNI
 # init plus a Kotlin companion component. reqwest has no feature to pick another verifier and

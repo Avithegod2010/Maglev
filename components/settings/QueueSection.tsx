@@ -59,7 +59,7 @@ export function QueueSection() {
           onChange={pickCount('maxActiveUploads')}
         />
         <ChipGroup
-          label="Stop waiting for peers after"
+          label="Give up on a stuck torrent after"
           caption="A download that finds no one stops and frees its place. Keep trying brings it back."
           options={PEER_TIMEOUTS}
           value={b.peerTimeoutMins}
@@ -68,7 +68,7 @@ export function QueueSection() {
       </Card>
       <Card>
         <ChipGroup
-          label="Upload until shared ×N"
+          label="Share until I have uploaded N× the size"
           caption="Stop sharing after you upload this many times the size. 1.0 means one full copy."
           options={RATIOS}
           value={b.seedingRatioLimit}

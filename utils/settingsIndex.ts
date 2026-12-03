@@ -14,6 +14,13 @@ export interface SettingEntry {
   section?: string;
   /** Extra words people might type for this setting. */
   keywords: string[];
+  /**
+   * Whole queries (ignoring case, spaces and punctuation) for which this entry is the first result, when several
+   * rows would otherwise tie, such as "folder" (Download folder, not Type folders).
+   */
+  lead?: string[];
+  /** A screen outside app/settings that holds the row, for example '/stats'. Replaces the /settings/<page> route. */
+  route?: string;
 }
 
 const e = (
@@ -23,6 +30,7 @@ const e = (
   pageTitle: string,
   keywords: string[],
   section?: string,
+  extra?: { lead?: string[]; route?: string },
 ): SettingEntry => ({
   id,
   title,
@@ -30,6 +38,7 @@ const e = (
   pageTitle,
   section,
   keywords,
+  ...extra,
 });
 
 export const SETTINGS_INDEX: SettingEntry[] = [
@@ -81,7 +90,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Support Maglev",
     "about",
     "About",
-    ["donate", "sponsor", "sponsors", "support", "tip", "upi", "pay", "money", "github", "free", "ad-free"],
+    ["donate", "sponsor", "sponsors", "support", "tip", "ko-fi", "kofi", "coffee", "upi", "pay", "money", "github", "free", "ad-free"],
   ),
   e(
     "about-crash-log",
@@ -98,7 +107,27 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
 
   // Tips (the deck at app/settings/tips.tsx)
-  e("tips-open", "Tips", "tips", "Tips", ["tips", "help", "how to", "guide", "tutorial", "learn", "what can maglev do"], "App"),
+  e(
+    "tips-open",
+    "Tips",
+    "tips",
+    "Tips",
+    [
+      "tips",
+      "help",
+      "how to",
+      "guide",
+      "tutorial",
+      "learn",
+      "what can maglev do",
+      "change link",
+      "expired link",
+      "link stopped working",
+      "new link",
+      "dead link",
+    ],
+    "App",
+  ),
 
   // Updates (new page)
   e(
@@ -106,8 +135,17 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Check for updates",
     "updates",
     "Updates",
-    ["update", "version", "new version", "upgrade", "latest"],
-    "App",
+    [
+      "update",
+      "version",
+      "new version",
+      "upgrade",
+      "latest",
+      "app update",
+      "new version of maglev",
+      "update maglev",
+    ],
+    "App", { lead: ["update","updates","app update"] },
   ),
   e(
     "updates-mode",
@@ -130,10 +168,23 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "updates-unsigned",
-    "Check GitHub without the update signature",
+    "Check for updates another way",
     "updates",
     "Updates",
-    ["unsigned", "signature", "verify", "couldn't verify", "github", "manual", "update", "check", "tags"],
+    [
+      "unsigned",
+      "signature",
+      "verify",
+      "couldn't verify",
+      "github",
+      "manual",
+      "update",
+      "check",
+      "tags",
+      "check github",
+      "update signature",
+      "without signature",
+    ],
     "App",
   ),
   e(
@@ -141,7 +192,12 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Check automatically",
     "updates",
     "Updates",
-    ["daily", "schedule", "automatic", "background", "github"],
+    [
+      "daily",
+      "schedule",
+      "automatic",
+      "github",
+    ],
     "App",
   ),
   e(
@@ -383,22 +439,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "interface",
     "Appearance",
     [
-    "tab bar",
-    "navigation",
-    "show",
-    "hide",
-    "reorder",
-    "order",
-    "transfers",
-    "search",
-    "feeds",
-    "assistant",
-    "browser",
-    "settings",
-    "remove",
-    "remove tab",
-    "hide tab",
-  ],
+      "tab bar",
+      "navigation",
+      "hide tab",
+      "reorder",
+      "order",
+      "remove tab",
+    ],
+    undefined,
   ),
   e(
     "appearance-app-icon",
@@ -582,15 +630,15 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-ad-blocking",
     "Ad blocking",
     "browser-blocking",
-    "Browser · Blocking",
+    "Browser · Ads and pop-ups",
     [
-    "ads",
-    "adblock",
-    "trackers",
-    "block",
-    "ad block",
-    "privacy",
-  ],
+      "ads",
+      "adblock",
+      "trackers",
+      "block",
+      "ad block",
+      "privacy",
+    ],
     "Ads",
   ),
   e(
@@ -676,7 +724,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-allowed-ads",
     "Allowed sites",
     "browser-blocking",
-    "Browser · Blocking",
+    "Browser · Ads and pop-ups",
     ["allow", "whitelist", "ads", "exception", "blocking off", "sites allowed to show ads", "turn off blocking"],
     "Ads",
   ),
@@ -755,34 +803,61 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "browser-popups-ask",
-    "Ask",
+    "Ask me",
     "browser-blocking",
-    "Browser · Blocking",
-    ["pop-up", "popup", "redirect", "window", "block"],
+    "Browser · Ads and pop-ups",
+    [
+      "pop-up",
+      "popup",
+      "redirect",
+      "window",
+      "block",
+      "ask",
+    ],
     "Pop-ups and redirects",
   ),
   e(
     "browser-popups-block",
-    "Block without asking",
+    "Always block",
     "browser-blocking",
-    "Browser · Blocking",
-    ["pop-up", "popup", "redirect", "window", "block"],
+    "Browser · Ads and pop-ups",
+    [
+      "pop-up",
+      "popup",
+      "redirect",
+      "window",
+      "block",
+      "block without asking",
+    ],
     "Pop-ups and redirects",
   ),
   e(
     "browser-popups-allow",
-    "Allow",
+    "Always allow",
     "browser-blocking",
-    "Browser · Blocking",
-    ["pop-up", "popup", "redirect", "window", "open"],
+    "Browser · Ads and pop-ups",
+    [
+      "pop-up",
+      "popup",
+      "redirect",
+      "window",
+      "open",
+      "allow",
+    ],
     "Pop-ups and redirects",
   ),
   e(
     "browser-popups-sites",
     "Sites allowed to open pop-ups",
     "browser-blocking",
-    "Browser · Blocking",
-    ["pop-up", "popup", "redirect", "allow", "exception"],
+    "Browser · Ads and pop-ups",
+    [
+      "pop-up",
+      "popup",
+      "redirect",
+      "allow",
+      "exception",
+    ],
     "Pop-ups and redirects",
   ),
   e(
@@ -791,15 +866,15 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-privacy",
     "Browser · Privacy and site data",
     [
-    "cookies",
-    "cache",
-    "history",
-    "clear",
-    "sign out",
-    "site data",
-    "privacy",
-  ],
-    "Cookies and site data",
+      "cookies",
+      "cache",
+      "history",
+      "clear",
+      "sign out",
+      "site data",
+      "privacy",
+    ],
+    "Cookies and site data", { lead: ["clear cookies"] },
   ),
   e(
     "browser-private-browsing",
@@ -817,6 +892,33 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "open tabs",
       "forget",
       "clear on leave",
+      "private mode",
+      "private window",
+      "no history",
+    ],
+    "History", { lead: ["incognito"] },
+  ),
+  e(
+    "browser-keep-private-site-choices",
+    "Keep pop-up and ad choices from private tabs",
+    "browser-privacy",
+    "Browser · Privacy and site data",
+    [
+      "private",
+      "incognito",
+      "pop-ups",
+      "popups",
+      "ads",
+      "site settings",
+      "allowed sites",
+      "blocked sites",
+      "forget",
+      "remember",
+      "private pop-ups",
+      "forget site settings",
+      "private tab ads",
+      "site choices",
+      "keep site choices from private tabs",
     ],
     "History",
   ),
@@ -826,15 +928,12 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-privacy",
     "Browser · Privacy and site data",
     [
-    "history",
-    "record",
-    "pages",
-    "log",
-    "browsing",
-    "private",
-    "private browsing",
-    "incognito",
-  ],
+      "history",
+      "record",
+      "pages",
+      "log",
+      "browsing",
+    ],
     "History",
   ),
   e(
@@ -863,8 +962,6 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "clear",
       "privacy",
       "auto",
-      "private",
-      "private browsing",
       "delete",
       "delete history",
       "app",
@@ -1091,13 +1188,13 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "network-advanced",
     "Advanced network",
     [
-    "port",
-    "listening",
-    "firewall",
-    "peers",
-    "connection",
-  ],
-    "Connection",
+      "port",
+      "listening",
+      "firewall",
+      "peers",
+      "connection",
+    ],
+    "Connection", { lead: ["port"] },
   ),
   e(
     "network-upnp",
@@ -1215,18 +1312,20 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "network-ip-blocklist",
-    "Block listed IPs",
+    "Block bad addresses",
     "network-advanced",
     "Advanced network",
     [
-    "ip filter",
-    "blocklist",
-    "block list",
-    "peers",
-    "firewall",
-    "ip",
-    "file",
-  ],
+      "ip filter",
+      "blocklist",
+      "block list",
+      "peers",
+      "firewall",
+      "ip",
+      "file",
+      "block listed ips",
+      "bad ips",
+    ],
     "IP blocklist",
   ),
 
@@ -1247,7 +1346,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "downloads",
       "notifs",
       "notifications",
+      "vibrate",
+      "vibration",
+      "silent",
+      "mute",
+      "ringtone",
+      "alert sound",
     ],
+    undefined,
   ),
   e(
     "notifications-progress",
@@ -1263,7 +1369,11 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "live",
       "notifs",
       "notifications",
+      "background",
+      "in the background",
+      "running in background",
     ],
+    undefined, { lead: ["background"] },
   ),
 
   // Power
@@ -1273,40 +1383,77 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "power",
     "Power",
     [
-    "battery",
-    "charging",
-    "plug",
-    "power",
-    "charger",
-    "wall",
-  ],
+      "battery",
+      "charging",
+      "plug",
+      "power",
+      "charger",
+      "wall",
+      "plugged in",
+    ],
+    undefined,
   ),
   e(
-    "video-sites-auto",
+    "video-sites-keep-working",
     "Keep video sites working",
-    "updates",
-    "Updates",
-    ["youtube", "yt-dlp", "ytdlp", "video sites", "update", "automatic", "background", "daily", "instagram", "x", "twitter"],
+    "video-sites",
     "Video sites",
+    [
+      "youtube",
+      "yt-dlp",
+      "ytdlp",
+      "video sites",
+      "update",
+      "automatic",
+      "daily",
+      "instagram",
+      "x",
+      "twitter",
+    ],
+    "Keeping video sites working",
   ),
   e(
-    "video-sites-mobile",
+    "video-sites-update-mobile",
     "Update on mobile data",
-    "updates",
-    "Updates",
-    ["youtube", "yt-dlp", "video sites", "update", "cellular", "metered", "data", "mobile"],
+    "video-sites",
     "Video sites",
+    [
+      "youtube",
+      "yt-dlp",
+      "video sites",
+      "update",
+      "cellular",
+      "metered",
+      "data",
+      "mobile",
+    ],
+    "Keeping video sites working",
   ),
   e(
-    "video-sites-reader",
-    "Video site reader",
-    "updates",
-    "Updates",
-    ["youtube", "yt-dlp", "ytdlp", "video sites", "update", "version", "check now", "refused", "instagram", "x", "twitter"],
+    "video-sites-helper",
+    "Video site helper",
+    "video-sites",
     "Video sites",
+    [
+      "youtube",
+      "yt-dlp",
+      "ytdlp",
+      "video sites",
+      "update",
+      "version",
+      "check now",
+      "refused",
+      "instagram",
+      "x",
+      "twitter",
+      "video site reader",
+      "reader",
+      "helper",
+    ],
+    "Keeping video sites working",
   ),
   e(
-    "power-close-when-done",
+    "downloads-close-when-done",
     "Close when done",
     "downloads",
     "Adding and finishing",
@@ -1321,7 +1468,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "When downloads finish",
   ),
   e(
-    "power-resume-restart",
+    "downloads-resume-restart",
     "Resume after restart",
     "downloads",
     "Adding and finishing",
@@ -1448,17 +1595,20 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "search-clear-checks",
-    "Clear site checks",
+    "Clear robot-check passes",
     "search-providers",
     "Search sources",
     [
       "cloudflare",
       "captcha",
-      "cookies",
       "check",
       "clearance",
       "site",
-      "sign out",
+      "i'm not a robot",
+      "not a robot",
+      "robot",
+      "passes",
+      "clear site checks",
     ],
     "What sources to show",
   ),
@@ -1640,21 +1790,21 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "speed",
     "Speed and sharing",
     [
-    "queue",
-    "at a time",
-    "concurrent",
-    "simultaneous",
-    "max",
-    "parallel",
-    "downloads",
-    "at once",
-    "downloads at once",
-  ],
-    "Queue",
+      "queue",
+      "at a time",
+      "concurrent",
+      "simultaneous",
+      "max",
+      "parallel",
+      "downloads",
+      "at once",
+      "downloads at once",
+    ],
+    "Queue", { lead: ["how many at once"] },
   ),
   e(
     "speed-peer-timeout",
-    "Stop waiting for peers after",
+    "Give up on a stuck torrent after",
     "speed",
     "Speed and sharing",
     [
@@ -1667,6 +1817,8 @@ export const SETTINGS_INDEX: SettingEntry[] = [
       "never starts",
       "give up",
       "queue",
+      "stop waiting for peers after",
+      "stop waiting",
     ],
     "Queue",
   ),
@@ -1688,10 +1840,20 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "speed-upload-until-shared",
-    "Upload until shared ×N",
+    "Share until I have uploaded N× the size",
     "speed",
     "Speed and sharing",
-    ["ratio", "seed ratio", "share ratio", "upload", "seeding", "share"],
+    [
+      "ratio",
+      "seed ratio",
+      "share ratio",
+      "upload",
+      "seeding",
+      "share",
+      "stop seeding",
+      "stop uploading when done",
+      "upload until shared",
+    ],
     "Queue",
   ),
   e(
@@ -1700,15 +1862,17 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "speed",
     "Speed and sharing",
     [
-    "seed time",
-    "seeding",
-    "hours",
-    "minutes",
-    "upload",
-    "time",
-    "stop sharing",
-  ],
-    "Queue",
+      "seed time",
+      "seeding",
+      "hours",
+      "minutes",
+      "upload",
+      "time",
+      "stop sharing",
+      "stop seeding",
+      "stop uploading",
+    ],
+    "Queue", { lead: ["stop seeding","stop sharing","stop uploading"] },
   ),
 
   // Storage
@@ -1718,16 +1882,17 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "storage",
     "Storage",
     [
-    "folder",
-    "location",
-    "sd card",
-    "path",
-    "directory",
-    "save",
-    "where",
-    "storage",
-    "default folder",
-  ],
+      "folder",
+      "location",
+      "sd card",
+      "path",
+      "directory",
+      "save",
+      "where",
+      "storage",
+      "default folder",
+    ],
+    undefined, { lead: ["folder","where do downloads go"] },
   ),
   e(
     "storage-change",
@@ -1763,7 +1928,72 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ],
   ),
   e(
-    "storage-add-without-asking",
+    "storage-sort-by-type",
+    "Sort by type",
+    "storage",
+    "Storage",
+    [
+      "subfolders",
+      "folders",
+      "sort",
+      "organize",
+      "organise",
+      "categories",
+      "type",
+      "videos folder",
+      "music folder",
+      "documents",
+      "apps",
+      "archives",
+      "1dm",
+      "adm",
+      "subfolder",
+      "folder",
+      "videos",
+      "music",
+      "images",
+      "other",
+      "sort downloads",
+      "sort files",
+      "organise files",
+      "organize files",
+      "organise downloads",
+      "organize downloads",
+      "sort my downloads",
+      "file types",
+      "tidy",
+      "auto folders",
+    ],
+    undefined,
+  ),
+  e(
+    "storage-type-folders",
+    "Type folders",
+    "storage",
+    "Storage",
+    [
+      "rename folder",
+      "folders",
+      "type folders",
+      "sort by type",
+      "videos",
+      "music",
+      "documents",
+      "archives",
+      "apps",
+      "images",
+      "other",
+      "rename",
+      "subfolder",
+      "music folder",
+      "videos folder",
+      "rename videos",
+      "folder names",
+    ],
+    "Type folders",
+  ),
+  e(
+    "downloads-add-without-asking",
     "Add without asking",
     "downloads",
     "Adding and finishing",
@@ -1850,7 +2080,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     ["photos", "gallery", "video", "media", "pictures", "scan", "hide", "apps"],
   ),
   e(
-    "storage-offer-links",
+    "downloads-offer-links",
     "Offer to download copied links",
     "downloads",
     "Adding and finishing",
@@ -1858,7 +2088,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Adding downloads",
   ),
   e(
-    "speed-parts",
+    "downloads-parts",
     "Parts per download",
     "downloads",
     "Adding and finishing",
@@ -1866,15 +2096,24 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Link downloads",
   ),
   e(
-    "speed-retry",
+    "downloads-retry",
     "Retry failed downloads",
     "downloads",
     "Adding and finishing",
-    ["retry", "again", "failed", "fail", "tries", "attempts", "error"],
+    [
+      "retry",
+      "again",
+      "failed",
+      "fail",
+      "tries",
+      "attempts",
+      "error",
+      "auto retry",
+    ],
     "Link downloads",
   ),
   e(
-    "speed-keep-trying",
+    "downloads-keep-trying",
     "Keep trying",
     "downloads",
     "Adding and finishing",
@@ -1996,40 +2235,228 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-block-lists",
     "Filter lists",
     "browser-blocking",
-    "Browser · Blocking",
+    "Browser · Ads and pop-ups",
     ["block list", "blocklist", "filter lists", "easylist", "ublock", "hosts", "trackers", "lists", "update", "filter"],
     "Ads",
   ),
   e(
     "browser-hide-small",
     "Hide small files in Find videos",
-    "browser-media",
-    "Browser · Downloads and media",
-    ["hide small", "small files", "videos", "find videos", "found files", "audio", "images", "icons", "tray", "size"],
+    "browser-more",
+    "Browser · More",
+    [
+      "hide small",
+      "small files",
+      "videos",
+      "find videos",
+      "found files",
+      "audio",
+      "images",
+      "icons",
+      "tray",
+      "size",
+    ],
     "Found files",
   ),
   e(
-    "browser-stream-quality",
-    "Video quality for streams",
-    "browser-media",
-    "Browser · Downloads and media",
-    ["quality", "resolution", "1080p", "720p", "hd", "stream", "hls", "dash", "best quality", "ask", "video"],
-    "Video streams",
+    "video-sites-type",
+    "Save as",
+    "video-sites",
+    "Video sites",
+    [
+      "video",
+      "audio",
+      "music",
+      "sound only",
+      "m4a",
+      "default",
+      "quick card",
+      "youtube",
+      "mp3",
+      "download saves",
+      "audio quality",
+      "sound quality",
+      "mp3 quality",
+      "music only",
+      "save as mp3",
+      "video or audio",
+      "format",
+      "podcast",
+      "extract audio",
+    ],
+    undefined, { lead: ["mp3","sound quality","audio quality","format"] },
+  ),
+  e(
+    "video-sites-quality",
+    "Video quality",
+    "video-sites",
+    "Video sites",
+    [
+      "quality",
+      "resolution",
+      "2160p",
+      "4k",
+      "1440p",
+      "1080p",
+      "720p",
+      "480p",
+      "360p",
+      "hd",
+      "stream",
+      "streams",
+      "ask",
+      "video links",
+      "youtube",
+      "default quality",
+      "ask each time",
+      "always ask",
+      "best quality",
+      "highest quality",
+      "preferred quality",
+      "max quality",
+      "high definition",
+      "full hd",
+      "ultra hd",
+      "8k",
+    ],
+    undefined, { lead: ["always ask", "ask each time"] },
+  ),
+  e(
+    "video-sites-sound-language",
+    "Sound language",
+    "video-sites",
+    "Video sites",
+    [
+      "dub",
+      "dubbed",
+      "original",
+      "language",
+      "phone language",
+      "audio track",
+      "youtube",
+      "anime",
+      "japanese",
+      "subtitles or dub",
+    ],
+    undefined,
+  ),
+  e(
+    "video-sites-sign-in",
+    "Sites that use your account",
+    "video-sites",
+    "Video sites",
+    [
+      "sign in",
+      "signed in",
+      "login",
+      "log in",
+      "account",
+      "cookies",
+      "private video",
+      "age restricted",
+      "age-restricted",
+      "age",
+      "members",
+      "members-only",
+      "bot",
+      "confirm",
+      "youtube",
+      "instagram",
+      "sign out",
+      "log out",
+      "logout",
+      "remove account",
+      "stop using my account",
+      "not a bot",
+      "verify you are human",
+      "login required",
+      "facebook",
+      "x",
+      "twitter",
+    ],
+    undefined, { lead: ["sign in","sign out","log out","logout"] },
+  ),
+  e(
+    "video-sites-sign-in-add",
+    "Add a site",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    [
+      "sign in",
+      "login",
+      "account",
+      "site",
+      "add",
+      "youtube.com",
+      "new site",
+      "another site",
+    ],
+    undefined,
+  ),
+  e(
+    "video-sites-sign-in-other",
+    "Use a cookies file",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    [
+      "cookies",
+      "cookies.txt",
+      "cookies file",
+      "netscape",
+      "export",
+      "computer",
+      "desktop",
+      "browser add-on",
+      "extension",
+      "file",
+      "import",
+      "replace",
+      "remove",
+      "log in",
+      "cookie file",
+      "chrome",
+      "firefox",
+      "import cookies file",
+      "other ways to sign in",
+      "other ways",
+    ],
+    undefined,
   ),
   e(
     "browser-block-cookies",
     "Block cookies from other sites",
     "browser-privacy",
     "Browser · Privacy and site data",
-    ["cookies", "third-party", "third party", "tracking", "tracker", "track", "follow", "privacy", "cross-site", "other sites"],
-    "Cookies and site data",
+    [
+      "cookies",
+      "third-party",
+      "third party",
+      "tracking",
+      "tracker",
+      "track",
+      "follow",
+      "privacy",
+      "cross-site",
+      "other sites",
+    ],
+    "Cookies and site data", { lead: ["cookies"] },
   ),
   e(
     "browser-https-first",
     "Try https first",
-    "browser-advanced",
-    "Browser · Advanced",
-    ["https", "secure", "ssl", "http", "tls", "encrypted", "padlock", "security", "upgrade"],
+    "browser-more",
+    "Browser · More",
+    [
+      "https",
+      "secure",
+      "ssl",
+      "http",
+      "tls",
+      "encrypted",
+      "padlock",
+      "security",
+      "upgrade",
+    ],
     "Security",
   ),
   e(
@@ -2058,26 +2485,36 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   ),
   e(
     "browser-hub-blocking",
-    "Blocking",
+    "Ads and pop-ups",
     "browser",
     "Browser",
-    ["adblock", "pop-ups", "popups", "block lists", "trackers", "redirects"],
+    [
+      "adblock",
+      "pop-ups",
+      "popups",
+      "block lists",
+      "trackers",
+      "redirects",
+      "blocking",
+    ],
     "Privacy and safety",
   ),
   e(
-    "browser-hub-media",
-    "Downloads and media",
+    "browser-hub-more",
+    "More",
     "browser",
     "Browser",
-    ["videos", "found files", "small files", "stream", "quality", "downloads", "media"],
-    "Downloads",
-  ),
-  e(
-    "browser-hub-advanced",
-    "Advanced",
-    "browser",
-    "Browser",
-    ["https", "secure", "ssl", "http", "advanced"],
+    [
+      "https",
+      "secure",
+      "ssl",
+      "http",
+      "advanced",
+      "hide small",
+      "small files",
+      "found files",
+      "find videos",
+    ],
     "More",
   ),
   // Site lists (list screens with a search field; the rows that open them are indexed on Blocking).
@@ -2113,8 +2550,21 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "browser-popups-blocked",
     "Blocked pop-ups",
     "browser-blocking",
-    "Browser · Blocking",
-    ["pop-up", "popup", "blocked", "remember", "log", "unblock", "always block", "block list", "allow instead", "clear log", "forget", "stop blocking"],
+    "Browser · Ads and pop-ups",
+    [
+      "pop-up",
+      "popup",
+      "blocked",
+      "remember",
+      "log",
+      "unblock",
+      "always block",
+      "block list",
+      "allow instead",
+      "clear log",
+      "forget",
+      "stop blocking",
+    ],
     "Pop-ups and redirects",
   ),
   e(
@@ -2163,6 +2613,37 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     ["rule", "enable", "disable", "on", "off", "turn off rule"],
     "Rules",
   ),
+  e(
+    "stats-open",
+    "Stats",
+    "stats",
+    "Stats",
+    [
+      "statistics",
+      "downloads by day",
+      "city",
+      "chart",
+      "graph",
+      "usage",
+      "how much did i download",
+    ],
+    "App", { lead: ["stats","statistics"], route: "/stats" },
+  ),
+  e(
+    "video-sites-page",
+    "Video sites",
+    "video-sites",
+    "Video sites",
+    [
+      "youtube",
+      "instagram",
+      "tiktok",
+      "download videos",
+      "video downloader",
+      "video links",
+    ],
+    undefined,
+  ),
 ];
 
 const MAX_RESULTS = 30;
@@ -2188,7 +2669,7 @@ export const SYNONYM_GROUPS: string[][] = [
   ["folder", "location", "path", "directory", "storage", "sd"],
   ["notifications", "notifs", "alerts"],
   ["theme", "dark", "light", "oled", "colour", "color", "accent"],
-  ["ai", "assistant", "chat", "language", "model"],
+  ["ai", "assistant", "chat", "model"],
 ];
 
 /**
@@ -2199,6 +2680,14 @@ const STOP_WORDS = new Set([
   "a", "after", "an", "and", "any", "are", "at", "be", "by", "can", "do", "does", "for", "from", "get",
   "how", "i", "in", "is", "it", "make", "many", "me", "my", "of", "on", "over", "please", "set", "stop",
   "the", "this", "that", "to", "too", "turn", "use", "using", "want", "when", "will", "with", "you",
+]);
+
+/**
+ * Words that say little on their own ("sort downloads", "best quality", "language app"). In a two-word query with one
+ * of them, the other word alone is enough to qualify an entry; an entry that matches both still ranks first.
+ */
+const WEAK_WORDS = new Set([
+  "app", "always", "best", "download", "downloads", "each", "file", "files", "option", "options", "setting", "settings", "time",
 ]);
 
 /** Lowercase and drop every character that is not a letter or digit, so "Wi-Fi", "wi fi" and "wifi" match alike. */
@@ -2266,6 +2755,8 @@ interface Fields {
   place: Part;
   /** Title and keyword words of 3+ letters, the only words a typo can match. */
   tokens: string[];
+  /** Title words of 3+ letters. A typo that hits one ranks above a typo that only hits a keyword. */
+  titleTokens: string[];
 }
 
 const fieldCache = new WeakMap<SettingEntry, Fields>();
@@ -2279,7 +2770,7 @@ function fieldsOf(entry: SettingEntry): Fields {
     const tokens = [title, ...keywords]
       .flatMap((p) => p.words)
       .filter((t) => t.length >= 3);
-    f = { title, keywords, place, tokens };
+    f = { title, keywords, place, tokens, titleTokens: title.words.filter((t) => t.length >= 3) };
     fieldCache.set(entry, f);
   }
   return f;
@@ -2357,7 +2848,8 @@ function memberTier(f: Fields, m: string): number {
 function wordTier(f: Fields, raw: string, expand: boolean): number {
   const q = stem(raw);
   let best = directTier(f, q);
-  if (best < 0 && f.tokens.some((t) => typoMatch(q, t))) best = 4;
+  if (best < 0 && f.titleTokens.some((t) => typoMatch(q, t))) best = 4;
+  else if (best < 0 && f.tokens.some((t) => typoMatch(q, t))) best = 4.5;
   if (expand) {
     for (const m of SYNONYMS.get(q) ?? []) {
       const t = memberTier(f, m);
@@ -2374,13 +2866,19 @@ interface Score {
   titleHits: number;
   /** Worst tier among the matched words. Lower is better. */
   worst: number;
+  /** 0 the title is the query, 1 the title starts with it, 2 otherwise. Lower is better. */
+  exact: number;
+  /** 1 when the entry is pinned first for this exact query (its `lead` list). */
+  lead: number;
   titleLength: number;
   order: number;
 }
 
 function better(a: Score, b: Score): boolean {
+  if (a.lead !== b.lead) return a.lead > b.lead;
   if (a.matched !== b.matched) return a.matched > b.matched;
   if (a.titleHits !== b.titleHits) return a.titleHits > b.titleHits;
+  if (a.exact !== b.exact) return a.exact < b.exact;
   if (a.worst !== b.worst) return a.worst < b.worst;
   if (a.titleLength !== b.titleLength) return a.titleLength < b.titleLength;
   return a.order < b.order;
@@ -2394,8 +2892,12 @@ function better(a: Score, b: Score): boolean {
  * synonym group, or as a typo. Soft AND: an entry qualifies when it matches at least ceil(words / 2) of them (and at
  * least one), so a single-word query must match that word. The whole query with spaces removed is also tried ("wi fi").
  *
- * Ranking: more matched words first, then more matched words at title level, then the better worst match
- * (title > keyword > section or page > synonym and typo), then the shorter title, then index order. At most 30.
+ * A two-word query with a weak word ("sort downloads") needs only the other word. An entry can pin itself first for a
+ * whole query with `lead`.
+ *
+ * Ranking: a pinned entry, then more matched words, then more matched words at title level, then a title that is
+ * the query or starts with it, then the better worst match (title > keyword > section or page > synonym and typo),
+ * then the shorter title, then index order. At most 30.
  */
 export function searchSettings(
   query: string,
@@ -2411,28 +2913,35 @@ export function searchSettings(
     content.length === 1
       ? content
       : content.filter((w) => w.length >= 3 || /\d/.test(w));
+  const strong = matchable.filter((w) => !WEAK_WORDS.has(w));
+  const relaxed = matchable.length === 2 && strong.length === 1;
   const need =
-    matchable.length === 2 ? 2 : Math.max(1, Math.ceil(matchable.length / 2));
+    matchable.length === 2 ? (relaxed ? 1 : 2) : Math.max(1, Math.ceil(matchable.length / 2));
   const joined = norm(spaced);
+  const queryFlat = partOf(spaced).flat;
 
   const scored: { entry: SettingEntry; score: Score }[] = [];
   index.forEach((entry, order) => {
     const f = fieldsOf(entry);
     const titleLength = norm(entry.title).length;
+    const exact = f.title.flat === queryFlat ? 0 : f.title.flat.startsWith(queryFlat) ? 1 : 2;
+    const lead = entry.lead?.some((l) => norm(l) === joined) ? 1 : 0;
     let best: Score | null = null;
 
     if (matchable.length > 0) {
       let matched = 0;
       let titleHits = 0;
       let worst = -1;
+      let strongHit = false;
       for (const word of matchable) {
         const tier = wordTier(f, word, true);
         if (tier < 0) continue;
         matched++;
+        if (!WEAK_WORDS.has(word)) strongHit = true;
         if (tier <= 1) titleHits++;
         worst = Math.max(worst, tier);
       }
-      if (matched >= need) best = { matched, titleHits, worst, titleLength, order };
+      if (matched >= need && (!relaxed || strongHit)) best = { matched, titleHits, worst, exact, lead, titleLength, order };
     }
 
     if (all.length > 1) {
@@ -2442,6 +2951,8 @@ export function searchSettings(
           matched: all.length,
           titleHits: tier <= 1 ? all.length : 0,
           worst: tier,
+          exact,
+          lead,
           titleLength,
           order,
         };
@@ -2449,6 +2960,7 @@ export function searchSettings(
       }
     }
 
+    if (!best && lead) best = { matched: all.length, titleHits: 0, worst: 0, exact, lead, titleLength, order };
     if (best) scored.push({ entry, score: best });
   });
 

@@ -76,7 +76,7 @@ async function main() {
   check('Settings > Downloads shows PartsSection', /<PartsSection \/>/.test(read('app/settings/downloads.tsx')));
   check('main list row shows the parts count', /downloadParts === 1 \? '1 part'/.test(read('app/(tabs)/settings.tsx')));
   const idx = await import('../utils/settingsIndex.ts');
-  check('settings search has the Parts entry', idx.SETTINGS_INDEX.some((e) => e.id === 'speed-parts'));
+  check('settings search has the Parts entry', idx.SETTINGS_INDEX.some((e) => e.id === 'downloads-parts'));
 
   if (failed) {
     console.log(`\n${failed} failed`);

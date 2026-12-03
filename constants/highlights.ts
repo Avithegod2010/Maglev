@@ -15,6 +15,13 @@ export interface Highlight {
   experimental?: boolean;
   /** One muted line after the body text. */
   note?: string;
+  /**
+   * Short lines under the body, one per headline change, for a release with more than one. Each line is a few words:
+   * the card names the changes, and the release notes explain them.
+   */
+  points?: readonly string[];
+  /** Replaces "All release notes" on the third button, for a release whose notes hold much more than the card. */
+  notesLabel?: string;
 }
 
 export const HIGHLIGHTS: Record<string, Highlight> = {
@@ -33,5 +40,23 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     tryLabel: 'Try a link',
     experimental: true,
     note: 'Video links are new and some sites may fail. If one does, tell us with Report a bug in Settings › About.',
+  },
+  '1.3': {
+    title: 'A big update',
+    body: 'Video downloads grew up, and much more came with them:',
+    icon: 'play',
+    tryRoute: '/add-torrent',
+    tryLabel: 'Try a link',
+    experimental: true,
+    points: [
+      'Share a video and download it without leaving your app',
+      'Save the sound as MP3',
+      'Download playlists, and videos from almost any site',
+      'Sign in for videos that need your account',
+      'Give a stuck download a new link',
+      'Sort new downloads into folders by type',
+    ],
+    note: 'Plus many smaller improvements and fixes. Read the release notes to see everything.',
+    notesLabel: 'See everything new',
   },
 };

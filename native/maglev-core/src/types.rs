@@ -85,6 +85,10 @@ pub struct Snapshot {
     pub bytes_wifi: u64,
     /// The same on a metered link.
     pub bytes_mobile: u64,
+    /// Type folder segment chosen for this torrent, or None when unsorted.
+    pub sorted_into: Option<String>,
+    /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
+    pub sort_fallback: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,6 +148,13 @@ pub struct AddOptions {
     /// Per-torrent speed limits in bytes per second. Missing or 0 = no limit.
     pub down_limit_bps: Option<u64>,
     pub up_limit_bps: Option<u64>,
+    /// Override sort-by-type for this add. Absent follows config (`sort_by_type.enabled`).
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name when already previewed.
+    pub category: Option<String>,
+    /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
+    #[serde(skip)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.

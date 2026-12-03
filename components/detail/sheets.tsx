@@ -88,7 +88,7 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
     if (!saved) return;
     try {
       const res = await maglevEngine.shareExportedTorrent(saved.path);
-      if (!res.ok) setError(res.message || notices.inline.shareFailed);
+      if (!res.ok) setError(res.debugMessage || notices.inline.shareFailed);
       else onClose();
     } catch {
       setError(notices.inline.shareFailed);
@@ -142,10 +142,10 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   const moving = torrentState === 'MOVING';
   const readiness = file ? streamReadiness(file) : null;
 
-  const run = async (call: Promise<{ ok: boolean; message?: string }>, fallback: string) => {
+  const run = async (call: Promise<{ ok: boolean; debugMessage?: string }>, fallback: string) => {
     try {
       const res = await call;
-      if (!res.ok) setError(res.message || fallback);
+      if (!res.ok) setError(res.debugMessage || fallback);
       else onClose();
     } catch {
       setError(fallback);
@@ -164,12 +164,12 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
       }
       const url = await maglevEngine.streamUrl(id, file.index);
       if (!url.ok) {
-        setError(url.message || notices.inline.streamFailed);
+        setError(url.debugMessage || notices.inline.streamFailed);
         return;
       }
       const res = await maglevEngine.openStream(url.url, url.mime, fileName(file.path));
       if (!res.ok) {
-        setError(res.message || notices.inline.noPlayer);
+        setError(res.debugMessage || notices.inline.noPlayer);
         return;
       }
       if (userPaused) onNotice(notices.detail.resumedToStream);

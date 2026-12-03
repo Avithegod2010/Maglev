@@ -31,6 +31,16 @@ pub struct PendingAdd {
     /// Set when the lookup failed. Cleared on the next start.
     #[serde(default)]
     pub error: Option<ErrorInfo>,
+    /// Override sort-by-type captured when the magnet was added.
+    #[serde(default)]
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name captured when the magnet was added.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// The type folder names as they were when the magnet was added, so a rename while the lookup
+    /// runs does not change where it lands. Absent in records from before this existed.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -71,6 +81,12 @@ pub struct TorrentMeta {
     /// Not persisted: a tick never outlives the engine, so a count from before a restart is never compared.
     #[serde(skip)]
     pub user_gen: u64,
+    /// Type folder segment chosen for this torrent, or None when unsorted.
+    #[serde(default)]
+    pub sorted_into: Option<String>,
+    /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
+    #[serde(default)]
+    pub sort_fallback: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -158,8 +174,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // A name of its own per write: two writers on one temp file truncate each other's bytes before the rename.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     {
         let mut f = std::fs::File::create(&tmp)?;

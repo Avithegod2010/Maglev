@@ -70,7 +70,7 @@ export interface TabWebViewProps {
   pullToRefresh: boolean;
   /** Refuse third-party cookies (Settings › Browser › Privacy). Optional: defaults to true, today's behaviour. */
   blockThirdPartyCookies?: boolean;
-  /** Try https:// first for http:// addresses (Settings › Browser › Advanced). Optional: defaults to true. */
+  /** Try https:// first for http:// addresses (Settings › Browser › More). Optional: defaults to true. */
   httpsFirst?: boolean;
   /** Spinner colours (theme accent and surface). */
   refreshColor: string;

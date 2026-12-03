@@ -92,7 +92,7 @@ const icon = (name, cls = 'px') => {
 
 const TITLE = 'Maglev: free video, link and torrent downloader for Android';
 const DESC =
-  'Free Android app that downloads YouTube, Instagram and X videos, files, magnets and torrents from a link. Open source, no ads, no account. Android 7+.';
+  'Free Android app that downloads YouTube, Instagram, X, Reddit, Vimeo and TikTok videos, multi-part files, magnets and torrents. Open source, no ads, no account. Android 7+.';
 /** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
 const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
@@ -372,7 +372,7 @@ function teaser(d) {
   const others = d.apps.filter((a) => a.id !== 'maglev');
   const picked = [...prefer.map((id) => others.find((a) => a.id === id)).filter(Boolean), ...others].filter((a, i, all) => all.indexOf(a) === i).slice(0, 4);
   const apps = [d.apps.find((a) => a.id === 'maglev'), ...picked];
-  const want = ['torrents', 'plain-links', 'torrent-search', 'browser', 'hls', 'rss', 'ai', 'no-ads', 'open-source'];
+  const want = ['video-sites', 'plain-links', 'torrents', 'browser', 'hls', 'subtitles', 'torrent-search', 'no-ads', 'open-source'];
   const rows = want.map((id) => d.rows.find((x) => x.id === id)).filter(Boolean);
   for (const r of d.rows) if (rows.length < 9 && !rows.includes(r)) rows.push(r);
   return compareTable(d, apps, rows, { caption: `Maglev compared with ${picked.map((a) => a.name).join(', ')}` }).html;
@@ -395,7 +395,7 @@ ${header(A, HOME, { compare: !!cmp })}
     <div class="hero-copy">
       <p class="wordmark"><img src="${A}assets/wordmark.svg" width="280" height="56" alt="Maglev"></p>
       <h1 id="hero-title">Download videos, files and torrents on Android</h1>
-      <p class="lede">Paste or share a YouTube, Instagram or X video link, a file, a magnet or a torrent. Maglev downloads it, with pause, resume and a quality picker for videos. Free, open source, no ads.</p>
+      <p class="lede">Paste, share or select a link from YouTube, Instagram, X, Reddit, Vimeo or TikTok, a web file, a magnet or a torrent. Maglev downloads it in the background with pause, resume, a quality picker for videos, an ad-blocking browser and subtitles. Free, open source, no ads.</p>
       <div class="ctas">
         ${dlButton()}
         <a class="btn" href="${OBTAINIUM}" rel="noopener">${icon('retry')}<span>Get updates with Obtainium</span></a>
@@ -416,8 +416,8 @@ ${header(A, HOME, { compare: !!cmp })}
 
 <section id="features" class="features" aria-labelledby="features-title">
   <div class="wrap">
-    <h2 id="features-title" class="h2">What Maglev can download</h2>
-    <p class="section-lede">One app for video pages, files, magnets and torrents. Here is what each part does.</p>
+    <h2 id="features-title" class="h2">What Maglev does</h2>
+    <p class="section-lede">One Android app for video sites, multi-part web files, browser streams, torrents, subtitles and feeds.</p>
     <div class="ft-list">
 ${C.features.map(featureRow).join('\n')}
     </div>
@@ -514,6 +514,22 @@ function sourceItems(apps) {
     .join('\n');
 }
 
+/** Collapsible sources and footnotes under a comparison table so visitors aren't forced past long link lists. */
+function sourcesDrawer(foot, apps) {
+  const parts = [];
+  if (foot.length) parts.push(`${foot.length} ${foot.length === 1 ? 'note' : 'notes'}`);
+  parts.push(`${apps.length} ${apps.length === 1 ? 'app' : 'apps'}`);
+  return `    <details class="more src-toggle" id="sources">
+      <summary>Sources and notes (${parts.join(', ')})</summary>
+      <div class="more-body">
+${foot.length ? `        <ol class="notes">\n${foot.map((f) => `          <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n        </ol>\n` : ''}        <h3 class="src-h">Where each answer comes from</h3>
+        <ul class="sources">
+${sourceItems(apps)}
+        </ul>
+      </div>
+    </details>`;
+}
+
 function comparePage(d) {
   const url = abs('compare');
   const p = d.page;
@@ -547,7 +563,6 @@ function comparePage(d) {
       PERSON,
     ],
   };
-  const sources = sourceItems(d.apps);
   // Switching guides: one page per app people replace with Maglev, listed near the top so visitors see them.
   const appName = (id) => (d.apps.find((a) => a.id === id) || {}).name || id;
   const altList = (d.alternatives || []).length ? `
@@ -588,11 +603,7 @@ ${altList}
     <h2 id="table-title" class="h2">Feature by feature</h2>
     <p class="section-lede">${MARK.yes.replace('class="px s"', 'class="px s inl"')} Yes, ${MARK.partial.replace('class="px s"', 'class="px s inl"')} Partial, ${MARK.no.replace('class="px s"', 'class="px s inl"')} No, ${MARK.soon.replace('class="px s"', 'class="px s inl"')} Not yet (Maglev doesn't do this today; it may come in a later version). Anything an app's own pages don't list counts as No. The table scrolls sideways on small screens.</p>
     ${table}
-${foot.length ? `    <ol class="notes">\n${foot.map((f) => `      <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n    </ol>` : ''}
-    <h3 class="src-h">Where each answer comes from</h3>
-    <ul class="sources">
-${sources}
-    </ul>
+${sourcesDrawer(foot, d.apps)}
   </div>
 </section>
 ${(p.sections || []).length ? `
@@ -627,13 +638,22 @@ ${footer(HOME)}
 
 // ---------------------------------------------------------------- <app>-alternative/index.html
 
-/** Rows where Maglev and the other app differ, judged after the "unlisted means No" rule. */
-function differingRows(d, appId) {
-  return d.rows.filter((r) => {
+/** Rows for an alternative page: the app's home-turf section(s) in full, plus rows where the two apps differ, ordered by alt.groupOrder. */
+function alternativeRows(d, alt) {
+  const home = new Set(alt.homeGroups || []);
+  const selected = d.rows.filter((r) => {
+    if (home.has(r.group)) return true;
     const a = cellValue(r, 'maglev');
-    const b = cellValue(r, appId);
+    const b = cellValue(r, alt.app);
     return a.kind !== b.kind || a.text !== b.text;
   });
+  if (!Array.isArray(alt.groupOrder) || !alt.groupOrder.length) return selected;
+  const rank = new Map(alt.groupOrder.map((g, i) => [g, i]));
+  const max = alt.groupOrder.length;
+  return selected
+    .map((r, i) => ({ r, i, g: rank.has(r.group) ? rank.get(r.group) : max }))
+    .sort((x, y) => (x.g !== y.g ? x.g - y.g : x.i - y.i))
+    .map((x) => x.r);
 }
 
 /** One page for one app that people replace with Maglev. Content comes from compare.json `alternatives`. */
@@ -643,10 +663,14 @@ function alternativePage(d, alt) {
   const other = d.apps.find((a) => a.id === alt.app);
   if (!other) throw new Error(`compare.json: alternative ${alt.slug} names unknown app ${alt.app}`);
   const faq = alt.faq.map((x) => [x.q, x.a]);
-  const { html: table, foot } = compareTable(d, [maglev, other], differingRows(d, alt.app), {
+  const rows = alternativeRows(d, alt);
+  const caption = (alt.homeGroups || []).length
+    ? `Maglev compared with ${other.name}, ${alt.homeGroups.join(' and ')} first, then other differences`
+    : `Maglev compared with ${other.name}, only the rows where they differ`;
+  const { html: table, foot } = compareTable(d, [maglev, other], rows, {
     notes: true,
     grouped: true,
-    caption: `Maglev compared with ${other.name}, only the rows where they differ`,
+    caption,
   });
   const ld = {
     '@context': 'https://schema.org',
@@ -701,13 +725,9 @@ ${header(A, HOME, { current: 'compare' })}
 <section class="cmp-full" aria-labelledby="table-title">
   <div class="wrap">
     <h2 id="table-title" class="h2">Side by side</h2>
-    <p class="section-lede">Only the rows where the two apps differ. The <a href="${COMPARE}">full comparison</a> has every row.</p>
+    <p class="section-lede">${(alt.homeGroups || []).length ? `${esc(other.name)}'s main area comes first, followed by where the two apps differ.` : 'Only the rows where the two apps differ.'} The <a href="${COMPARE}">full comparison</a> has every row.</p>
     ${table}
-${foot.length ? `    <ol class="notes">\n${foot.map((f) => `      <li id="note-${f.n}"><b>${esc(f.app)}, ${esc(f.row)}:</b> ${md(f.text)} <a href="#ref-${f.n}" aria-label="Back to the table">↩</a></li>`).join('\n')}\n    </ol>` : ''}
-    <h3 class="src-h">Where each answer comes from</h3>
-    <ul class="sources">
-${sourceItems([maglev, other])}
-    </ul>
+${sourcesDrawer(foot, [maglev, other])}
   </div>
 </section>
 
@@ -1085,20 +1105,20 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
 
 const llms = (cmp) => `# Maglev
 
-> Maglev is a free, open source Android app that downloads almost any link. Paste or share a YouTube, X (Twitter) or Instagram video link, a file, a magnet link or a .torrent file, and Maglev gets it, with a quality picker for videos and pause and resume for everything. It also has a browser that finds videos on a page, search across torrent sources, feeds and subtitles. No ads, no tracking, no account. Android 7 and later. Version ${VERSION}.
+> Maglev is a free, open source Android app that downloads almost any link. Paste, share or select a link from YouTube, X (Twitter), Instagram, Reddit, Vimeo or TikTok, a web file, a magnet link or a .torrent file, and Maglev downloads it with a quality picker (including Audio only) for videos, multi-part HTTP acceleration, pause, resume and auto-retry. It also has an ad-blocking browser that saves HLS and DASH streams, search across 40+ torrent sources, RSS feeds, watches, subtitles and an optional assistant. No ads, no tracking, no account. Android 7 and later. Version ${VERSION}.
 
 Made by ${MAKER.name} (${MAKER.url}, GitHub: ${MAKER.github}). License: GPL-3.0.
 
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
-- Share or paste a YouTube, X or Instagram link. Reddit, Vimeo and TikTok links are recognised too. Maglev reads the video with yt-dlp on the phone and shows up to 6 qualities. You pick one, and it downloads with pause and resume into Download/Maglev.
-- In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download.
-- yt-dlp updates itself once a day on Wi-Fi. In Settings > Updates > Video sites you can turn this off or allow mobile data.
-- A video behind a sign-in (private accounts, many Instagram posts, age-gated videos) may not download. Maglev says "needs sign-in". Public Reels and posts are the ones that can work.
+- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
+- In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
+- yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Video sites you can turn this off or allow mobile data.
+- Videos that need an account (age-restricted, members-only, many Instagram posts): sign in to the site in Maglev's browser, or import a cookies.txt file, and Maglev uses it for that site only.
 - Maglev never gets around DRM. Live streams and protected video can't be saved.
-- Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later. The arm64 APK is about 43 MB because Python and yt-dlp are bundled.
-- Install from GitHub releases or with Obtainium. Maglev is not on Google Play.
+- Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later.
+- Install from GitHub Releases, Obtainium or the Orion Store. Maglev is not on Google Play yet.
 - Download only what you have the right to.
 ${G.guides.map((x) => `- [${x.h1}](${abs(x.slug)}): ${plain(x.answer)}`).join('\n')}
 
@@ -1155,7 +1175,8 @@ if (cmp) for (const alt of cmp.alternatives || []) files[`${alt.slug}/index.html
 for (const g of G.guides) files[`${g.slug}/index.html`] = guidePage(g);
 files['brand/index.html'] = brandPage(cmp);
 if (C.privacy) files['privacy/index.html'] = privacyPage(C.privacy, cmp);
-else fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
+else fs.rmSync(path.join(SITE, 'privacy'), { recursive: true, force: true });
+if (!cmp) fs.rmSync(path.join(SITE, 'compare'), { recursive: true, force: true });
 for (const [name, body] of Object.entries(files)) {
   fs.mkdirSync(path.dirname(path.join(SITE, name)), { recursive: true });
   fs.writeFileSync(path.join(SITE, name), body);

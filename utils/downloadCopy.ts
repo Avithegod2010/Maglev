@@ -9,6 +9,7 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { sortByTypeCopy } from '../constants/copy.ts';
 
 export type DownloadTone = 'muted' | 'accent' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -84,6 +85,7 @@ export function isGovernancePause(pausedBy: string | null | undefined): boolean 
 
 type ErrorKind =
   | 'fileChanged'
+  | 'changedWhileDownloading'
   | 'notAFile'
   | 'checksum'
   | 'permission'
@@ -108,6 +110,7 @@ function isFinal4xx(status: number | null | undefined): boolean {
 /** Sorts an engine error code into what the card does about it. Unknown codes land in `other`. */
 function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined, httpStatus?: number | null): ErrorKind {
   if (c === 'FILE_CHANGED') return 'fileChanged';
+  if (c === 'CHANGED_WHILE_DOWNLOADING') return 'changedWhileDownloading';
   if (c === 'NOT_A_FILE') return 'notAFile';
   if (c === 'CHECKSUM_MISMATCH') return 'checksum';
   if (c === 'PERMISSION') return 'permission';
@@ -129,8 +132,18 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
   return d.state !== 'finished' && (!d.size || d.size <= 0);
 }
 
-/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. */
+/**
+ * How far an MP3 conversion is, 0 to 1, or null when there is no real number. The engine reports thousandths and
+ * holds at 990 until the file is copied and renamed, so 990 and up (and an unknown value) are not progress.
+ */
+export function audioConvertFraction(d: DownloadSnapshot): number | null {
+  if (d.state !== 'verifying' || !d.audioConvert) return null;
+  return typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < 990 ? d.muxProgress / 1000 : null;
+}
+
+/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. A conversion with a real percent is not. */
 export function isIndeterminate(d: DownloadSnapshot): boolean {
+  if (audioConvertFraction(d) !== null) return false;
   return d.state === 'resolving' || d.state === 'verifying' || (d.state === 'downloading' && isSizeUnknown(d));
 }
 
@@ -141,13 +154,15 @@ export function downloadProgressLabel(d: DownloadSnapshot): string {
     const known = d.size && d.size > 0 ? d.size : d.downloaded;
     return known > 0 ? `done, ${formatBytes(known)}` : 'done';
   }
-  if (isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
+  if (audioConvertFraction(d) === null && isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
   return `${Math.round(downloadProgress(d) * 100)} percent`;
 }
 
 /** 0 to 1. Unknown size reads as 0; check `isSizeUnknown` and show an indeterminate bar instead. */
 export function downloadProgress(d: DownloadSnapshot): number {
   if (d.state === 'finished') return 1;
+  const converting = audioConvertFraction(d);
+  if (converting !== null) return converting;
   if (!d.size || d.size <= 0) return 0;
   return Math.min(1, Math.max(0, d.downloaded / d.size));
 }
@@ -231,7 +246,7 @@ export function downloadStatus(
   d: DownloadSnapshot,
   etaLabel?: string,
   ctx: BlockContext = {},
-  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number } = {},
+  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number; rootName?: string } = {},
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
   const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
@@ -267,10 +282,22 @@ export function downloadStatus(
       if (d.pausedBy === 'storage_unavailable') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
       return held(reasonFor(d.pausedBy, ctx)?.short ?? 'Paused', 'muted');
     }
-    case 'verifying':
+    case 'verifying': {
+      // An MP3 conversion reports how far it is (thousandths). The engine holds at 990 until the file is copied and
+      // renamed, and an unknown value is not a number, so both of those say Finishing.
+      const converting = audioConvertFraction(d);
+      if (converting !== null) {
+        return mk('Making MP3…', 'muted', Math.floor(Math.round(converting * 1000) / 10), d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+      }
       return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+    }
     case 'finished':
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
+      if (d.sortFallback) {
+        const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
+        const lead = sortByTypeCopy.transferRow.savedToRoot(rootLeaf);
+        return d.size ? mk(lead, 'accent', null, formatBytes(d.size), 'size') : mk(lead, 'accent', null);
+      }
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
@@ -317,7 +344,9 @@ export function smoothDownloadsSpeed(
 function errorLine(d: DownloadSnapshot): string {
   switch (errorKind(d.error?.code, d.error?.httpStatus)) {
     case 'fileChanged':
-      return 'The file changed on the server · Restart';
+      return 'That link points to a different file · Start over';
+    case 'changedWhileDownloading':
+      return 'The file changed on the server while downloading · Download again';
     case 'notAFile':
       return 'This link opens a web page, not a file';
     case 'checksum':
@@ -371,7 +400,7 @@ const A = {
   resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: 'Resume anyway' },
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
-  restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
   downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
@@ -413,6 +442,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
           return [A.restart];
+        // The finished file is kept but can't be trusted, so it is never offered to open.
+        case 'changedWhileDownloading':
+          return [A.downloadAgain];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':

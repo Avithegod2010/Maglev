@@ -17,6 +17,16 @@ object Json {
     fun failure(code: String, message: String): Map<String, Any?> =
         linkedMapOf("ok" to false, "code" to code, "message" to message)
 
+    /**
+     * [failure] with `details` (for a video-site or sign-in error: `site`, `source`). Left out when empty, so every other
+     * failure keeps its old shape.
+     */
+    fun failure(code: String, message: String, details: Map<String, Any?>): Map<String, Any?> {
+        val m = failure(code, message) as LinkedHashMap<String, Any?>
+        if (details.isNotEmpty()) m["details"] = details
+        return m
+    }
+
     /** Parses a JSON object into Maps/Lists. Keys are left untouched. Never throws. */
     fun parseObject(text: String?): Map<String, Any?> {
         if (text.isNullOrBlank()) return failure("INTERNAL", "Empty response from engine")

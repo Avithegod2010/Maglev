@@ -7,6 +7,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Banner, Button, ListRow, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { backupCopy as copy } from '../../constants/copy';
+import { DEFAULT_SORT_FOLDERS } from '../../modules/maglev-engine/src/sortFolders';
 import { relativeTime } from '../../utils/feeds';
 import { applyBackup, exportBackup, getLastBackupAt, pickBackup } from '../../utils/backup/io';
 import { BACKUP_PARTS, previewCounts, previewSentence, type Backup, type BackupPart } from '../../utils/backup/format';
@@ -211,6 +212,9 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
     lines.push(`Downloads: ${copy.added(r.downloadsAdded)}${r.downloadsSkipped ? `, ${copy.skipped(r.downloadsSkipped)}` : ''}${r.downloadsFailed ? `, ${copy.failed(r.downloadsFailed)}` : ''}.`);
   }
   if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);
+  if (r.resetSortFolders.length > 0) {
+    lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));
+  }
   const addedAny = r.addedTorrentIds.length + r.addedDownloadIds.length > 0;
   return (
     <>

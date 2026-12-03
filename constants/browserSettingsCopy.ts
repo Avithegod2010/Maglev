@@ -6,7 +6,7 @@
 import type { BrowserPrefs, PopupPolicy } from '../utils/prefs/browser';
 import type { SearchEngine } from '../utils/browserUrl';
 
-export type HubSection = 'general' | 'startPage' | 'privacy' | 'blocking' | 'media' | 'advanced';
+export type HubSection = 'general' | 'startPage' | 'privacy' | 'blocking' | 'more';
 
 export const searchEngineNames: Record<SearchEngine, string> = {
   duckduckgo: 'DuckDuckGo',
@@ -23,13 +23,12 @@ export const browserSettingsCopy = {
     general: 'General',
     startPage: 'Start page',
     privacy: 'Privacy and site data',
-    blocking: 'Blocking',
+    blocking: 'Ads and pop-ups',
     blocklists: 'Filter lists',
-    media: 'Downloads and media',
-    advanced: 'Advanced',
+    extras: 'More',
   },
   /** Hub group headers, then the section headers on each screen. */
-  groups: { browsing: 'Browsing', privacySafety: 'Privacy and safety', downloads: 'Downloads', pages: 'Your pages', more: 'More' },
+  groups: { browsing: 'Browsing', privacySafety: 'Privacy and safety', pages: 'Your pages', more: 'More' },
   headers: {
     searchEngine: 'Search engine',
     textSize: 'Text size',
@@ -40,7 +39,6 @@ export const browserSettingsCopy = {
     cookies: 'Cookies and site data',
     blankTab: 'On a blank tab',
     foundFiles: 'Found files',
-    streams: 'Video streams',
     security: 'Security',
     blockList: 'Block list',
     listAddresses: 'List addresses',
@@ -93,9 +91,6 @@ export const browserSettingsCopy = {
   media: {
     hideSmall: 'Hide small files in Find videos',
     hideSmallSubtitle: 'Hides video and audio under 1 MB and images under 50 KB in the list of found files.',
-    streamQuality: 'Video quality for streams',
-    streamQualityCaption: 'Ask lets you pick a quality each time you start a stream.',
-    qualities: { best: 'Best', '1080': '1080p', '720': '720p', ask: 'Ask' },
   },
   sites: {
     search: 'Search sites',
@@ -142,13 +137,6 @@ export const browserSettingsCopy = {
   },
 } as const;
 
-const qualityText: Record<BrowserPrefs['streamQuality'], string> = {
-  best: 'Best quality',
-  '1080': '1080p at most',
-  '720': '720p at most',
-  ask: 'Ask for quality',
-};
-
 /** The live one-line summaries the hub shows under each section. */
 export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
   const start = [p.showFrequentSites && 'Often visited sites', p.showBookmarksOnStart && 'Bookmarks'].filter(Boolean);
@@ -157,7 +145,6 @@ export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
     startPage: start.length ? start.join(' · ') : 'Nothing shown',
     privacy: `${p.privateBrowsing ? 'Private browsing on' : 'Private browsing off'} · ${p.saveHistory ? 'History saved' : 'History not saved'}`,
     blocking: `${p.adBlock ? 'Ads blocked' : 'Ads allowed'} · Pop-ups: ${popupShort[p.popupPolicy]}`,
-    media: `${p.hideSmallFiles ? 'Hide small files' : 'Show small files'} · ${qualityText[p.streamQuality]}`,
-    advanced: p.httpsFirst ? 'HTTPS first' : 'HTTPS first off',
+    more: `${p.hideSmallFiles ? 'Hide small files' : 'Show small files'} · ${p.httpsFirst ? 'HTTPS first' : 'HTTPS first off'}`,
   };
 }

@@ -12,3 +12,4 @@ export * from './MaglevTrustedShare.ts';
 export * from './downloadLink.ts';
 export * from './MaglevBrowser.tsx';
 export * from './MaglevQuickShare.ts';
+export * from './sortFolders.ts';

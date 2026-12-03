@@ -52,7 +52,7 @@ function ResultRow({ entry }: { entry: SettingEntry }) {
   const open = () => {
     Keyboard.dismiss();
     router.push({
-      pathname: `/settings/${entry.page}` as never,
+      pathname: (entry.route ?? `/settings/${entry.page}`) as never,
       params: { focus: entry.id },
     });
   };
