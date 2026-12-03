@@ -54,11 +54,13 @@ object VideoJobs {
      * `YouTapDownload`. Writes the job (synced) and starts it; the card closes after this returns. [cardHolder] is the
      * card's read when it still runs, [answer] and [readAt] the card's answer when it has one. Null when the job
      * couldn't be saved, so the card stays and says so. [signIn] is `auto` or `off` (a job keeps nothing else: a card read
-     * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks).
+     * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks). [anyway]
+     * is Download anyway on a card that showed "Not enough space": the job skips its own space check, and keeps that
+     * across a retry or a restart because it is saved with the job.
      */
     fun create(
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
-        signIn: String? = null,
+        signIn: String? = null, anyway: Boolean = false,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -78,6 +80,7 @@ object VideoJobs {
             .put("state", state)
             .put("proc", PROC)
             .put("createdAt", now)
+        if (anyway) j.put("anyway", true)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
         if (state == "waiting") j.put("fresh", true)
@@ -238,7 +241,7 @@ object VideoJobs {
         val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val option = info?.let { VideoSiteInfo.pick(it, j.optString("quality", "best")) }
         if (info == null || option == null) { fail(c, id, "SITE_NO_FORMAT"); return false }
-        option.estBytes?.let { need ->
+        if (!j.optBoolean("anyway")) option.estBytes?.let { need ->
             QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
         }
         var ended: String? = null

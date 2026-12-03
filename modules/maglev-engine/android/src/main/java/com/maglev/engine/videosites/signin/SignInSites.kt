@@ -73,6 +73,9 @@ object SignInSites {
      */
     fun hostOf(input: String?): String? {
         var s = input?.trim()?.lowercase() ?: return null
+        // A cookie's domain column: `.youtube.com` (include subdomains) or `#HttpOnly_.youtube.com`. Without this a
+        // browser's cookies.txt indexes no site at all.
+        s = s.removePrefix("#httponly_").trimStart('.')
         if (s.isEmpty()) return null
         val scheme = s.indexOf("://")
         if (scheme >= 0) s = s.substring(scheme + 3)

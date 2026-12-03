@@ -531,7 +531,8 @@ class QuickShareActivity : Activity() {
         if (v != null) {
             when (a) {
                 CardAction.CLOSE -> finish()
-                CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> v.download()
+                CardAction.DOWNLOAD -> v.download()
+                CardAction.DOWNLOAD_ANYWAY -> v.download(anyway = true)
                 CardAction.MORE_OPTIONS -> v.moreOptions()
                 CardAction.TRY_AGAIN, CardAction.READ_VIDEO -> v.tryAgain()
                 CardAction.OPEN_BROWSER, CardAction.FIND_VIDEOS -> v.openBrowser()
