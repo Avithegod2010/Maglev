@@ -259,9 +259,11 @@ impl<W: Write> OggOpusWriter<W> {
         let mut off = 0;
         loop {
             if self.pending.segments.len() == 255 {
-                // The packet goes on: this page carries no end of it, and the next one is marked as a continuation.
+                // The page is full. Only a packet that is cut here (some of it already written, `off > 0`) makes the next
+                // page a continuation; a packet that has not started yet begins it fresh. Marking that one as continued
+                // would make a reader (libogg) drop the first packet of the page as the tail of one it never saw.
                 self.flush_page()?;
-                self.continued = true;
+                self.continued = off > 0;
             }
             let n = (data.len() - off).min(255);
             self.pending.segments.push(n as u8);
@@ -648,6 +650,25 @@ mod tests {
         assert_eq!(pages[2].segments.len(), 255);
         assert_eq!(pages[2].granule, u64::MAX);
         assert_eq!(pages[3].flags & 0x01, 0x01);
+    }
+
+    #[test]
+    fn a_full_page_between_two_packets_does_not_start_a_continuation() {
+        // 300 tiny packets of 2.5 ms (CELT config 16, code 0): one segment each, about 750 bytes and 0.75 s, so the 255
+        // segment limit is reached on a packet boundary before the 4 KB and one-second rules cut a page.
+        let pkts: Vec<Vec<u8>> = (0..300u32).map(|i| vec![0x80, i as u8, 1]).collect();
+        let pages = parse_pages(&write_all(&head(2, 0), "", "", &[], &pkts));
+        assert!(pages.iter().all(|p| p.segments.len() <= 255));
+        let audio: Vec<&Page> = pages.iter().skip(2).collect();
+        assert!(audio.len() >= 2);
+        assert_eq!(audio[0].segments.len(), 255);
+        assert!(audio.iter().all(|p| p.flags & 0x01 == 0), "no packet is cut, so no page continues one");
+        let all = packets(&pages);
+        assert_eq!(all.len(), 2 + pkts.len());
+        for (i, p) in pkts.iter().enumerate() {
+            assert_eq!(&all[2 + i].0, p);
+        }
+        assert_eq!(audio[0].granule, 255 * 120);
     }
 
     #[test]
