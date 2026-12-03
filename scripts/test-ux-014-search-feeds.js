@@ -25,8 +25,8 @@ const search = read('app/(tabs)/search.tsx');
 check('sharing helper exists', exists('components/search/sharing.ts'));
 if (exists('components/search/sharing.ts')) {
   const s = require('../components/search/sharing.ts');
-  check('0 seeders reads "Not shared right now"', s.sharingBadge(0) === 'Not shared right now');
-  check('1 seeder reads "Shared by 1 person"', s.sharingBadge(1) === 'Shared by 1 person');
+  check('0 seeders reads "0 seeders"', s.sharingBadge(0) === '0 seeders');
+  check('1 seeder reads "Low seeders: 1"', s.sharingBadge(1) === 'Low seeders: 1');
   check('the hint says the limit is the torrent\'s, not the app\'s', /people sharing them/.test(s.sharingHint(0)) && /people sharing them/.test(s.sharingHint(1)) && s.sharingHint(5) === null);
   check('1 seeder is flagged low', typeof s.sharingBadge(1) === 'string' && s.isLowShare(1));
   check('12 seeders has no badge', s.sharingBadge(12) === null && !s.isLowShare(12));

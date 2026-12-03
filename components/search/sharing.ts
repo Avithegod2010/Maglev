@@ -8,8 +8,8 @@ export function isLowShare(seeders: number | undefined): boolean {
 /** Short badge for a row, or null when the result is healthy or the source gives no counts. */
 export function sharingBadge(seeders: number | undefined): string | null {
   if (seeders === undefined) return null;
-  if (seeders === 0) return 'Not shared right now';
-  if (seeders === 1) return 'Shared by 1 person';
+  if (seeders === 0) return '0 seeders';
+  if (seeders === 1) return 'Low seeders: 1';
   return null;
 }
 
@@ -18,8 +18,8 @@ export function sharingBadge(seeders: number | undefined): string | null {
  * a torrent downloads only from the people sharing it.
  */
 export function sharingHint(seeders: number | undefined): string | null {
-  if (seeders === 0) return 'Torrents download from the people sharing them. This one starts when someone shares it again.';
-  if (seeders === 1) return 'Torrents download from the people sharing them. Its speed depends on that one person.';
+  if (seeders === 0) return 'Torrents download from seeders, the people sharing them. This one has none right now.';
+  if (seeders === 1) return 'Torrents download from seeders, the people sharing them. With one seeder, the speed depends on that person.';
   return null;
 }
 
