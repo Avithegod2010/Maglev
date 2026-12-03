@@ -326,7 +326,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       const joined = partsOption(picked);
       // An MP3 carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a cache file the
       // engine copies when the download is added, so the file goes again right after.
-      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined && !picked.stream;
+      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined;
       const cover = asMp3 ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
       let res;
@@ -337,21 +337,23 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };
-        // A site that only streams: the row is a playlist, saved by the stream path (no MP3 there, see `streamRow`).
+        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 options go along, since the
+        // sound is converted after the stream is saved, just as for a plain file.
+        const withMp3 = asMp3
+          ? {
+              audioFormat: 'mp3' as const,
+              mp3Bitrate: mp3Bitrate(mp3Quality),
+              audioTitle: info.title,
+              ...(info.uploader ? { audioArtist: info.uploader } : {}),
+              ...(coverFile ? { audioCoverPath: coverFile } : {}),
+            }
+          : {};
         res = picked.stream
-          ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
+          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
           : await startDownload(picked.video.url, {
               ...base,
               ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
-              ...(asMp3
-                ? {
-                    audioFormat: 'mp3' as const,
-                    mp3Bitrate: mp3Bitrate(mp3Quality),
-                    audioTitle: info.title,
-                    ...(info.uploader ? { audioArtist: info.uploader } : {}),
-                    ...(coverFile ? { audioCoverPath: coverFile } : {}),
-                  }
-                : {}),
+              ...withMp3,
             });
       } finally {
         dropCover(cover);
@@ -432,9 +434,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const showSoundLanguage = info.audioTracks.length > 1;
   const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
-  // The stream download can't convert to MP3 (the engine refuses extract-audio with a stream), so a playlist row keeps its own sound.
-  const streamRow = picked.stream !== undefined;
-  const mp3Mode = audioMode && audioFormat === 'mp3' && !streamRow;
+  const mp3Mode = audioMode && audioFormat === 'mp3';
   const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
   const summary = youllGet({
@@ -488,7 +488,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           ))}
         </View>
 
-        {audioMode && !streamRow ? (
+        {audioMode ? (
           <>
             <ChipGroup
               label={C.audioFormat}

@@ -76,8 +76,8 @@ object VideoSiteInfo {
     /** A playlist that is not locked. As `isStream` in utils/videoSites.ts. */
     internal fun isStream(f: JSONObject): Boolean = streamKindOf(f) != null && streamUrlOf(f) != null && !f.optBoolean("has_drm", false)
 
-    /** The sound codecs a saved stream still plays as: AAC and MP3 (the same test `buildVideoSiteInfo` uses for its Audio only row). */
-    private val PLAYABLE_SOUND = Regex("^(mp4a|aac|mp3)", RegexOption.IGNORE_CASE)
+    /** The sound a saved stream can be copied into an `.m4a` from: AAC (the same test `buildVideoSiteInfo` uses for its Audio only row). */
+    private val PLAYABLE_SOUND = Regex("^(mp4a|aac)", RegexOption.IGNORE_CASE)
 
     /**
      * Whether a format is a stream the stream path can save as it is: a playlist that is not locked, carrying a picture

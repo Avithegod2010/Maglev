@@ -805,8 +805,8 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     options.unshift(...rows);
   }
   if (!options.some((o) => o.audioOnly)) {
-    // AAC and MP3 tracks play as saved; others (Opus in Ogg) are left out rather than saved as a file that won't play.
-    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac|mp3)/i.test(c.fmt.acodec ?? ''));
+    // Only AAC is taken: it is copied into an `.m4a` as it is. Others (Opus in Ogg, MP3 in a playlist) are left out rather than saved as a file that won't play.
+    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''));
     const c = best(sounds);
     if (c) {
       const est = streamSizeOf(c.fmt, duration);

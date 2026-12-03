@@ -376,6 +376,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('soundcloud: the row is a playlist for the stream path, with its Referer and User-Agent', sc.options[0].stream === 'hls' && sc.options[0].video.url.endsWith('aac160.m3u8') && V.engineHeaders(sc.options[0].video).Referer === 'https://soundcloud.com/' && V.engineHeaders(sc.options[0].video)['User-Agent'] === 'Mozilla/5.0');
   check('soundcloud: size is the bitrate times the length, shown as an estimate', sc.options[0].estBytes === 4_800_000 && sc.options[0].sizeExact === false && sc.options[0].label === 'Audio only · ~4.6 MB', sc.options[0].label);
   check('soundcloud: Opus playlists and the plain mp3 are not the pick', !sc.options.some((o) => /opus|mp3/.test(o.id)));
+  const mp3Hls = V.buildVideoSiteInfo({ title: 'x', formats: [{ format_id: 'm', url: 'https://s.test/m.m3u8', ext: 'mp3', vcodec: 'none', acodec: 'mp3', abr: 128, protocol: 'm3u8_native' }] });
+  check('stream rows: an MP3 playlist is not a row (only AAC is copied into an .m4a)', mp3Hls.options.length === 0, mp3Hls.options.map((o) => o.id));
   check('soundcloud: no sound tiers or tracks (the stream path takes the one rendition)', sc.audioOptions.length === 0 && sc.audioTracks.length === 0);
   const scNoRate = V.buildVideoSiteInfo({ title: 'x', formats: [{ format_id: 'a', url: 'https://s.test/a.m3u8', ext: 'm4a', vcodec: 'none', acodec: 'mp4a.40.2', protocol: 'm3u8_native' }] });
   check('stream with no bitrate or length: the size stays unknown', scNoRate.options[0].estBytes === null && scNoRate.options[0].label === 'Audio only · —', scNoRate.options[0].label);
@@ -446,10 +448,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const calls = [];
   const deps = {
     probeStream: async (u, o) => { calls.push(['probe', u, o.headers]); return { ok: true, ...media }; },
-    startDownload: async (u, o) => { calls.push(['add', u, o.stream, o.name]); return { ok: true, id: 'd1' }; },
+    startDownload: async (u, o) => { calls.push(['add', u, o.stream, o.name, o]); return { ok: true, id: 'd1' }; },
   };
   const started = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.m4a', pageUrl: 'https://soundcloud.com/forss/flickermood' });
   check('stream start: reads the playlist, then adds with the stream selection and the row\'s headers', started.ok && calls[0][0] === 'probe' && calls[1][2].variantId === 'v0' && calls[1][2].kind === 'hls' && calls[1][1] === sc.options[0].video.url, calls);
+  check('stream start: Audio only asks the engine to take the sound out, so the file is an .m4a', calls[1][4].extractAudio === true);
+  const mp3Start = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.mp3', audioFormat: 'mp3', mp3Bitrate: 0, audioTitle: 'Flickermood' });
+  check('stream start: the MP3 choice goes along with the stream and the sound request', mp3Start.ok && calls[3][4].audioFormat === 'mp3' && calls[3][4].extractAudio === true && calls[3][4].stream.kind === 'hls' && calls[3][3] === 'Flickermood.mp3', calls[3]);
+  const picRow = V.buildVideoSiteInfo({ title: 'x', duration: 60, formats: [{ format_id: 'h', url: 'https://s.test/h.m3u8', ext: 'mp4', vcodec: 'avc1.4D401F', acodec: 'mp4a.40.2', height: 720, tbr: 1500, protocol: 'm3u8_native' }] }).options.find((o) => !o.audioOnly);
+  await S.startVideoSiteStream(deps, picRow, { name: 'x.mp4' });
+  check('stream start: a picture row sends no extractAudio', calls[calls.length - 1][4].extractAudio === undefined, calls[calls.length - 1]);
   const refused = await S.startVideoSiteStream({ ...deps, probeStream: async () => ({ ok: false, code: 'STREAM_PROTECTED', message: 'locked' }) }, sc.options[0], {});
   check('stream start: a playlist the engine refuses comes back as its own error, with nothing added', refused.ok === false && refused.code === 'STREAM_PROTECTED');
 
@@ -457,7 +465,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const addScreen = read('app/add-download.tsx');
   const optsScreen = read('app/download-options.tsx');
   check('screens: both start a playlist row through startVideoSiteStream', addScreen.includes('startVideoSiteStream(') && optsScreen.includes('startVideoSiteStream('));
-  check('screens: no MP3 or extra format choice on a playlist row', /asMp3 = [^;]*!picked\.stream/.test(optsScreen) && optsScreen.includes('audioMode && !streamRow'));
+  check('screens: a playlist row has the same M4A/MP3 choice as a file row, and its MP3 options reach the stream start', !/asMp3 = [^;]*picked\.stream/.test(optsScreen) && !optsScreen.includes('streamRow') && /startVideoSiteStream\([^)]*withMp3/.test(optsScreen));
+  check('kotlin: a sound row from a playlist asks the engine to extract the audio', read(`${'modules/maglev-engine/android/src/main/java/com/maglev/engine/'}videosites/VideoStreams.kt`).includes('"extractAudio" to true'));
   check('screens: stream-only reads on an unlisted page keep their own message instead of ending as a page link', /PAGE_READ_KEEPS[^;]*SITE_STREAM_ONLY/.test(addScreen));
   const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('kotlin: the background job and the playlist queue add a playlist row through VideoStreams', read(`${ktDir}videosites/VideoJobs.kt`).includes('VideoStreams.add(') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('VideoStreams.add('));

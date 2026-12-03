@@ -43,6 +43,12 @@ class VideoSiteInfoTest {
         assertTrue(opts["parts"] == null && opts["extractAudio"] == null)
     }
 
+    @Test fun anMp3PlaylistIsNotAnAudioRow() {
+        // Only AAC is copied into an .m4a; an MP3 playlist would be saved as something no player opens.
+        val raw = JSONObject("""{"title":"x","formats":[{"format_id":"m","url":"https://s.test/m.m3u8","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128,"protocol":"m3u8_native"}]}""")
+        assertEquals(0, VideoSiteInfo.build(raw).options.size)
+    }
+
     @Test fun plainFilesWinOverPlaylists() {
         val f = org.json.JSONArray(
             listOf(

@@ -76,6 +76,8 @@ object VideoStreams {
         }
         val stream = selection(probe, option.height, option.audioOnly)
             ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT", "message" to "Maglev can't save this kind of stream yet.")
-        return EngineHost.addDownload(option.video.url, opts + ("stream" to stream))
+        // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream (as `startVideoSiteStream` asks).
+        val withSound = if (option.audioOnly) opts + ("extractAudio" to true) else opts
+        return EngineHost.addDownload(option.video.url, withSound + ("stream" to stream))
     }
 }

@@ -50,5 +50,7 @@ export async function startVideoSiteStream(
   if (!probe.ok) return probe;
   const stream = chooseStreamSelection(probe, option);
   if (!stream) return { ok: false, code: 'STREAM_UNSUPPORTED', message: "Maglev can't save this kind of stream yet." };
-  return deps.startDownload(option.video.url, { ...options, headers, stream });
+  // Audio only takes the sound out of the saved stream (an `.m4a`, or an MP3 when `options` ask for one); the engine
+  // reads the one saved track, so a sound row says so here and a picture row does not.
+  return deps.startDownload(option.video.url, { ...options, headers, stream, ...(option.audioOnly ? { extractAudio: true } : {}) });
 }
