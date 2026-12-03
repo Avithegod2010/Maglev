@@ -142,7 +142,7 @@ object StorageManager {
         val tree = customUri(context)?.let { android.net.Uri.parse(it) } ?: return 0L
         if (!isStagingPath(context, outputFolder)) return 0L
         val prefix = id?.let { copiedPrefix(context, it) }?.takeIf { it.isNotEmpty() }
-        val written = id?.let { copiedFiles(context, it) }
+        val written = id?.let { copiedFilesIn(context, it, tree.toString()) }
         return StagingCleanup.free(stagingDir(context), File(outputFolder), relPaths) { rel, f ->
             // With a record, only the file Maglev wrote counts: a same-size file of the user's proves nothing.
             val destRel = if (written != null) written[rel] else if (prefix != null) "$prefix/$rel" else rel
@@ -230,13 +230,16 @@ object StorageManager {
     }
 
     private const val KEY_COPIED_FILES = "copied_files:"
+    private const val KEY_COPIED_FILES_TREE = "copied_files_tree:"
     private val copiedFilesLock = Any()
 
     /**
      * What a torrent's copy into the user's tree wrote: the torrent's own relative path of each file mapped to the
      * path in the tree it was actually saved under (`Videos/Movie (1).mkv` when the user's `Movie.mkv` was in the way).
      * Null when no copy of this torrent started under this version. A path in here was free or Maglev's own when it
-     * was recorded, which is how a redone copy tells its own earlier file from one the user put there.
+     * was recorded, which is how a redone copy tells its own earlier file from one the user put there. The paths belong
+     * to the folder [copiedFilesTree] names, so anything that replaces or deletes through them must go through
+     * [copiedFilesIn] or resolve them in that folder, never in whichever folder is picked now.
      */
     fun copiedFiles(context: Context, id: String): Map<String, String>? {
         val raw = prefs(context).getString(KEY_COPIED_FILES + id, null) ?: return null
@@ -250,13 +253,54 @@ object StorageManager {
         }
     }
 
-    /** Records that [rel] is saved (or about to be, right before the rename) at [actualRel] in the tree. Durable. */
-    fun recordCopiedFile(context: Context, id: String, rel: String, actualRel: String) = synchronized(copiedFilesLock) {
+    /**
+     * The picked folder (tree URI) the paths in [copiedFiles] were saved in, or null for a record written before the
+     * folder was kept. Its meaning is unknown then: it may be the folder picked now or an earlier one.
+     */
+    fun copiedFilesTree(context: Context, id: String): String? = prefs(context).getString(KEY_COPIED_FILES_TREE + id, null)
+
+    /**
+     * The recorded copies that are safe to skip, replace or delete inside [tree], the folder a copy is about to write
+     * to or a file is about to be removed from. Null when there is no record. An empty map when there is a record but it
+     * is not known to belong to [tree]: a same-named file there is the user's, so nothing in it may be touched. A record
+     * without a folder counts for [tree] only when a finished copy into exactly that folder is on file.
+     */
+    fun copiedFilesIn(context: Context, id: String, tree: String): Map<String, String>? {
+        val recorded = copiedFiles(context, id) ?: return null
+        val recordedTree = copiedFilesTree(context, id)
+        val mine = if (recordedTree != null) recordedTree == tree else wasCopiedIn(context, id, tree)
+        return if (mine) recorded else emptyMap()
+    }
+
+    /**
+     * The folder and the tree paths Delete with files may remove for [id]: the record's own folder, and only while the
+     * app still holds access to it. Null when nothing is known to be Maglev's, so nothing is deleted.
+     */
+    fun copiesToDelete(context: Context, id: String): Pair<android.net.Uri, List<String>>? {
+        val recorded = copiedFiles(context, id) ?: return null
+        val treeStr = copiedFilesTree(context, id)
+            ?: customUri(context)?.takeIf { wasCopiedIn(context, id, it) }
+            ?: return null
+        val tree = android.net.Uri.parse(treeStr)
+        if (!SafStorageManager.hasPersistedPermission(context, tree)) return null
+        return tree to recorded.values.toList()
+    }
+
+    /**
+     * Records that [rel] is saved (or about to be, right before the rename) at [actualRel] in [tree]. Durable. A record
+     * made for another folder is dropped first, so its paths are never read against this one; what it left in the old
+     * folder stays there.
+     */
+    fun recordCopiedFile(context: Context, id: String, rel: String, actualRel: String, tree: String) = synchronized(copiedFilesLock) {
         val p = prefs(context)
-        val o = try { org.json.JSONObject(p.getString(KEY_COPIED_FILES + id, null) ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
-        if (o.optString(rel, "") != actualRel) {
+        val recordedTree = copiedFilesTree(context, id)
+        val same = copiedFiles(context, id) == null || (if (recordedTree != null) recordedTree == tree else wasCopiedIn(context, id, tree))
+        val o = if (same) {
+            try { org.json.JSONObject(p.getString(KEY_COPIED_FILES + id, null) ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+        } else org.json.JSONObject()
+        if (!same || o.optString(rel, "") != actualRel) {
             o.put(rel, actualRel)
-            p.edit().putString(KEY_COPIED_FILES + id, o.toString()).commit()
+            p.edit().putString(KEY_COPIED_FILES + id, o.toString()).putString(KEY_COPIED_FILES_TREE + id, tree).commit()
         }
         Unit
     }
@@ -264,6 +308,10 @@ object StorageManager {
     /** True once a copy of [id] into the user's tree finished, by any version. */
     fun wasCopied(context: Context, id: String): Boolean =
         prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") } == true
+
+    /** True once a copy of [id] finished into exactly [tree]. A copy into another folder says nothing about this one. */
+    fun wasCopiedIn(context: Context, id: String, tree: String): Boolean =
+        prefs(context).getStringSet(KEY_COPIED, emptySet())?.any { it.startsWith("$id|") && it.endsWith("|$tree") } == true
 
     fun markCopiedPrefix(context: Context, id: String, prefix: String) {
         prefs(context).edit().putString(copiedPrefixKey(id), prefix).apply()
@@ -291,6 +339,7 @@ object StorageManager {
         var touched = false
         synchronized(copiedFilesLock) {
             if (p.contains(KEY_COPIED_FILES + id)) { ed.remove(KEY_COPIED_FILES + id); touched = true }
+            if (p.contains(KEY_COPIED_FILES_TREE + id)) { ed.remove(KEY_COPIED_FILES_TREE + id); touched = true }
         }
         if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
         if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
