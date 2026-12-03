@@ -93,7 +93,8 @@ const DEFAULT_FOLDER_NAMES: [&str; 7] = [
 
 /// Cleans one folder name segment using the same rules as `subfolderName`: strips control chars,
 /// path separators and reserved characters, removes `..`, drops leading dots, caps at 64 chars
-/// and 200 UTF-8 bytes so multi-byte emoji stay well below Android/Linux filename byte limits.
+/// and 200 UTF-8 bytes (cutting only between grapheme clusters) so multi-byte emoji stay well below
+/// Android/Linux filename byte limits.
 pub fn clean_folder_name(input: &str) -> String {
     let mut cleaned: String = input
         .chars()
@@ -109,16 +110,63 @@ pub fn clean_folder_name(input: &str) -> String {
     }
     let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim().trim_start_matches('.').trim();
-    let mut capped = String::new();
+    let capped = cap_on_clusters(trimmed, 64, 200);
+    capped.trim_end_matches(['.', ' ']).to_string()
+}
+
+/// True for a code point that continues the cluster before it: a zero width joiner, a variation
+/// selector, an emoji skin tone, a tag character or a combining mark.
+fn extends_cluster(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200D
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0x1F3FB..=0x1F3FF
+            | 0xE0020..=0xE007F
+            | 0xE0100..=0xE01EF
+    )
+}
+
+fn is_regional_indicator(c: char) -> bool {
+    matches!(c as u32, 0x1F1E6..=0x1F1FF)
+}
+
+/// Keeps whole clusters while the text stays within `max_chars` code points and `max_bytes` UTF-8
+/// bytes. A cluster is a base code point with its joiner chains, selectors, marks and skin tones,
+/// and a flag is its two regional indicators, so the cut never splits one. The same rule is in
+/// `cleanSortFolderName`; keep the two in step.
+fn cap_on_clusters(text: &str, max_chars: usize, max_bytes: usize) -> String {
+    let cps: Vec<char> = text.chars().collect();
+    let mut out = String::new();
     let mut chars = 0usize;
-    for ch in trimmed.chars() {
-        if chars >= 64 || capped.len() + ch.len_utf8() > 200 {
+    let mut i = 0usize;
+    while i < cps.len() {
+        let start = i;
+        i += 1;
+        if is_regional_indicator(cps[start]) && i < cps.len() && is_regional_indicator(cps[i]) {
+            i += 1;
+        }
+        while i < cps.len() && extends_cluster(cps[i]) {
+            let joiner = cps[i] as u32 == 0x200D;
+            i += 1;
+            if joiner && i < cps.len() {
+                i += 1;
+            }
+        }
+        let cluster = &cps[start..i];
+        let bytes: usize = cluster.iter().map(|c| c.len_utf8()).sum();
+        if chars + cluster.len() > max_chars || out.len() + bytes > max_bytes {
             break;
         }
-        capped.push(ch);
-        chars += 1;
+        out.extend(cluster.iter());
+        chars += cluster.len();
     }
-    capped.trim_end_matches(['.', ' ']).to_string()
+    out
 }
 
 /// Configured destination folder names for each of the seven fixed file categories.
@@ -569,5 +617,28 @@ mod tests {
         assert!(truncated.len() <= 200);
         assert!(truncated.chars().count() <= 64);
         assert_eq!(truncated.chars().count(), 50);
+    }
+
+    #[test]
+    fn clean_folder_name_cuts_between_clusters() {
+        // Family emoji: 7 code points, 25 bytes. Eight fit in 200 bytes, so the ninth is dropped whole.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+        let out = clean_folder_name(&family.repeat(12));
+        assert_eq!(out, family.repeat(8));
+        // Flags are pairs of 8 bytes: 25 fit in 200 bytes, and a tail is never half a flag.
+        let flag = "\u{1F1EE}\u{1F1F3}";
+        assert_eq!(clean_folder_name(&flag.repeat(40)), flag.repeat(25));
+        let odd = format!("{}{}", "a".repeat(63), flag);
+        assert_eq!(clean_folder_name(&odd), "a".repeat(63));
+        // Decomposed accent: e + U+0301 is one cluster, so it is kept or dropped as a pair.
+        let accented = format!("{}e\u{301}", "a".repeat(63));
+        assert_eq!(clean_folder_name(&accented), "a".repeat(63));
+        let fits = format!("{}e\u{301}", "a".repeat(62));
+        assert_eq!(clean_folder_name(&fits), fits);
+        // Variation selector and skin tone stay with their base.
+        let heart = format!("{}\u{2764}\u{FE0F}", "a".repeat(63));
+        assert_eq!(clean_folder_name(&heart), "a".repeat(63));
+        let wave = format!("{}\u{1F44B}\u{1F3FD}", "a".repeat(63));
+        assert_eq!(clean_folder_name(&wave), "a".repeat(63));
     }
 }
