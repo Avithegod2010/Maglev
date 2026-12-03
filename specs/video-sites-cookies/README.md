@@ -6,7 +6,7 @@ Some videos only open for signed-in people: private, age-restricted and members-
 2. **A cookies file**, under **Other ways to sign in**, for sites that won't sign in in Maglev's browser: a `cookies.txt` file (Netscape format) exported from a computer browser. Maglev keeps it encrypted and never backs it up.
 3. **Sites that use your account**, a list in Settings → Video sites. A listed site uses your account when a video needs it, with no tap. There is one mode and no source to pick: Maglev uses its browser when it's signed in to the site, otherwise the file.
 
-The screens are the owner-approved mockups (sign-in mockups v2). This page is the spec they are built from; the UI inventory the coordinator keeps lists every surface with its copy.
+The screens' words are in `constants/copy.ts` (`signInCopy`).
 
 What can go wrong is about secrets on disk and process death. Each read that uses your account writes that site's cookies to a file yt-dlp can read. Android may close Maglev before the file is deleted, a yt-dlp process can write the file again after Maglev deleted it, and a background read may already run in the new process when the leftover sweep starts. Private browsing must never feed a read: private tabs get their own WebView profile, so their cookies never reach the jar a read looks at. On a WebView without profiles there is one jar for the whole app, and a marker on disk keeps the browser's sign-in blocked until a full cleanup. A playlist you said yes to uses your account for that list only, and must stop using it the moment you stop using your account on the site. The models (`SignInFiles.tla`, `QueueAccount.tla`) check the file lifecycle, both private designs, the playlist's yes, and the rejected designs.
 

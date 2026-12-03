@@ -73,7 +73,7 @@ TypeOK ==
   /\ oldAt \in Places
 
 Init ==
-  /\ sortOn = FALSE                 \* off by default, for new and existing users
+  /\ sortOn = FALSE                 \* on for new installs, off after an update from 1.2; the model starts from off
   /\ names = DefaultName
   /\ health = [n \in Names |-> "ok"]
   /\ treeOk = TRUE
