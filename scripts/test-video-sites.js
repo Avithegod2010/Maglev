@@ -471,7 +471,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('kotlin: the background job and the playlist queue add a playlist row through VideoStreams', read(`${ktDir}videosites/VideoJobs.kt`).includes('VideoStreams.add(') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('VideoStreams.add('));
   check('kotlin: the trimmed read keeps manifest_url for DASH', read(`${ktDir}videosites/VideoSites.kt`).includes('"manifest_url"'));
-  check('refresh: a playlist row is never handed to the file link refresh', read('components/transfers/useVideoSiteRefresh.ts').includes('option.stream'));
+  const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
+  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
+  const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
+  check('refresh: a stream-only audio download picks the Audio only playlist row again, whether saved as m4a or mp3', R.pickSameOption(SC, 'Song.m4a')?.stream !== undefined && R.pickSameOption(SC, 'Song.mp3')?.id === R.pickSameOption(SC, 'Song.m4a')?.id);
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

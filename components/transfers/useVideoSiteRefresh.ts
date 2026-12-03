@@ -25,8 +25,15 @@ export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownl
     const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
     if (!res.ok) return false;
     const option = pickSameOption(buildVideoSiteInfo(JSON.parse(res.json)), d.name);
-    // A playlist row is read again by its own start path; its links are not handed to the file refresh.
-    if (!option || option.stream) return false;
+    // The row must be the same kind as the download: a playlist row for a stream download, a file row for a file one,
+    // since the engine reads the new link as the kind it already saved.
+    if (!option || Boolean(option.stream) !== Boolean(d.stream)) return false;
+    if (option.stream) {
+      // A stream download keeps its quality, sound track and audio choice in the engine; it only needs the new
+      // playlist. Same segment count goes on from the next missing segment, otherwise the engine starts it over.
+      const out = await refreshDownloadUrl(d.id, option.video.url, { headers: engineHeaders(option.video), pageUrl });
+      return out.ok;
+    }
     const parts = partsOption(option);
     const out = await refreshDownloadUrl(d.id, option.video.url, {
       headers: engineHeaders(option.video),
