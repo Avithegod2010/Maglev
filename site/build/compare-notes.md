@@ -125,7 +125,7 @@ Filter search results by size: only Maglev lists a size filter on search results
 
 Blocks crypto-mining scripts and upgrades to HTTPS: only 1DM+ and ADM have a general browser. Their full Play descriptions (URLs above) list an adblock browser, tabs, history, bookmarks and a media downloader, and mention neither mining scripts nor HTTPS. Seal and YTDLnis use a browser only to sign in for cookies (README) and FDM says it is not a browser (existing note), so all three are No. LibreTorrent, BiglyBT, NewPipe and Flud pages list no browser. This is "not listed", not a statement that the app does not do it.
 
-`checkedOn` at the top of compare.json is unchanged; only these rows were checked on 2026-11-18. A fourth candidate row, "says why a download is paused", was dropped by the owner and is not in the table.
+`checkedOn` at the top of compare.json is unchanged; only these rows were checked on 2026-11-18. A fourth candidate row, "says why a download is paused", was dropped and is not in the table.
 
 ## Seal and YTDLnis recheck (2026-12-01, for the two alternative pages)
 

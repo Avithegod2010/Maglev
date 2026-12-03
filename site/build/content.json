@@ -48,11 +48,9 @@
     {
       "id": "video-sites",
       "title": "Video links from YouTube, Instagram, X and more",
-      "text": "Paste or share a video page from YouTube, Instagram, X, TikTok and many more sites, or select a link in any app and tap Download with Maglev. Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities plus Audio only. A playlist link lets you tick the videos you want.",
+      "text": "Paste or share a video page from YouTube, Instagram, X, TikTok and many more sites, or select a link in any app and tap Download with Maglev. Maglev reads the video on your phone with yt-dlp and shows up to 6 qualities plus Audio only.",
       "specs": [
-        "Pick a video quality up to 4K, or save Audio only as M4A or MP3 (Normal, about 190 kbps, or Small, 128 kbps)",
-        "Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones",
-        "An MP3 gets title, uploader and cover art. Video files are saved without embedded metadata",
+        "Pick a video quality up to 4K, or save Audio only as M4A",
         "A link from any site yt-dlp can read is tried, not only the big ones",
         "Keeps the original audio track instead of dubbed tracks, and uses a smaller audio track for 144p and 240p on YouTube",
         "Joins separate video and sound files automatically on your phone",
@@ -69,7 +67,7 @@
         "One + button to paste a link, pick a .torrent file, search or open the browser",
         "Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first",
         "Multi-part link downloads (1 to 8 parts), stepping down automatically when a server limits connections",
-        "Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule",
+        "Auto-retry failed downloads on your schedule",
         "Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish",
         "Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting",
         "Checks free space the same way everywhere, and tells you if a file was deleted or changed outside Maglev",
@@ -218,7 +216,7 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Paste or share the link, pick from up to 6 qualities or Audio only (as M4A or MP3), and Maglev saves the video. Maglev reads it with yt-dlp on your phone, keeps the original audio track instead of dubbed tracks, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved, and a video behind a sign-in may fail with a prompt to open in the browser. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Paste or share the link, pick from up to 6 qualities or Audio only (saved as M4A), and Maglev saves the video. Maglev reads it with yt-dlp on your phone, keeps the original audio track instead of dubbed tracks, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved, and a video behind a sign-in may fail with a prompt to open in the browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
