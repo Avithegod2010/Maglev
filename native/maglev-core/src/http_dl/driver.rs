@@ -312,6 +312,10 @@ pub struct DlRecord {
     /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
     #[serde(default)]
     pub sort_category: Option<String>,
+    /// Type folder names as they were at Add, used when the type is known later. Absent in older
+    /// records, which then read the current names.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 impl Default for DlRecord {
@@ -357,6 +361,7 @@ impl Default for DlRecord {
             sorted_into: None,
             sort_fallback: false,
             sort_category: None,
+            sort_folders: None,
         }
     }
 }
@@ -1746,13 +1751,17 @@ impl Downloads {
 
     fn resolve_sort_folder_name(
         &self,
+        frozen: Option<&crate::config::SortByTypeFolders>,
         category: Option<&str>,
         name: Option<&str>,
         content_type: Option<&str>,
         extract_audio: bool,
         is_stream: bool,
     ) -> Option<String> {
-        let cfg = self.sort_config.lock().clone();
+        let cfg = match frozen {
+            Some(f) => crate::config::SortByTypeConfig { folders: f.clone(), ..self.sort_config.lock().clone() },
+            None => self.sort_config.lock().clone(),
+        };
         if let Some(raw) = category.map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(cat) = crate::sort::Category::from_id(raw) {
                 return Some(cfg.folders.folder_for(cat).to_string());
@@ -1789,14 +1798,16 @@ impl Downloads {
                     r.sort_category.clone(),
                     r.extract_audio,
                     r.stream.is_some(),
+                    r.sort_folders.clone(),
                 )
             })
         });
-        let Some((base, req_name, sort_cat, extract_audio, is_stream)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
         let type_folder = self.resolve_sort_folder_name(
+            frozen.as_ref(),
             sort_cat.as_deref(),
             Some(effective_name),
             content_type,
@@ -2135,6 +2146,7 @@ impl Downloads {
         } else {
             (base_folder.clone(), None, false, None, None, false)
         };
+        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
         let url_str = clean.to_string();
         let block = self.first_block();
         let id = {
@@ -2187,6 +2199,7 @@ impl Downloads {
                 sorted_into,
                 sort_fallback,
                 sort_category,
+                sort_folders,
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
