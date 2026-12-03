@@ -9,7 +9,7 @@ export type TorrentState =
   | 'COMPLETED'
   | 'MOVING';
 
-import type { DownloadFolder } from './MaglevSettings.types.ts';
+import type { DownloadFolder, SortByTypeFolders, SortCategoryId } from './MaglevSettings.types.ts';
 
 export * from './MaglevSettings.types.ts';
 
@@ -99,6 +99,10 @@ export interface TorrentTelemetry {
   bytesMobile?: number;
   /** Seconds a torrent with metadata has waited with no peer and no byte, null otherwise. */
   stalledSecs?: number | null;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export interface AggregatedTelemetry {
@@ -207,6 +211,8 @@ export type EngineErrorCode =
   | 'LINK_REFUSED'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
+  /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
+  | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
@@ -218,6 +224,8 @@ export type EngineErrorCode =
   | 'STORAGE_UNAVAILABLE'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
+  /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
+  | 'COPY_FAILED'
   /** A redirect pointed at a device on the local network. */
   | 'LOCAL_REDIRECT'
   /** The link is blocked by the user's own rules. */
@@ -233,6 +241,33 @@ export type EngineErrorCode =
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
   | 'VIDEO_SITES_UNAVAILABLE'
+  /** Sign-in for video sites: what a read with your account can end on. */
+  | 'SITE_SIGN_IN_REFUSED'
+  | 'SITE_BLOCKED_WITH_SIGN_IN'
+  | 'SITE_RATE_LIMITED'
+  | 'SIGN_IN_PRIVATE'
+  | 'SIGN_IN_BROWSER_UNSUPPORTED'
+  | 'SIGN_IN_MISSING'
+  | 'SIGN_IN_FILE_UNREADABLE'
+  | 'SIGN_IN_UNAVAILABLE'
+  | 'SIGN_IN_BAD_SITE'
+  /** Importing a cookies file. */
+  | 'COOKIES_FILE_UNREADABLE'
+  | 'COOKIES_FILE_TOO_BIG'
+  | 'COOKIES_FILE_JSON'
+  | 'COOKIES_FILE_NOT_NETSCAPE'
+  | 'COOKIES_FILE_EMPTY'
+  /** The page has video, but none Maglev can save (TS decides this one). */
+  | 'SITE_NO_FORMAT'
+  /** The read failed while the yt-dlp that came with the app still runs: Update now. */
+  | 'VIDEO_SITES_OUTDATED'
+  /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
+  | 'SITE_STREAM_ONLY'
+  | 'SITE_PROTECTED'
+  | 'SITE_UNAVAILABLE'
+  | 'SITE_UPCOMING'
+  | 'PLAYLIST_EMPTY'
+  | 'READ_TIMEOUT'
   /** App updates: checks, downloads and installs. */
   | 'RATE_LIMITED'
   | 'MANAGED'
@@ -254,12 +289,26 @@ export interface ResolveActivity {
   elapsedMs: number;
 }
 
+/** What a video-site or sign-in error says about itself, apart from its code. Never a cookie name or value. */
+export interface ErrorDetails {
+  /** The site that asked for an account (`youtube.com`), after the alias table. */
+  site?: string;
+  /** Where the account would have come from, for `SIGN_IN_MISSING`. */
+  source?: SignInSource;
+}
+
 export type EngineResult<T = object> =
   | ({ ok: true } & T)
   | {
       ok: false;
       code: EngineErrorCode;
-      message: string;
+      /**
+       * The engine's own text, for the debug log only. Never shown: screens build their words from `code` (copy only
+       * from codes). Named so the type checker finds every reader.
+       */
+      debugMessage: string;
+      /** Set by video-site and sign-in errors only. */
+      details?: ErrorDetails;
       id?: string;
       retryAfterSecs?: number;
       mergedTrackers?: number;
@@ -270,6 +319,11 @@ export type EngineResult<T = object> =
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
+
+export interface NativeSortByType {
+  enabled: boolean;
+  folders: SortByTypeFolders;
+}
 
 export interface NativeConfig {
   listen_port: number;
@@ -289,6 +343,7 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  sort_by_type: NativeSortByType;
 }
 
 /** `unreadable`: the setting is on but the file is missing, empty or has no rule we can read. */
@@ -382,6 +437,10 @@ export interface Snapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -432,6 +491,22 @@ export interface TorrentExport {
   bytes: number;
 }
 
+export type SortPreviewFile =
+  | { path: string; length: number }
+  | { name: string; size: number };
+
+export interface SortPreviewRequest {
+  name?: string | null;
+  contentType?: string | null;
+  files?: SortPreviewFile[] | null;
+}
+
+export interface SortPreviewResult {
+  /** Type folder name (e.g. "Videos"), or null when the type is not yet known. */
+  folder: string | null;
+  known: boolean;
+}
+
 /** Whether a file is as expected, gone, or changed outside Maglev. */
 export type FileHealthState = 'ok' | 'missing' | 'changed';
 
@@ -468,6 +543,10 @@ export interface AddTorrentOptions {
   /** 0 or absent = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** Override sort-by-type for this add. Absent follows settings unless outputFolder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface FreeSpace {
@@ -507,6 +586,18 @@ export interface GovernanceConfig {
   quickAdd?: boolean;
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
+  /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
+  videoQuality?: '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'ask';
+  /** What the Quick card for a video link starts on. Saved for Kotlin. */
+  videoType?: 'video' | 'audio';
+  /** Sound language for video links: the original, or the phone's language when the video has it. Saved for Kotlin. */
+  soundLanguage?: 'original' | 'phone';
+  /** Audio quality: the highest bitrate taken, or the best or the smallest sound. Saved for Kotlin. */
+  audioQuality?: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+  /** The file an Audio download makes. Saved for Kotlin. */
+  audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+  /** The MP3 rate when the format is MP3. Saved for Kotlin. */
+  mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -534,7 +625,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -552,6 +643,8 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
   pageUrl?: string | null;
+  /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
+  fromRead?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -571,8 +664,14 @@ export interface DownloadSnapshot {
   stalled?: boolean;
   /** Set for a saved HLS or DASH stream. `size` is an estimate until it finishes. */
   stream?: DownloadStream | null;
-  /** True while the video and audio parts of a stream are being joined (state `verifying`). */
+  /** True while the video and audio parts of a stream are being joined, or audio is being extracted (state `verifying`). */
   muxNeeded?: boolean;
+  /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
+  extractAudio?: boolean;
+  /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
+  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
+  muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -589,6 +688,10 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this download, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -661,6 +764,11 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
+  /**
+   * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from
+   * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
+   */
+  fromRead?: boolean;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**
@@ -668,6 +776,34 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
+  /**
+   * Download a single combined video file, or one HLS/DASH track (`stream`), and copy its audio track out into `name`
+   * (`.m4a`, no re-encoding) when all bytes arrive. A stream with a separate sound track keeps only the sound. Not with `parts`.
+   */
+  extractAudio?: boolean;
+  /**
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
+   * encoder, so the core decodes the sound and encodes it with LAME. `'opus'` rewraps the site's Opus sound into an Ogg
+   * Opus file (give it a `.opus` name) with no re-encoding. Both imply `extractAudio`, so they are not allowed
+   * with `parts` (a `stream` is fine for MP3). `'m4a'` or absent keeps the site's sound as it is. MP3 takes longer and loses a little quality.
+   */
+  audioFormat?: 'm4a' | 'mp3' | 'opus';
+  /** For MP3: `0` / absent is Variable (about 190 kbps at most); 96, 128, 192, 256 and 320 are constant bitrates. Any other value is refused. */
+  mp3Bitrate?: number;
+  /** Written into the MP3 or Opus file as its title and artist (the uploader), when not empty. */
+  audioTitle?: string;
+  audioArtist?: string;
+  /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
+  audioCoverPath?: string;
+  /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface UrlProbe {
@@ -683,10 +819,17 @@ export interface TorrentCompletedEvent {
 export interface NotificationActionEvent {
   action: NotificationActionName;
 }
+export interface TypeFolderHealth {
+  id: SortCategoryId;
+  name: string;
+  usable: boolean;
+}
+
 export interface StorageStatus {
   path: string;
   fallback: boolean;
   safLost: boolean;
+  typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
@@ -865,9 +1008,12 @@ export interface MaglevEngineApi {
   /** What this phone can decode and display (CodecProbe.kt). Cached natively for the process. */
   getPlaybackSupport(): Promise<PlaybackSupport>;
   streamUrl(id: string, fileIndex: number): Promise<EngineResult<{ url: string; mime: string }>>;
+  sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
+  /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
+  useDefaultDownloadFolder(): Promise<void>;
   /** Same picker, but the choice does not become the default download folder (used by Move). */
   pickFolder(): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;
@@ -974,8 +1120,73 @@ export interface MaglevEngineApi {
     options: { cookie?: string | null; referer?: string | null },
     timeoutMs: number,
   ): Promise<EngineResult<{ url: string; userAgent: string }>>;
-  /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
-  videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
+  /**
+   * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
+   * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`
+   * skips the cache (a refresh of expired links, or Try again).
+   */
+  videoSitesResolve(url: string, readId?: string, fresh?: boolean, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>>;
+  /**
+   * Download options' read. Like `videoSitesResolve`, plus `takeOver`: the holder the Quick card handed its running read
+   * to, moved to `readId` in one step. `readAt` is when the answer was read (epoch ms), so the screen can tell when it is
+   * 10 minutes old and read again. `since` is when the Quick card began the read (epoch ms): the 3-minute limit counts
+   * from it, and the native side kills the read at that limit (it then resolves `CANCELLED`).
+   */
+  videoSitesOptions(
+    url: string,
+    readId: string,
+    takeOver?: string | null,
+    fresh?: boolean,
+    since?: number | null,
+    signIn?: SignInMode,
+  ): Promise<EngineResult<{ json: string; readAt: number; signIn: SignInUse }>>;
+  /**
+   * Fetches the site's subtitles for a download just added and saves them next to the video when it finishes. Returns at
+   * once; a failure shows on the finished notice and never touches the video. `languages` are the site's own codes.
+   */
+  videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>>;
+  /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
+  videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
+  /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
+  videoSitesResolvePlaylist(url: string, start?: number, readId?: string, signIn?: SignInMode): Promise<EngineResult<{ json: string; signIn: SignInUse }>>;
+  /**
+   * Starts the durable playlist queue in Kotlin: only the picked entries, one quality for all. The queue is on disk
+   * before this answers. JS never adds a playlist's videos itself.
+   */
+  videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
+  /**
+   * A queue that is done: one grant per site its entries need, `signIn` to `auto`, and the entries that needed your
+   * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
+   */
+  videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
+  videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
+  /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
+  videoQueueStop(id: string): Promise<EngineResult<{}>>;
+  /** Every playlist queue and background video job that still has something to show. */
+  videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
+  /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
+  videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
+  signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
+  signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
+  /** Adds the site (or does nothing when listed) and takes it off the declined list. */
+  signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
+  /** The next-time question's No: the question never shows for the site again. */
+  signInDeclineSite(site: string): Promise<EngineResult<{}>>;
+  /** The sign-in tab's first page has loaded: Kotlin notes the cookies the jar holds for the site. */
+  signInBeginTab(site: string): Promise<EngineResult<{ tabToken: string }>>;
+  /** Back to the video: records "signed in here" only when a new cookie appeared during the tab. */
+  signInRecordTab(site: string, tabToken?: string | null): Promise<EngineResult<{ recorded: boolean }>>;
+  /** The Quick card's one-shot sign-in ticket: the site it was issued for, once, or null. */
+  signInTakeTicket(ticket: string): Promise<EngineResult<{ site: string | null }>>;
+  /** Takes the site off the list (and its queue grants). With `signOut`, also signs out of it in Maglev's browser. */
+  signInRemoveSite(site: string, signOut: boolean): Promise<EngineResult<{ signedOut: number }>>;
+  /** Imports a Netscape cookies.txt (a content URI), replacing any earlier file. Errors are `COOKIES_FILE_*`. */
+  signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>>;
+  signInRemoveCookies(): Promise<EngineResult<{}>>;
+  /** True when private browser views get their own profile (private cookies never reach the normal jar). */
+  browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */
@@ -999,7 +1210,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Events
@@ -1121,3 +1337,131 @@ export interface ActiveBlock {
   /** Epoch ms when this block started (Kotlin's clock). */
   sinceMs: number;
 }
+
+export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+
+export interface VideoQueueRequest {
+  title: string;
+  pageUrl: string;
+  quality: VideoQueueQuality;
+  /** Audio queues only: the audio settings as they were when the queue started. Absent means the current settings. */
+  audio?: {
+    audioFormat: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+    audioQuality: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+    mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
+  };
+  folder?: string;
+  /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
+  signIn?: 'auto' | 'off';
+  /** The site the playlist read used your account for, or null. Required with `useAccount`. */
+  usedSite?: string | null;
+  /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
+  useAccount?: boolean;
+  entries: { id: string; title: string; url: string }[];
+}
+
+export type VideoQueueEntryResult =
+  | 'waiting' | 'reading' | 'adding' | 'added' | 'duplicate' | 'failed' | 'timeout' | 'no_space' | 'stopped'
+  /** The list stopped itself before this entry ran (see `listStoppedBy` on the queue). */
+  | 'listStopped';
+
+export interface VideoQueueEntry {
+  id: string;
+  title: string;
+  url: string;
+  result: VideoQueueEntryResult;
+  /** The read's error code, set with `failed`. */
+  code?: string | null;
+  /** The site that asked for an account (`details.site`), set with a sign-in code. */
+  site?: string | null;
+  source?: SignInSource | null;
+}
+
+export interface VideoQueue {
+  id: string;
+  title: string;
+  pageUrl: string;
+  state: 'running' | 'stopped' | 'full' | 'done';
+  total: number;
+  done: number;
+  entries: VideoQueueEntry[];
+  /** The error code that made the list stop itself, and the site it concerned. Null for any other end. */
+  listStoppedBy?: string | null;
+  listStoppedSite?: string | null;
+  /** `account` when the stop was `SIGN_IN_MISSING` (Try these with my account also runs the stopped entries). */
+  stoppedWhy?: 'account' | 'other' | null;
+  /** The site the playlist read used your account for, when it did. */
+  usedSite?: string | null;
+  /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
+  usesAccount?: boolean;
+  /** What the queue was started with, so a plain Try again keeps it. */
+  quality?: VideoQueueQuality;
+  /** The audio settings an Audio queue started with, so a plain Try again keeps them. */
+  audio?: VideoQueueRequest['audio'];
+  signIn?: 'auto' | 'off';
+  folder?: string | null;
+}
+
+export interface VideoJob {
+  id: string;
+  url: string;
+  title: string;
+  state: 'waiting' | 'reading' | 'adding' | 'failed';
+  /** Null until the job failed. */
+  code: string | null;
+  /** Kotlin's own text for the debug log. Never shown: the held line comes from `code` (and `site`, `source`). */
+  message: string | null;
+  /** The site that asked for an account, set with a sign-in code. */
+  site?: string | null;
+  source?: SignInSource | null;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
+}
+
+// region sign-in for video sites
+/** How a read uses your account: `auto` (the list decides), `on` (this read, from a tap) or `off`. */
+export type SignInMode = 'auto' | 'on' | 'off';
+export type SignInSource = 'browser' | 'file';
+
+/** What a read's answer says about your account. */
+export interface SignInUse {
+  /** The answer came from a read with your account. */
+  used: boolean;
+  /** `youtube.com`. */
+  site: string;
+  /** Null when not used. */
+  source: SignInSource | null;
+  /** `youtube.com` only: yt-dlp warned that the account cookies were rotated. */
+  stale: boolean;
+}
+
+export type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
+
+export interface SignInStatus {
+  site: string;
+  listed: boolean;
+  /** You answered No to the next-time question. */
+  declined: boolean;
+  /** Maglev knows you're signed in. */
+  known: boolean;
+  status: SignInStatusWord;
+  browser: { available: boolean; found: boolean; signedIn: boolean | null; here: boolean };
+  file: { covers: boolean; unreadable: boolean };
+  /** The fallback private-browsing marker is set. */
+  privateActive: boolean;
+  /** `youtube.com` only. */
+  stale: boolean;
+}
+
+export interface SignInSite {
+  site: string;
+  status: SignInStatusWord;
+  addedAt: number;
+}
+
+export interface CookiesFileInfo {
+  importedAt: number;
+  sites: string[];
+  cookies: number;
+  unreadable: boolean;
+}
+// endregion sign-in for video sites

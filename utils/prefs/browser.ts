@@ -6,9 +6,13 @@ import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import { SEARCH_ENGINES, type SearchEngine } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
+import {
+  AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
+} from '../audioLadder.ts';
 
 export { toBrowserUrl, SEARCH_ENGINES } from '../browserUrl.ts';
 export type { SearchEngine, BrowserTarget } from '../browserUrl.ts';
+export type { AudioFormatPref, AudioQualityPref, Mp3BitratePref } from '../audioLadder.ts';
 
 /** The upstream address of the bundled list (its header says where it came from). */
 export const DEFAULT_BLOCKLIST_URL = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
@@ -45,14 +49,32 @@ export interface BrowserPrefs {
    * wiped when the browser is left (utils/browser/privateSession.ts). UI only; never reaches the engine.
    */
   privateBrowsing: boolean;
+  /**
+   * Keep pop-up and ad choices made for a site in a private tab. Off: they are put back as they were when the private
+   * session ends (utils/browser/privateSiteChoices.ts). UI only.
+   */
+  keepPrivateSiteChoices: boolean;
   /** Darken pages that only have a light look while Maglev is dark. UI only; the view gets it as a prop. */
   darkPages: boolean;
   /** Start page: the frequent sites section (read from history). */
   showFrequentSites: boolean;
   /** Start page: the bookmark tiles. */
   showBookmarksOnStart: boolean;
-  /** Which quality a video stream picks first: the highest, the highest at or below 1080p or 720p, or none (ask). */
+  /**
+   * Video quality for video links and streams: the tallest height at or below it is taken, or none (ask). Lives here
+   * because the stream sheet reads it too; the Video sites page edits it with the two below.
+   */
   streamQuality: StreamQuality;
+  /** What the Quick card for a video link starts on. The card's switch changes one download, never this. */
+  videoType: VideoType;
+  /** The sound track for video links: the original, or the phone's language when the video has it. */
+  soundLanguage: SoundLanguage;
+  /** Audio downloads: the highest sound rate taken, or the best or the smallest. Read like the video quality. */
+  audioQuality: AudioQualityPref;
+  /** The file an Audio download makes. Best quality takes the best sound the site has; a missing or unknown value reads as it. */
+  audioFormat: AudioFormatPref;
+  /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
+  mp3Bitrate: Mp3BitratePref;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -60,8 +82,14 @@ export interface BrowserPrefs {
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
-export type StreamQuality = 'best' | '1080' | '720' | 'ask';
-export const STREAM_QUALITIES: readonly StreamQuality[] = ['best', '1080', '720', 'ask'];
+export type StreamQuality = '2160' | '1440' | '1080' | '720' | '480' | '360' | 'ask';
+export const STREAM_QUALITIES: readonly StreamQuality[] = ['2160', '1440', '1080', '720', '480', '360', 'ask'];
+
+export type VideoType = 'video' | 'audio';
+export const VIDEO_TYPES: readonly VideoType[] = ['video', 'audio'];
+
+export type SoundLanguage = 'original' | 'phone';
+export const SOUND_LANGUAGES: readonly SoundLanguage[] = ['original', 'phone'];
 
 export const TEXT_ZOOM_MIN = 50;
 export const TEXT_ZOOM_MAX = 200;
@@ -100,10 +128,16 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
+    keepPrivateSiteChoices: false,
     darkPages: true,
     showFrequentSites: true,
     showBookmarksOnStart: true,
-    streamQuality: 'best',
+    streamQuality: '1080',
+    videoType: 'video',
+    soundLanguage: 'original',
+    audioQuality: 'best',
+    audioFormat: 'best',
+    mp3Bitrate: 'variable',
     blockThirdPartyCookies: true,
     httpsFirst: true,
   };
@@ -138,10 +172,17 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
+    keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,
     darkPages: o.darkPages !== false,
     showFrequentSites: o.showFrequentSites !== false,
     showBookmarksOnStart: o.showBookmarksOnStart !== false,
+    // The old "best" meant up to 1080p, so it becomes 1080p: nobody starts getting 4K unasked.
     streamQuality: (STREAM_QUALITIES as readonly unknown[]).includes(o.streamQuality) ? (o.streamQuality as StreamQuality) : d.streamQuality,
+    videoType: (VIDEO_TYPES as readonly unknown[]).includes(o.videoType) ? (o.videoType as VideoType) : d.videoType,
+    soundLanguage: (SOUND_LANGUAGES as readonly unknown[]).includes(o.soundLanguage) ? (o.soundLanguage as SoundLanguage) : d.soundLanguage,
+    audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
+    audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
+    mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
   };

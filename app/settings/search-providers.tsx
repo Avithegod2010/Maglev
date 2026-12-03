@@ -232,7 +232,7 @@ export default function SearchProvidersSettings() {
           {prefs.clearances.length > 0 ? (
             <ListRow
               icon="trash"
-              title="Clear site checks"
+              title="Clear robot-check passes"
               subtitle={`Forget the checks you passed on ${prefs.clearances.length} ${prefs.clearances.length === 1 ? 'site' : 'sites'}. You'll be asked again.`}
               onPress={() => {
                 const hosts = clearSiteChecks();

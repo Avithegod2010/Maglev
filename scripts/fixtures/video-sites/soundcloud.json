@@ -1,0 +1,14 @@
+{
+  "id": "1234567",
+  "title": "Flickermood",
+  "uploader": "Forss",
+  "extractor_key": "Soundcloud",
+  "webpage_url": "https://soundcloud.com/forss/flickermood",
+  "duration": 240,
+  "formats": [
+    { "format_id": "http_mp3_128", "url": "https://cf-media.sndcdn.com/flickermood.128.mp3", "ext": "mp3", "vcodec": "none", "acodec": "mp3", "abr": 128, "tbr": 128, "protocol": "https", "http_headers": { "User-Agent": "Mozilla/5.0" } },
+    { "format_id": "hls_opus_64", "url": "https://playback.media-streaming.soundcloud.cloud/a/playlist.m3u8?opus", "ext": "opus", "vcodec": "none", "acodec": "opus", "abr": 64, "tbr": 64, "protocol": "m3u8_native", "http_headers": { "User-Agent": "Mozilla/5.0" } },
+    { "format_id": "hls_aac_96k", "url": "https://playback.media-streaming.soundcloud.cloud/a/aac96.m3u8", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.5", "abr": 96, "protocol": "m3u8_native", "http_headers": { "User-Agent": "Mozilla/5.0", "Referer": "https://soundcloud.com/" } },
+    { "format_id": "hls_aac_160k", "url": "https://playback.media-streaming.soundcloud.cloud/a/aac160.m3u8", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 160, "protocol": "m3u8_native", "http_headers": { "User-Agent": "Mozilla/5.0", "Referer": "https://soundcloud.com/" } }
+  ]
+}

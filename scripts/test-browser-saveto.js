@@ -34,10 +34,23 @@ async function main() {
   check('an empty name gives null', s.saveFolder(R, ' ') === null);
   check('a name that tries to leave the root stays inside it', (s.saveFolder(R, '../../etc') ?? '').startsWith(`${R}/`) && !(s.saveFolder(R, '../../etc') ?? '').includes('..'));
 
+  console.log('saveRoot');
+  check('a direct folder is the root', s.saveRoot(R, { mode: 'direct' }) === R && s.saveRoot(R, null) === R);
+  check('a staged folder has no root, so no subfolder', s.saveRoot(R, { mode: 'staging' }) === null);
+  check('no path gives no root', s.saveRoot('', null) === null);
+
   console.log('wiring');
+  const opts = read('app/download-options.tsx');
+  check('the options screen previews Save to with buildSavePreview', /buildSavePreview\(/.test(opts) && /savePreview\.destination/.test(opts) && !/friendlyPath\(folderLabel/.test(opts));
+
   const sheet = read('components/browser/FoundDownload.tsx');
   const choice = read('components/browser/SaveToChoice.tsx');
   check('the download sheet uses the one-download choice', /<SaveToChoice/.test(sheet) && !/<SaveToRow/.test(sheet));
+  const stream = read('components/browser/StreamSheet.tsx');
+  check('the stream sheet uses the one-download choice, never the global picker', /<SaveToChoice/.test(stream) && !/<SaveToRow|pickDownloadFolder/.test(stream));
+  check('the stream sheet passes the folder to startDownload', /startDownload\(startUrl,[^;]*folder/.test(stream));
+  check('the stream sheet previews Music by isAudioOnly, not by a null height', /isAudioOnly\(variant\)/.test(stream) && !/height === null/.test(stream));
+  check('the subfolder root is the real storage path, not the unwritten default', !/storage\.defaultPath/.test(sheet) && /useSaveRoot/.test(sheet) && /defaultStoragePath/.test(choice));
   check('startDownload gets the folder', /startDownload\(t\.url,[^;]*folder/.test(sheet));
   check('the choice never calls the folder picker', !/pickDownloadFolder/.test(choice) && !/maglevEngine/.test(choice));
   check('the sheet never changes the engine target', !/pickDownloadFolder|setStorage|setDownloadFolder/.test(sheet));

@@ -3,7 +3,7 @@
  * the preselected quality and audio track, and the selection sent to startDownload.
  */
 import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
-import { formatBytes } from '../../constants/format.ts';
+import { sizeLabel } from '../../constants/format.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
 
 /** The tallest variant; without heights, the one with the most bandwidth. Null when there are none. */
@@ -16,13 +16,13 @@ export function defaultVariant(variants: readonly StreamVariant[]): StreamVarian
 }
 
 /**
- * The variant the stream sheet preselects for the "Video quality for streams" setting. 'best' is defaultVariant.
- * '1080' and '720' take the tallest variant at or below that height; when every variant is taller, the shortest one.
+ * The variant the stream sheet preselects for the "Video quality" setting. A height ('2160' to '360') takes the
+ * tallest variant at or below it; when every variant is taller, the shortest one.
  * Without any heights, the lowest bandwidth picture. 'ask' preselects nothing (null), so the user picks.
  */
 export function pickStreamVariant(variants: readonly StreamVariant[], quality: StreamQuality): StreamVariant | null {
   if (quality === 'ask') return null;
-  if (quality === 'best' || variants.length === 0) return defaultVariant(variants);
+  if (variants.length === 0) return defaultVariant(variants);
   const cap = Number(quality);
   const sized = variants.filter((v) => v.height != null);
   if (sized.length === 0) {
@@ -53,10 +53,10 @@ export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): st
   return 'Medium quality';
 }
 
-/** "1080p · about 1.2 GB". The size is left out when it is unknown. */
+/** "1080p · ~1.2 GB" (a stream's size is always an estimate). The size is left out when it is unknown. */
 export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[]): string {
   const name = qualityName(v, all);
-  return v.estBytes != null && v.estBytes > 0 ? `${name} · about ${formatBytes(v.estBytes)}` : name;
+  return v.estBytes != null && v.estBytes > 0 ? `${name} · ${sizeLabel(v.estBytes, false)}` : name;
 }
 
 /** The track name, else its language, else "Track N" (N counts from 1). */

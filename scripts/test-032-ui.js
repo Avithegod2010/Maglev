@@ -63,7 +63,7 @@ async function main() {
   const network = read('app/settings/network.tsx');
   const advanced = read('app/settings/network-advanced.tsx');
   check('Network keeps Wi-Fi only, mobile data, VPN, networks', ['Wi-Fi only', 'Share on mobile data', 'Only download over a VPN', 'Only on these networks'].every((t) => network.includes(`title="${t}"`)));
-  for (const t of ['Incoming port', 'UPnP', 'DHT', 'Local peer discovery', 'SOCKS5 proxy', 'Block listed IPs']) {
+  for (const t of ['Incoming port', 'UPnP', 'DHT', 'Local peer discovery', 'SOCKS5 proxy', 'Block bad addresses']) {
     check(`'${t}' moved to Advanced`, advanced.includes(`title="${t}"`) && !network.includes(`title="${t}"`));
   }
   check('Network links to the Advanced page', /router\.push\('\/settings\/network-advanced'/.test(network));

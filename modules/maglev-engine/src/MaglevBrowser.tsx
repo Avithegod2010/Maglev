@@ -79,8 +79,12 @@ export type BrowserNoteEvent = { note: 'drm' | 'blob' };
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
 export type BrowserNewWindowEvent = { url: string; gesture: boolean };
-/** The policy is `ask` and something the user didn't tap for wants to run. Nothing has happened yet. */
-export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl: string };
+/**
+ * The policy is `ask` and something the user didn't tap for wants to run. Nothing has happened yet.
+ * A window also carries `gesture` (the page's own tap flag). `blocked` is true when the policy refused a tapped window:
+ * the screen opens it anyway for a sign-in tab and otherwise counts it as blocked, so nothing is asked.
+ */
+export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl: string; gesture?: boolean; blocked?: boolean };
 /**
  * Refused under `block`, by the block list, or by the always-refuse rules. Count it and log it; never show a notice here.
  * `sourceUrl` is the page that tried to open `url`. `url` is '' when the view could not learn it.

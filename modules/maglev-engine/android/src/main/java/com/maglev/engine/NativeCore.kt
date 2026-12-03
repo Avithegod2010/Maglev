@@ -81,5 +81,21 @@ object NativeCore {
     // Stream downloads, HLS and DASH. `errorMessage` is "" when there is none.
     @JvmStatic external fun nativeProbeStream(url: String, optionsJson: String, timeoutMs: Long): String
     @JvmStatic external fun nativeFinishMux(id: String, ok: Boolean, errorMessage: String): String
+    /** Kotlin's progress of a sound conversion in thousandths, -1 unknown. The reply is ignored. */
+    @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
+    // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return
+    // 0 when done, 1 when the storage is full and 2 for any other failure. `title`, `artist` and `cover` may be empty.
+    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray): Long
+    @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
+    @JvmStatic external fun nativeMp3Finish(handle: Long): Int
+    @JvmStatic external fun nativeMp3Abort(handle: Long)
+    // Ogg Opus writer (not JSON). Open takes the OpusHead packet and writes the header pages; it returns a handle, 0 on
+    // failure and -1 when the storage is full. Write and Finish return 0 when done, 1 when the storage is full and 2 for
+    // any other failure. `title`, `artist` and `cover` may be empty.
+    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, cover: ByteArray, coverMime: String): Long
+    @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
+    @JvmStatic external fun nativeOpusFinish(handle: Long): Int
+    @JvmStatic external fun nativeOpusAbort(handle: Long)
+    @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
 }

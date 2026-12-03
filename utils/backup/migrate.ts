@@ -3,6 +3,7 @@
  * normalisers the app uses for its own stored data. Pure TypeScript.
  */
 import { migrateSettings } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
+import { sanitizeSortByType } from '../../modules/maglev-engine/src/sortFolders.ts';
 import { parseStatsSection } from '../stats/backup.ts';
 import { normalizeInfoHash } from '../../modules/maglev-engine/src/magnet.ts';
 import {
@@ -116,6 +117,15 @@ function migrateBackup(raw: unknown): ParseResult {
     prefs[key] = scrubSecrets(value);
   }
   const settings = isPlainObject(raw.settings) ? stripDeviceBound(migrateSettings(scrubSecrets(raw.settings))) : null;
+  let resetSortFolders: Backup['resetSortFolders'];
+  if (
+    isPlainObject(raw.settings) &&
+    isPlainObject(raw.settings.storage) &&
+    raw.settings.storage.sortByType !== undefined
+  ) {
+    const res = sanitizeSortByType(raw.settings.storage.sortByType);
+    if (res.resetCategories.length > 0) resetSortFolders = res.resetCategories;
+  }
 
   const seenHashes = new Set<string>();
   const torrents: BackupTorrent[] = [];
@@ -149,6 +159,7 @@ function migrateBackup(raw: unknown): ParseResult {
       torrents,
       downloads,
       ...(stats ? { stats } : {}),
+      ...(resetSortFolders ? { resetSortFolders } : {}),
     },
   };
 }

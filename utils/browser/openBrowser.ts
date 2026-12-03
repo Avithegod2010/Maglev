@@ -6,8 +6,12 @@
 import { visibleTabs } from '../../components/tabs/tabPrefs.ts';
 import { getTabPrefs } from '../../components/tabs/tabPrefsStore.ts';
 
-/** `newTab` always opens the url in a new tab, even when the current tab is blank. */
-export type OpenBrowserParams = { url?: string; newTab?: boolean };
+/**
+ * `newTab` always opens the url in a new tab, even when the current tab is blank. `relink` is the id of a download
+ * waiting for a new link from this page ("Get a new link from the page"); `relinkResume` runs it again once it has one.
+ * Both live only in the screen's memory, so a restart of Maglev ends the hand-off and the download stays as it was.
+ */
+export type OpenBrowserParams = { url?: string; newTab?: boolean; relink?: string; relinkResume?: boolean };
 export type OpenBrowserMode = 'push' | 'replace' | 'dismissTo';
 
 /** The slice of the expo-router `router` this needs. */
@@ -31,6 +35,9 @@ export function openBrowser(router: BrowserRouter, params?: OpenBrowserParams, m
     // A fresh `open` value each time, so opening the same address again still reaches the mounted screen.
     clean.open = `${Date.now().toString(36)}-${++openCounter}`;
     if (params?.newTab && clean.url) clean.newTab = '1';
+    // Every open says whether it is a hand-off, so an earlier one never carries over to this page.
+    clean.relink = params?.relink ?? '';
+    if (params?.relink && params.relinkResume) clean.relinkResume = '1';
   }
   if (browseTabShown()) {
     router.navigate(has ? { pathname: '/browse', params: clean } : '/browse');

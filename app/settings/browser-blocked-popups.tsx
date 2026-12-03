@@ -17,7 +17,7 @@ function siteSubtitle(row: BlockedSiteRow, now: number): string {
   return parts.join(' · ');
 }
 
-/** Settings › Browser › Blocking › Blocked pop-ups: every site in the block list or the log, newest first. */
+/** Settings › Browser › Ads and pop-ups › Blocked pop-ups: every site in the block list or the log, newest first. */
 export default function BrowserBlockedPopups() {
   const router = useRouter();
   const [prefs] = useBrowserPrefs();
