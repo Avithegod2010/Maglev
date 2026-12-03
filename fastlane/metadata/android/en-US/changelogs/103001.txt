@@ -1,0 +1,5 @@
+- Share a video and a card opens at once: Download, or More options for quality, sound language, subtitles and Audio.
+- Save sound as MP3 (Normal or Small) or .m4a. Playlists open Choose videos.
+- Reads videos on almost any site, plus streamed sites such as SoundCloud. Up to 2160p.
+- Sign in for videos that need your account, or import cookies.txt.
+- Exact sizes, moving progress bars, Change link on a download, expired video links refresh.
