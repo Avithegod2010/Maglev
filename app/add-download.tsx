@@ -25,7 +25,7 @@ import { findFinishedDownload } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode } from '../utils/signIn';
+import { isSignInCode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -444,9 +444,9 @@ export default function AddDownloadScreen() {
       }
       haptic('fail');
       const stopped = isEngineStopped(res);
-      const reason = stopped ? engineStoppedBody(res) : res.debugMessage;
+      const reason = stopped ? engineStoppedBody(res) : startFailureText(res);
       if (fromError) {
-        setErrorView({ body: reason || "Couldn't start this download.", primary: 'retry' });
+        setErrorView({ body: reason, primary: 'retry' });
         setPhase('error');
         return;
       }
@@ -487,7 +487,7 @@ export default function AddDownloadScreen() {
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.debugMessage) || notices.inline.startDownloadFailed);
+      setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       setPhase('ready');
     } finally {
       startingRef.current = false;

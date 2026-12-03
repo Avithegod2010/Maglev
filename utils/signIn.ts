@@ -1,7 +1,7 @@
 // Sign-in for video sites: what the error block offers, where the sign-in tab opens, and the words for a site's status.
 // Pure helpers (plain node can import this file). The screens draw the block; every word comes from `signInCopy`
 // and the error's code, never from an engine message.
-import { signInCopy } from '../constants/copy.ts';
+import { notices, signInCopy } from '../constants/copy.ts';
 import type { SignInStatus, SignInStatusWord } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { videoSiteErrorMessage, type VideoSiteErrorDetails } from './videoSites.ts';
 
@@ -59,6 +59,14 @@ export function isSignInCode(code: string | null | undefined): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * The line for a download that failed to start: a sign-in or video-site code gets its code copy, everything else one fixed
+ * line. The engine's own text is never shown here.
+ */
+export function startFailureText(res: { code?: string; details?: VideoSiteErrorDetails | null }): string {
+  return isSignInCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : notices.inline.startDownloadFailed;
 }
 
 export interface SignInBlockInput {

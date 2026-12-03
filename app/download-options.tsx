@@ -20,7 +20,7 @@ import { isYouTubePlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, openSignInTab } from '../utils/signIn';
+import { isSignInCode, openSignInTab, startFailureText } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import {
   OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
@@ -400,7 +400,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       haptic('fail');
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
-      setAddError((stopped ? engineStoppedBody(res) : res.debugMessage) || notices.inline.startDownloadFailed);
+      setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
     } finally {
       addingRef.current = false;
       setAdding(false);

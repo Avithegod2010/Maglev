@@ -212,7 +212,6 @@ async function main() {
     'app/torrent/[id].tsx': 'Rust message of a torrent action',
     'app/download/[id].tsx': 'engine message of a link download action',
     'app/add-download.tsx': 'link probe and add errors (Rust, plain English); the video-site read reads its code copy',
-    'app/download-options.tsx': 'adding the download (Rust, plain English); the video-site read reads its code copy',
     'components/transfers/useDownloadActions.ts': 'Rust message of a transfer action',
     'utils/addErrorNotice.ts': 'the stopped-engine notice reads the reason a failed restart gives (Rust, plain English)',
     'components/transfers/resumeRules.ts': 'the file-health hold shows the engine\'s own sentence',
