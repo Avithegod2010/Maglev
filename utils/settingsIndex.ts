@@ -2021,6 +2021,27 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     ["dub", "dubbed", "original", "language", "phone language", "audio track", "youtube"],
   ),
   e(
+    "video-sites-sign-in",
+    "Sites that use your account",
+    "video-sites",
+    "Video sites",
+    ["sign in", "signed in", "login", "log in", "account", "cookies", "private video", "age restricted", "age-restricted", "age", "members", "members-only", "bot", "confirm", "youtube", "instagram"],
+  ),
+  e(
+    "video-sites-sign-in-add",
+    "Add a site",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    ["sign in", "login", "account", "site", "add"],
+  ),
+  e(
+    "video-sites-sign-in-other",
+    "Other ways to sign in",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    ["cookies", "cookies.txt", "cookies file", "netscape", "export", "computer", "desktop", "browser add-on", "extension", "file", "import", "replace", "remove"],
+  ),
+  e(
     "browser-block-cookies",
     "Block cookies from other sites",
     "browser-privacy",

@@ -211,6 +211,7 @@ function AppNavigation() {
           <Stack.Screen name="settings/tips" />
           <Stack.Screen name="settings/updates" />
           <Stack.Screen name="settings/video-sites" />
+          <Stack.Screen name="settings/video-sites-sign-in" />
           <Stack.Screen name="settings/whats-new" />
           <Stack.Screen name="settings/watch" />
           <Stack.Screen name="stats" />
