@@ -8,15 +8,20 @@ import { useMotion } from './useMotion';
 
 /**
  * Lets a screen calm its indeterminate bars. `active: false` stops them (the screen is not focused).
- * `sweeps` ends the sweep after that many passes; null sweeps for as long as the bar is shown.
+ * `sweeps` ends the sweep after that many passes; null sweeps for as long as the bar is shown, which is
+ * what every screen should use: a bar that stops moving reads as a frozen app.
  * A bar that is not sweeping shows a still, faint full-width fill: busy, with no amount implied.
- * An endless sweep keeps Android from ever reaching an idle screen (uiautomator "could not get idle state").
  */
 export interface ProgressMotion {
   active: boolean;
   sweeps: number | null;
 }
 export const ProgressMotionContext = createContext<ProgressMotion>({ active: true, sweeps: null });
+
+/** Widths of the two sweeping segments, as a share of the track. */
+const PRIMARY_SHARE = 0.4;
+const SECONDARY_SHARE = 0.25;
+const SWEEP_EASING = Easing.bezier(0.4, 0, 0.2, 1);
 
 export type ProgressTone = 'download' | 'seed' | 'paused' | 'error';
 
@@ -26,6 +31,8 @@ export interface ProgressBarProps {
   tone?: ProgressTone;
   indeterminate?: boolean;
   accessibilityLabel?: string;
+  /** Hide the bar from screen readers: a heading, live region or card label next to it already says what it says. */
+  decorative?: boolean;
   testID?: string;
   /**
    * Identity of what the bar shows (a torrent id). When it changes, the fill jumps instead of
@@ -34,17 +41,28 @@ export interface ProgressBarProps {
   resetKey?: string;
 }
 
-export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, testID, resetKey }: ProgressBarProps) {
+export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey }: ProgressBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [w, setW] = useState(0);
-  const x = useRef(new Animated.Value(0)).current;
+  const clock = useRef(new Animated.Value(0)).current;
   const reduceMotion = useReduceMotion();
   const motion = useContext(ProgressMotionContext);
   const [settled, setSettled] = useState(false);
   const fill = { download: colors.download, seed: colors.upload, paused: colors.paused, error: colors.danger }[tone];
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
-  const seg = w * 0.3;
+  // Material 3's indeterminate bar: a long and a short segment cross the track on one shared clock.
+  const primaryW = w * PRIMARY_SHARE;
+  const secondaryW = w * SECONDARY_SHARE;
+  // A bar that was busy a moment ago on the same download grows from empty instead of jumping to its
+  // first amount. Not on finish (a bar going full must not drain and refill), and not when a recycled
+  // list row now shows another download (the key changed, so the remembered state is dropped).
+  const busyBefore = useRef({ indeterminate, key: resetKey });
+  if (busyBefore.current.key !== resetKey) busyBefore.current = { indeterminate, key: resetKey };
+  const enterFrom = busyBefore.current.indeterminate && !indeterminate && p < 1 ? 0 : undefined;
+  useEffect(() => {
+    busyBefore.current.indeterminate = indeterminate;
+  }, [indeterminate]);
 
   // A bar that comes back (indeterminate again, or the screen focused again) gets its sweeps again.
   useEffect(() => {
@@ -55,32 +73,47 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
   const sweeps = motion.sweeps;
   useEffect(() => {
     if (!sweeping || w === 0) return;
-    x.setValue(-seg);
+    clock.setValue(0);
     const loop = Animated.loop(
-      Animated.timing(x, { toValue: w, duration: motionTokens.loop.sweep, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.timing(clock, { toValue: 1, duration: motionTokens.loop.sweep, easing: Easing.linear, useNativeDriver: true }),
       { iterations: sweeps ?? -1 },
     );
     loop.start(({ finished }) => {
       if (finished) setSettled(true);
     });
     return () => loop.stop();
-  }, [sweeping, sweeps, w, seg, x]);
+  }, [sweeping, sweeps, w, clock]);
+
+  // Each segment eases across its own stretch of the cycle, then waits off the track for the other.
+  const primaryX = useMemo(
+    () => clock.interpolate({ inputRange: [0, 0.6, 1], outputRange: [-primaryW, w, w], easing: SWEEP_EASING }),
+    [clock, primaryW, w],
+  );
+  const secondaryX = useMemo(
+    () => clock.interpolate({ inputRange: [0, 0.25, 0.85, 1], outputRange: [-secondaryW, -secondaryW, w, w], easing: SWEEP_EASING }),
+    [clock, secondaryW, w],
+  );
 
   return (
     <View
       style={styles.track}
       testID={testID}
       onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}
-      accessibilityRole="progressbar"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityRole={decorative ? undefined : 'progressbar'}
+      accessibilityLabel={decorative ? undefined : accessibilityLabel}
+      importantForAccessibility={decorative ? 'no-hide-descendants' : undefined}
+      accessibilityElementsHidden={decorative || undefined}
       accessibilityValue={indeterminate ? undefined : { min: 0, max: 100, now: Math.round(p * 100) }}
     >
       {indeterminate && sweeping ? (
-        <Animated.View style={[styles.fill, { width: seg, backgroundColor: fill, transform: [{ translateX: x }] }]} />
+        <>
+          <Animated.View style={[styles.fill, styles.segment, { width: primaryW, backgroundColor: fill, transform: [{ translateX: primaryX }] }]} />
+          <Animated.View style={[styles.fill, styles.segment, { width: secondaryW, backgroundColor: fill, transform: [{ translateX: secondaryX }] }]} />
+        </>
       ) : indeterminate ? (
         <View style={[styles.fill, { width: '100%', backgroundColor: alpha(fill, 0.35) }]} />
       ) : w > 0 ? (
-        <DeterminateFill progress={p} width={w} color={fill} resetKey={resetKey} animate={motion.active} />
+        <DeterminateFill progress={p} width={w} color={fill} resetKey={resetKey} animate={motion.active} enterFrom={enterFrom} />
       ) : (
         <View style={[styles.fill, { width: `${p * 100}%`, backgroundColor: fill }]} />
       )}
@@ -99,15 +132,18 @@ function DeterminateFill({
   color,
   resetKey,
   animate,
+  enterFrom,
 }: {
   progress: number;
   width: number;
   color: string;
   resetKey?: string;
   animate: boolean;
+  /** Where the fill starts when it first appears; unset starts at `progress`. */
+  enterFrom?: number;
 }) {
   const m = useMotion();
-  const p = useSharedValue(progress);
+  const p = useSharedValue(enterFrom ?? progress);
   const key = useRef(resetKey);
 
   useEffect(() => {
@@ -131,4 +167,5 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     track: { height: 6, borderRadius: 3, backgroundColor: c.surfaceRaised, overflow: 'hidden' }, // design-exception: bar geometry: 6 px track, radius stays half the height
     fill: { height: 6, borderRadius: 3 }, // design-exception: bar geometry: 6 px track, radius stays half the height
+    segment: { position: 'absolute', left: 0, top: 0 },
   });

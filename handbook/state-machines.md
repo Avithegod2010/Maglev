@@ -32,7 +32,7 @@ That claim has limits, and a reviewer will hold you to them:
 - **It checks the bounds you gave it.** Two links and one magnet are enough to find most order bugs, because they come from a few things interleaving, not from many. But TLC says nothing about three links if the `.cfg` has two.
 - **It checks only what the model contains.** Anything you left out (a clock, a timeout, a second window) can't break a rule. Each README lists what its model leaves out.
 - **It checks the rules you wrote.** A rule that says the wrong thing passes just as happily.
-- **These models check invariants only:** things that must be true in every state. They don't check that something eventually happens.
+- **Most models check invariants only:** things that must be true in every state. A few also check that something eventually happens (see [Liveness](#liveness-something-eventually-happens)).
 
 ## The syntax you need
 
@@ -136,6 +136,17 @@ NothingLost == app = "front" => added \subseteq (running \cup paused \cup finish
 Sometimes no variable holds what the rule is about. Then add one. The share model has `owed`, the newest thing you opened that Maglev hasn't shown yet, so that "Maglev shows the newest thing you opened" becomes `app = "front" => owed = None`. It also has `cardOnShare`, which turns TRUE once the What's New card opens over a shared link and stays TRUE. A variable like that records that something happened, so a rule can talk about it.
 
 Never weaken a rule to make TLC pass. A rule changes only when the maintainer agrees it was wrong. Then change it in the `.tla` and the README, and give the reason in the pull request.
+
+## Liveness: something eventually happens
+
+An invariant can't say "a Download tap ends with an add or a notification". A model that does nothing at all keeps every invariant. For that, write a property with `~>` ("leads to") and check it under a fairness assumption, which says which steps can't be put off for ever:
+
+```tla
+FairSpec == Spec /\ WF_vars(JobAdds) /\ WF_vars(\E r \in Reads : ReadAnswers(r))
+DownloadTapEnds == (job \in {"waiting", "reading", "adding"}) ~> (job \in {"added", "notified"})
+```
+
+`WF_vars(A)` (weak fairness) means: if `A` can happen and stays possible, it happens. Give it to Maglev's own steps (a timer firing, a queue moving on, a process starting) and never to what people or Android do: you may never tap anything, and Android may never close Maglev. List the property under `PROPERTIES` in a `.cfg` whose `SPECIFICATION` is the fair one. TLC doesn't say which property broke, so a rejected design checked this way lists only that one property. [`specs/video-sites-quick/`](../specs/video-sites-quick/) has examples: `QuickCardLive.cfg` and `PlaylistQueueLive.cfg` pass, and `NoItemLimit.cfg` fails `QueueFinishes` because one stuck read holds the queue for ever. [`specs/app-updater/`](../specs/app-updater/) uses strong fairness (`SF_vars`) for a step that a dropping network keeps switching on and off.
 
 ## Model "Android closes the app" and "you leave"
 

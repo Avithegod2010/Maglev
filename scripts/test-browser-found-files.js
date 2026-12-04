@@ -24,6 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function main() {
   const f = await import('../components/browser/foundFilter.ts');
   const s = await import('../utils/foundSize.ts');
+  const d = await import('../components/browser/defaultName.ts');
   const { formatBytes } = await import('../constants/format.ts');
 
   console.log('size label');
@@ -148,6 +149,65 @@ async function main() {
     const src = read('components/browser/useFoundSize.ts');
     check('streams are probed through the engine, not guessed', /probeStream/.test(src) && /streamEstimate\(/.test(src));
   }
+
+  console.log('default filenames from webpage title');
+  const U = 'https://site.test/v/1';
+  const title = (t, url = U) => d.usablePageTitle(t, url);
+  const found = (a) => d.preferredFoundFileName({ pageUrl: U, ...a });
+  check(
+    'usablePageTitle drops empty and raw WebView URL titles',
+    title('') === '' && title(U) === '' && title('http://site.test/v/1') === '' && title('site.test/v/1') === '' && title('about:blank', 'about:blank') === '',
+  );
+  check(
+    'usablePageTitle drops challenge, generic, host and symbol-only titles',
+    title('Just a moment...') === '' && title('Attention Required! | Cloudflare') === '' && title('Checking your browser') === ''
+      && title('Loading') === '' && title('Redirecting...') === '' && title('Home') === '' && title('Download') === ''
+      && title('Untitled') === '' && title('site.test') === '' && title('www.site.test') === '' && title('site') === ''
+      && title('\u{1F3AC}\u{1F3AC}') === '',
+  );
+  check(
+    'usablePageTitle cleans unsafe characters and turns a " | Site" tail into " - Site"',
+    title('Live: News / Ep 4?') === 'Live_ News _ Ep 4_' && title('Mountain Dawn | Site') === 'Mountain Dawn - Site',
+  );
+  check(
+    'stream name: the captured page title wins over the current tab, the stream title and the manifest name',
+    d.preferredStreamName({ pageTitle: 'Other Tab', pageUrl: 'https://b.test/', itemPageTitle: 'Sunset', itemPageUrl: 'https://a.test/w', probeTitle: 'Dash Title', itemName: 'master.m3u8' }) === 'Sunset',
+  );
+  check(
+    'stream name: the current tab title is used only while the tab is still on the stream page',
+    d.preferredStreamName({ pageTitle: 'Live Page', pageUrl: 'https://a.test/w', itemPageTitle: 'https://a.test/w', itemPageUrl: 'https://a.test/w', itemName: 'master.m3u8' }) === 'Live Page'
+      && d.preferredStreamName({ pageTitle: 'Other Tab', pageUrl: 'https://b.test/', itemPageTitle: '', itemPageUrl: 'https://a.test/w', probeTitle: 'Dash Title', itemName: 'master.m3u8' }) === 'Dash Title'
+      && d.preferredStreamName({ pageTitle: 'Other Tab', pageUrl: 'https://b.test/', itemPageTitle: 'a.test/w', itemPageUrl: 'https://a.test/w', itemName: 'stream.mpd' }) === 'stream',
+  );
+  check(
+    'placeholder names take the page title and the file extension',
+    found({ pageTitle: 'Mountain Dawn 4K', itemName: 'video.mp4' }) === 'video.mp4'
+      && found({ pageTitle: 'Mountain Dawn 4K', itemName: 'download.mp4' }) === 'Mountain Dawn 4K.mp4'
+      && found({ pageTitle: 'Mountain Dawn 4K', probeName: '550e8400-e29b-41d4-a716-446655440000.mp4' }) === 'Mountain Dawn 4K.mp4'
+      && found({ pageTitle: 'Mountain Dawn 4K', probeName: 'a1b2c3d4e5f67890a1b2c3d4e5f67890.jpg' }) === 'Mountain Dawn 4K.jpg'
+      && found({ pageTitle: 'Mountain Dawn 4K', probeName: '1x1.gif' }) === 'Mountain Dawn 4K.gif',
+  );
+  check(
+    'real names are kept: dates, numbers, versions, release names and a server name',
+    ['20240501.pdf', '10432.pdf', '2024-05-01.csv', '1732800000.webp', 'Setup2024Release.exe', 'ubuntu-24.04.iso', 'video.mp4', 'image.png', 'a.zip', 'Big_Buck_Bunny_360_10s_1MB.mp4']
+      .every((n) => found({ pageTitle: 'Mountain Dawn 4K', probeName: n }) === n),
+  );
+  check(
+    'extension: no doubling, no script or numeric extension, MIME fills a missing one',
+    found({ pageTitle: 'report.pdf', itemName: 'download.pdf' }) === 'report.pdf'
+      && found({ pageTitle: 'Annual Report', itemName: 'download.php', mime: 'application/pdf' }) === 'Annual Report.pdf'
+      && found({ pageTitle: 'Annual Report', itemName: 'file.5' }) === 'Annual Report'
+      && found({ pageTitle: 'Annual Report', itemName: 'download', mime: 'application/pdf; charset=binary' }) === 'Annual Report.pdf',
+  );
+  check(
+    'a junk title keeps the file\'s own name',
+    found({ pageTitle: 'Just a moment...', itemName: 'download.mp4' }) === 'download.mp4'
+      && found({ pageTitle: 'https://site.test/v/1', probeName: 'video.mp4' }) === 'video.mp4',
+  );
+  check(
+    'isSameUrl ignores scheme, www, query and a trailing slash only',
+    d.isSameUrl('https://www.a.test/f.zip/', 'http://a.test/f.zip?x=1') && !d.isSameUrl('https://a.test/1.zip', 'https://a.test/') && !d.isSameUrl('', ''),
+  );
 
   if (failed) {
     console.error(`\n${failed} failed`);

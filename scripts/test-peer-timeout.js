@@ -64,13 +64,13 @@ async function main() {
 
   console.log('settings row and search');
   const q = read('components/settings/QueueSection.tsx');
-  check('row label', /label="Stop waiting for peers after"/.test(q));
+  check('row label', /label="Give up on a stuck torrent after"/.test(q));
   check('options 10 min, 30 min, 1 hour, 6 hours, Never', ['10 min', '30 min', '1 hour', '6 hours', 'Never'].every((l) => q.includes(`label: '${l}'`)));
   check('row writes peerTimeoutMins', /peerTimeoutMins: v/.test(q));
-  const entry = SETTINGS_INDEX.find((x) => x.title === 'Stop waiting for peers after');
+  const entry = SETTINGS_INDEX.find((x) => x.title === 'Give up on a stuck torrent after');
   check('search entry exists on the speed page', !!entry && entry.page === 'speed');
   for (const kw of ['timeout', 'peers', 'stalled', 'stuck', 'waiting']) {
-    check(`searching "${kw}" finds it`, searchSettings(kw).some((r) => (r.entry ?? r).title === 'Stop waiting for peers after'));
+    check(`searching "${kw}" finds it`, searchSettings(kw).some((r) => (r.entry ?? r).title === 'Give up on a stuck torrent after'));
   }
 
   console.log('Rust wiring');

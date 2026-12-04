@@ -47,6 +47,9 @@ pub enum DlError {
     HttpStatus,
     Network,
     FileChanged,
+    /// A link with no ETag or date finished, and the bytes it serves now differ from the ones on disk: the file
+    /// changed on the server while it was downloading. The finished file is kept, never reported as done.
+    ChangedWhileDownloading,
     NotAFile,
     ChecksumMismatch,
     Permission,
@@ -76,6 +79,7 @@ impl DlError {
             DlError::HttpStatus => "HTTP_STATUS",
             DlError::Network => "NETWORK",
             DlError::FileChanged => "FILE_CHANGED",
+            DlError::ChangedWhileDownloading => "CHANGED_WHILE_DOWNLOADING",
             DlError::NotAFile => "NOT_A_FILE",
             DlError::ChecksumMismatch => "CHECKSUM_MISMATCH",
             DlError::Permission => "PERMISSION",
@@ -131,6 +135,8 @@ pub enum Event {
     Transient { attempts: u32 },
     Got200OnResume,
     ValidatorChanged,
+    /// The last look at a link with no ETag or date found other bytes than the ones on disk.
+    ChangedAtEnd,
     Got416 { held_equals_total: bool },
     /// 401/403 three times, or 410, while downloading.
     Auth,
@@ -160,6 +166,9 @@ pub enum Event {
     Stalled { attempts: u32 },
     /// Extra: process start for a download that was added with `paused: true` and never ran.
     RestoreStartPaused,
+    /// Extra: a secret-link (debrid) download whose link answered 404 or another bad status. Only a fresh link helps,
+    /// and the bytes already on disk stay for it.
+    LinkDied,
     /// Extra: restart of a download that needs a password, cookie or signed link that was never saved.
     SecretsLost,
     /// Extra: `UserRetry` while governance blocks. Goes to the pause instead of the network.
@@ -175,6 +184,11 @@ pub enum Event {
     UserRedownload,
     /// Extra: `UserRedownload` while governance blocks. Goes to the pause instead of the network.
     UserRedownloadBlocked(PauseReason),
+    /// Extra: "Start over with this link" on a paused download. The driver has already dropped the bytes of the old
+    /// file and bound the new link, so this is a new probe, not a resume.
+    UserStartOver,
+    /// Extra: `UserStartOver` while governance blocks. It stays paused, now for that rule, on the new link.
+    UserStartOverBlocked(PauseReason),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +326,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             ],
         ),
         (S::Downloading, E::ValidatorChanged) => (S::Error(DlError::FileChanged), vec![Effect::KeepPart]),
+        (S::Downloading, E::ChangedAtEnd) => (S::Error(DlError::ChangedWhileDownloading), vec![Effect::KeepPart]),
         (S::Downloading, E::Got416 { held_equals_total: true }) => (S::Verifying, vec![]),
         (S::Downloading, E::Got416 { held_equals_total: false }) => {
             (S::Error(DlError::FileChanged), vec![Effect::KeepPart])
@@ -334,8 +349,16 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         ),
         (S::Verifying, E::HashBad) => (S::Error(DlError::ChecksumMismatch), vec![Effect::KeepFile]),
 
+        // Extra: the link is dead, the bytes are not.
+        (S::Error(DlError::HttpStatus), E::LinkDied) => (S::NeedsLink, vec![Effect::KeepPart]),
+
         (S::NeedsLink, E::NewLink { matches: true }) => (S::Queued, vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: false }) => (S::Error(DlError::FileChanged), vec![]),
+        // Extra: a paused download takes a link to the same file and stays paused; resuming is the user's call.
+        // Another file changes nothing here: the driver refuses it and the app asks Keep the old link or Start over.
+        (S::Paused(r), E::NewLink { matches: true }) => (S::Paused(r), vec![Effect::RebindUrl]),
+        (S::Paused(_), E::UserStartOver) => (S::Resolving, vec![Effect::Probe]),
+        (S::Paused(_), E::UserStartOverBlocked(r)) => (S::Paused(r), vec![]),
 
         // Extra (streams).
         (S::Resolving, E::StreamRefused(e)) => (S::Error(e), vec![]),
@@ -556,6 +579,14 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_file_at_the_end_keeps_the_part_and_is_not_finished() {
+        assert_eq!(
+            step(S::Downloading, E::ChangedAtEnd),
+            (S::Error(DlError::ChangedWhileDownloading), vec![F::KeepPart])
+        );
+    }
+
+    #[test]
     fn a_416_otherwise_is_file_changed() {
         assert_eq!(
             step(S::Downloading, E::Got416 { held_equals_total: false }),
@@ -627,11 +658,47 @@ mod tests {
     }
 
     #[test]
+    fn paused_download_takes_a_link_to_the_same_file_and_stays_paused() {
+        for r in [PauseReason::User, PauseReason::Network, PauseReason::Storage] {
+            assert_eq!(step(S::Paused(r), E::NewLink { matches: true }), (S::Paused(r), vec![F::RebindUrl]));
+        }
+    }
+
+    #[test]
+    fn paused_download_is_untouched_by_a_link_to_another_file() {
+        assert_eq!(
+            step(S::Paused(PauseReason::User), E::NewLink { matches: false }),
+            (S::Paused(PauseReason::User), vec![])
+        );
+    }
+
+    #[test]
+    fn start_over_probes_only_from_a_pause() {
+        assert_eq!(step(S::Paused(PauseReason::User), E::UserStartOver), (S::Resolving, vec![F::Probe]));
+        assert_eq!(
+            step(S::Paused(PauseReason::User), E::UserStartOverBlocked(PauseReason::Network)),
+            (S::Paused(PauseReason::Network), vec![])
+        );
+        // Resumed (or anything else) while the link was checked: no second transfer.
+        for s in [S::Queued, S::Downloading, S::Resolving, S::NeedsLink, S::Finished] {
+            assert_eq!(step(s, E::UserStartOver), (s, vec![]));
+        }
+    }
+
+    #[test]
+    fn new_link_on_a_working_download_changes_nothing() {
+        for s in [S::Queued, S::Downloading, S::Resolving, S::Verifying] {
+            assert_eq!(step(s, E::NewLink { matches: true }), (s, vec![]));
+        }
+    }
+
+    #[test]
     fn retry_from_any_error_probes_again() {
         for e in [
             DlError::HttpStatus,
             DlError::Network,
             DlError::FileChanged,
+            DlError::ChangedWhileDownloading,
             DlError::NotAFile,
             DlError::ChecksumMismatch,
             DlError::Permission,
@@ -781,6 +848,14 @@ mod tests {
     #[test]
     fn a_stalled_error_can_be_retried() {
         assert_eq!(step(S::Error(DlError::Stalled), E::UserRetry), (S::Resolving, vec![F::Probe]));
+    }
+
+    #[test]
+    fn a_dead_link_goes_to_needs_link_keeping_the_part_and_only_from_a_status_error() {
+        assert_eq!(step(S::Error(DlError::HttpStatus), E::LinkDied), (S::NeedsLink, vec![F::KeepPart]));
+        for s in [S::Downloading, S::Finished, S::NeedsLink, S::Error(DlError::Network), S::Error(DlError::FileChanged), S::Gone] {
+            assert_eq!(step(s, E::LinkDied), (s, vec![]), "{s:?}");
+        }
     }
 
     #[test]

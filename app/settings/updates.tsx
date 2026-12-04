@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
-import { getBlocklistInfo, maglevEngine, type BlocklistInfo } from 'maglev-engine';
+import { getBlocklistInfo, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { useMaglevEngine } from '../../context/EngineContext';
-import { Button, Dialog, ExperimentalTag, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
 import { updateInfoOf, useHasUpdate } from '../../components/settings/updates/useHasUpdate';
 import { androidName, isSigned, plainNotes } from '../../utils/update/check';
@@ -41,8 +41,7 @@ import {
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { checkListsNow, setListsAutoCheck, useListsState } from '../../utils/lists';
-import { getVideoSitesReport, type VideoSitesReport } from '../../utils/videoSitesStatus';
-import { adListTimeCopy, videoSitesCopy } from '../../constants/selfUpdateCopy';
+import { adListTimeCopy } from '../../constants/selfUpdateCopy';
 import { adBusy, sourcesBusy, type AdState, type SourcesState } from '../../utils/lists/machine';
 import { relativeTime } from '../../utils/feeds';
 import type { PixelIconName } from '../../components/PixelIcon';
@@ -111,113 +110,6 @@ function failureText(code: string): string {
     return at ? n.checkFirstAt(clockTime(at)) : n.checkFirst;
   }
   return code === 'INSTALL_FAILED' || code === 'INSTALL_CANCELLED' ? n.installFailed : n.downloadFailed;
-}
-
-/** The library's version name already reads "yt-dlp 2026.11.23"; keep only the number so the copy says yt-dlp once. */
-const bareVersion = (v: string | null | undefined): string | null => (v ? v.replace(/^yt-dlp\s+/i, '') : null);
-
-/** Notice text for the video site reader's Check now button. A failure says which kind, from the updater's record. */
-function readerNotice(status: string, rawVersion: string | null, report: VideoSitesReport | null): string {
-  const version = bareVersion(rawVersion);
-  const n = videoSitesCopy.notices;
-  if (status === 'updated') return n.updated(version);
-  if (status === 'current') return n.current(version);
-  if (report?.result === 'rolledBack') return n.rolledBack;
-  if (report?.result === 'blocked') return n.blocked;
-  return n.failed;
-}
-
-/** The line under the reader row: why the last check didn't update, or that the built-in copy still runs. */
-function readerResult(report: VideoSitesReport | null): string | null {
-  if (!report) return null;
-  const r = videoSitesCopy.results;
-  if (report.result === 'rolledBack') return r.rolledBack;
-  if (report.result === 'blocked') return r.blocked;
-  if (report.result === 'failed') return r.failed(report.error);
-  return report.builtIn ? videoSitesCopy.builtIn : null;
-}
-
-/** The updater's own report; where it isn't there (an older native build), the version and check time alone. */
-async function readReport(): Promise<VideoSitesReport> {
-  const full = await getVideoSitesReport();
-  if (full) return full;
-  const r = await maglevEngine.videoSitesStatus();
-  return { version: r.version, lastCheckAt: r.lastCheckAt, result: null, error: null, builtIn: false };
-}
-
-const VIDEO_SITES_CAPTION = "The part that reads video links from YouTube, X, Instagram and more. Experimental: some sites may fail. It downloads yt-dlp's newest release from GitHub in the background.";
-
-/** "Video sites": the reader behind video page links changes often, so the app keeps it current. */
-function VideoSitesSection() {
-  const { showNotice } = useMaglevEngine();
-  const [prefs, setPrefs] = useUpdatePrefs();
-  const [status, setStatus] = useState<VideoSitesReport | null>(null);
-  const [checking, setChecking] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void readReport().then((r) => {
-      if (alive) setStatus(r);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const check = useCallback(async () => {
-    setChecking(true);
-    const res = await maglevEngine.videoSitesUpdate();
-    const next = await readReport();
-    setChecking(false);
-    setStatus(next);
-    showNotice({ message: readerNotice(res.ok ? res.status : 'failed', res.ok ? res.version : null, next) }, 3000);
-  }, [showNotice]);
-  const subtitle = status
-    ? [videoSitesCopy.readerLine(bareVersion(status.version), status.lastCheckAt ? relativeTime(status.lastCheckAt) : null), readerResult(status)]
-        .filter(Boolean)
-        .join('\n')
-    : ' ';
-  return (
-    <>
-      <SectionHeader title="Video sites" trailing={<ExperimentalTag />} />
-      <Caption>{VIDEO_SITES_CAPTION}</Caption>
-      <Card>
-        <ListRow
-          title="Keep video sites working"
-          subtitle="Update the reader once a day, in the background, on Wi-Fi."
-          accessory={
-            <Toggle
-              value={prefs.videoSitesAuto}
-              onValueChange={(videoSitesAuto) => setPrefs({ videoSitesAuto })}
-              accessibilityLabel="Keep video sites working"
-            />
-          }
-        />
-        <ListRow
-          title="Update on mobile data"
-          subtitle="Also update when you are not on Wi-Fi."
-          accessory={
-            <Toggle
-              value={prefs.videoSitesMobile}
-              onValueChange={(videoSitesMobile) => setPrefs({ videoSitesMobile })}
-              accessibilityLabel="Update on mobile data"
-            />
-          }
-        />
-        <ListRow
-          title="Video site reader"
-          subtitle={subtitle}
-          accessory={
-            <Button
-              label={listsCopy.checkNow}
-              variant="secondary"
-              loading={checking}
-              onPress={() => void check()}
-              accessibilityLabel="Check now: Video site reader"
-            />
-          }
-        />
-      </Card>
-    </>
-  );
 }
 
 export default function UpdatesSettings() {
@@ -361,24 +253,26 @@ export default function UpdatesSettings() {
           </>
         ) : (
           <>
-            <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
-              <Text style={s.label}>{WHEN_FOUND}</Text>
-              {updateCopy.modes.map((m) => (
-                <RadioCard
-                  key={m.value}
-                  title={m.title}
-                  icon={MODE_ICONS[m.value]}
-                  description={m.description}
-                  selected={prefs.updateMode === m.value}
-                  onPress={() => {
-                    if (prefs.updateMode === m.value) return;
-                    setPrefs({ updateMode: m.value });
-                    void syncUpdateSchedule();
-                  }}
-                  accessibilityLabel={`${m.title}. ${m.description}`}
-                />
-              ))}
-            </View>
+            <FocusAnchor anchorKey={rowKey(WHEN_FOUND)}>
+              <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
+                <Text style={s.label}>{WHEN_FOUND}</Text>
+                {updateCopy.modes.map((m) => (
+                  <RadioCard
+                    key={m.value}
+                    title={m.title}
+                    icon={MODE_ICONS[m.value]}
+                    description={m.description}
+                    selected={prefs.updateMode === m.value}
+                    onPress={() => {
+                      if (prefs.updateMode === m.value) return;
+                      setPrefs({ updateMode: m.value });
+                      void syncUpdateSchedule();
+                    }}
+                    accessibilityLabel={`${m.title}. ${m.description}`}
+                  />
+                ))}
+              </View>
+            </FocusAnchor>
             <ListRow
               title={updateCopy.updatesRow.autoCheck}
               subtitle={updateCopy.updatesRow.autoCheckHint}
@@ -448,7 +342,6 @@ export default function UpdatesSettings() {
           }
         />
       </Card>
-      <VideoSitesSection />
       <Sheet
         visible={cardOpen && info !== null}
         onClose={() => setCardOpen(false)}

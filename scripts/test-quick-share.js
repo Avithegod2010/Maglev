@@ -187,6 +187,22 @@ async function main() {
     /if \(original\.action == null && original\.data != null\) original\.action = Intent\.ACTION_VIEW/.test(act));
   check('no system monospace', !/Typeface\.MONOSPACE|"monospace"/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')));
 
+  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Download anyway reaches the job.
+  const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
+  const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
+  const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
+  check('video card: a read with no picture row switches to audio, one with no audio row to video',
+    /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+  check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
+  check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
+  check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
+    /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
+      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+  check('a job joins the live read its holder already has instead of starting a second one',
+    /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
+  check('a cookies file domain with a leading dot or #HttpOnly_ is a site',
+    /removePrefix\("#httponly_"\)\.trimStart\('\.'\)/.test(read(ENGINE_KT + 'videosites/signin/SignInSites.kt')));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);

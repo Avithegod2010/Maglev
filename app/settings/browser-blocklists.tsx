@@ -53,7 +53,7 @@ export default function BrowserBlocklistSettings() {
   const update = async () => {
     haptic('tap');
     setUpdating(true);
-    // Update now always downloads in full (conditional: false), unlike the daily check.
+    // Refresh the list always downloads in full (conditional: false), unlike the daily check.
     const res = await updateAdList({ conditional: false });
     setUpdating(false);
     if (res.ok) {
@@ -93,7 +93,7 @@ export default function BrowserBlocklistSettings() {
           <ListRow title="Status" value={status} />
           <ListRow title="Source" value={source} />
           <View style={s.actions}>
-            <Button label="Update now" icon="download" loading={updating} disabled={unavailable || updating} onPress={() => void update()} />
+            <Button label="Refresh the list" icon="download" loading={updating} disabled={unavailable || updating} onPress={() => void update()} />
           </View>
         </Card>
       </Section>
