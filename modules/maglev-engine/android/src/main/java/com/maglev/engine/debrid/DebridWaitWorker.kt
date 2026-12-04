@@ -98,15 +98,26 @@ object DebridWait {
     /** What the closed-app checks need to know about the jobs, from one poll. */
     data class State(val needed: Boolean, val allNoPeers: Boolean, val signature: String)
 
+    /** Download states in which a file still moves and so needs something to keep the process alive. */
+    private val RUNNING_DOWNLOAD = setOf("downloading", "resolving", "verifying", "queued")
+
     /**
      * A job needs the poller while it is not over and not waiting for the user: being checked or added, fetched by the
      * service, getting its links, removing its copy, or downloading with a file that waits for a fresh link.
+     *
+     * [serviceHolds]: the download service runs in the foreground. Until it does, a job whose files are downloading
+     * also counts: the worker that started them may be all that keeps them going (Android can refuse the service a
+     * start from the background), and cancelling the periodic work would stop that worker too. Once the service holds
+     * them, or they stop, the checks still to come are cancelled.
      */
-    fun state(jobs: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>): State {
+    fun state(jobs: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>, serviceHolds: Boolean): State {
         val relinking = downloads.filter { it["state"] == "needs_link" }.mapNotNull { it["debrid_job_id"] as? String }.toSet()
+        val unheld = if (serviceHolds) emptySet() else
+            downloads.filter { it["state"] in RUNNING_DOWNLOAD }.mapNotNull { it["debrid_job_id"] as? String }.toSet()
         val live = jobs.filter { j ->
             val phase = j["phase"] as? String
-            phase in NEEDS_POLLER || (phase == "downloading" && (j["id"] as? String) in relinking)
+            val id = j["id"] as? String
+            phase in NEEDS_POLLER || (phase == "downloading" && (id in relinking || id in unheld))
         }
         val allNoPeers = live.isNotEmpty() && live.all { it["phase"] == "cloud" && it["no_peers"] == true }
         // Progress is any change of phase or of the service's percentage.
