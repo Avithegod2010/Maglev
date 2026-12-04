@@ -321,6 +321,26 @@ export const addTorrentFilterCopy = {
   selectThese: 'Select these',
 } as const;
 
+/** The selection card on Add torrent: how many files are ticked and whether they fit on the phone. */
+export const addTorrentSpaceCopy = {
+  selected: (n: number, of: number) => `${n} of ${of} selected`,
+  fits: (leaves: string, afterOthers: boolean) => `Fits. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  tight: (leaves: string, afterOthers: boolean) => `Tight fit. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  over: (over: string, othersUseRest: boolean) =>
+    `${over} over the line. Untick files to fit.${othersUseRest ? ' Your other downloads are using the rest.' : ''}`,
+  picked: (size: string) => `${size} picked`,
+  roomFor: (size: string) => `Room for ${size}`,
+  biggestFirst: 'Biggest first',
+  biggestFirstHint: 'Untick the largest files until the rest fits',
+  skipToFit: 'Untick this and it fits',
+  stagingMaglev: 'Maglev storage',
+  stagingTarget: 'Target folder',
+  stagingFree: (size: string) => `${size} free`,
+  stagingNote: 'Files wait in Maglev storage before they move, so room there counts twice.',
+  barLabel: (picked: string, room: string, over: boolean) =>
+    `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
+} as const;
+
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
 /** The full-screen address surface while the address bar is being edited. */
 export const addressCopy = {

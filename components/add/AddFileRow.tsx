@@ -4,6 +4,7 @@ import type { MetadataFile } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
+import { addTorrentSpaceCopy } from '../../constants/copy';
 import { fileGlyph } from '../../utils/fileKind';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
@@ -17,9 +18,11 @@ interface Props {
   onToggle: (index: number, next: boolean) => void;
   /** Long-press opens the priority sheet. */
   onLongPress: (index: number) => void;
+  /** The selection does not fit, and unticking this file alone would fix that. */
+  fitsIfUnticked?: boolean;
 }
 
-function AddFileRowBase({ file, checked, first, onToggle, onLongPress }: Props) {
+function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnticked = false }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -44,6 +47,7 @@ function AddFileRowBase({ file, checked, first, onToggle, onLongPress }: Props) 
             {file.path}
           </Text>
           <Text style={styles.size}>{checked ? formatBytes(file.length) : `Skipped · ${formatBytes(file.length)}`}</Text>
+          {checked && fitsIfUnticked ? <Text style={styles.hint}>{addTorrentSpaceCopy.skipToFit}</Text> : null}
         </View>
         {first && checked ? (
           <View style={styles.chip}>
@@ -85,6 +89,7 @@ const makeStyles = (c: ThemeColors) =>
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     off: { color: c.textMuted },
     size: { ...type.mono, fontSize: type.size.xs, color: c.textMuted, marginTop: 2 },
+    hint: { ...type.body, fontSize: type.size.xs, color: c.accentText, marginTop: 2 },
     chip: {
       flexDirection: 'row',
       alignItems: 'center',

@@ -496,7 +496,7 @@ contract('C-SEARCH-1', 'P1', 'Search engine files exist and the search contract 
 contract('C-W3-1', 'P1', 'File priority, reannounce, free space, Live Updates', () => {
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
-  const add = read('app/add-torrent.tsx') + read('components/add/SpaceStrip.tsx');
+  const add = read('app/add-torrent.tsx') + read('components/add/SelectionCard.tsx');
   const detail = read('app/torrent/[id].tsx') + read('components/detail/TorrentMoreSheet.tsx') + read('components/detail/PrioritySheet.tsx');
   const iface = read('app/settings/notifications.tsx');
   for (const m of ['setFilePriorities', 'reannounce', 'getFreeSpace', 'openLiveUpdateSettings']) {
