@@ -277,7 +277,7 @@ All strings go in `constants/copy.ts` (`videoSitesCopy.shareAction`, `quickShare
 | Chip 2 | Download right away |
 | Caption, Show the card | The card shows what you shared. Pick a quality or tap Download. |
 | Caption, Download right away | Video links start downloading with the settings below. A playlist still opens the card. |
-| Caption, Download right away with Video quality on Ask each time | Video quality is set to Ask each time, so video links still open the card. |
+| Caption, Download right away with Video quality on Ask each time | Video quality is set to Ask each time, so video links still open the card. Pick a quality above to skip it. |
 | Caption, Download right away with notifications off | Maglev needs notifications to tell you when a download can't start, so the card still opens. |
 | Row under the caption, notifications off | Turn on notifications |
 
@@ -291,6 +291,17 @@ All strings go in `constants/copy.ts` (`videoSitesCopy.shareAction`, `quickShare
 | After Undo | Cancelled | (none) | (none) |
 
 **Open** opens Transfers (`maglev://from/notification`), where the job's banner is. The bar closes.
+
+### Card, Download right away with Video quality on Ask each time
+
+The card opens as usual, with one muted line under the quality chips, so the user knows why it came back and how to stop it.
+
+| Element | Text |
+|---|---|
+| Muted line under the quality chips | You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites. |
+| Text button on the same line | Change |
+
+**Change** opens Settings › Video sites with Video quality in view. The line shows only when Download right away is on, so people who never turned it on don't see it.
 
 ### Card, notifications off
 
@@ -376,9 +387,9 @@ Android 16, a PR build (`com.maglev.pr`). Settings › Video sites › When you 
 Each has a recommendation; the owner decides.
 
 1. **Bar, notification or toast for the confirmation?** Recommend the bar: it is the only one of the three that shows Undo and Open where you are looking, without a permission. A notification is the fallback if the outside-tap check (phone check 2) fails on Android 16.
-2. **Ask each time with Download right away.** Recommend opening the card (it keeps the promise), with the Settings caption saying so. Alternative: fall back to 1080p.
+2. **Ask each time with Download right away.** Decided (owner, 2026-12-04): open the card, and show a muted line on the card saying how to skip it (pick a quality in Settings › Video sites), with a Change button. See the card copy above.
 3. **How long Undo can take back an added download.** Recommend 30 seconds after the add, in memory only. After that, the download is removed the normal way.
-4. **How many job reads at once.** Rapid shares start one yt-dlp read each, and each read is a heavy process. Recommend at most two job reads at a time; the rest wait at `waiting` (shown as "Waiting to start…" in Transfers, the 1.3 banner). The 3-minute limit starts when the read starts. Alternative: no limit, as in 1.3.
+4. **How many job reads at once.** Decided (owner, 2026-12-04): the limit follows Settings › Speed and sharing › Active downloads, the same number that caps downloads at once. Rapid shares start one yt-dlp read each, and each read is a heavy process. Reads beyond the limit wait at `waiting` (shown as "Waiting to start…" in Transfers, the 1.3 banner). The 3-minute limit starts when the read starts. The read limit and the download limit are counted separately, so a read never waits behind downloads that are already running. Lowering the setting never stops a read that has started.
 5. **Should an offline share wait for the network?** Recommend no for now: it fails at once with Try again, which is honest and simple. A job that waits for the network can come later and would need the model.
 6. **Where the notification sends you for "needs a choice".** #421 says the notification "opens the card". Recommend opening the screen the card would lead to (Choose videos for a playlist, Download options for an account), since those exist in the app, keep the read, and already carry the sign-in block. Re-opening the floating card from a notification would read the link again.
 7. **Wi-Fi only.** Recommend letting the read use mobile data, as the card does, and only the download wait. Alternative: hold the whole job until Wi-Fi.
