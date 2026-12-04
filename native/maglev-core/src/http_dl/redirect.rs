@@ -3,17 +3,26 @@
 //! The client's own policy never follows a redirect (`driver::build_client`): it refuses a hop onto the local network
 //! and otherwise hands the 3xx answer back. `send_following` follows it here, so each hop carries the `Cookie` picked
 //! for that hop's own host and the old host's cookie, and its sign-in details, never go along. `User-Agent`,
-//! `Referer`, `Origin` and `Range` stay as they were. At most `MAX_HOPS` hops, and https to http is refused.
+//! `Referer` and `Range` stay as they were. `Origin` stays only while the hop keeps the same origin (scheme, host
+//! and port): a browser's own media or file request carries no `Origin`, and a server behind a redirect to another
+//! host may refuse a request that has one, so it never goes to a new origin. At most `MAX_HOPS` hops, and https to
+//! http is refused.
+//!
+//! Dropping `Origin` is a guess about what a server wants, so it has a safety net, each part used once per request
+//! and never looped: a hop that dropped `Origin` and is answered 400 or 403 is sent again with it; and a request
+//! that was sent without it (a direct file, see `CookiePicker::origin`) and ends in 400, 401 or 403 is sent again
+//! with it from the start. A server that needs `Origin` keeps working, and one that rejects it works too.
 //!
 //! API checked against reqwest 0.13 (docs.rs/reqwest/0.13): `Client::execute`, `RequestBuilder::build`,
 //! `Request::{new, url, method, headers, headers_mut}`, `Response::{status, headers}`.
 
 use std::fmt;
 
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, PROXY_AUTHORIZATION};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
 use reqwest::{Client, Method, Request, StatusCode, Url};
 
 use super::stream::fetch::{host_lower, pick_cookie};
+use tracing::info;
 
 /// How many redirects one request may follow.
 pub const MAX_HOPS: usize = 10;
@@ -58,9 +67,18 @@ pub struct CookiePicker {
     pub host_cookies: Vec<(String, String)>,
     pub link_cookie: Option<String>,
     pub link_host: String,
+    /// The `Origin` the page would send. Direct file requests go out without it; it is added only on the one retry
+    /// after a 400, 401 or 403. `None` for streams, which send it from the first request.
+    pub origin: Option<HeaderValue>,
 }
 
 impl CookiePicker {
+    /// The same picker with the retry `Origin` set (ignored when it is not a valid header value).
+    pub fn with_origin(mut self, origin: Option<&str>) -> Self {
+        self.origin = origin.and_then(|o| HeaderValue::from_str(o).ok());
+        self
+    }
+
     pub fn for_host(&self, host: &str) -> Option<HeaderValue> {
         pick_cookie(&self.host_cookies, self.link_cookie.as_deref(), &self.link_host, host)
             .and_then(|c| HeaderValue::from_str(c).ok())
@@ -72,6 +90,7 @@ impl CookiePicker {
             host_cookies: host_cookies.to_vec(),
             link_cookie: link_cookie.map(str::to_string),
             link_host: host_lower(link_url),
+            origin: None,
         }
     }
 }
@@ -92,7 +111,8 @@ fn is_redirect(status: StatusCode) -> bool {
 }
 
 /// The headers of the next hop: everything the last request had, except that the old host's cookie never goes along
-/// (the new host's own cookie is picked) and sign-in details stay on the host they were given for.
+/// (the new host's own cookie is picked), sign-in details stay on the host they were given for, and `Origin` stays
+/// on the origin it was sent to (same scheme, host and port).
 pub fn hop_headers(prev: &HeaderMap, from: &Url, to: &Url, picker: &CookiePicker) -> HeaderMap {
     let mut h = prev.clone();
     h.remove(COOKIE);
@@ -100,6 +120,9 @@ pub fn hop_headers(prev: &HeaderMap, from: &Url, to: &Url, picker: &CookiePicker
     if !same_origin {
         h.remove(AUTHORIZATION);
         h.remove(PROXY_AUTHORIZATION);
+    }
+    if !(same_origin && from.scheme() == to.scheme()) {
+        h.remove(ORIGIN);
     }
     if let Some(c) = picker.for_host(&to.host_str().unwrap_or("").to_ascii_lowercase()) {
         h.insert(COOKIE, c);
@@ -137,31 +160,71 @@ pub fn next_request(
 }
 
 /// Sends `first` and follows its redirects by hand (see the module docs). The final response is the last hop's, so
-/// `Response::url()` is the last hop's link.
+/// `Response::url()` is the last hop's link. With `picker.origin` set, a first try that ends in 400, 401 or 403 is
+/// repeated once with that `Origin`.
 pub async fn send_following(
+    client: &Client,
+    first: reqwest::RequestBuilder,
+    picker: &CookiePicker,
+) -> Result<reqwest::Response, SendError> {
+    let with_origin = match (&picker.origin, first.try_clone()) {
+        (Some(o), Some(b)) => Some(b.header(ORIGIN, o.clone())),
+        _ => None,
+    };
+    let resp = follow(client, first, picker).await?;
+    if let Some(retry) = with_origin {
+        if matches!(resp.status().as_u16(), 400 | 401 | 403) {
+            info!("download request answered {} without Origin; one retry with it", resp.status().as_u16());
+            return follow(client, retry, picker).await;
+        }
+    }
+    Ok(resp)
+}
+
+/// The redirect loop. A hop that dropped `Origin` and is answered 400 or 403 is sent once more with it.
+async fn follow(
     client: &Client,
     first: reqwest::RequestBuilder,
     picker: &CookiePicker,
 ) -> Result<reqwest::Response, SendError> {
     let mut req = first.build().map_err(SendError::Http)?;
     let mut hops = 0usize;
+    // The same hop with `Origin` put back, for the one retry.
+    let mut alt: Option<Request> = None;
     loop {
         // Kept for the next hop; the request itself is consumed by `execute`. Our requests have no body.
-        let sent = {
-            let mut c = Request::new(req.method().clone(), req.url().clone());
-            *c.headers_mut() = req.headers().clone();
-            c
-        };
-        let resp = client.execute(req).await.map_err(SendError::Http)?;
+        let mut sent = copy_of(&req);
+        let mut resp = client.execute(req).await.map_err(SendError::Http)?;
+        if let Some(a) = alt.take() {
+            if matches!(resp.status().as_u16(), 400 | 403) {
+                info!("redirect to {} answered {} without Origin; one retry with it", host_lower(a.url().as_str()), resp.status().as_u16());
+                sent = copy_of(&a);
+                resp = client.execute(a).await.map_err(SendError::Http)?;
+            }
+        }
         let location = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
         match next_request(resp.status(), location.as_deref(), &sent, hops, picker)? {
             Some(next) => {
+                alt = match sent.headers().get(ORIGIN) {
+                    Some(o) if next.headers().get(ORIGIN).is_none() => {
+                        let mut a = copy_of(&next);
+                        a.headers_mut().insert(ORIGIN, o.clone());
+                        Some(a)
+                    }
+                    _ => None,
+                };
                 req = next;
                 hops += 1;
             }
             None => return Ok(resp),
         }
     }
+}
+
+fn copy_of(r: &Request) -> Request {
+    let mut c = Request::new(r.method().clone(), r.url().clone());
+    *c.headers_mut() = r.headers().clone();
+    c
 }
 
 #[cfg(test)]
@@ -221,13 +284,44 @@ mod tests {
     }
 
     #[test]
-    fn user_agent_referer_origin_and_range_stay() {
+    fn user_agent_referer_and_range_stay_on_another_host() {
         let first = get("https://page.test/v/1");
         let next = step(&first, 307, "https://cdn.test/f", 0).unwrap().unwrap();
         assert_eq!(next.headers().get(USER_AGENT).unwrap(), "UA");
         assert_eq!(next.headers().get(REFERER).unwrap(), "https://page.test/v/1");
-        assert_eq!(next.headers().get(ORIGIN).unwrap(), "https://page.test");
         assert_eq!(next.headers().get(RANGE).unwrap(), "bytes=5-");
+    }
+
+    #[test]
+    fn origin_never_goes_to_another_host_port_or_scheme() {
+        let first = get("https://page.test/v/1");
+        for loc in ["https://cdn.test/f", "https://sub.page.test/f", "https://page.test:8443/f", "//cdn.test/z"] {
+            let next = step(&first, 302, loc, 0).unwrap().unwrap();
+            assert!(next.headers().get(ORIGIN).is_none(), "{loc}");
+        }
+        // http to https on the same host is a new origin too.
+        let plain = get("http://page.test/v/1");
+        let up = step(&plain, 301, "https://page.test/v/1", 0).unwrap().unwrap();
+        assert!(up.headers().get(ORIGIN).is_none());
+        // Once dropped it stays dropped, also on a hop back to the first host.
+        let away = step(&first, 302, "https://cdn.test/f", 0).unwrap().unwrap();
+        let back = step(&away, 302, "https://page.test/x", 1).unwrap().unwrap();
+        assert!(back.headers().get(ORIGIN).is_none());
+    }
+
+    #[test]
+    fn origin_stays_on_a_same_origin_hop() {
+        let first = get("https://page.test/v/1");
+        let next = step(&first, 302, "/other", 0).unwrap().unwrap();
+        assert_eq!(next.headers().get(ORIGIN).unwrap(), "https://page.test");
+    }
+
+    #[test]
+    fn cookie_and_sign_in_are_still_dropped_on_another_host() {
+        let first = get("https://page.test/v/1");
+        let next = step(&first, 302, "https://other.test/f", 0).unwrap().unwrap();
+        assert!(next.headers().get(COOKIE).is_none());
+        assert!(next.headers().get(AUTHORIZATION).is_none());
     }
 
     #[test]
@@ -290,6 +384,7 @@ mod tests {
 #[cfg(test)]
 mod wire {
     use super::*;
+    use reqwest::header::ORIGIN;
     use crate::http_dl::driver::build_client;
     use crate::http_dl::rules::LanScope;
     use parking_lot::Mutex;
@@ -302,6 +397,7 @@ mod wire {
     #[derive(Debug, Clone)]
     struct Seen {
         cookie: Option<String>,
+        origin: Option<String>,
     }
 
     type Log = Arc<Mutex<Vec<Seen>>>;
@@ -316,6 +412,13 @@ mod wire {
 
     /// A server on 127.0.0.1 answering each request with `handler(path, cookie)`.
     async fn serve(handler: impl Fn(&str, Option<&str>) -> String + Send + Sync + 'static) -> (u16, Log) {
+        serve_with_origin(move |path, cookie, _| handler(path, cookie)).await
+    }
+
+    /// The same, with the request's `Origin` header passed to the handler too.
+    async fn serve_with_origin(
+        handler: impl Fn(&str, Option<&str>, Option<&str>) -> String + Send + Sync + 'static,
+    ) -> (u16, Log) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let log: Log = Arc::new(Mutex::new(Vec::new()));
@@ -339,8 +442,12 @@ mod wire {
                         let (k, v) = l.split_once(':')?;
                         k.trim().eq_ignore_ascii_case("cookie").then(|| v.trim().to_string())
                     });
-                    log.lock().push(Seen { cookie: cookie.clone() });
-                    let _ = sock.write_all(handler(&path, cookie.as_deref()).as_bytes()).await;
+                    let origin = text.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.trim().eq_ignore_ascii_case("origin").then(|| v.trim().to_string())
+                    });
+                    log.lock().push(Seen { cookie: cookie.clone(), origin: origin.clone() });
+                    let _ = sock.write_all(handler(&path, cookie.as_deref(), origin.as_deref()).as_bytes()).await;
                     let _ = sock.shutdown().await;
                 });
             }
@@ -381,6 +488,118 @@ mod wire {
         let seen = log_b.lock();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].cookie.as_deref(), Some("c=1"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_redirect_to_a_server_that_refuses_origin_succeeds() {
+        // The second server answers 400 to any request that carries `Origin`, like a CDN that rejects a cross-site
+        // media request. "localhost" is another host than 127.0.0.1, so the hop changes origin.
+        let (pb, log_b) = serve_with_origin(|_, _, o| {
+            if o.is_some() {
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+            } else {
+                ok("media")
+            }
+        })
+        .await;
+        let (pa, log_a) = serve(move |_, _| redirect_to("302 Found", &format!("http://localhost:{pb}/v.mp4"))).await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/f")).header(ORIGIN, "http://127.0.0.1");
+        let resp = send_following(&client, first, &picker(&[])).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.text().await.unwrap(), "media");
+        assert_eq!(log_a.lock()[0].origin.as_deref(), Some("http://127.0.0.1"));
+        assert_eq!(log_b.lock()[0].origin, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_host_that_needs_origin_is_retried_once_with_it_after_a_hop_dropped_it() {
+        let (pb, log_b) = serve_with_origin(|_, _, o| {
+            if o.is_none() {
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+            } else {
+                ok("media")
+            }
+        })
+        .await;
+        let (pa, _) = serve(move |_, _| redirect_to("302 Found", &format!("http://localhost:{pb}/v.mp4"))).await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/f")).header(ORIGIN, "http://127.0.0.1");
+        let resp = send_following(&client, first, &picker(&[])).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        let seen = log_b.lock();
+        assert_eq!(seen.len(), 2, "one try without, one retry with");
+        assert_eq!(seen[0].origin, None);
+        assert_eq!(seen[1].origin.as_deref(), Some("http://127.0.0.1"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hop_that_refuses_with_or_without_origin_is_tried_twice_and_no_more() {
+        let (pb, log_b) =
+            serve_with_origin(|_, _, _| "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()).await;
+        let (pa, _) = serve(move |_, _| redirect_to("302 Found", &format!("http://localhost:{pb}/v.mp4"))).await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/f")).header(ORIGIN, "http://127.0.0.1");
+        let resp = send_following(&client, first, &picker(&[])).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 403);
+        assert_eq!(log_b.lock().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_direct_request_refused_without_origin_is_retried_once_with_it() {
+        for refusal in ["400 Bad Request", "401 Unauthorized", "403 Forbidden"] {
+            let (pa, log) = serve_with_origin(move |_, _, o| {
+                if o == Some("https://page.test") {
+                    ok("file")
+                } else {
+                    format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                }
+            })
+            .await;
+            let client = build_client(None, LanScope::LanOrigin).unwrap();
+            let first = client.get(format!("http://127.0.0.1:{pa}/a.bin"));
+            let p = picker(&[]).with_origin(Some("https://page.test"));
+            let resp = send_following(&client, first, &p).await.unwrap();
+            assert_eq!(resp.status().as_u16(), 200, "{refusal}");
+            let seen = log.lock();
+            assert_eq!(seen.len(), 2, "{refusal}");
+            assert_eq!(seen[0].origin, None);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_direct_request_that_is_refused_either_way_is_sent_twice_and_no_more() {
+        let (pa, log) =
+            serve_with_origin(|_, _, _| "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()).await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/a.bin"));
+        let p = picker(&[]).with_origin(Some("https://page.test"));
+        let resp = send_following(&client, first, &p).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 403);
+        assert_eq!(log.lock().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_direct_request_that_works_without_origin_is_sent_once() {
+        let (pa, log) = serve_with_origin(|_, _, _| ok("file")).await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/a.bin"));
+        let p = picker(&[]).with_origin(Some("https://page.test"));
+        send_following(&client, first, &p).await.unwrap();
+        assert_eq!(log.lock().len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_same_origin_redirect_keeps_origin() {
+        let (pa, log) = serve_with_origin(|path, _, _| match path {
+            "/a" => redirect_to("302 Found", "/b"),
+            _ => ok("done"),
+        })
+        .await;
+        let client = build_client(None, LanScope::LanOrigin).unwrap();
+        let first = client.get(format!("http://127.0.0.1:{pa}/a")).header(ORIGIN, "http://127.0.0.1");
+        send_following(&client, first, &picker(&[])).await.unwrap();
+        assert_eq!(log.lock()[1].origin.as_deref(), Some("http://127.0.0.1"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
