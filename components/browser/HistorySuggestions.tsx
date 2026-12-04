@@ -40,6 +40,8 @@ export interface HistorySuggestionsProps {
   /** The page title, shown on the This page row. Leave `pageUrl` empty on a new tab: there is no This page row. */
   pageTitle?: string;
   pageUrl?: string;
+  /** What the clipboard held when the bar opened (already trimmed and length-checked). Shown as the first row while nothing is typed. */
+  copied?: string;
   onPick: (value: string) => void;
   /** Put an address in the field without opening it. */
   onFill: (url: string) => void;
@@ -57,7 +59,7 @@ export interface HistorySuggestionsProps {
  * History is hidden when Suggest from history is off, in private browsing, or when the store fails. Bookmarks stay
  * (they are the user's own saved pages). Scrolling the list hides the keyboard and keeps the surface.
  */
-export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onFill, onCopy, onShare, onEdit }: HistorySuggestionsProps) {
+export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onPick, onFill, onCopy, onShare, onEdit }: HistorySuggestionsProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
@@ -98,6 +100,24 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
     }, SUGGEST_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [historyOn, idle, query]);
+
+  // The "copied" row reuses the typed-text rules: toBrowserUrl decides link, magnet or search, and onPick goes through go().
+  const copiedItem = useMemo<Item | null>(() => {
+    const clip = (copied ?? '').trim();
+    if (!idle || !clip || clip === (skip ?? '').trim()) return null;
+    const t = toBrowserUrl(clip, prefs.searchEngine, prefs.customEngines);
+    if (t.kind === 'empty') return null;
+    const isSearch = t.kind === 'url' && t.url === searchUrlFor(resolveEngine(prefs.searchEngine, prefs.customEngines).template, clip);
+    return {
+      key: 'copied',
+      icon: isSearch ? 'search' : 'link',
+      accent: true,
+      title: t.kind === 'magnet' ? addressCopy.copiedMagnet : isSearch ? addressCopy.copiedText : addressCopy.copiedLink,
+      sub: clip,
+      pick: clip,
+      fill: '',
+    };
+  }, [copied, idle, skip, prefs.searchEngine, prefs.customEngines]);
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
@@ -143,29 +163,7 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
     return out;
   }, [typed, query, prefs.searchEngine, prefs.customEngines, rows, pageUrl]);
 
-  return (
-    <Animated.View style={[styles.root, { opacity: fade }]} accessibilityLabel={addressCopy.surfaceLabel}>
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-        {idle && pageUrl ? (
-          <View style={styles.page}>
-            <Text style={styles.heading}>{addressCopy.thisPage}</Text>
-            <View style={styles.pageRow}>
-              <View style={styles.text}>
-                <Text style={styles.title} numberOfLines={1}>
-                  {pageTitle || shown(pageUrl)}
-                </Text>
-                <Text style={styles.url} numberOfLines={1}>
-                  {shown(pageUrl)}
-                </Text>
-              </View>
-              <IconButton icon="copy" accessibilityLabel={addressCopy.copyLink} onPress={() => onCopy(pageUrl)} />
-              <IconButton icon="share" accessibilityLabel={addressCopy.share} onPress={() => onShare(pageUrl)} />
-              <IconButton icon="pencil" accessibilityLabel={addressCopy.edit} onPress={onEdit} />
-            </View>
-          </View>
-        ) : null}
-        <View accessibilityLabel={historyCopy.suggestionsLabel}>
-          {items.map((r) => (
+  const renderRow = (r: Item) => (
             <View key={r.key}>
               {r.heading ? <Text style={styles.heading}>{r.heading}</Text> : null}
               <View style={styles.row}>
@@ -196,7 +194,32 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
                 ) : null}
               </View>
             </View>
-          ))}
+  );
+
+  return (
+    <Animated.View style={[styles.root, { opacity: fade }]} accessibilityLabel={addressCopy.surfaceLabel}>
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {copiedItem ? renderRow(copiedItem) : null}
+        {idle && pageUrl ? (
+          <View style={styles.page}>
+            <Text style={styles.heading}>{addressCopy.thisPage}</Text>
+            <View style={styles.pageRow}>
+              <View style={styles.text}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {pageTitle || shown(pageUrl)}
+                </Text>
+                <Text style={styles.url} numberOfLines={1}>
+                  {shown(pageUrl)}
+                </Text>
+              </View>
+              <IconButton icon="copy" accessibilityLabel={addressCopy.copyLink} onPress={() => onCopy(pageUrl)} />
+              <IconButton icon="share" accessibilityLabel={addressCopy.share} onPress={() => onShare(pageUrl)} />
+              <IconButton icon="pencil" accessibilityLabel={addressCopy.edit} onPress={onEdit} />
+            </View>
+          </View>
+        ) : null}
+        <View accessibilityLabel={historyCopy.suggestionsLabel}>
+          {items.map(renderRow)}
         </View>
       </ScrollView>
     </Animated.View>
