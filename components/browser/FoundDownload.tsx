@@ -20,6 +20,7 @@ import { preferredFoundFileName } from './defaultName';
 import { categoryIdForFolder } from '../../utils/sortDestination';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
+import { partsSegments } from '../../utils/prefs/linkDownloads';
 
 /** A file the browser found, or one a page offered as a download. */
 export interface DownloadTarget {
@@ -245,6 +246,7 @@ export function FoundDownloadSheet({
     const explicitCategoryId = categoryId && categoryId !== 'other' ? categoryId : null;
     const res = await startDownload(t.url, {
       headers,
+      ...partsSegments(),
       ...pageUrlOption(t.pageUrl),
       ...(edited ? { name: clean } : {}),
       ...(folder ? { folder } : {}),

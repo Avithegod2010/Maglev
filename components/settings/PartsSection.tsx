@@ -4,14 +4,14 @@ import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../../utils/p
 
 const OPTIONS: { value: DownloadParts; label: string }[] = PART_CHOICES.map((n) => ({ value: n, label: String(n) }));
 
-/** Parts per link download. Rendered on Settings > Downloads. */
+/** Parts per download: links, video sites, the browser and playlists. Rendered on Settings > Downloads. */
 export function PartsSection() {
   const [prefs, update] = useLinkDownloadPrefs();
   return (
     <Card>
       <ChipGroup
         label="Parts per download"
-        caption="More parts can be faster. Sites that don't allow it get one part automatically."
+        caption="More parts can be faster. Some servers refuse many at once, and Maglev then uses one."
         options={OPTIONS}
         value={prefs.downloadParts}
         onChange={(v) => update({ downloadParts: v })}

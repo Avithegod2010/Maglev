@@ -1442,6 +1442,11 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
+        // Every add that names no count (the Quick card, playlists, feeds, change link) uses the Parts setting. A stream
+        // or a joined pair is fetched in chunks by the stream code, which takes no count, so those are left as they are.
+        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
+            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+        }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         pollNow()
         return res

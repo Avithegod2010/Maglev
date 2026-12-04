@@ -9,6 +9,7 @@ import {
 } from 'maglev-engine';
 import { kvGet, kvSet } from '../utils/prefs/kv';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
+import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -61,6 +62,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
     push();
     return subscribeBrowserPrefs(push);
+  }, []);
+
+  useEffect(() => {
+    // The Parts setting is also the default for every download added with no count of its own (Quick card, playlists,
+    // feeds), and Kotlin adds those with no JS running: send it now and on every change.
+    const push = () => void maglevEngine.setDownloadParts(getLinkDownloadPrefs().downloadParts);
+    push();
+    return subscribeLinkDownloadPrefs(push);
   }, []);
 
   // A build from before the "Use debrid" switch may already have an account connected: for those users it starts on. Once
