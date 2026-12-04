@@ -37,36 +37,66 @@ const splitsBlock = (abis) => `
 // one scheme. See https://developer.android.com/build/configure-apk-splits (version codes for multiple APKs).
 const ABI_DIGITS = { 'armeabi-v7a': 1, x86_64: 3, 'arm64-v8a': 4 };
 
+/**
+ * Builds that are not a release (pushes to dev, pull requests, the nightly run) carry MAGLEV_BUILD_LABEL, such as
+ * "dev.123" or "pr.45". They get it as a versionName suffix and a base versionCode one below the release's. A dev
+ * build with the release's versionCode and versionName never saw that release as newer; one below lets the release
+ * always win, and still sits above every earlier release (a minor release is x.y.0, so one below is the previous
+ * minor's .99). Empty or unset means a release build: nothing changes.
+ */
+function resolveBuildLabel(value) {
+  const label = String(value ?? '').trim();
+  if (label === '') return '';
+  if (!/^(dev|pr)\.\d+$/.test(label)) throw new Error(`withAbiSplits: MAGLEV_BUILD_LABEL "${label}" must look like dev.123 or pr.45`);
+  return label;
+}
+
+/** The base versionCode a build carries: the release's, or one below for a labelled build. */
+function baseCodeFor(base, label = '') {
+  return label ? base - 1 : base;
+}
+
 /** Mirror of the Gradle block below, so tests can pin the numbers. */
-function versionCodeFor(base, abi) {
-  return base * 10 + (ABI_DIGITS[abi] || 0);
+function versionCodeFor(base, abi, label = '') {
+  return baseCodeFor(base, label) * 10 + (ABI_DIGITS[abi] || 0);
 }
 
 // Top-level (outside android {}). Uses the stable androidComponents API, which
 // works on AGP 8.x and 9.x (applicationVariants / OutputFile were removed in 9).
-const VERSION_CODE_BLOCK = `
+const versionCodeBlock = (label) => `
 // ${MARKER}-versioncodes
 def abiCodes = ["armeabi-v7a": 1, "x86_64": 3, "arm64-v8a": 4]
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
             def abiFilter = output.filters.find { it.filterType.name() == "ABI" }
-            def base = output.versionCode.getOrElse(1)
+            def base = output.versionCode.getOrElse(1)${label ? ' - 1' : ''}
             output.versionCode.set(base * 10 + abiCodes.get(abiFilter?.identifier, 0))
         }
     }
 }
 `;
 
+const versionNameBlock = (label) => `
+// ${MARKER}-versionname
+android {
+    buildTypes {
+        release {
+            versionNameSuffix "-${label}"
+        }
+    }
+}
+`;
+
 /** Pure transform: inject splits + versionCode mapping into app/build.gradle text. Idempotent. */
-function applyAbiSplits(src, abis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+function applyAbiSplits(src, abis = ['arm64-v8a', 'armeabi-v7a', 'x86_64'], label = '') {
   if (src.includes(MARKER)) return src;
   const m = /^android\s*\{[^\n]*\n/m.exec(src);
   if (!m) throw new Error('withAbiSplits: could not find `android {` block in app/build.gradle');
   const at = m.index + m[0].length;
   let out = src.slice(0, at) + splitsBlock(abis) + src.slice(at);
   if (!out.endsWith('\n')) out += '\n';
-  return out + VERSION_CODE_BLOCK;
+  return out + versionCodeBlock(label) + (label ? versionNameBlock(label) : '');
 }
 
 /** Pure transform for gradle.properties entries (array of {type,key,value}). */
@@ -80,8 +110,9 @@ function applyArchitectures(props, abis = ABIS) {
 function withAbiSplits(config) {
   const { withAppBuildGradle, withGradleProperties } = require('expo/config-plugins');
   const abis = resolveAbis(process.env.MAGLEV_ABIS);
+  const label = resolveBuildLabel(process.env.MAGLEV_BUILD_LABEL);
   config = withAppBuildGradle(config, (c) => {
-    c.modResults.contents = applyAbiSplits(c.modResults.contents, abis);
+    c.modResults.contents = applyAbiSplits(c.modResults.contents, abis, label);
     return c;
   });
   config = withGradleProperties(config, (c) => {
@@ -95,5 +126,7 @@ module.exports = withAbiSplits;
 module.exports.applyAbiSplits = applyAbiSplits;
 module.exports.applyArchitectures = applyArchitectures;
 module.exports.resolveAbis = resolveAbis;
+module.exports.resolveBuildLabel = resolveBuildLabel;
+module.exports.baseCodeFor = baseCodeFor;
 module.exports.versionCodeFor = versionCodeFor;
 module.exports.ABI_DIGITS = ABI_DIGITS;

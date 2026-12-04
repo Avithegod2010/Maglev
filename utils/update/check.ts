@@ -94,6 +94,8 @@ export interface ParsedVersion {
   minor: number;
   /** 0 when the version has no third part: 1.1 and 1.1.0 are the same version. */
   patch: number;
+  /** True for a dev or pull request build of this version, which is older than the release. */
+  build?: boolean;
 }
 
 /** `^v(\d+)\.(\d+)(\.\d+)?$`. Anything else, such as `v0.21-beta`, is ignored. */
@@ -103,11 +105,17 @@ export function parseTag(tag: unknown): ParsedVersion | null {
   return m ? { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) } : null;
 }
 
-/** app.json versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. */
+/**
+ * app.json versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. A dev or pull request build adds `-dev.<run>`
+ * or `-pr.<run>` (plugins/withAbiSplits.js); `build` is then true, and the build counts as older than its own release.
+ */
 export function parseVersion(version: unknown): ParsedVersion | null {
   if (typeof version !== 'string') return null;
-  const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(version);
-  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) } : null;
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?(-(?:dev|pr)\.\d+)?$/.exec(version);
+  if (!m) return null;
+  const parsed: ParsedVersion = { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) };
+  if (m[4] !== undefined) parsed.build = true;
+  return parsed;
 }
 
 /** True when the tag is greater than the installed version, comparing each part as a number (a missing part is 0). */
@@ -117,7 +125,9 @@ export function isNewer(tag: unknown, installedVersion: unknown): boolean {
   if (!t || !i) return false;
   if (t.major !== i.major) return t.major > i.major;
   if (t.minor !== i.minor) return t.minor > i.minor;
-  return t.patch > i.patch;
+  if (t.patch !== i.patch) return t.patch > i.patch;
+  // 1.4-dev.7 is older than 1.4: the release the build was cut for is the update.
+  return i.build === true;
 }
 
 export function abiForVersionCode(versionCode: unknown): Abi | null {

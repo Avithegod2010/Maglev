@@ -63,6 +63,7 @@ const release = (tag, over = {}) => ({
   check('same or older is not newer', !c.isNewer('v0.21', '0.21') && !c.isNewer('v0.20', '0.21') && !c.isNewer('v0.9', '0.10'));
   check('a beta tag is never newer', !c.isNewer('v0.22-beta', '0.21') && !c.isNewer('v0.33-beta', '1.0'));
   check('patch ordering: 1.0 < 1.0.1 < 1.0.2 < 1.1 = 1.1.0 < 1.10', c.isNewer('v1.0.1', '1.0') && c.isNewer('v1.0.2', '1.0.1') && c.isNewer('v1.1', '1.0.2') && c.isNewer('v1.10', '1.1.0') && !c.isNewer('v1.1', '1.1.0') && !c.isNewer('v1.1.0', '1.1') && !c.isNewer('v1.0', '1.0.1') && !c.isNewer('v1.0.1', '1.0.1') && !c.isNewer('v1.1', '1.10'));
+  check('a dev or pull request build is older than its own release, never newer than a later one', c.isNewer('v1.4', '1.4-dev.7') && c.isNewer('v1.4', '1.4-pr.12') && c.isNewer('v1.4.1', '1.4-dev.7') && !c.isNewer('v1.3.5', '1.4-dev.7') && !c.isNewer('v1.4', '1.5-dev.1') && !c.isNewer('v1.4', '1.4-nightly.7') && !c.isNewer('v1.4', '1.4-dev'));
 
   console.log('\n[assets]');
   check('ABI digits', c.abiForVersionCode(214) === 'arm64-v8a' && c.abiForVersionCode(211) === 'armeabi-v7a' && c.abiForVersionCode(213) === 'x86_64' && c.abiForVersionCode(210) === 'universal');

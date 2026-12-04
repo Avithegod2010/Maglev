@@ -17,7 +17,8 @@ object ReleasePicker {
     /** versionCode % 10, as plugins/withAbiSplits.js assigns it. */
     private val ABI_BY_DIGIT = mapOf(4 to "arm64-v8a", 1 to "armeabi-v7a", 3 to "x86_64", 0 to "universal")
     private val TAG_RE = Regex("^v(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
-    private val VERSION_RE = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
+    // A dev or pull request build adds -dev.<run> or -pr.<run> (plugins/withAbiSplits.js); group 4 holds it.
+    private val VERSION_RE = Regex("^(\\d+)\\.(\\d+)(?:\\.(\\d+))?(-(?:dev|pr)\\.\\d+)?$")
     private val DIGEST_RE = Regex("^sha256:([0-9a-fA-F]{64})$")
 
     /** The same fields as `UpdateInfo` in check.ts. */
@@ -70,10 +71,13 @@ object ReleasePicker {
     /** True when the tag is greater than the installed version, comparing each part as a number. */
     fun isNewer(tag: Any?, installedVersion: Any?): Boolean {
         val t = (tag as? String)?.let { parsed(TAG_RE.matchEntire(it)) } ?: return false
-        val i = (installedVersion as? String)?.let { parsed(VERSION_RE.matchEntire(it)) } ?: return false
+        val installedMatch = (installedVersion as? String)?.let { VERSION_RE.matchEntire(it) }
+        val i = parsed(installedMatch) ?: return false
         if (t.major != i.major) return t.major > i.major
         if (t.minor != i.minor) return t.minor > i.minor
-        return t.patch > i.patch
+        if (t.patch != i.patch) return t.patch > i.patch
+        // 1.4-dev.7 is older than 1.4: the release the build was cut for is the update.
+        return installedMatch!!.groupValues[4].isNotEmpty()
     }
 
     /** The base versionCode a plain tag stands for (major × 10,000 + minor × 100 + patch), as scripts/bump-version.js writes it. */
