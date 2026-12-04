@@ -125,7 +125,9 @@ pub fn delete_torrent(key: &str, torrent_id: i64) -> RequestSpec {
 pub fn map_error(status: u16, error: Option<&str>) -> DebridError {
     let code = match error {
         Some("BAD_TOKEN") | Some("NO_AUTH") | Some("AUTH_ERROR") => DebridCode::SignIn,
-        Some("PLAN_RESTRICTED_FEATURE") | Some("UPGRADE_REQUIRED") | Some("DOWNLOAD_TOO_LARGE") => DebridCode::Plan,
+        // A Free account is refused every app call by one of these two; a paid plan never sees them.
+        Some("PLAN_RESTRICTED_FEATURE") | Some("UPGRADE_REQUIRED") => DebridCode::PlanNoApps,
+        Some("DOWNLOAD_TOO_LARGE") => DebridCode::TooLarge,
         Some("ACTIVE_LIMIT") | Some("MONTHLY_LIMIT") | Some("COOLDOWN_LIMIT") => DebridCode::Limit,
         Some("DAILY_BANDWIDTH_LIMIT_EXCEEDED") | Some("DOWNLOAD_LIMIT_REACHED") => DebridCode::Quota,
         Some("RATE_LIMIT_EXCEEDED")
@@ -470,7 +472,9 @@ mod tests {
         assert_eq!(e("DAILY_BANDWIDTH_LIMIT_EXCEEDED", 429).code, DebridCode::Quota);
         assert_eq!(e("RATE_LIMIT_EXCEEDED", 429).code, DebridCode::Unavailable);
         assert_eq!(e("AUTH_UNAVAILABLE", 503).code, DebridCode::Unavailable);
-        assert_eq!(e("DOWNLOAD_TOO_LARGE", 400).code, DebridCode::Plan);
+        assert_eq!(e("DOWNLOAD_TOO_LARGE", 400).code, DebridCode::TooLarge);
+        assert_eq!(e("PLAN_RESTRICTED_FEATURE", 403).code, DebridCode::PlanNoApps);
+        assert_eq!(e("UPGRADE_REQUIRED", 403).code, DebridCode::PlanNoApps);
         assert_eq!(e("BOZO_TORRENT", 400).code, DebridCode::InvalidSource);
         assert_eq!(e("DUPLICATE_ITEM", 409).code, DebridCode::AlreadyOnService);
         assert_eq!(e("DOWNLOAD_NOT_CACHED", 404).code, DebridCode::NotCached);

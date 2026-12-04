@@ -197,6 +197,8 @@ export type DebridCode =
   | 'DEBRID_CONFIRM'
   | 'DEBRID_ACCOUNT_CLOSED'
   | 'DEBRID_PLAN'
+  | 'DEBRID_PLAN_NO_APPS'
+  | 'DEBRID_TOO_LARGE'
   | 'DEBRID_LIMIT'
   | 'DEBRID_QUOTA'
   | 'DEBRID_UNAVAILABLE'
@@ -743,7 +745,7 @@ export interface DownloadSnapshot {
 // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** Only TorBox has been tried on a real account; the app labels the others Experimental. */
+/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
 export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
 
 /** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */

@@ -14,8 +14,12 @@ pub enum DebridCode {
     /// AllDebrid wants the user to confirm a new sign-in place by email.
     Confirm,
     AccountClosed,
-    /// The plan doesn't allow it, premium ended, or the torrent is too big for the plan.
+    /// The plan doesn't allow it, or premium ended.
     Plan,
+    /// The service's plan can't be used from apps at all (TorBox Free). Nothing but a paid plan changes that.
+    PlanNoApps,
+    /// The torrent is bigger than the plan's size cap.
+    TooLarge,
     /// Active slots full, or the adds for the day or month are used.
     Limit,
     /// The download allowance is used.
@@ -51,6 +55,8 @@ impl DebridCode {
             DebridCode::Confirm => "DEBRID_CONFIRM",
             DebridCode::AccountClosed => "DEBRID_ACCOUNT_CLOSED",
             DebridCode::Plan => "DEBRID_PLAN",
+            DebridCode::PlanNoApps => "DEBRID_PLAN_NO_APPS",
+            DebridCode::TooLarge => "DEBRID_TOO_LARGE",
             DebridCode::Limit => "DEBRID_LIMIT",
             DebridCode::Quota => "DEBRID_QUOTA",
             DebridCode::Unavailable => "DEBRID_UNAVAILABLE",
@@ -73,6 +79,8 @@ impl DebridCode {
             DebridCode::Confirm => format!("{n} wants to confirm this sign-in"),
             DebridCode::AccountClosed => format!("{n} has closed this account"),
             DebridCode::Plan => format!("Your {n} plan doesn't allow this"),
+            DebridCode::PlanNoApps => format!("Your {n} plan can't be used from apps"),
+            DebridCode::TooLarge => format!("Too big for your {n} plan"),
             DebridCode::Limit => format!("Your {n} account is full"),
             DebridCode::Quota => format!("You've used today's {n} download allowance"),
             DebridCode::Unavailable => format!("{n} isn't answering"),
@@ -138,7 +146,11 @@ impl DebridError {
     /// A rejected key, a busy service and an answer Maglev could not read are not refusals.
     pub fn refuses_add(&self) -> bool {
         match self.code {
-            DebridCode::Limit | DebridCode::Plan | DebridCode::InvalidSource | DebridCode::AccountClosed | DebridCode::Confirm | DebridCode::NetworkRefused => true,
+            DebridCode::Limit
+            | DebridCode::Plan
+            | DebridCode::PlanNoApps
+            | DebridCode::TooLarge
+            | DebridCode::InvalidSource | DebridCode::AccountClosed | DebridCode::Confirm | DebridCode::NetworkRefused => true,
             DebridCode::SignIn | DebridCode::Unavailable | DebridCode::Unknown => false,
             _ => self.service_code.is_some() && self.http_status.map(|s| (400..500).contains(&s)).unwrap_or(false),
         }
@@ -164,6 +176,8 @@ mod tests {
     fn titles_match_the_design_table() {
         assert_eq!(DebridCode::SignIn.title(Service::TorBox), "TorBox signed you out");
         assert_eq!(DebridCode::Limit.title(Service::TorBox), "Your TorBox account is full");
+        assert_eq!(DebridCode::PlanNoApps.title(Service::TorBox), "Your TorBox plan can't be used from apps");
+        assert_eq!(DebridCode::TooLarge.title(Service::TorBox), "Too big for your TorBox plan");
         assert_eq!(DebridCode::NetworkRefused.title(Service::AllDebrid), "AllDebrid doesn't allow this network");
     }
 
@@ -173,5 +187,7 @@ mod tests {
         assert!(DebridCode::NotCached.as_str().is_none());
         assert!(DebridCode::AuthPending.as_str().is_none());
         assert_eq!(DebridCode::Unknown.as_str(), Some("DEBRID_UNKNOWN"));
+        assert_eq!(DebridCode::PlanNoApps.as_str(), Some("DEBRID_PLAN_NO_APPS"));
+        assert_eq!(DebridCode::TooLarge.as_str(), Some("DEBRID_TOO_LARGE"));
     }
 }

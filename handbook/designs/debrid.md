@@ -105,7 +105,17 @@ Device sign-in for open-source apps with the shared client id `X245A4XAIBGVM`, a
 
 ### Experimental services
 
-Only TorBox has been used with a real account. AllDebrid, Real-Debrid and Offcloud are built from their public docs and marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
+All four services are marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent, and each needs a paid plan with that service. TorBox is on the list because a real Free account showed that its API refuses apps (below). AllDebrid, Real-Debrid and Offcloud are built from their public docs. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
+
+### TorBox Free: the plan gate
+
+Since March 2025 a TorBox Free account can't use the API from apps (pricing page: "Not included: API Access, 3rd Party Apps"). A Free key still answers `/user/me` and `/torrents/checkcached`, but `createtorrent`, `mylist` and `requestdl` answer 403 `PLAN_RESTRICTED_FEATURE`. Without a gate Add torrent showed "Ready on TorBox" (the cache check worked) and Start then failed.
+
+- **Plan source.** `/user/me` `plan`: 0 Free, 1 Essential, 2 Pro, 3 Standard. Rust maps it to `Plan::Free` or `Plan::Paid`. Kotlin saves it with the account, and `debridAccounts()` reports it.
+- **TS gate.** `usableServices` skips a connected TorBox account whose plan is `free`. Add torrent, Search, Feeds and Settings → Default for new torrents only list usable services, so with TorBox as the only connected service the Direct/Debrid choice is hidden and the add goes Direct, with no cache check and no "Ready on TorBox". The Kotlin share card skips it the same way.
+- **Settings.** The account stays connected. Under the Services card, and in the account sheet, one line says: "TorBox Free accounts can't be used from apps. TorBox's website still works. A paid TorBox plan lets Maglev use it."
+- **Rust gate (defence in depth).** `DebridJobs` keeps the last plan per service (a leaf lock, in memory). `add` refuses a TorBox job with `DEBRID_PLAN_NO_APPS` while the plan is Free. Before the first `createtorrent`, `step_add` reads `/user/me` again when the plan is not known to be paid, and refuses if it is Free, so no add leaves the phone. No lock is held across that call.
+- **Plan changes.** After a job gets `DEBRID_PLAN`, `DEBRID_PLAN_NO_APPS` or `DEBRID_TOO_LARGE` from TorBox, Rust reads `/user/me` again and stores the plan. `account_states` carries it in the snapshot and Kotlin updates its saved copy, so a lapsed paid plan gets the gate from then on. Opening Settings → Debrid services refreshes a Free TorBox account every time (other accounts at most every 10 minutes), and the refresh feeds Rust the new plan, so an upgrade lifts the gate on the next open.
 
 ### Real-Debrid
 
@@ -457,8 +467,10 @@ Rust picks a code and an English message; TS shows the words below (`utils/debri
 | Key revoked, reset or expired | TorBox `BAD_TOKEN`, `NO_AUTH`; AllDebrid `AUTH_BAD_APIKEY`; RD error 8 after one refused refresh | `DEBRID_SIGN_IN` | TorBox signed you out / Sign in again to keep going. | Sign in again, Download directly |
 | AllDebrid wants to confirm a new place | `AUTH_BLOCKED` (first time) | `DEBRID_CONFIRM` | AllDebrid wants to confirm this sign-in / Open the email AllDebrid sent you, then try again. | Try again, Download directly |
 | Account closed | `AUTH_USER_BANNED` | `DEBRID_ACCOUNT_CLOSED` | AllDebrid has closed this account. | Disconnect, Download directly |
-| Plan doesn't allow it, premium ended | `PLAN_RESTRICTED_FEATURE`, `MAGNET_MUST_BE_PREMIUM`, `FREE_TRIAL_LIMIT_REACHED` | `DEBRID_PLAN` | Your AllDebrid plan doesn't allow this. | Download directly, Remove |
-| Too big for the plan | `DOWNLOAD_TOO_LARGE`, `MAGNET_TOO_LARGE`, AllDebrid status 8 | `DEBRID_PLAN` | This torrent is too big for your TorBox plan. | Download directly, Remove |
+| Plan can't be used from apps | TorBox `PLAN_RESTRICTED_FEATURE`, `UPGRADE_REQUIRED` (403) | `DEBRID_PLAN_NO_APPS` | Your TorBox plan can't be used from apps / Download it directly, or switch to a paid TorBox plan. | Download directly, Remove |
+| Plan doesn't allow it, premium ended | `MAGNET_MUST_BE_PREMIUM`, `FREE_TRIAL_LIMIT_REACHED` | `DEBRID_PLAN` | Your AllDebrid plan doesn't allow this. | Download directly, Remove |
+| Too big for the plan | TorBox `DOWNLOAD_TOO_LARGE` (400) | `DEBRID_TOO_LARGE` | Too big for your TorBox plan / On a Free plan: "TorBox Free accounts take torrents up to 10 GB." Otherwise: over the plan's size limit. | Download directly, Remove |
+| Too big for the plan (other services) | `MAGNET_TOO_LARGE`, AllDebrid status 8 | `DEBRID_PLAN` | Your AllDebrid plan doesn't allow this. | Download directly, Remove |
 | Active slots full | `ACTIVE_LIMIT`, `MAGNET_TOO_MANY_ACTIVE` | `DEBRID_LIMIT` | Your TorBox account is full / All its active downloads are in use. Try again when one finishes. | Try again, Download directly |
 | Daily or monthly adds used | `COOLDOWN_LIMIT`, `MONTHLY_LIMIT` | `DEBRID_LIMIT` | You've used your TorBox adds for now. | Try again, Download directly |
 | Download allowance used | `DAILY_BANDWIDTH_LIMIT_EXCEEDED`, `DOWNLOAD_LIMIT_REACHED`; RD 23, 36 | `DEBRID_QUOTA` | You've used today's TorBox download allowance. | Try again, Download directly |
@@ -569,7 +581,7 @@ interface DebridJobSnapshot {
 
 ### Error codes
 
-`DEBRID_SIGN_IN`, `DEBRID_CONFIRM`, `DEBRID_ACCOUNT_CLOSED`, `DEBRID_PLAN`, `DEBRID_LIMIT`, `DEBRID_QUOTA`, `DEBRID_UNAVAILABLE`, `DEBRID_FAILED`, `DEBRID_REFUSED`, `DEBRID_NETWORK_REFUSED`, `DEBRID_GONE`, `DEBRID_OTHER_ACCOUNT`, `DEBRID_UNKNOWN`. Sent by Rust (`debrid/`).
+`DEBRID_SIGN_IN`, `DEBRID_CONFIRM`, `DEBRID_ACCOUNT_CLOSED`, `DEBRID_PLAN`, `DEBRID_PLAN_NO_APPS`, `DEBRID_TOO_LARGE`, `DEBRID_LIMIT`, `DEBRID_QUOTA`, `DEBRID_UNAVAILABLE`, `DEBRID_FAILED`, `DEBRID_REFUSED`, `DEBRID_NETWORK_REFUSED`, `DEBRID_GONE`, `DEBRID_OTHER_ACCOUNT`, `DEBRID_UNKNOWN`. Sent by Rust (`debrid/`).
 
 ## Acceptance rules
 
@@ -659,7 +671,7 @@ Decide before step 1:
 
 Prerequisites:
 
-- Accounts: a TorBox free account is enough for most of the plan; AllDebrid needs a paid month or a trial (see the owner setup notes).
+- Accounts: a TorBox Free account only tests sign-in and the cache check (it can't be used from apps); a paid TorBox plan is needed for the rest; AllDebrid needs a paid month or a trial (see the owner setup notes).
 - Check the **[U]** items on a real account before step 1 merges: TorBox `mylist` and `user/me` field names, device-code poll interval, `requestdl` link life and Range support on TorBox's CDN, AllDebrid link Range support and lifetime, whether AllDebrid's trial exists.
 - Not blocking: #379 ("Update link") gives "Get a fresh link from TorBox" in the menu; without it, the automatic refresh still works.
 

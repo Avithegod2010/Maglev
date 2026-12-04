@@ -92,6 +92,11 @@ async function main() {
     'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
     DEBRID_SERVICES.length === 4 && DEBRID_SERVICES.every((s) => tokenStore.includes(`("${s}",`)) && !/ALLDEBRID_SHOWN/.test(share),
   );
+  // A Free TorBox account is never offered: Add torrent, Search, the card and Settings' default all skip it.
+  const accountsSrc = read('utils/debridAccounts.ts');
+  check('usableServices skips a Free TorBox account', /function usableServices[\s\S]*?!isFreeTorBox\(a\)/.test(accountsSrc) && /service === 'torbox' && a\.connected && a\.plan === 'free'/.test(accountsSrc));
+  check('the card never sends to a Free TorBox account', /"torbox" && it\["plan"\] == "free"/.test(share));
+  check('Settings default cannot pick a Free TorBox account', /!isFreeTorBox\(a\)/.test(read('app/settings/debrid.tsx')));
   const storage = read('app/settings/downloads.tsx');
   check('Downloads screen has the toggle (moved from Storage in 0.25)', /addWithoutAsking/.test(storage) && /<Toggle/.test(storage));
   const copy = read('constants/copy.ts');
