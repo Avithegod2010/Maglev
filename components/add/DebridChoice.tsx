@@ -4,7 +4,7 @@ import type { DebridService } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { debridAddCopy as copy } from '../../constants/debridAddCopy';
-import { DEBRID_NAMES } from '../../utils/debridCopy';
+import { DEBRID_NAMES, isExperimentalService } from '../../utils/debridCopy';
 import type { DownloadChoice } from '../../utils/debridAdd';
 import { ListRow, SegmentedControl, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
@@ -79,6 +79,7 @@ export function DebridChoiceLine({ services, value, onChange, subtitles, caption
             key={id}
             icon="cloud"
             title={DEBRID_NAMES[id]}
+            experimental={isExperimentalService(id)}
             subtitle={subtitles?.[id]}
             selected={named === id}
             onPress={() => pickService(id)}

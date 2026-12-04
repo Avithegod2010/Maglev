@@ -84,6 +84,7 @@ async function main() {
   const st = (j, kids = []) => m.debridStatus({ job: j, children: kids }, '3 min', {}, { nowMs: 0 });
   check('cloud says fetching with a percent and via', st(job('x', 'cloud', { cloudProgress: 0.42 })).text === 'TorBox is fetching it · 42% · via TorBox');
   check('cloud with no seeds says nobody shares it', st(job('x', 'cloud', { noPeers: true })).lead === "TorBox can't find anyone sharing this yet");
+  check('a copy waiting for its owner to pick files says where to pick', st(job('x', 'cloud', { service: 'realdebrid', error: { code: 'DEBRID_CHOOSE_ON_SERVICE', message: '' } })).lead === 'Choose the files on Real-Debrid first');
   check('choose says Choose files', st(job('x', 'choose', { files: [file('a', 1), file('b', 1)] })).lead === 'Ready on TorBox · Choose files');
   check('a waiting job with no link yet says Getting a link', st(job('x', 'downloading')).lead === 'Getting a link from TorBox');
   check('a file waiting for a fresh link says so', st(job('x', 'downloading', { files: [file('a', 100)] }), [kid('1', 'x', { state: 'needs_link' })]).lead === 'Getting a fresh link from TorBox');

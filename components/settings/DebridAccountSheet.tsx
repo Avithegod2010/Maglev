@@ -8,7 +8,7 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
-import { DEBRID_NAMES, debridErrorCopy } from '../../utils/debridCopy';
+import { DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
 import { activeJobCount, planText } from '../../utils/debridAccounts';
 import { Button, Sheet, TextField } from '../ui';
 
@@ -16,6 +16,9 @@ type View_ = 'start' | 'code' | 'key' | 'connected';
 type Problem = 'expired' | 'denied' | 'network' | 'refused' | null;
 
 const DEFAULT_POLL_SEC = 5;
+
+/** Offcloud has no sign-in on its website for apps: only a pasted API key. */
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
@@ -236,10 +239,19 @@ export function DebridAccountSheet({
         <View style={s.body}>
           {view === 'start' ? (
             <>
-              <Text style={s.text}>{signedOut ? copy.signedOutBody(name) : copy.connectBody(name)}</Text>
+              <Text style={s.text}>
+                {signedOut ? copy.signedOutBody(name) : KEY_ONLY.has(service) ? copy.connectBodyKeyOnly(name) : copy.connectBody(name)}
+              </Text>
+              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               {problemLine ? <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text> : null}
-              <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
-              <Button label={copy.pasteKeyButton} variant="secondary" onPress={() => { setProblem(null); setView('key'); }} disabled={busy} />
+              {KEY_ONLY.has(service) ? (
+                <Button label={copy.pasteKeyButton} onPress={() => { setProblem(null); setView('key'); }} disabled={busy} />
+              ) : (
+                <>
+                  <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
+                  <Button label={copy.pasteKeyButton} variant="secondary" onPress={() => { setProblem(null); setView('key'); }} disabled={busy} />
+                </>
+              )}
               {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
             </>
           ) : null}
@@ -259,7 +271,9 @@ export function DebridAccountSheet({
                 <>
                   <Button label={copy.openButton(name)} icon="external" onPress={openService} />
                   <Button label={copy.copyButton(word)} icon="copy" variant="secondary" onPress={() => void copyCode()} />
-                  <Text style={s.muted}>{word === 'PIN' ? copy.footerPin : copy.footer}</Text>
+                  <Text style={s.muted}>
+                    {word === 'PIN' ? copy.footerPin : copy.footer(Math.max(1, Math.round((session.expiresInSec || 600) / 60)))}
+                  </Text>
                 </>
               )}
               <Button label={copy.back} variant="ghost" onPress={onBack} />
@@ -293,6 +307,7 @@ export function DebridAccountSheet({
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
+              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
             </>
           ) : null}

@@ -1,4 +1,4 @@
-# Debrid services: TorBox and AllDebrid
+# Debrid services: TorBox, AllDebrid, Real-Debrid and Offcloud
 
 Status: design, not built. Issue [#286](https://github.com/Kaos599/Maglev/issues/286). The state model is [specs/debrid/](../../specs/debrid/README.md) (9 of 9 designs give their expected result). This page is the spec an implementer builds from and a reviewer checks against. It replaces the design in the first draft of PR #299; [What changed from the first draft](#what-changed-from-the-first-draft) lists the differences and why.
 
@@ -99,9 +99,47 @@ What we can honestly say in release notes: "Connect your TorBox or AllDebrid acc
 | Errors | `AUTH_BAD_APIKEY`, `AUTH_BLOCKED` (a new location to confirm by email, or a blocked IP), `AUTH_USER_BANNED`, `MAGNET_MUST_BE_PREMIUM`, `MAGNET_TOO_MANY_ACTIVE`, `MAGNET_TOO_LARGE`, `MAGNET_INVALID_URI`, `MAGNET_NO_SERVER` and `NO_SERVER` (VPN or server address), `MAINTENANCE`, `FREE_TRIAL_LIMIT_REACHED` **[V]** |
 | Terms | Servers and VPN addresses are refused for some calls: "Server are not allowed to use this feature" **[V]** (error text). The terms page didn't load **[U]**. |
 
-### Real-Debrid (later)
+### Real-Debrid: background
 
 Device sign-in for open-source apps with the shared client id `X245A4XAIBGVM`, a refresh token that lasts until revoked **[V]** [API](https://api.real-debrid.com/), used by [DMM](https://github.com/debridmediamanager/debrid-media-manager) and [ResolveURL](https://github.com/Gujal00/ResolveURL) **[C]**. No cache check since November 2024 **[C]**. Files must be chosen on the service (`selectFiles`) before it fetches **[V]**. Error 35 ("infringing file") exists **[V]**; since May 2026 it refuses many torrents by name, and a November 2026 test found most fresh torrents refused at add time **[C]** [corelab](https://corelab.tech/real-debrid-infringing-file-test-results). Personal use only; connections are recorded to catch sharing; servers and VPSes are not allowed **[V]** [terms](https://real-debrid.com/terms). No free plan; €3 for 15 days **[C]**.
+
+### Experimental services
+
+Only TorBox has been used with a real account. AllDebrid, Real-Debrid and Offcloud are built from their public docs and marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
+
+### Real-Debrid
+
+| | |
+|---|---|
+| API | `https://api.real-debrid.com/rest/1.0/...`; success is bare JSON (201 for an add, 204 with no body for `selectFiles` and `delete`); failure is `{error, error_code}` **[V]** [API](https://api.real-debrid.com/) |
+| Sign in | Device flow for open-source apps with the shared client id `X245A4XAIBGVM`: `GET /oauth/v2/device/code?client_id=&new_credentials=yes` gives `device_code`, `user_code`, `interval` (5), `expires_in` (1800), `verification_url`; poll `GET /oauth/v2/device/credentials?client_id=&code=` until it answers the user's own `client_id` and `client_secret`; then `POST /oauth/v2/token` with `code=<device_code>` and `grant_type=http://oauth.net/grant_type/device/1.0` gives `access_token`, `expires_in`, `refresh_token` **[V]**. What `device/credentials` answers while waiting is not documented, so any 4xx counts as "waiting" until the code runs out **[U]**. `direct_verification_url` is read when present **[C]** (FenLight) |
+| Stored key | One text per account: `rdoauth1:<client_id>:<client_secret>:<refresh_token>` from the device flow, or the private API token the user pasted (real-debrid.com/apitoken). Rust trades the refresh token for an access token in memory and fetches a new one when the service refuses it; the refresh token lasts until the user revokes the app **[V]** |
+| Cache check | None. `torrents/instantAvailability` was turned off in November 2024 **[C]** ([ElfHosted](https://store.elfhosted.com/blog/2024/11/22/stremio-after-realdebrid/)); error 37 "Disabled endpoint" **[V]**. Looking means adding: `addMagnet`, `selectFiles files=all`, then `torrents/info`; a cached torrent is `downloaded` at once **[C]** |
+| Add | `POST /torrents/addMagnet magnet=` or `PUT /torrents/addTorrent` with the .torrent as the body, both `{id, uri}` **[V]**; error 33 ("torrent already active") means the copy is there |
+| Status | `GET /torrents/info/{id}`: `status` is `magnet_error`, `magnet_conversion`, `waiting_files_selection`, `queued`, `downloading`, `downloaded`, `error`, `virus`, `compressing`, `uploading` or `dead`; `progress` 0 to 100; `files[]` with `selected`; `links[]` in the order of the selected files **[V]**. One link for many files is an archive and is offered as one file **[C]** |
+| Link | `POST /unrestrict/link link=` gives `download` **[V]** |
+| Remove | `DELETE /torrents/delete/{id}` **[V]** |
+| Account | `GET /user`: `id`, `username`, `type` (`premium` or `free`), `expiration` **[V]** |
+| Limits | 250 calls a minute; a refused call still counts **[V]** |
+| Errors | `error_code` 8 bad token, 9 permission denied, 14 account locked, 20 not for free users, 21 too many active, 22 IP not allowed, 23 traffic used, 29 torrent too big, 30 bad torrent file, 34 too many requests, 35 infringing file, 36 fair use **[V]** |
+| Plans | Premium is needed to add torrents (403 otherwise) **[V]** |
+
+### Offcloud
+
+| | |
+|---|---|
+| API | `https://offcloud.com/api/...`. The published reference ([Offcloud/offcloud-api](https://github.com/Offcloud/offcloud-api)) uses `?key=` and forms **[V]**; current clients use `Authorization: Bearer` and JSON **[C]** ([node-offcloud](https://github.com/TheBeastLT/node-offcloud), [StremThru](https://github.com/MunifTanjim/stremthru)). Maglev sends both the header and `key=` |
+| Sign in | API key only, pasted (offcloud.com, Account). No device or PIN flow, so the sheet shows only "Paste API key" |
+| Cache check | `cache/info` exists **[C]** but its shape is not documented; Maglev does not use it, so looking means adding, as for AllDebrid |
+| Add | `POST /cloud {url: <magnet>}` gives `requestId`, `fileName`, `status`, `originalLink` **[V]**. A .torrent is sent as a magnet of its info-hash. A plan limit answers `{not_available: "premium" \| "links" \| "cloud" \| ...}` **[V]** |
+| Status | Read from `GET /cloud/history`, a list of requests with `status` (`created`, `downloaded`, `error` **[V]**; `queued`, `downloading`, `canceled` **[C]**). The same list finds a copy by the hash in `originalLink` |
+| Files | `GET /cloud/explore/{requestId}`: a list of direct links **[V]**, or `{files: [...]}` **[C]**. A single file has no folder; its link is built from the request's server and name **[C]** |
+| Link | The explored links are direct; no unlock step |
+| Remove | `GET /cloud/remove/{requestId}` **[C]** |
+| Account | `GET /account/info`: `user_id`, `is_premium`, `expiration_date` **[C]** |
+| Limits | None published. Maglev keeps to 10 calls a second and 60 a minute |
+| Errors | `{error: "..."}` text: "User not authorized", "Purchase a premium downloading addon", "IP address needs to be registered", "exceeded your daily quota" **[C]** |
+| Plans | A free account has a few links and some cloud space **[C]** |
 
 ## How it fits Maglev
 
@@ -353,15 +391,15 @@ The file downloads use the existing download notifications. One new kind, on the
 
 ### Calls per job
 
-| Step | TorBox | AllDebrid |
-|---|---|---|
-| Look | `checkcached?hash=&format=list&list_files=true` | (none) |
-| Find a copy by hash | `mylist` (paged, `limit=1000`) matching `hash` | `v4.1/magnet/status` list matching `hash` |
-| Add | `createtorrent` with `seed=1`, `allow_zip=false`, and `add_only_if_cached=true` unless `approved` or the setting is "Fetch it there"; `DOWNLOAD_NOT_CACHED` then counts as "doesn't have it" with nothing added | `magnet/upload` (or `upload/file`); `ready: false` without approval → delete, then ask |
-| Status | `mylist?id=&bypass_cache=true`; ready when `download_present` | `v4.1/magnet/status id=`; ready when `statusCode` 4 and every file has a link |
-| Files | from `mylist` `files[]` (`id`, `name`, `size`) | `magnet/files` tree, flattened |
-| Link | `requestdl?token=&torrent_id=&file_id=&redirect=false` | `link/unlock` (and `link/delayed`) |
-| Remove | `controltorrent` delete | `magnet/delete` |
+| Step | TorBox | AllDebrid | Real-Debrid | Offcloud |
+|---|---|---|---|---|
+| Look | `checkcached?hash=&format=list&list_files=true` | (none) | (none) | (none) |
+| Find a copy by hash | `mylist` (paged, `limit=1000`) matching `hash` | `v4.1/magnet/status` list matching `hash` | `torrents` (paged, 100 a page) matching `hash` | `cloud/history` matching the hash in `originalLink` |
+| Add | `createtorrent` with `seed=1`, `allow_zip=false`, and `add_only_if_cached=true` unless `approved` or the setting is "Fetch it there"; `DOWNLOAD_NOT_CACHED` then counts as "doesn't have it" with nothing added | `magnet/upload` (or `upload/file`); `ready: false` without approval → delete, then ask | `addMagnet` (or `addTorrent`), `selectFiles all`, `torrents/info`; not `downloaded` without approval → delete, then ask | `cloud`; not `downloaded` without approval → remove, then ask |
+| Status | `mylist?id=&bypass_cache=true`; ready when `download_present` | `v4.1/magnet/status id=`; ready when `statusCode` 4 and every file has a link | `torrents/info/{id}`; picks every file when it waits for a choice; ready when `downloaded` | `cloud/history`; ready when `downloaded` |
+| Files | from `mylist` `files[]` (`id`, `name`, `size`) | `magnet/files` tree, flattened | selected `files[]` paired with `links[]` | `cloud/explore/{id}` |
+| Link | `requestdl?token=&torrent_id=&file_id=&redirect=false` | `link/unlock` (and `link/delayed`) | `unrestrict/link` | the explored link itself |
+| Remove | `controltorrent` delete | `magnet/delete` | `torrents/delete` | `cloud/remove` |
 
 Before any add, the job runs "find a copy by hash" once. If the torrent is already on the account, the job uses that copy and marks it `addedByMaglev: false`. `DUPLICATE_ITEM` and "Download already queued" count as found, not as errors ([rdt-client #1043](https://github.com/rogerfar/rdt-client/issues/1043)).
 
@@ -386,6 +424,8 @@ One token bucket per service in `client.rs`:
 |---|---|---|
 | TorBox | 120 calls a minute; `createtorrent` 20 a minute and 40 uncached an hour | 300 a minute; 60 uncached adds an hour **[V]** |
 | AllDebrid | 5 a second, 300 a minute | 12 a second, 600 a minute **[V]** |
+| Real-Debrid | 200 a minute (no per-second cap: one add is five quick calls) | 250 a minute **[V]** |
+| Offcloud | 10 a second, 60 a minute | none published |
 
 A 429, 503 or 5xx: wait `Retry-After` (seconds; capped at 10 minutes, as `rules::parse_retry_after` does), else 5 s, 15 s, 60 s, 5 min, then every 5 min, with jitter. The job keeps its phase and shows "TorBox isn't answering. Trying again in 2 min." after the second failure. `MAINTENANCE` and `AUTH_UNAVAILABLE` are treated the same way; they say nothing about the token.
 
@@ -406,7 +446,7 @@ The job store is written before each locked function returns. On start (app or h
 - `DebridTokenStore.kt`: an AES-GCM key in the Android Keystore (alias `maglev_debrid`), ciphertext in SharedPreferences `maglev_debrid`. The bad-token mark is saved next to it. Not `androidx.security:security-crypto` (deprecated). Not `expo-secure-store`, because a headless start has no JS to read it.
 - `maglev_debrid.xml` is added to `plugins/withBackupRules.js` `EXCLUDES`, so Android backup never copies it. Maglev's own backup (`utils/backup/`) never sees it (it lives in Kotlin).
 - Rust keeps tokens in memory only. A token reaches JS only as the key the user pastes, once, on its way to Kotlin.
-- Real-Debrid (later) adds a refresh token and a per-user client id and secret to the same store.
+- Real-Debrid keeps its refresh token and per-user client id and secret in the same store, as one text (`rdoauth1:...`). The short-lived access token lives only in Rust's memory.
 
 ## Errors and edge cases
 

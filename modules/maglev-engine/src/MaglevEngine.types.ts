@@ -614,7 +614,7 @@ export interface GovernanceConfig {
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
   /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
-  debridDefault?: 'maglev' | 'torbox' | 'alldebrid';
+  debridDefault?: 'maglev' | DebridService;
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
   /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
@@ -740,10 +740,11 @@ export interface DownloadSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Debrid services (TorBox, AllDebrid). Contract: handbook/engine-boundary.md "Debrid services".
+// Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-export type DebridService = 'torbox' | 'alldebrid';
+/** Only TorBox has been tried on a real account; the app labels the others Experimental. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
 
 /** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
 export type DebridAccountStatus = 'ok' | 'sign_in';
@@ -812,7 +813,11 @@ export interface DebridJobFile {
 }
 
 export interface DebridJobError {
-  /** A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`. */
+  /**
+   * A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`.
+   * A `cloud` job can also carry `DEBRID_CHOOSE_ON_SERVICE`: a Real-Debrid torrent that was already on the account
+   * waits for its owner to pick the files there.
+   */
   code: string;
   message: string;
 }
@@ -1393,9 +1398,9 @@ export interface MaglevEngineApi {
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
   // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
-  /** Both services, connected or not. */
+  /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
-  /** Sign-in by device code (TorBox) or PIN (AllDebrid). Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
   debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
   debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
@@ -1406,7 +1411,7 @@ export interface MaglevEngineApi {
   debridDisconnect(service: DebridService): Promise<EngineResult>;
   /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
   debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>>;
-  /** Does the service have it? AllDebrid always answers `unknown` without a call. DEBRID_SIGN_IN with no key. */
+  /** Does the service have it? Only TorBox can say; the others always answer `unknown` without a call. DEBRID_SIGN_IN with no key. */
   debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
   /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
   addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;

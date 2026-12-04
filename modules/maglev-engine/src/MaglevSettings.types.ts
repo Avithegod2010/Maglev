@@ -156,7 +156,7 @@ export interface SubtitleSettings {
 export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
 
 /** The "Default for new torrents" setting. `maglev` is the stored word for Direct: it is also what Kotlin and old backups hold. */
-export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid';
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
 
 /** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
 export interface DebridSettings {

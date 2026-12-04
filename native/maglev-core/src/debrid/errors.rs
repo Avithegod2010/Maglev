@@ -133,6 +133,16 @@ impl DebridError {
     pub fn unreachable(service: Service) -> Self {
         DebridError::new(service, DebridCode::Unavailable, None, None)
     }
+
+    /// The service looked at the request and said no for good: trying the same thing again will not change the answer.
+    /// A rejected key, a busy service and an answer Maglev could not read are not refusals.
+    pub fn refuses_add(&self) -> bool {
+        match self.code {
+            DebridCode::Limit | DebridCode::Plan | DebridCode::InvalidSource | DebridCode::AccountClosed | DebridCode::Confirm | DebridCode::NetworkRefused => true,
+            DebridCode::SignIn | DebridCode::Unavailable | DebridCode::Unknown => false,
+            _ => self.service_code.is_some() && self.http_status.map(|s| (400..500).contains(&s)).unwrap_or(false),
+        }
+    }
 }
 
 /// The first HTTP-level classification, used when the body gives no service code: 429, 503 and 5xx mean

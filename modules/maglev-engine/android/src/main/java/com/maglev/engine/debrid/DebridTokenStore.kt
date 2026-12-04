@@ -12,10 +12,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The debrid services Maglev can sign in to. [wire] is the name Rust and the bridge use. */
-enum class DebridService(val wire: String) {
-    TORBOX("torbox"),
-    ALLDEBRID("alldebrid");
+/**
+ * The debrid services Maglev can sign in to. [wire] is the name Rust and the bridge use; [label] is the name people see.
+ * Only TorBox has been tried on a real account; the app marks the others Experimental.
+ */
+enum class DebridService(val wire: String, val label: String) {
+    TORBOX("torbox", "TorBox"),
+    ALLDEBRID("alldebrid", "AllDebrid"),
+    REALDEBRID("realdebrid", "Real-Debrid"),
+    OFFCLOUD("offcloud", "Offcloud");
 
     companion object {
         fun fromWire(s: String): DebridService? = values().firstOrNull { it.wire == s }

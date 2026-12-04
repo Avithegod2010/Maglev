@@ -1,6 +1,7 @@
 package com.maglev.engine.share
 
 import android.content.Context
+import com.maglev.engine.debrid.DebridService
 
 /**
  * Settings the quick share card reads in its own activity, with no JS running.
@@ -76,7 +77,7 @@ object QuickSharePrefs {
     fun addWithoutAsking(c: Context): Boolean =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ADD_WITHOUT_ASKING, false)
 
-    /** "Download torrents with": "maglev", "torbox" or "alldebrid". Before the app ever pushed one: "maglev". */
+    /** "Download torrents with": "maglev" or a service's wire name. Before the app ever pushed one: "maglev". */
     fun debridDefault(c: Context): String =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEBRID_DEFAULT, "maglev") ?: "maglev"
 
@@ -123,7 +124,7 @@ object QuickSharePrefs {
 
     private const val DEFAULT_QUALITY = "1080p"
 
-    private val DEBRID_DEFAULTS = setOf("maglev", "torbox", "alldebrid")
+    private val DEBRID_DEFAULTS = setOf("maglev") + DebridService.values().map { it.wire }
     private val MODES = setOf("oled", "dim", "light", "system")
     private val VIDEO_QUALITIES = setOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "ask")
     private val VIDEO_TYPES = setOf("video", "audio")

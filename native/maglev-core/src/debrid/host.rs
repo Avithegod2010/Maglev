@@ -198,7 +198,7 @@ impl MaglevEngine {
         self.run(Duration::from_secs(60), self.debrid.refresh_link(id, now_ms()))?
     }
 
-    /// "Does the service have it?" with no add. AllDebrid cannot say without adding: `unknown`, and no call is made.
+    /// "Does the service have it?" with no add. Only TorBox can say without adding; the others answer `unknown` with no call.
     pub fn debrid_check(&self, service: &str, source: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;

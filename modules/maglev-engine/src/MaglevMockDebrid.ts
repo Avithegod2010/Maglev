@@ -26,10 +26,10 @@ import { parseMagnet } from './magnet.ts';
  *   an odd digit is three files (so "Choose files" shows up);
  * - a pasted key that starts with `bad` is refused (`DEBRID_SIGN_IN`);
  * - a magnet name (`dn=`) with `full` in it stops at `DEBRID_LIMIT`, with `plan` at `DEBRID_PLAN`.
- * AllDebrid never says whether it has a torrent (`unknown`), like the real one.
+ * Only TorBox says whether it has a torrent; the others answer `unknown`, like the real ones.
  */
 
-const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid'];
+const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
 const FILE_SIZE = 700_000_000;
 
 interface MockAccount {
@@ -71,7 +71,7 @@ export interface MockDebridHooks {
 
 const fail = (code: EngineErrorCode, message: string, extra: { id?: string } = {}): EngineResult<any> => ({ ok: false, code, message, ...extra });
 
-const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid' };
+const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud' };
 
 function lastDigit(hash: string): number {
   const d = parseInt(hash.slice(-1), 16);
@@ -191,7 +191,7 @@ export class MockDebrid {
     const no = this.needKey(service);
     if (no) return no as EngineResult<DebridCheck>;
     const m = parseMagnet(source);
-    if (!m || service === 'alldebrid') return { ok: true, cached: 'unknown', files: null };
+    if (!m || service !== 'torbox') return { ok: true, cached: 'unknown', files: null };
     const cached = lastDigit(m.infoHash) < 8;
     return {
       ok: true,

@@ -1,14 +1,15 @@
 //! AllDebrid: request builders and answer parsers, all pure. `http::send` runs the requests.
 //!
-//! Read in AllDebrid's own reference, https://docs.alldebrid.com/ (checked 2026-12-02): envelope `{status, data}` or
-//! `{status:"error", error:{code, message}}` (also on HTTP 200); `Authorization: Bearer <apikey>`; 12 calls a second and
-//! 600 a minute; endpoints `v4.1/pin/get`, `v4/pin/check`, `v4/user`, `v4/magnet/upload`, `v4.1/magnet/status`,
-//! `v4/magnet/files`, `v4/magnet/delete`, `v4/link/unlock`, `v4/link/delayed`. `agent` is no longer required (since
-//! 15 Jan 2025) but Maglev sends `agent=Maglev` so AllDebrid can tell which app called.
+//! Read in AllDebrid's own reference, https://docs.alldebrid.com/ : envelope `{status, data}` or
+//! `{status:"error", error:{code, message}}` (also on HTTP 200, since AllDebrid dropped 400 and 401);
+//! `Authorization: Bearer <apikey>`; 12 calls a second and 600 a minute; endpoints `v4.1/pin/get`, `v4/pin/check`,
+//! `v4/user`, `v4/magnet/upload`, `v4/magnet/upload/file` (multipart `files[]`), `v4.1/magnet/status`,
+//! `v4/magnet/files`, `v4/magnet/delete`, `v4/link/unlock`, `v4/link/delayed`. `agent` is no longer required, but
+//! Maglev still sends `agent=Maglev` so AllDebrid can tell which app called.
 //!
-//! Not in the reference, so parsed leniently and still to be proved on a real account: `magnet/upload/file`'s field
-//! name (`files[]`, per the design), whether `magnet/status` lists a `hash`, what `magnet/upload` answers for a
-//! magnet already on the account, link life and Range support.
+//! Not in the reference, so parsed leniently and still to be proved on a real account: whether `magnet/status` lists
+//! a `hash`, whether a status asked for by `id` is a list or one object, what `magnet/upload` answers for a magnet
+//! already on the account, link life and Range support.
 
 use serde_json::Value;
 
@@ -103,15 +104,27 @@ pub fn delayed(key: &str, delayed_id: &str) -> RequestSpec {
 /// Map an AllDebrid error code and the HTTP status.
 pub fn map_error(status: u16, code: Option<&str>) -> DebridError {
     let c = match code {
-        Some("AUTH_BAD_APIKEY") | Some("AUTH_MISSING_APIKEY") => DebridCode::SignIn,
+        Some("AUTH_BAD_APIKEY") | Some("AUTH_MISSING_APIKEY") | Some("ACCOUNT_INVALID") => DebridCode::SignIn,
         // The first time it means "confirm this place by email". The job layer turns a repeat into NetworkRefused.
         Some("AUTH_BLOCKED") => DebridCode::Confirm,
         Some("AUTH_USER_BANNED") => DebridCode::AccountClosed,
         Some("MAGNET_MUST_BE_PREMIUM") | Some("MUST_BE_PREMIUM") | Some("FREE_TRIAL_LIMIT_REACHED") | Some("MAGNET_TOO_LARGE") => {
             DebridCode::Plan
         }
-        Some("MAGNET_TOO_MANY_ACTIVE") => DebridCode::Limit,
-        Some("MAGNET_INVALID_URI") | Some("MAGNET_NO_URI") => DebridCode::InvalidSource,
+        Some("MAGNET_MAGNET_TOO_BIG") => DebridCode::Plan,
+        // 30 active magnets, or 1000 on the account.
+        Some("MAGNET_TOO_MANY_ACTIVE") | Some("MAGNET_TOO_MANY") => DebridCode::Limit,
+        Some("MAGNET_INVALID_URI") | Some("MAGNET_NO_URI") | Some("MAGNET_INVALID_FILE") => DebridCode::InvalidSource,
+        Some("MAGNET_UPLOAD_FAILED")
+        | Some("MAGNET_FILE_UPLOAD_FAILED")
+        | Some("MAGNET_INTERNAL_ERROR")
+        | Some("MAGNET_CANT_BOOTSTRAP")
+        | Some("MAGNET_TOOK_TOO_LONG")
+        | Some("MAGNET_LINKS_REMOVED")
+        | Some("MAGNET_PROCESSING_FAILED")
+        | Some("LINK_HOST_NOT_SUPPORTED")
+        | Some("LINK_NOT_SUPPORTED")
+        | Some("LINK_PASS_PROTECTED") => DebridCode::Failed,
         Some("MAGNET_NO_SERVER") | Some("NO_SERVER") => DebridCode::NetworkRefused,
         Some("MAINTENANCE")
         | Some("LINK_TEMPORARY_UNAVAILABLE")
@@ -475,6 +488,10 @@ mod tests {
         assert_eq!(e("MAINTENANCE").code, DebridCode::Unavailable);
         assert_eq!(e("FREE_TRIAL_LIMIT_REACHED").code, DebridCode::Plan);
         assert_eq!(e("MAGNET_INVALID_ID").code, DebridCode::Gone);
+        assert_eq!(e("MAGNET_TOO_MANY").code, DebridCode::Limit);
+        assert_eq!(e("MAGNET_INVALID_FILE").code, DebridCode::InvalidSource);
+        assert_eq!(e("MAGNET_PROCESSING_FAILED").code, DebridCode::Failed);
+        assert_eq!(e("ACCOUNT_INVALID").code, DebridCode::SignIn);
         assert_eq!(e("BRAND_NEW").code, DebridCode::Unknown);
         let rate = HttpReply { status: 429, retry_after: None, body: "slow down".into() };
         assert_eq!(envelope(&rate).unwrap_err().code, DebridCode::Unavailable);

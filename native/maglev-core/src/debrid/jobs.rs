@@ -138,6 +138,12 @@ struct Inner {
 const NO_KEY_GRACE_MS: i64 = 20_000;
 /// Removal answers that are not a "no": the copy comes off after this many tries, or the job says it stays.
 const REMOVE_TRIES: u32 = 5;
+/// A job waiting on the service with no progress for this long fails, and a copy Maglev added comes off. A status
+/// word Maglev doesn't know, a magnet nobody shares or a finished torrent the service never lists links for would
+/// otherwise be polled forever. Two days matches how long the closed-app checks keep going without progress.
+const STALL_MS: i64 = 48 * 3600 * 1000;
+/// The error a Real-Debrid copy the user added waits with: its files are theirs to pick on the service.
+const CHOOSE_ON_SERVICE: &str = "DEBRID_CHOOSE_ON_SERVICE";
 
 pub struct DebridJobs {
     dir: PathBuf,
@@ -194,15 +200,6 @@ pub fn engine_error(e: &DebridError) -> EngineError {
 
 fn sign_in_error(service: Service) -> EngineError {
     engine_error(&DebridError::new(service, DebridCode::SignIn, None, None))
-}
-
-/// The answers that say the service looked at the add and refused it: nothing was added.
-fn refuses_add(e: &DebridError) -> bool {
-    match e.code {
-        DebridCode::Limit | DebridCode::Plan | DebridCode::InvalidSource | DebridCode::AccountClosed | DebridCode::Confirm | DebridCode::NetworkRefused => true,
-        DebridCode::SignIn | DebridCode::Unavailable | DebridCode::Unknown => false,
-        _ => e.service_code.is_some() && e.http_status.map(|s| (400..500).contains(&s)).unwrap_or(false),
-    }
 }
 
 /// One folder or file name that any file system takes: no separators, no control characters, none of the characters
@@ -344,6 +341,10 @@ impl DebridJobs {
         if job.phase.is_over() && job.finished_at == 0 {
             job.finished_at = now_ms() / 1000;
         }
+        // A new phase is progress: the no-progress clock starts again at the poller's next look.
+        if job.phase != before.phase {
+            job.waiting_since_ms = 0;
+        }
         if *job != before {
             self.save_locked(&inner);
         }
@@ -384,6 +385,11 @@ impl DebridJobs {
     pub fn set_token(&self, svc: Service, key: &str) {
         let key = key.trim();
         let pol = self.policy();
+        // Real-Debrid access tokens made from the old sign-in must not outlive it. Taken before `inner`: the token map
+        // is a leaf lock.
+        if svc == Service::RealDebrid {
+            self.client.rd_forget_except(key);
+        }
         let mut inner = self.inner.lock();
         if key.is_empty() {
             self.tokens.set(svc, "");
@@ -678,17 +684,26 @@ impl DebridJobs {
     pub fn on_cloud_ready(&self, id: &str, files: Vec<ServiceFile>, name: &str, size: u64) -> bool {
         self.with(id, |j, pol| {
             Self::set_files(j, files, name, size);
+            Self::clear_choose_note(j);
             j.apply(Event::CloudReady, pol)
         })
         .unwrap_or(false)
+    }
+
+    fn clear_choose_note(j: &mut Job) {
+        if j.error.as_ref().map(|e| e.code == CHOOSE_ON_SERVICE).unwrap_or(false) {
+            j.error = None;
+        }
     }
 
     fn set_files(j: &mut Job, files: Vec<ServiceFile>, name: &str, size: u64) {
         if j.name.is_empty() && !name.is_empty() {
             j.name = name.to_string();
         }
+        // A service that gives no sizes (Offcloud's plain link list) sends 0s: that is "not known", not an empty torrent.
         let total: u64 = files.iter().map(|f| f.size).sum();
-        j.total_size = Some(if size > 0 { size } else { total });
+        let t = if size > 0 { size } else { total };
+        j.total_size = (t > 0).then_some(t);
         j.files = files
             .into_iter()
             .map(|f| JobFile { key: f.path.clone(), path: f.path, size: f.size, service_id: f.id })
@@ -718,6 +733,9 @@ impl DebridJobs {
                     self.bad.lock().insert(svc, t);
                 }
                 self.tokens.set(svc, "");
+                if svc == Service::RealDebrid {
+                    self.client.rd_forget();
+                }
                 let mut inner = self.inner.lock();
                 for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                     j.apply(Event::BadToken(je.clone()), &pol);
@@ -752,7 +770,9 @@ impl DebridJobs {
     /// An error from the add request itself. Only a definite refusal proves nothing was added and clears `sent`; a
     /// reply that could not be read, or no reply, leaves it, and the next step looks the copy up by hash.
     fn on_add_error(&self, id: &str, e: DebridError, now_ms: i64, tok: &Token) {
-        if refuses_add(&e) {
+        // A refusal says nothing was added. Real-Debrid's add can also refuse after its copy was made (picking the
+        // files of a torrent too big for the plan); the client takes that copy off before it reports the refusal.
+        if e.refuses_add() {
             self.with(id, |j, _| j.sent = false);
         } else if e.code == DebridCode::Unknown {
             self.with(id, |j, _| {
@@ -798,19 +818,24 @@ impl DebridJobs {
     // ---- the poller --------------------------------------------------------------------------------------------
 
     /// One round: advance every job one step. Network rules (Wi-Fi only, VPN only) hold the file downloads, not these
-    /// small service calls. The two services run side by side, so one that hangs does not hold up the other.
+    /// small service calls. The services run side by side, so one that hangs does not hold up the others.
     pub async fn tick(&self, now_ms: i64) {
         let _ = self.first_tick_ms.compare_exchange(0, now_ms, Ordering::SeqCst, Ordering::SeqCst);
-        let (torbox, alldebrid): (Vec<String>, Vec<String>) = {
+        let [t, a, r, o]: [Vec<String>; 4] = {
             let inner = self.inner.lock();
-            let mut t = Vec::new();
-            let mut a = Vec::new();
+            let mut by: [Vec<String>; 4] = Default::default();
             for j in inner.jobs.values() {
-                if j.service == Service::TorBox { t.push(j.id.clone()) } else { a.push(j.id.clone()) }
+                let slot = Service::ALL.iter().position(|s| *s == j.service).unwrap_or(0);
+                by[slot].push(j.id.clone());
             }
-            (t, a)
+            by
         };
-        tokio::join!(self.advance_all(torbox, now_ms), self.advance_all(alldebrid, now_ms));
+        tokio::join!(
+            self.advance_all(t, now_ms),
+            self.advance_all(a, now_ms),
+            self.advance_all(r, now_ms),
+            self.advance_all(o, now_ms)
+        );
         self.prune(now_ms / 1000);
     }
 
@@ -986,6 +1011,9 @@ impl DebridJobs {
             return;
         }
         let (Some(tok), Some(sid)) = (self.token(job.service), job.service_id.clone()) else { return };
+        if self.gave_up_waiting(job, &tok, &sid, now).await {
+            return;
+        }
         self.next_poll.lock().insert(job.id.clone(), now + self.poll_every(job, now));
         match self.client.status(job.service, &tok, &sid).await {
             Ok(Status::Ready { files, name, size, .. }) => {
@@ -995,8 +1023,12 @@ impl DebridJobs {
             Ok(Status::Working { progress, no_peers, name, size }) => {
                 self.ok_call(&job.id);
                 self.with(&job.id, |j, _| {
+                    if progress.is_some() && progress != j.cloud_progress {
+                        j.waiting_since_ms = now;
+                    }
                     j.cloud_progress = progress;
                     j.no_peers = no_peers;
+                    Self::clear_choose_note(j);
                     if j.name.is_empty() && !name.is_empty() {
                         j.name = name;
                     }
@@ -1005,12 +1037,73 @@ impl DebridJobs {
                     }
                 });
             }
+            // Real-Debrid waits for a file choice. Maglev picks every file of a copy it added; a copy the user already
+            // had is theirs, so the job waits and says where to pick.
+            Ok(Status::NeedsSelection { name, size }) if job.added_by_maglev => {
+                self.ok_call(&job.id);
+                match self.client.select_all(job.service, &tok, &sid).await {
+                    Ok(()) => {
+                        self.with(&job.id, |j, _| {
+                            if j.name.is_empty() && !name.is_empty() {
+                                j.name = name;
+                            }
+                            if size > 0 {
+                                j.total_size = Some(size);
+                            }
+                        });
+                    }
+                    Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
+                }
+            }
+            Ok(Status::NeedsSelection { .. }) => {
+                self.ok_call(&job.id);
+                let svc = job.service;
+                self.with(&job.id, |j, _| {
+                    j.error = Some(JobError {
+                        code: CHOOSE_ON_SERVICE.to_string(),
+                        message: format!("Choose the files on {} first", svc.display()),
+                        http_status: None,
+                        service_code: None,
+                    });
+                });
+            }
             Ok(Status::Failed(code)) => {
                 self.ok_call(&job.id);
                 self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok));
             }
             Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
         }
+    }
+
+    /// The no-progress cap for a job that waits on the service. The first look starts the clock; after `STALL_MS`
+    /// with no progress the job fails, and a copy Maglev added is taken off first (one try: if it stays, the job
+    /// says so). True when the job gave up.
+    async fn gave_up_waiting(&self, job: &Job, tok: &Token, copy_id: &str, now: i64) -> bool {
+        if job.waiting_since_ms == 0 {
+            self.with(&job.id, |j, _| {
+                if j.waiting_since_ms == 0 {
+                    j.waiting_since_ms = now;
+                }
+            });
+            return false;
+        }
+        if now - job.waiting_since_ms < STALL_MS {
+            return false;
+        }
+        let svc = job.service;
+        let ours = job.added_by_maglev;
+        let removed = ours && self.client.remove(svc, tok, copy_id).await.is_ok();
+        let e = job_error(&DebridError::new(svc, DebridCode::Failed, None, None));
+        self.with(&job.id, |j, pol| {
+            if j.apply(Event::Fail(e), pol) {
+                if removed {
+                    j.service_id = None;
+                } else if ours {
+                    j.still_on_service = true;
+                }
+            }
+        });
+        true
     }
 
     /// Drops children the user removed from Transfers. A job with none left is cancelled.
@@ -1054,13 +1147,16 @@ impl DebridJobs {
             if self.next_poll.lock().get(&job.id).map(|t| *t > now).unwrap_or(false) {
                 return;
             }
+            if self.gave_up_waiting(&job, &tok, &copy_id, now).await {
+                return;
+            }
             self.next_poll.lock().insert(job.id.clone(), now + self.poll_every(&job, now));
             match self.client.status(job.service, &tok, &copy_id).await {
                 Ok(Status::Ready { files, name, size, .. }) => {
                     self.ok_call(&job.id);
                     self.with(&job.id, |j, _| Self::set_files(j, files, &name, size));
                 }
-                Ok(Status::Working { .. }) => {}
+                Ok(Status::Working { .. }) | Ok(Status::NeedsSelection { .. }) => {}
                 Ok(Status::Failed(code)) => self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok)),
                 Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
             }
@@ -1423,7 +1519,7 @@ impl DebridJobs {
         let bad: HashSet<Service> = self.bad.lock().keys().copied().collect();
         let per_service: Vec<(Service, Vec<String>, usize)> = {
             let inner = self.inner.lock();
-            [Service::TorBox, Service::AllDebrid]
+            Service::ALL
                 .into_iter()
                 .map(|s| {
                     let jobs: Vec<&Job> = inner.jobs.values().filter(|j| j.service == s).collect();
@@ -1630,6 +1726,221 @@ mod tests {
         assert_eq!(only_job(&r).phase, Phase::Done);
         assert_eq!(r.net.count("torbox.controltorrent"), 1);
         assert_eq!(r.jobs.snapshots(1)[0]["id"], id);
+    }
+
+    const RD_INFO_READY: &str = r#"{"id":"RDID1","filename":"movie","hash":"0123456789abcdef0123456789abcdef01234567","bytes":10,"progress":100,"status":"downloaded","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":1}],"links":["https://real-debrid.com/d/HOSTLINK"]}"#;
+
+    fn rd_reply(r: &Rig, endpoint: &'static str, status: u16, body: &str) {
+        r.net.script.lock().entry(endpoint).or_default().push_back(Ok(super::super::http::HttpReply { status, retry_after: None, body: body.to_string() }));
+    }
+
+    // Real-Debrid has no "is it cached" call: the add picks every file and reads the status, and a cached torrent goes
+    // straight on to the download.
+    #[tokio::test]
+    async fn realdebrid_cached_torrent_is_found_by_the_add_and_downloads() {
+        let r = rig("rd-happy");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1","uri":"https://api.real-debrid.com/rest/1.0/torrents/info/RDID1"}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","filename":"movie","hash":"0123456789abcdef0123456789abcdef01234567","bytes":10,"status":"waiting_files_selection","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":0}],"links":[]}"#);
+        rd_reply(&r, "realdebrid.select_files", 204, "");
+        r.net.on("realdebrid.info", RD_INFO_READY);
+        r.net.on("realdebrid.info", RD_INFO_READY);
+        r.net.on("realdebrid.unrestrict", r#"{"id":"U1","filename":"a.mkv","filesize":10,"download":"https://cdn.example.test/dl/secret-link-123"}"#);
+        ticks(&r, 5).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
+        assert_eq!(r.host.started.lock()[0].0, LINK);
+        assert_eq!(r.net.count("realdebrid.add_magnet"), 1);
+        let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
+        assert!(!saved.contains("secret-link") && !saved.contains(KEY));
+    }
+
+    // A device-flow sign-in is stored as the refresh half. An access token the service refuses is fetched again once,
+    // and the job carries on instead of asking the user to sign in.
+    #[tokio::test]
+    async fn realdebrid_refreshes_a_refused_access_token_once() {
+        let r = rig("rd-refresh");
+        r.jobs.set_token(Service::RealDebrid, "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE");
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-1","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+        rd_reply(&r, "realdebrid.torrents", 401, r#"{"error":"bad_token","error_code":8}"#);
+        r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-2","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+        r.net.on("realdebrid.torrents", "[]");
+        ticks(&r, 1).await;
+        assert_eq!((r.net.count("realdebrid.token"), r.net.count("realdebrid.torrents")), (2, 2));
+        assert_ne!(only_job(&r).phase, Phase::SignIn);
+        assert!(r.tokens.has(Service::RealDebrid));
+        // A refresh the service refuses is a real sign-out.
+        let r2 = rig("rd-revoked");
+        r2.jobs.set_token(Service::RealDebrid, "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE");
+        r2.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r2, "realdebrid.token", 400, r#"{"error":"invalid_grant"}"#);
+        ticks(&r2, 1).await;
+        assert_eq!(only_job(&r2).phase, Phase::SignIn);
+    }
+
+    #[tokio::test]
+    async fn offcloud_cached_magnet_downloads_from_the_explored_link() {
+        let r = rig("oc-happy");
+        let url = "https://fx1.offcloud.com/cloud/download/5f1a2b/movie/a.mkv";
+        r.jobs.set_token(Service::Offcloud, KEY);
+        r.jobs.add(MAGNET, Service::Offcloud, AddOptions::default(), 100).unwrap();
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.cloud", &format!(r#"{{"requestId":"5f1a2b","fileName":"movie","status":"downloaded","originalLink":"{MAGNET}"}}"#));
+        r.net.on("offcloud.history", &format!(r#"[{{"requestId":"5f1a2b","fileName":"movie","status":"downloaded","originalLink":"{MAGNET}"}}]"#));
+        r.net.on("offcloud.explore", &format!(r#"["{url}"]"#));
+        // The link is read again when the download starts: the job keeps only the file's path.
+        r.net.on("offcloud.explore", &format!(r#"["{url}"]"#));
+        ticks(&r, 5).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
+        assert_eq!(r.host.started.lock()[0].0, url);
+        assert_eq!(r.net.count("offcloud.cloud"), 1);
+        assert_eq!(r.net.count("offcloud.explore"), 2);
+        assert_eq!(j.files[0].service_id, "movie/a.mkv");
+        // Offcloud's plain list gives no sizes: the size is unknown, not 0 bytes.
+        assert_eq!(j.total_size, None);
+        let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
+        assert!(!saved.contains("offcloud.com/cloud/download") && !saved.contains(KEY));
+    }
+
+    // Real-Debrid often says `magnet_conversion` right after the add. The add asks again instead of reading that as
+    // "not cached", which would delete the copy and ask the user.
+    #[tokio::test]
+    async fn realdebrid_reading_the_magnet_is_not_taken_for_not_cached() {
+        let r = rig("rd-convert");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1"}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","status":"magnet_conversion","files":[],"links":[]}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","filename":"movie","status":"waiting_files_selection","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":0}],"links":[]}"#);
+        rd_reply(&r, "realdebrid.select_files", 204, "");
+        r.net.on("realdebrid.info", RD_INFO_READY);
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!((j.phase, j.cached), (Phase::Ready, super::super::machine::Seen::Yes), "{:?}", r.net.log.lock());
+        assert_eq!(j.service_id.as_deref(), Some("RDID1"));
+        assert_eq!(r.net.count("realdebrid.delete"), 0);
+    }
+
+    // A pick refused for good (too big for the plan) takes the new copy off, so "Try again" never piles up copies.
+    #[tokio::test]
+    async fn realdebrid_a_refused_pick_takes_the_new_copy_off() {
+        let r = rig("rd-refused-pick");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1"}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","status":"waiting_files_selection","files":[],"links":[]}"#);
+        rd_reply(&r, "realdebrid.select_files", 403, r#"{"error":"too_big","error_code":29}"#);
+        rd_reply(&r, "realdebrid.delete", 204, "");
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Failed, "{:?}", r.net.log.lock());
+        assert_eq!(j.error.unwrap().code, "DEBRID_PLAN");
+        assert_eq!((r.net.count("realdebrid.add_magnet"), r.net.count("realdebrid.delete")), (1, 1));
+        assert!(!j.sent && j.service_id.is_none());
+    }
+
+    // No answer after the add: the job keeps the copy's id and polls it, and never adds a second one.
+    #[tokio::test]
+    async fn realdebrid_a_lost_probe_keeps_the_copy() {
+        let r = rig("rd-lost-probe");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1"}"#);
+        // No `info` answer at all: every probe call is lost.
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Cloud, "{:?}", r.net.log.lock());
+        assert_eq!(j.service_id.as_deref(), Some("RDID1"));
+        assert!(j.added_by_maglev && !j.sent);
+        assert_eq!((r.net.count("realdebrid.add_magnet"), r.net.count("realdebrid.delete")), (1, 0));
+    }
+
+    // A torrent the user already had on Real-Debrid, waiting for a file pick: theirs to pick, so Maglev doesn't.
+    #[tokio::test]
+    async fn realdebrid_never_picks_the_files_of_the_users_own_copy() {
+        let r = rig("rd-theirs");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("realdebrid.torrents", &format!(r#"[{{"id":"OLD1","filename":"movie","hash":"{HASH}","bytes":10,"status":"waiting_files_selection"}}]"#));
+        r.net.on("realdebrid.info", r#"{"id":"OLD1","filename":"movie","status":"waiting_files_selection","files":[],"links":[]}"#);
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Cloud, "{:?}", r.net.log.lock());
+        assert!(!j.added_by_maglev);
+        assert_eq!(r.net.count("realdebrid.select_files"), 0);
+        assert_eq!(j.error.unwrap().code, CHOOSE_ON_SERVICE);
+    }
+
+    // Signing out, or a refused sign-in, drops the access tokens kept in memory.
+    #[tokio::test]
+    async fn realdebrid_access_tokens_go_with_the_sign_in() {
+        let r = rig("rd-forget");
+        let stored = "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE";
+        r.jobs.set_token(Service::RealDebrid, stored);
+        r.jobs.client().rd_remember("REFRESH-FIXTURE", "ACCESS-1", 3600);
+        // Handing over the same sign-in again (every start) keeps its token.
+        r.jobs.set_token(Service::RealDebrid, stored);
+        assert_eq!(r.jobs.client().rd_tokens_held(), 1);
+        r.jobs.set_token(Service::RealDebrid, "");
+        assert_eq!(r.jobs.client().rd_tokens_held(), 0);
+        r.jobs.set_token(Service::RealDebrid, stored);
+        r.jobs.client().rd_remember("REFRESH-FIXTURE", "ACCESS-2", 3600);
+        r.jobs.on_error("", DebridError::new(Service::RealDebrid, DebridCode::SignIn, Some(401), None), 1, None);
+        assert_eq!(r.jobs.client().rd_tokens_held(), 0);
+    }
+
+    // A job the service never finishes (here a status word nobody knows) fails after two days without progress, and
+    // the copy Maglev added comes off.
+    #[tokio::test]
+    async fn a_job_with_no_progress_for_two_days_fails_and_removes_its_copy() {
+        let r = rig("stall");
+        r.jobs.set_token(Service::Offcloud, KEY);
+        r.jobs.add(MAGNET, Service::Offcloud, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        let req = |status: &str| format!(r#"[{{"requestId":"5f1a2b","fileName":"movie","status":"{status}","originalLink":"{MAGNET}"}}]"#);
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.cloud", &format!(r#"{{"requestId":"5f1a2b","fileName":"movie","status":"created","originalLink":"{MAGNET}"}}"#));
+        r.net.on("offcloud.history", &req("stuckword"));
+        r.net.on("offcloud.history", &req("stuckword"));
+        r.net.on("offcloud.remove", "");
+        let t0 = 1_000_000;
+        for t in [t0, t0 + 1_000, t0 + 2_000] {
+            r.jobs.tick(t).await;
+        }
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Cloud, "{:?}", r.net.log.lock());
+        assert_eq!(j.waiting_since_ms, t0 + 2_000);
+        // Just short of two days: still waiting.
+        r.jobs.tick(t0 + 2_000 + STALL_MS - 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Cloud);
+        r.jobs.tick(t0 + 2_000 + STALL_MS + 600_000).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Failed);
+        assert_eq!(j.error.unwrap().code, "DEBRID_FAILED");
+        assert_eq!(r.net.count("offcloud.remove"), 1);
+        assert!(j.service_id.is_none() && !j.still_on_service);
+    }
+
+    #[tokio::test]
+    async fn offcloud_out_of_links_stops_on_a_full_account() {
+        let r = rig("oc-full");
+        r.jobs.set_token(Service::Offcloud, KEY);
+        r.jobs.add(MAGNET, Service::Offcloud, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.cloud", r#"{"not_available":"links"}"#);
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Limit, "{:?}", r.net.log.lock());
+        assert_eq!(j.error.unwrap().code, "DEBRID_LIMIT");
     }
 
     #[tokio::test]

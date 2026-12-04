@@ -11,11 +11,8 @@ object DebridAlerts {
 
     data class Alert(val jobId: String, val title: String, val text: String)
 
-    fun serviceName(wire: String?): String = when (wire) {
-        "torbox" -> "TorBox"
-        "alldebrid" -> "AllDebrid"
-        else -> "Your debrid service"
-    }
+    fun serviceName(wire: String?): String =
+        wire?.let { DebridService.fromWire(it) }?.label ?: "Your debrid service"
 
     /** The status line of a phase that needs the user, or null when nothing is asked of them. */
     fun line(service: String?, phase: String?): String? {

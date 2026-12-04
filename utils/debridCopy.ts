@@ -20,7 +20,20 @@ export interface DebridErrorCopy {
   actions: DebridErrorAction[];
 }
 
-export const DEBRID_NAMES: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid' };
+export const DEBRID_NAMES: Record<DebridService, string> = {
+  torbox: 'TorBox',
+  alldebrid: 'AllDebrid',
+  realdebrid: 'Real-Debrid',
+  offcloud: 'Offcloud',
+};
+
+/**
+ * Services built from their public docs only. Nobody on the team has an account to try them, so Settings and the
+ * service list mark them Experimental. TorBox has been used with a real account.
+ */
+export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['alldebrid', 'realdebrid', 'offcloud']);
+
+export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
 
 const CODES: ReadonlySet<string> = new Set<DebridCode>([
   'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
@@ -153,6 +166,8 @@ export const debridRowCopy = {
   limit: (service: DebridService) => `Your ${DEBRID_NAMES[service]} account is full`,
   fetching: (service: DebridService) => `${DEBRID_NAMES[service]} is fetching it`,
   noPeers: (service: DebridService) => `${DEBRID_NAMES[service]} can't find anyone sharing this yet`,
+  /** A torrent that was already on the account waits for its owner to pick the files there. Maglev doesn't pick for them. */
+  chooseOnService: (service: DebridService) => `Choose the files on ${DEBRID_NAMES[service]} first`,
   choose: (service: DebridService) => `Ready on ${DEBRID_NAMES[service]} · Choose files`,
   ready: (service: DebridService) => `Getting a link from ${DEBRID_NAMES[service]}`,
   freshLink: (service: DebridService | null) => (service ? `Getting a fresh link from ${DEBRID_NAMES[service]}` : 'Getting a fresh link'),
@@ -216,7 +231,12 @@ export function debridRemoveNote(job: { service: DebridService; phase: string; a
 }
 
 /** Service sites the detail screen can open ("It's still on TorBox"). Plain pages, no account data. */
-export const DEBRID_SITES: Record<DebridService, string> = { torbox: 'https://torbox.app', alldebrid: 'https://alldebrid.com' };
+export const DEBRID_SITES: Record<DebridService, string> = {
+  torbox: 'https://torbox.app',
+  alldebrid: 'https://alldebrid.com',
+  realdebrid: 'https://real-debrid.com',
+  offcloud: 'https://offcloud.com',
+};
 
 /** What a failed call says: the error table's title for a debrid code, else the plain "couldn't do that". Never the engine's own text. */
 export function debridFailText(code: string | undefined, service: DebridService): string {

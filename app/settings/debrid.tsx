@@ -9,9 +9,8 @@ import { debridSettingsCopy as copy } from '../../constants/debridSettingsCopy';
 import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
-import { DEBRID_NAMES } from '../../utils/debridCopy';
+import { DEBRID_NAMES, isExperimentalService } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
-import { DEBRID_SHOW_ALLDEBRID } from '../../constants/debridFlags';
 import { DebridChoiceLine } from '../../components/add/DebridChoice';
 import { debridOn } from '../../utils/debridAdd';
 
@@ -47,8 +46,6 @@ export default function DebridSettings() {
     return !!a?.connected && a.state === 'sign_in';
   });
   const setDebrid = (patch: Partial<typeof d>) => updateSettings((prev) => ({ debrid: { ...prev.debrid, ...patch } }));
-  const torbox = subtitleOf('torbox');
-  const alldebrid = subtitleOf('alldebrid');
   const enabled = debridOn(d);
   // Where Add torrent starts: Direct, or a connected service.
   const connectedServices = DEBRID_SERVICES.filter((service) => by(service)?.connected);
@@ -87,23 +84,22 @@ export default function DebridSettings() {
         <>
           <SectionHeader title={copy.servicesHeader} />
           <Card>
-            <ListRow
-              icon="cloud"
-              title="TorBox"
-              subtitle={torbox.text}
-              subtitleTone={torbox.danger ? 'danger' : undefined}
-              onPress={() => setOpen('torbox')}
-            />
-            {DEBRID_SHOW_ALLDEBRID ? (
-              <ListRow
-                icon="cloud"
-                title={DEBRID_NAMES.alldebrid}
-                subtitle={alldebrid.text}
-                subtitleTone={alldebrid.danger ? 'danger' : undefined}
-                onPress={() => setOpen('alldebrid')}
-              />
-            ) : null}
+            {DEBRID_SERVICES.map((service) => {
+              const sub = subtitleOf(service);
+              return (
+                <ListRow
+                  key={service}
+                  icon="cloud"
+                  title={DEBRID_NAMES[service]}
+                  experimental={isExperimentalService(service)}
+                  subtitle={sub.text}
+                  subtitleTone={sub.danger ? 'danger' : undefined}
+                  onPress={() => setOpen(service)}
+                />
+              );
+            })}
           </Card>
+          {DEBRID_SERVICES.some(isExperimentalService) ? <Text style={s.muted}>{copy.experimentalNote}</Text> : null}
         </>
       ) : null}
 
