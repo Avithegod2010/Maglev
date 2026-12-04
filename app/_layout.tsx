@@ -16,7 +16,7 @@ import { ShareHandoff } from '../components/ShareHandoff';
 import { syncScheduleToNative } from '../utils/prefs/schedule';
 import { syncFeedAutomationToNative } from '../utils/prefs/feedAutomation';
 import { initHistory } from '../utils/history';
-import { privateSession } from '../utils/browser/privateSession';
+import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateSession';
 import { startUpdates } from '../utils/update';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
@@ -41,12 +41,12 @@ const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
 
 /**
  * Screens a launch link can open that call the engine as soon as they mount (a shared magnet or
- * .torrent, a shared web link, a notification's torrent). Launched straight into one of these, the
+ * .torrent, a shared web link, a notification's torrent, the Quick card's or the queue notification's choose-videos). Launched straight into one of these, the
  * app waits for the engine as before instead of painting the cached shell, so the link is handled
  * once the engine can answer rather than failing with "Engine not started" (the bridge does not
  * queue calls made before start).
  */
-const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|torrent\/|download\/)/;
+const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|download-options|choose-videos|torrent\/|download\/)/;
 
 /** Runs the subtitle requests. Renders nothing; does no work while there are none. */
 function SubtitleRequestRunner() {
@@ -103,6 +103,8 @@ function AppNavigation() {
     initHistory().catch(() => {});
     // A private session that was killed leaves its host list behind: wipe those cookies now.
     void privateSession.wipe();
+    // Site choices from that session go back as they were too.
+    endPrivateSiteChoices();
   }, []);
 
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
@@ -172,6 +174,8 @@ function AppNavigation() {
             onboarding (0.12). scripts/test-route-guards.js keeps every route inside a guard.
           */}
           <Stack.Screen name="add-download" />
+          <Stack.Screen name="choose-videos" />
+          <Stack.Screen name="download-options" />
           <Stack.Screen name="browser" />
           <Stack.Screen name="browser-history" />
           <Stack.Screen name="browser-bookmarks" />
@@ -181,13 +185,12 @@ function AppNavigation() {
           <Stack.Screen name="settings/backup" />
           <Stack.Screen name="settings/browser" />
           <Stack.Screen name="settings/browser-ad-sites" />
-          <Stack.Screen name="settings/browser-advanced" />
           <Stack.Screen name="settings/browser-blocked-popups" />
           <Stack.Screen name="settings/browser-blocked-popups-site" />
           <Stack.Screen name="settings/browser-blocking" />
           <Stack.Screen name="settings/browser-blocklists" />
           <Stack.Screen name="settings/browser-general" />
-          <Stack.Screen name="settings/browser-media" />
+          <Stack.Screen name="settings/browser-more" />
           <Stack.Screen name="settings/browser-popup-sites" />
           <Stack.Screen name="settings/browser-privacy" />
           <Stack.Screen name="settings/browser-start" />
@@ -209,6 +212,8 @@ function AppNavigation() {
           <Stack.Screen name="settings/subtitles" />
           <Stack.Screen name="settings/tips" />
           <Stack.Screen name="settings/updates" />
+          <Stack.Screen name="settings/video-sites" />
+          <Stack.Screen name="settings/video-sites-sign-in" />
           <Stack.Screen name="settings/whats-new" />
           <Stack.Screen name="settings/watch" />
           <Stack.Screen name="stats" />

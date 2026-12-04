@@ -8,6 +8,7 @@ import {
   settingsStore,
 } from 'maglev-engine';
 import { kvGet, kvSet } from '../utils/prefs/kv';
+import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -45,6 +46,21 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       maglevEngine.applySettings(newSettings);
     });
     return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    // The Video sites defaults live with the browser's prefs (the stream sheet reads the quality too) and set what
+    // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them now and on every change.
+    const push = () => {
+      const p = getBrowserPrefs();
+      void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage, {
+        audioQuality: p.audioQuality,
+        audioFormat: p.audioFormat,
+        mp3Bitrate: p.mp3Bitrate,
+      });
+    };
+    push();
+    return subscribeBrowserPrefs(push);
   }, []);
 
   const updateSettings = useCallback(

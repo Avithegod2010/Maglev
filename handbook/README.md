@@ -17,6 +17,7 @@ How Maglev works and how to change it. Start with the page that matches what you
 | Rehearse an update end to end in a throwaway fork | [updater-rehearsal.md](updater-rehearsal.md) |
 | Build debrid support (TorBox, AllDebrid) | [designs/debrid.md](designs/debrid.md) |
 | Know what a label on an issue means | [labels.md](labels.md) |
+| Build sort by type (#225), from its approved design | [designs/download-subfolders.md](designs/download-subfolders.md) |
 
 ## The short version
 

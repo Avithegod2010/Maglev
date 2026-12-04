@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'expo-router';
-import { maglevEngine, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
+import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { notices } from '../../constants/copy';
 import {
@@ -36,8 +36,11 @@ export interface DownloadActions {
   remove: (id: string, deleteFiles: boolean) => Promise<boolean>;
   /** Speed limit for this download in bytes per second, 0 = no limit. */
   setLimit: (id: string, downLimitBps: number) => void;
-  /** Points the download at a new link to the same file. The caller shows the result ("different file", a message). */
-  newLink: (id: string, url: string) => Promise<EngineResult>;
+  /**
+   * Points a `needs_link` or paused download at a new link to the same file; `{ restart: true }` is Start over with
+   * this link. The caller shows the result (`relinkOutcome`).
+   */
+  newLink: (id: string, url: string, options?: DownloadOptions) => Promise<EngineResult>;
   /** The subtitle sheet's target for a finished video, or null. The caller owns the sheet. */
   findSubtitles: (d: DownloadSnapshot) => SubtitleTarget | null;
   /** Opens the page of a link download. */
@@ -54,7 +57,7 @@ export function useDownloadActions(): DownloadActions {
   const open = useCallback(
     (id: string) => {
       void maglevEngine.openDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: openFailureText(res.code, res.message) });
+        if (!res.ok) showNotice({ message: openFailureText(res.code, res.debugMessage) });
       });
     },
     [showNotice],
@@ -62,7 +65,7 @@ export function useDownloadActions(): DownloadActions {
   const openFolder = useCallback(
     (id: string) => {
       void maglevEngine.openDownloadFolder(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || OPEN_FOLDER_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
       });
     },
     [showNotice],
@@ -70,7 +73,7 @@ export function useDownloadActions(): DownloadActions {
   const share = useCallback(
     (id: string) => {
       void maglevEngine.shareDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || SHARE_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: res.debugMessage || SHARE_FAILED_TEXT });
       });
     },
     [showNotice],
@@ -79,7 +82,7 @@ export function useDownloadActions(): DownloadActions {
   const allowDevice = useCallback(
     (id: string) => {
       void maglevEngine.allowLanHost(id).then((res) => {
-        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, res.message) });
+        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, res.debugMessage) });
         else retry(id);
       });
     },
@@ -88,7 +91,7 @@ export function useDownloadActions(): DownloadActions {
   const resumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.message || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
       });
     },
     [showNotice],

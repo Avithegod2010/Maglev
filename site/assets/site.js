@@ -19,11 +19,19 @@
     });
   });
 
-  // A link to a closed <details> (like #other-files) opens it.
+  // A link to a closed <details> (or an element inside one, such as #note-1) opens it.
   function openTarget() {
     var t = location.hash && document.getElementById(location.hash.slice(1));
-    if (t && t.tagName === 'DETAILS') t.open = true;
+    var d = t && (t.tagName === 'DETAILS' ? t : t.closest('details'));
+    if (d) d.open = true;
   }
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a) return;
+    var t = document.getElementById(a.getAttribute('href').slice(1));
+    var d = t && t.closest('details');
+    if (d) d.open = true;
+  });
   window.addEventListener('hashchange', openTarget);
   openTarget();
 })();

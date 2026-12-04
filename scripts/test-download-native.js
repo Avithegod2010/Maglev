@@ -30,5 +30,18 @@ check('link completion passes an open action', /Notifications\.notifyCompleted\(
 check('folder open has a fallback chain and plain error', /No file manager could open this folder/.test(files) && /ACTION_OPEN_DOCUMENT_TREE/.test(files));
 check('native-intent routes dl_ ids to the download page', /`\/download\/\$\{dl\[1\]\}`/.test(intent));
 
+const saf = read(kt + 'storage/SafStorageManager.kt');
+const safTemp = read(kt + 'storage/SafCopyTemp.kt');
+check('SAF copies stage under a .maglev.tmp name and rename only once complete (#387)',
+  safTemp.includes('".maglev.tmp"')
+  && saf.includes('SafCopyTemp.tempName')
+  && saf.includes('DocumentsContract.renameDocument(')
+  && saf.includes('FLAG_SUPPORTS_RENAME'));
+check('EngineHost removes only the temp documents it recorded, in the background (#387)',
+  saf.includes('fun sweepRecordedTemps(')
+  && host.includes('SafStorageManager.sweepRecordedTemps(')
+  && host.includes('startSafTempSweep(c)')
+  && !saf.includes('fun sweepTempFiles('));
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll download-native checks passed');

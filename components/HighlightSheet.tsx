@@ -169,13 +169,23 @@ function Body({ highlight, version, open, onExited, onTry, onNotNow, onNotes }: 
         <>
           <Animated.View style={tryIn}><Button label={highlight.tryLabel} onPress={onTry} fullWidth /></Animated.View>
           <Animated.View style={laterIn}><Button label={highlightCopy.notNow} variant="secondary" onPress={onNotNow} fullWidth /></Animated.View>
-          <Animated.View style={notesIn}><Button label={highlightCopy.allNotes} variant="ghost" onPress={onNotes} fullWidth /></Animated.View>
+          <Animated.View style={notesIn}><Button label={highlight.notesLabel ?? highlightCopy.allNotes} variant="ghost" onPress={onNotes} fullWidth /></Animated.View>
         </>
       }
     >
       <Animated.View style={bodyIn}>
         {highlight.experimental ? <View style={s.tagRow}><ExperimentalTag /></View> : null}
         <Text style={s.text}>{highlight.body}</Text>
+        {highlight.points?.length ? (
+          <View style={s.points}>
+            {highlight.points.map((p) => (
+              <View key={p} style={s.point}>
+                <View style={s.bullet} />
+                <Text style={s.pointText}>{p}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
         {highlight.note ? <Text style={s.note}>{highlight.note}</Text> : null}
         <Text style={s.footer}>{highlightCopy.footer}</Text>
       </Animated.View>
@@ -208,5 +218,10 @@ const makeStyles = (c: ThemeColors) =>
     text: { ...type.body, fontSize: type.size.lg, color: c.text },
     tagRow: { marginBottom: spacing.sm },
     note: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
+    points: { marginTop: spacing.sm, gap: spacing.xs },
+    point: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    // The same small accent square as the release notes page, centred on the first line of text.
+    bullet: { width: 6, height: 6, marginTop: 6, backgroundColor: c.accent },
+    pointText: { ...type.body, flex: 1, fontSize: type.size.md, color: c.text },
     footer: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
   });

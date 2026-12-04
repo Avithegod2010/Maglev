@@ -23,6 +23,7 @@ const MAP = {
   'tab-settings': 'settings-cog',
   // support and about
   heart: 'heart',
+  coffee: 'coffee',
   upi: 'qr-code',
   code: 'code',
   // actions
@@ -76,6 +77,7 @@ const MAP = {
   // settings and status
   interface: 'layout',
   network: 'globe',
+  browser: 'compass',
   wifi: 'wifi',
   power: 'battery-full',
   schedule: 'calendar',

@@ -38,7 +38,7 @@ function buildProxyUrl(proxy: MaglevSettings['network']['proxy']): string | null
 }
 
 export function toNativeConfig(settings: MaglevSettings): NativeConfig {
-  const { network, bandwidth, debrid } = settings;
+  const { network, bandwidth, storage, debrid } = settings;
   return {
     listen_port: network.listeningPort,
     enable_upnp: network.upnpEnabled,
@@ -58,6 +58,10 @@ export function toNativeConfig(settings: MaglevSettings): NativeConfig {
     ip_filter_path: network.ipFilterEnabled && network.ipFilterPath ? network.ipFilterPath : null,
     debrid_not_cached: debrid.notCached,
     debrid_remove_done: debrid.removeDone,
+    sort_by_type: {
+      enabled: storage.sortByType.enabled,
+      folders: { ...storage.sortByType.folders },
+    },
   };
 }
 

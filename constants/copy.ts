@@ -1,4 +1,4 @@
-import { formatBytes } from './format.ts';
+import { sizeLabel } from './format.ts';
 
 /**
  * One voice for notices, banners and empty states. Every string a notice, banner or empty state
@@ -254,6 +254,7 @@ export const empty = {
   },
   addTorrent: {
     noFiles: { title: 'No files listed', body: 'This torrent has no files to choose from.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
@@ -271,6 +272,7 @@ export const empty = {
     downloadNotFound: { title: 'Download not found', body: 'It may have been removed.' },
     loadFailed: { title: "Couldn't load this torrent" },
     noFiles: { title: 'No files yet', body: 'File info appears once the torrent has its metadata.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     peersUnavailable: (connected: string | number) => ({
       title: "Peer details aren't available yet",
       body: `${toName(connected)} connected. The list fills in shortly.`,
@@ -296,6 +298,25 @@ export const empty = {
     title: 'The downloader stopped',
     noReason: "It couldn't be started again.",
   },
+} as const;
+
+/**
+ * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
+ * Short labels and button names, not sentences.
+ */
+export const addTorrentFilterCopy = {
+  placeholder: 'Filter files',
+  clear: 'Clear file filter',
+  label: 'Filter files by name',
+  clearButton: 'Clear filter',
+  match: 'match',
+  matches: 'matches',
+  selectAllMatching: 'Select all matching files',
+  selectAll: 'Select all files',
+  deselectAllMatching: 'Deselect all matching files',
+  deselectAll: 'Deselect all files',
+  /** Files tab: starts selecting with every matching file ticked, so First, Normal, Skip or Remove act on them. */
+  selectThese: 'Select these',
 } as const;
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
@@ -342,6 +363,9 @@ export const historyCopy = {
     private: 'Private browsing',
     privateSubtitle: "Don't keep history or open tabs, and clear cookies and cached pages from sites you visit when you leave the browser. Site storage and third-party cookies can stay.",
     privateIndicator: 'Private browsing is on',
+    keepSiteChoices: 'Keep pop-up and ad choices from private tabs',
+    keepSiteChoicesSubtitle:
+      'Off: sites you allow or block in a private tab go back to normal when you leave private browsing.',
     save: 'Save history',
     saveSubtitle: 'Keeps the pages you open on this phone.',
     suggest: 'Suggest from history',
@@ -419,9 +443,9 @@ export const browserTabs = {
   },
   settings: {
     section: 'Pop-ups and redirects',
-    ask: 'Ask',
-    block: 'Block without asking',
-    allow: 'Allow',
+    ask: 'Ask me',
+    block: 'Always block',
+    allow: 'Always allow',
     allowedSites: 'Sites allowed to open pop-ups',
     remove: 'Remove',
     darkPages: 'Dark pages',
@@ -468,6 +492,7 @@ export const saveTo = {
   subfolder: 'Subfolder',
   namePlaceholder: 'Folder name',
   onlyThis: 'Only for this download.',
+  nameNeeded: 'Type a folder name to continue.',
 } as const;
 
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */
@@ -524,11 +549,11 @@ export const addMenu = {
  * or on mobile data with Wi-Fi only off and no known size. With Wi-Fi only on the download waits, so the
  * size doesn't matter.
  */
-export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes: number | null): string | null {
+export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes: number | null, exact = true): string | null {
   if (!onMetered) return null;
   if (wifiOnly) return 'This waits for Wi-Fi.';
   if (sizeBytes == null || !(sizeBytes > 0)) return null;
-  return `You're on mobile data. This is ${formatBytes(sizeBytes)}.`;
+  return `You're on mobile data. This is ${sizeLabel(sizeBytes, exact)}.`;
 }
 /**
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a
@@ -624,6 +649,69 @@ export const storageCopy = {
   selectAll: 'Select all',
 } as const;
 
+export const sortByTypeCopy = {
+  toggle: {
+    title: 'Sort by type',
+    subtitle: 'New downloads go into a folder for their type, like Videos or Music.',
+  },
+  section: {
+    title: 'Type folders',
+    caption: 'Only new downloads are sorted. Files you already have stay where they are. A folder you pick for one download is used as it is.',
+    captionOff: 'Turn on Sort by type to rename these.',
+  },
+  subtitles: {
+    videos: 'Films, episodes, clips and subtitles',
+    music: 'Songs, albums, audio-only downloads',
+    documents: 'PDFs, books, text and office files',
+    archives: 'Zip, RAR, 7z and disc images',
+    apps: 'APK files',
+    images: 'Photos and pictures',
+    other: 'Anything else',
+  },
+  examples: {
+    videos: 'Goes here: mp4, mkv, avi, mov and more.',
+    music: 'Goes here: mp3, flac, m4a, opus and more.',
+    documents: 'Goes here: pdf, epub, docx, txt and more.',
+    archives: 'Goes here: zip, rar, 7z, iso and more.',
+    apps: 'Goes here: apk, xapk, apks, aab and more.',
+    images: 'Goes here: jpg, png, webp, heic and more.',
+    other: 'Goes here: bin, cue and anything else.',
+  },
+  unwritableBanner: {
+    title: (folderName: string) => `${folderName} folder can't be used`,
+    body: (rootName: string) =>
+      `New downloads for this type go straight into ${rootName} instead. Rename the folder or check it in Files.`,
+    action: 'Rename',
+  },
+  renameSheet: {
+    title: (folderName: string) => `Rename the ${folderName} folder`,
+    label: 'Folder name',
+    help: 'Files already in the old folder stay there.',
+    rename: 'Rename',
+    useDefault: (def: string) => `Use "${def}"`,
+    cancel: 'Cancel',
+    emptyError: 'Enter a folder name.',
+    takenError: (otherName: string) => `${otherName} already uses this name.`,
+  },
+  preview: {
+    sortedByType: 'Sorted by type',
+    pickedAsIs: 'A folder you pick is used as it is.',
+    sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
+    torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
+    pickedWhenItStarts: 'Folder: picked when it starts',
+    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
+    unwritableFallback: (folderName: string, rootName: string) =>
+      `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
+  },
+  transferRow: {
+    savedToRoot: (rootName: string) => `Done · Saved to the ${rootName} folder`,
+  },
+  detailBanner: {
+    title: (rootName: string) => `Saved to the ${rootName} folder`,
+    body: (folderName: string) => `Maglev couldn't write to ${folderName}, so it saved here.`,
+  },
+} as const;
+
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
@@ -661,6 +749,10 @@ export const backupCopy = {
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
+  sortFoldersReset: (defaults: string[]) =>
+    defaults.length === 1
+      ? `Restored. One folder name wasn't valid, so ${defaults[0]} went back to its default.`
+      : `Restored. Some folder names weren't valid, so ${defaults.join(', ')} went back to their defaults.`,
   restartNote: 'Some changes show after you restart Maglev.',
   startAll: 'Start all',
   started: (n: number) => `Started ${n}`,
@@ -707,6 +799,63 @@ export const quickShareCopy = {
     `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
+  /** The Quick card for a video link (share/QuickVideoFlow.kt) and its background job's notices (VideoJobs.kt). */
+  video: {
+    experimental: 'Experimental',
+    readingVideo: 'Reading the video…',
+    lookingForVideo: 'Looking for a video on this page…',
+    readingPlaylist: 'Reading the playlist…',
+    stillReading: 'Still reading. Some sites take a while.',
+    gettingReady: 'Getting video support ready…',
+    moreOptions: 'More options',
+    pickQuality: 'Pick a quality',
+    readThisVideo: 'Read this video',
+    pageLinkTitle: 'A link to a video page',
+    partOfPlaylist: 'Part of a playlist',
+    getPlaylist: 'Get the playlist',
+    chooseVideos: 'Choose videos',
+    openInBrowser: "Open in Maglev's browser",
+    updateNow: 'Update now',
+    addingToMaglev: 'Adding to Maglev',
+    slowTitle: 'This site is taking too long',
+    slowBody: "Maglev keeps trying for a little longer. You can also open it in Maglev's browser.",
+    playlistTitle: 'This link is a playlist',
+    playlistBody: 'Choose which videos to download.',
+    tooLongBody: "Try again, or open it in Maglev's browser.",
+    noSpaceTitle: 'Not enough space for this video',
+    alreadyBody: "It's in Transfers.",
+    upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
+    postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
+    tooLong: (host: string) => `${host} took too long to answer`,
+    freeUp: (size: string) => `Free up ${size} to download it.`,
+    /** Error titles, banner style. The bodies are VIDEO_SITE_MESSAGES' wording. */
+    errorTitles: {
+      SITE_NOT_SUPPORTED: 'No video Maglev can read here',
+      SITE_STREAM_ONLY: "Save this one from Maglev's browser",
+      SITE_NO_FORMAT: "Maglev can't save this video",
+      SITE_PROTECTED: 'This video is locked',
+      SITE_UNAVAILABLE: "This video isn't available",
+      SITE_NEEDS_LOGIN: 'Needs your account',
+      SITE_SIGN_IN_REFUSED: "Your account can't watch this",
+      SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
+      SITE_RATE_LIMITED: 'Too many videos for now',
+      SIGN_IN_PRIVATE: 'Private browsing is on',
+      SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
+      SIGN_IN_MISSING: 'Needs your account',
+      /** `SIGN_IN_MISSING` from your cookies file. */
+      SIGN_IN_MISSING_FILE: 'Not in your cookies file',
+      SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
+      SIGN_IN_UNAVAILABLE: "Couldn't use your account",
+      SITE_NO_VIDEO: 'No video in this post',
+      STREAM_LIVE: 'This is a live stream',
+      SITE_UPCOMING: "This video hasn't started yet",
+      NETWORK: "You're offline",
+      VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      PLAYLIST_EMPTY: 'Nothing to download in this playlist',
+      LAN_ADDRESS: 'This address is on your own network',
+      SITE_FAILED: "Couldn't read this video",
+    },
+  },
 } as const;
 // endregion quick share
 
@@ -763,8 +912,8 @@ export const updateCopy = {
     `Maglev ${version} needs Android ${needs}. This phone stays on ${stays}, the last version for Android ${here}.`,
   /** Settings > Updates: the manual check that reads GitHub's tags and digests, not the signed update information. */
   unsigned: {
-    title: 'Check GitHub without the update signature',
-    subtitle: 'Only when Maglev says it couldn\'t verify the update information.',
+    title: 'Check for updates another way',
+    subtitle: 'Use this only if the usual check fails. Maglev will ask first.',
     dialogTitle: 'Check without the signature?',
     dialogBody:
       "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
@@ -1055,4 +1204,295 @@ export const customSizeCopy = {
     zero: 'Largest must be more than 0',
     order: 'Smallest must be less than largest',
   },
+} as const;
+
+/** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
+export const PLAYLIST_COPY = {
+  title: 'Choose videos',
+  reading: 'Reading the playlist…',
+  readFailedTitle: "Couldn't read this playlist",
+  tryAgain: 'Try again',
+  back: 'Back',
+  picked: (n: number, total: number) => `${n} of ${total} picked`,
+  showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
+  selectAll: 'Select all',
+  clear: 'Clear',
+  pickRange: 'Pick a range',
+  rangeTitle: 'Pick a range',
+  from: 'From',
+  to: 'To',
+  pickThese: 'Pick these',
+  rangeHelper: "Adds to what's already picked.",
+  rangeError: (total: number) => `Use numbers from 1 to ${total}, with From first.`,
+  loadMore: 'Load 100 more',
+  loadingMore: 'Loading…',
+  qualityLabel: 'Quality for all',
+  qualities: { best: 'Best', '720p': '720p', '480p': '480p', audio: 'Audio only' },
+  unavailable: "Can't be downloaded",
+  pickAtLeastOne: 'Pick at least one video',
+  download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  starting: 'Starting…',
+  startFailed: "Couldn't start the list. Try again.",
+  /** A queue that is running: `at` is the video being added. */
+  adding: (at: number, total: number) => `Adding ${at} of ${total}…`,
+  stopAdding: 'Stop adding',
+  stopping: 'Stopping…',
+  resultsTitle: 'Results',
+  done: 'Done',
+  gone: "This list isn't here any more.",
+  results: {
+    added: 'Added',
+    duplicate: 'Already in Maglev',
+    timeout: 'Took too long',
+    no_space: 'Not added: storage full',
+    stopped: 'Not added: you stopped',
+    /** An entry that never ran because the list stopped itself. The queue card's line is `signInCopy.queueListStoppedLine`. */
+    listStopped: 'The list stopped',
+    waiting: 'Waiting',
+    reading: 'Reading…',
+    adding: 'Adding…',
+  },
+  /** The line on Transfers and the top of the result list once a queue has ended. */
+  summary: {
+    done: (added: number, total: number, notAdded: number) =>
+      notAdded > 0
+        ? `Added ${added} of ${total}. ${notAdded} couldn't be downloaded.`
+        : `Added ${added} of ${total}.`,
+    full: (added: number, total: number) => `Storage full. Added ${added} of ${total}.`,
+    stopped: (added: number, total: number) => `Stopped. Added ${added} of ${total}.`,
+  },
+  showDetails: 'Show details',
+  dismiss: 'Dismiss',
+  openJob: 'Open',
+  jobWaiting: 'Waiting to start…',
+  jobReading: 'Reading the video…',
+  jobAdding: 'Adding to Maglev',
+  jobFailedTitle: "Couldn't add the video",
+} as const;
+
+// region sign-in
+/**
+ * Sign-in for video sites: every word a screen shows about it. Built from codes only (never an engine message or a
+ * code string); the card's and the notifications' copy is `share/QuickShareText.kt`, mirrored in
+ * `quickShareCopy.video.errorTitles`. `{site}` in the spec is the `site` argument, `{n}` a count.
+ */
+export const signInCopy = {
+  needsTitle: 'This video needs your account',
+  needsTitleShort: 'Needs your account',
+  needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
+  signInTo: (site: string) => `Sign in to ${site}`,
+  signInToCaption: "Opens Maglev's browser. Come back here when you're done.",
+  tryWithAccount: 'Try again with my account',
+  signedInTo: (site: string) => `Signed in to ${site}`,
+  anotherAccount: 'Sign in with another account',
+  otherWays: 'Use a cookies file',
+  otherWaysCaption: "For sites that won't sign in here",
+  askNextTime: (site: string) => `Use your account on ${site} automatically next time?`,
+  yes: 'Yes',
+  no: 'No',
+  ytRisk: 'Using your account for lots of downloads can get it limited or banned by YouTube.',
+  optionsRow: 'Your account',
+  optionsDontUse: "Don't use",
+  optionsUse: 'Use my account',
+  checkingAgain: 'Checking the video again…',
+  tabBar: 'Signed in? Back to the video',
+  tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
+  privateSignInTitle: 'Private browsing is on',
+  privateSignInBody: 'On this phone, signing in only lasts until you leave the browser.',
+  openSettings: 'Open settings',
+  close: 'Close',
+  tryAgain: 'Try again',
+  openCookiesFile: 'Open cookies file',
+  queueUseAccount: (n: number) => `Use my account for these ${n} videos`,
+  queueNextTime: (site: string) => `Also use it on ${site} next time`,
+  queueTryWithAccount: 'Try these with my account',
+  queueListStopped: 'The list stopped',
+  queueListStoppedLine: (reason: string) => `The list stopped. ${reason}`,
+  queueNeedAccount: (n: number) => `${n} need your account`,
+  queueRetryFailed: "Couldn't run these again.",
+  queueStopAccount: 'Stop using my account',
+  /** Why a queue stopped itself, by the code that stopped it (`VideoQueue.listStoppedBy`). */
+  listStoppedReasons: {
+    SITE_RATE_LIMITED: 'YouTube is limiting your account for up to an hour.',
+    SIGN_IN_PRIVATE: 'Private browsing is on.',
+    SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again.',
+    SIGN_IN_BROWSER_UNSUPPORTED: "Maglev's browser can't share its sign-in on this phone.",
+  },
+  listStoppedNotSignedIn: (site: string) => `Maglev isn't signed in to ${site}.`,
+  settingsRow: 'Sites that use your account',
+  settingsRowNone: 'None yet',
+  settingsRowMore: (site: string, n: number) => `${site} and ${n} more`,
+  pageIntro:
+    "When a video needs it, Maglev uses your account for that site only. It gives the downloader a copy of that site's sign-in for one download, then deletes the copy.",
+  /** The status word of a site's row (`SignInStatusWord`). */
+  status: {
+    signedIn: 'Signed in',
+    notSignedIn: 'Not signed in',
+    signedInHere: 'Signed in here',
+    notSignedInYet: 'Not signed in yet',
+    file: 'Uses your cookies file',
+    private: 'Turn off private browsing to use it',
+  },
+  addSite: 'Add a site',
+  siteField: 'Site',
+  add: 'Add',
+  siteBad: "That isn't a site Maglev can use your account on. Try something like youtube.com.",
+  stopUsing: 'Stop using my account',
+  removeTitle: (site: string) => `Stop using your account on ${site}?`,
+  removeKeep: 'Stop, stay signed in',
+  removeSignOut: 'Stop and sign out',
+  cancel: 'Cancel',
+  removeSignOutCaption: (site: string) => `Also signs you out of ${site} in Maglev's browser.`,
+  removeSignOutCaptionGoogle: "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.",
+  otherIntro:
+    "If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file.",
+  otherStep1: 'On a computer, sign in to the site in Chrome or Firefox.',
+  otherStep2: 'Use a browser add-on that saves a "cookies.txt" file.',
+  otherStep3: 'Send the file to your phone and tap Import here.',
+  importRow: 'Import a cookies file',
+  importCaption: 'Maglev keeps it encrypted on this phone and never backs it up.',
+  fileRow: 'Cookies file',
+  /** `list` is up to three sites joined with commas and "and", then "and {n} more"; `date` is the short date (2 Dec). */
+  fileCovers: (list: string, date: string) => `Covers ${list}. Imported ${date}.`,
+  fileUnreadable: 'Import your cookies file again',
+  imported: (n: number) => `Imported cookies for ${n} ${n === 1 ? 'site' : 'sites'}.`,
+  /** The inline line under Import, by the code Kotlin answered. */
+  importErrors: {
+    COOKIES_FILE_UNREADABLE: "Maglev couldn't open that file.",
+    COOKIES_FILE_TOO_BIG: 'That file is too big for a cookies file.',
+    COOKIES_FILE_JSON: 'This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead.',
+    COOKIES_FILE_NOT_NETSCAPE: "This isn't a cookies.txt file. Export it in Netscape format.",
+    COOKIES_FILE_EMPTY: 'That file has no cookies Maglev can use. They may have run out.',
+    /** The engine could not save a good file just now, or answered a code this screen doesn't know. */
+    SAVE_FAILED: "Maglev couldn't save it just now. Try again.",
+  },
+  replace: 'Replace',
+  removeFile: 'Remove',
+  ytRotation:
+    'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
+  privateOffTitle: 'Turn off private browsing?',
+  privateOffBody:
+    "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account.",
+  privateOffYes: 'Turn off and sign out',
+  privateOffNo: 'Keep it on',
+  /** A title by code, for the screens (the card's shorter ones are `quickShareCopy.video.errorTitles`). */
+  titles: {
+    SITE_NEEDS_LOGIN: 'This video needs your account',
+    SITE_SIGN_IN_REFUSED: "Your account can't watch this",
+    SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
+    SITE_RATE_LIMITED: 'Too many videos for now',
+    SIGN_IN_PRIVATE: 'Private browsing is on',
+    SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
+    SIGN_IN_MISSING: 'This video needs your account',
+    SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
+    SIGN_IN_UNAVAILABLE: "Couldn't use your account",
+  },
+  notInCookiesFile: 'Not in your cookies file',
+} as const;
+// endregion sign-in
+
+/**
+ * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
+ * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
+ */
+export function videoReadErrorTitle(code: string | null | undefined): string {
+  switch (code) {
+    case 'READ_TIMEOUT':
+      return 'The site took too long';
+    case 'SITE_UNAVAILABLE':
+      return "This video isn't available";
+    case 'SITE_NEEDS_LOGIN':
+      return signInCopy.needsTitle;
+    case 'SITE_SIGN_IN_REFUSED':
+    case 'SITE_BLOCKED_WITH_SIGN_IN':
+    case 'SITE_RATE_LIMITED':
+    case 'SIGN_IN_PRIVATE':
+    case 'SIGN_IN_BROWSER_UNSUPPORTED':
+    case 'SIGN_IN_FILE_UNREADABLE':
+    case 'SIGN_IN_UNAVAILABLE':
+      return signInCopy.titles[code];
+    case 'SIGN_IN_MISSING':
+      return signInCopy.needsTitle;
+    case 'SITE_PROTECTED':
+      return "Maglev can't save this video";
+    case 'SITE_UPCOMING':
+    case 'STREAM_LIVE':
+      return "This video isn't ready yet";
+    case 'SITE_NO_VIDEO':
+      return 'No video here';
+    case 'SITE_NO_FORMAT':
+    case 'SITE_STREAM_ONLY':
+    case 'SITE_NOT_SUPPORTED':
+      return "Maglev can't save this one yet";
+    case 'VIDEO_SITES_OUTDATED':
+    case 'OUTDATED':
+      return 'Video support needs an update';
+    case 'VIDEO_SITES_UNAVAILABLE':
+      return "Video sites aren't available";
+    case 'LAN_ADDRESS':
+      return empty.addDownload.badLink.title;
+    default:
+      return "Couldn't read this video";
+  }
+}
+
+/** Giving a link download a new link: the row, the Change link sheet, the choice and the browser's hand-off (`specs/link-downloads`). */
+export const RELINK = {
+  rowTitle: 'Link',
+  change: 'Change',
+  copy: 'Copy',
+  slowHint: 'Slow? Try another link.',
+  sheetTitle: 'Change link',
+  pausedWhile: 'Paused while you change the link',
+  currentLink: 'Current link',
+  copyLink: 'Copy link',
+  newLink: 'New link',
+  checking: 'Checking the link…',
+  use: 'Use this link',
+  openSettings: 'Open settings',
+  fromPage: 'Find it on the page',
+  fieldLabel: 'Paste a new link to the same file',
+  pasteLabel: 'Paste',
+  notALink: "That isn't a link.",
+  clipboardEmpty: 'Your clipboard is empty.',
+  waitingBanner: (name: string) => `Tap the file you want. Maglev will use its link for ${name}.`,
+  useForThis: 'Use this link for this download',
+  heldWifi: 'Waits until Wi-Fi only allows downloads.',
+  heldVpn: 'Waits until VPN only allows downloads.',
+  updated: 'Link updated.',
+  keepOld: 'Keep the old link',
+  startOver: 'Start over with this link',
+  choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
+  differentFile: 'That link is a different file.',
+  failed: "Couldn't use that link.",
+  blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
+} as const;
+
+/** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
+export const audioCopy = {
+  qualityLabel: 'Audio quality',
+  qualityCaption: 'Maglev takes this bitrate, or the closest one below it.',
+  qualities: {
+    best: 'Best',
+    '160': 'Up to 160 kbps',
+    '128': 'Up to 128 kbps',
+    '96': 'Up to 96 kbps',
+    '64': 'Up to 64 kbps',
+    smallest: 'Smallest',
+  },
+  formatLabel: 'Audio format',
+  formatCaption: "Best quality takes the best sound the site has and saves it as it is. Original keeps the site's file. Opus is the best sound for its size. M4A and MP3 play everywhere.",
+  formats: { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' },
+  mp3Label: 'MP3 bitrate',
+  mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
+  mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
+  /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
+  soundQuality: 'Sound quality',
+  format: 'Format',
+  mp3Bitrate: 'MP3 bitrate',
+  /** The lead of a Transfers row while the sound is being converted. */
+  makingMp3: 'Making MP3…',
+  makingOpus: 'Making the Opus file…',
+  /** The MP3 is set above what the site's sound has, so it only gets bigger. */
+  mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;

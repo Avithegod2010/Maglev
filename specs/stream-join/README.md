@@ -79,6 +79,10 @@ stateDiagram-v2
 | `YouRetry` | Retry on the card: `retryDownload`, which puts the download back into `verifying`. |
 | `AndroidKillsMaglev`, `MaglevStarts` | Android does these. No Maglev code runs; they are what the code has to survive. |
 
+## Saving sound as MP3
+
+An MP3 conversion is the "extract audio" wait with a different writer: the downloaded file waits in Finishing, `Mp3Route.convert` writes the MP3 into app storage or into `<name>.mux.tmp` (decoding with `MediaCodec`, encoding in the Rust core), then the same copy, sync and rename puts it in place. No state or step is added, so the rules above cover it: a half-made MP3 never sits under its real name, the source stays until the engine is told, and closing Maglev mid-conversion converts again. The one new thing is cancelling: a download that is removed stops listing in the poll, and the conversion sees that between chunks and deletes its temp file.
+
 ## What the model leaves out
 
 - Several downloads joining at once. Each uses its own work file (named after the download id) and its own `<name>.mux.tmp`, so they never touch each other's files.

@@ -25,12 +25,14 @@ const search = read('app/(tabs)/search.tsx');
 check('sharing helper exists', exists('components/search/sharing.ts'));
 if (exists('components/search/sharing.ts')) {
   const s = require('../components/search/sharing.ts');
-  check('0 seeders reads "No one sharing"', s.sharingBadge(0) === 'No one sharing');
+  check('0 seeders reads "0 seeders"', s.sharingBadge(0) === '0 seeders');
+  check('1 seeder reads "Low seeders: 1"', s.sharingBadge(1) === 'Low seeders: 1');
+  check('the hint says the limit is the torrent\'s, not the app\'s', /people sharing them/.test(s.sharingHint(0)) && /people sharing them/.test(s.sharingHint(1)) && s.sharingHint(5) === null);
   check('1 seeder is flagged low', typeof s.sharingBadge(1) === 'string' && s.isLowShare(1));
   check('12 seeders has no badge', s.sharingBadge(12) === null && !s.isLowShare(12));
   check('unknown counts are not flagged', s.sharingBadge(undefined) === null && !s.isLowShare(undefined));
   check('plain words: "12 sharing"', s.sharingWords(12, 3) === '12 sharing, 3 downloading');
-  check('plain words, no one', /^No one sharing/.test(s.sharingWords(0, 0)));
+  check('plain words, none', s.sharingWords(0, 0) === '0 sharing, 0 downloading');
   check('plain words, unknown', /unknown/i.test(s.sharingWords(undefined, undefined)));
   check('hide-no-one filter drops 0 only', s.passesResultFilter({ seeders: 0 }, { hideDead: true, minBytes: 0 }) === false && s.passesResultFilter({ seeders: 5 }, { hideDead: true, minBytes: 0 }) === true);
   check('hide-no-one keeps unknown counts', s.passesResultFilter({ seeders: undefined }, { hideDead: true, minBytes: 0 }) === true);
@@ -77,7 +79,7 @@ for (const f of fs.readdirSync(settingsDir)) {
 }
 check('settings page titles are sentence case', caps.length === 0, caps.join('; '));
 const queue = read('components/settings/QueueSection.tsx');
-check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && /Sharing at once/.test(queue) && /Upload until shared/.test(queue));
+check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && /Sharing at once/.test(queue) && /Share until I have uploaded N× the size/.test(queue));
 const copy = read('constants/copy.ts');
 check('copy: empty transfers title', /none: \{ title: 'Nothing downloading'/.test(copy));
 check('copy: Wi-Fi wait title', /waitingForNetwork: \{ title: 'Waiting for Wi-Fi' \}/.test(copy));

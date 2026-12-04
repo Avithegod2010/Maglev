@@ -6,8 +6,9 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { banners, foundTray, mobileDataLine } from '../../constants/copy';
+import { banners, foundTray, mobileDataLine, sortByTypeCopy } from '../../constants/copy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
+import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { Banner, Button } from '../ui';
 import { FloatingSheet, NoteRow } from './FloatingSheet';
 import { batchTotals } from './foundBatch';
@@ -21,8 +22,9 @@ import { knownSizeOf } from './useFoundSize';
 export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | null; onClose: () => void; onStart: (items: FoundItem[]) => void }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { onMeteredNetwork } = useMaglevEngine();
+  const { onMeteredNetwork, defaultStoragePath, storageStatus } = useMaglevEngine();
   const { settings } = useSettings();
+  const rootLeaf = rootFolderLeaf(friendlySavePath(settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath));
   const last = useRef<FoundItem[]>([]);
   if (items) last.current = items;
   const list = items ?? last.current;
@@ -35,6 +37,7 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
     <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+        {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
