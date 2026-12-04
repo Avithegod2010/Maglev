@@ -21,21 +21,31 @@ const ALLOW = {
   "feeds: Waiting to be added": "feed status, read-only",
   "updates: Updates": "info line shown when another app manages updates",
   "about: Release notes": "link to the What's new page, which is indexed there",
+  "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud)",
+  "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
   // Per-item or computed titles (no fixed text to look up).
   "about: updateCopy.available(version)": "status row built from the new version number",
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",
   "about: l.title": "list of project links",
+  "about: copy.sponsors.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
+  "about: copy.kofi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
+  "about: upi.title": "option inside the Support Maglev sheet, found through the Support Maglev entry",
   "licenses: l.name": "one row per open-source licence",
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
   "subtitle-languages: Name": "one row per language in the add list, indexed as 'All languages'",
   "network: name": "one row per saved Wi-Fi name",
+  "browser-blocklists: c.regions.count(regions.length)": "the Regions row that opens the regional lists, indexed as 'Regions'",
   "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
   "feeds: r.name || 'Untitled rule'": "one row per feed rule",
   "watch: w.paused ? `${w.query} · ${watchCopy.paused}` : w.query": "one row per watched title",
+  // The imported cookies file: a status line that exists only after an import, found through its parent row.
+  "video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in",
   // Fixed choice lists whose options are each indexed (the stale check keeps them honest).
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
+  "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
+  "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };
@@ -175,8 +185,18 @@ async function main() {
     const entries = SETTINGS_INDEX.filter((e) => e.page === page);
     const have = new Set(entries.map((e) => norm(e.title)));
     const known = new Set(); // every string a row, header or button on this page can show
+    const anchored = new Set(); // titles a search result can scroll to: a wrapped row, a section header, or an explicit FocusAnchor
     for (const file of filesFor(page)) {
       const src = read(file);
+      // An explicit <FocusAnchor anchorKey={rowKey(X)}> around a group that is not a ListRow: X is a literal or a same-file constant.
+      for (const m of src.matchAll(/(?:rowKey|sectionKey)\(\s*(?:(['"`])([^'"`$]*)\1|([A-Za-z_]\w*))\s*\)/g)) {
+        const lit = m[2] ?? new RegExp(`const\\s+${m[3]}\\s*=\\s*(['"])(.*?)\\1`).exec(src)?.[2];
+        if (lit) anchored.add(norm(lit));
+      }
+      for (const m of src.matchAll(/<SectionHeader\b/g)) {
+        const t = resolve(attrValue(elementProps(src, m.index), "title"), src);
+        if (t) anchored.add(norm(t));
+      }
       for (const m of src.matchAll(/<(ListRow|ChipGroup)\b/g)) {
         const props = elementProps(src, m.index);
         const val = attrValue(props, LABEL_PROP[m[1]]);
@@ -187,6 +207,7 @@ async function main() {
           continue;
         }
         known.add(norm(title));
+        anchored.add(norm(title));
         if (have.has(norm(title)) || ALLOW[`${page}: ${title}`]) continue;
         errors.push(`Setting '${title}' on app/settings/${page}.tsx has no entry in utils/settingsIndex.ts. Add one (with keywords) and wrap the row in FocusAnchor.`);
       }
@@ -205,6 +226,11 @@ async function main() {
     for (const e of entries) {
       if (!hay.includes(norm(e.title))) {
         errors.push(`Index entry '${e.id}' (title '${e.title}') on ${page} points at no row: the text is not in app/settings/${page}.tsx or the components it renders. Update or remove the entry in utils/settingsIndex.ts.`);
+      } else if (!anchored.has(norm(e.title))) {
+        // A title kept in a plain constant is drawn by a <Text>, which is no anchor: the result would land on the page
+        // with nothing scrolled or highlighted. It needs a FocusAnchor with anchorKey={rowKey(CONSTANT)} around the group.
+        const constant = filesFor(page).map(read).find((t) => new RegExp(`const\\s+[A-Z_]+\\s*=\\s*(['"])${e.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`).test(t));
+        if (constant) errors.push(`Index entry '${e.id}' (title '${e.title}') on ${page} is drawn from a constant that no FocusAnchor wraps, so a search result would not scroll to or highlight it. Wrap the group in <FocusAnchor anchorKey={rowKey(...)}>.`);
       }
     }
   }

@@ -9,7 +9,19 @@ import { Button, Chip, Screen, SectionHeader, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 
 /** Sub-screen shell: header with back, scrolling body, instant-apply content. */
-export function SettingsPage({ title, children }: { title: string; children: React.ReactNode }) {
+export function SettingsPage({
+  title,
+  children,
+  scrollToRef,
+  onScrollBeginDrag,
+}: {
+  title: string;
+  children: React.ReactNode;
+  /** Filled with the page's scroll function, so a control on the page can bring another part into view. */
+  scrollToRef?: React.MutableRefObject<((y: number, animated: boolean) => void) | null>;
+  /** The page's own scroll started a drag. */
+  onScrollBeginDrag?: () => void;
+}) {
   const router = useRouter();
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -20,6 +32,13 @@ export function SettingsPage({ title, children }: { title: string; children: Rea
     return entry ? { title: entry.title, section: entry.section } : null;
   }, [focus]);
   const scrollTo = useCallback((y: number, animated: boolean) => scrollRef.current?.scrollTo({ y, animated }), []);
+  useEffect(() => {
+    if (!scrollToRef) return;
+    scrollToRef.current = scrollTo;
+    return () => {
+      scrollToRef.current = null;
+    };
+  }, [scrollToRef, scrollTo]);
   // Clear the param so coming back to this page does not scroll again.
   // A cold start can still be mounting the root navigator when the highlight ends; setParams then throws and closed the
   // app (on a phone, "Attempted to navigate before mounting the Root Layout", stack top setParams). Clearing the
@@ -33,7 +52,7 @@ export function SettingsPage({ title, children }: { title: string; children: Rea
   }, [router]);
   return (
     <Screen title={title} onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
-      <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled" onScrollBeginDrag={onScrollBeginDrag}>
         <View ref={contentRef} collapsable={false} style={pageStyle}>
           <SettingsFocusProvider target={target} contentRef={contentRef} scrollTo={scrollTo} onDone={onDone}>
             {children}
@@ -82,16 +101,19 @@ const sectionStyle: StyleProp<ViewStyle> = { gap: spacing.sm };
 export function ChipGroup<T extends string | number>({
   label,
   caption,
-  options,
-  value,
+  options = [],
+  value = null,
   onChange,
   minChipWidth,
+  control,
 }: {
   label: string;
   caption?: string;
-  options: readonly { value: T; label: string }[];
-  value: T | null;
-  onChange: (v: T) => void;
+  options?: readonly { value: T; label: string }[];
+  value?: T | null;
+  onChange?: (v: T) => void;
+  /** Replaces the chips with another control under the same label (the one-line Direct / Debrid choice). */
+  control?: React.ReactNode;
   /** A floor for each chip's width. A one-character label ("1") leaves a chip narrower than the 44 dp touch target. */
   minChipWidth?: number;
 }) {
@@ -99,11 +121,12 @@ export function ChipGroup<T extends string | number>({
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
-      <View style={s.group} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      <View style={s.group} accessibilityRole={control ? undefined : "radiogroup"} accessibilityLabel={control ? undefined : label}>
         <Text style={s.groupLabel}>{label}</Text>
-        <View style={s.chips}>
+        {control ?? (
+          <View style={s.chips}>
           {options.map((o) => {
-            const chip = <Chip key={String(o.value)} label={o.label} selected={o.value === value} onPress={() => onChange(o.value)} />;
+            const chip = <Chip key={String(o.value)} label={o.label} selected={o.value === value} onPress={() => onChange?.(o.value)} />;
             // The wrapper sets the floor and the chip stretches to it.
             return minChipWidth ? (
               <View key={String(o.value)} style={{ minWidth: minChipWidth }}>
@@ -113,7 +136,8 @@ export function ChipGroup<T extends string | number>({
               chip
             );
           })}
-        </View>
+          </View>
+        )}
         {caption ? <Caption>{caption}</Caption> : null}
       </View>
     </FocusAnchor>

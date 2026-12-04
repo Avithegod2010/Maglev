@@ -40,9 +40,9 @@ async function main() {
     check(`${g} renders ${listName}`, jsx[groups.indexOf(g)].includes(`${listName}.map`));
     check(`${g} rows are ${expected.join(', ')}`, JSON.stringify(rows) === JSON.stringify(expected), rows.join(', '));
   };
-  orderOf('General', 'generalRows', ['Appearance', 'Assistant', 'Notifications', 'Backup and restore']);
+  orderOf('General', 'generalRows', ['Appearance', 'Assistant', 'Browser', 'Notifications', 'Backup and restore']);
   orderOf('Finding things', 'findRows', ['Search sources', 'Auto-download', 'Subtitles']);
-  orderOf('Network and power', 'networkRows', ['Network', 'Power', 'Browser']);
+  orderOf('Network and power', 'networkRows', ['Network', 'Power']);
   orderOf('App', 'appRows', ['About', 'Updates']);
   {
     const d = jsx[groups.indexOf('Transfers')];
@@ -92,20 +92,20 @@ async function main() {
   // Search index.
   const { SETTINGS_INDEX } = await import(path.join(root, 'utils/settingsIndex.ts'));
   const byId = new Map(SETTINGS_INDEX.map((e) => [e.id, e]));
-  check('every index entry points at an existing page', SETTINGS_INDEX.every((e) => exists(`app/settings/${e.page}.tsx`)), SETTINGS_INDEX.filter((e) => !exists(`app/settings/${e.page}.tsx`)).map((e) => e.id).join());
+  check('every index entry points at an existing page', SETTINGS_INDEX.every((e) => e.route || exists(`app/settings/${e.page}.tsx`)), SETTINGS_INDEX.filter((e) => !e.route && !exists(`app/settings/${e.page}.tsx`)).map((e) => e.id).join());
   const needSection = SETTINGS_INDEX.filter((e) => ['speed', 'downloads'].includes(e.page) && !(e.section && e.section.length));
   check('every speed and downloads entry has a section', needSection.length === 0, needSection.map((e) => e.id).join());
   const pageSrc = (p) => [`app/settings/${p}.tsx`, 'components/settings/SpeedSection.tsx', 'components/settings/QueueSection.tsx', 'components/settings/PartsSection.tsx', 'components/settings/RetrySection.tsx'].filter(exists).map(read).join('\n');
   const orphan = SETTINGS_INDEX.filter((e) => ['speed', 'downloads', 'storage', 'network', 'feeds', 'scheduling', 'search-providers'].includes(e.page) && e.section && !pageSrc(e.page).includes(e.section));
   check('every section on pages with literal headers appears in that page', orphan.length === 0, orphan.map((e) => `${e.id}:${e.section}`).join());
   const moved = {
-    'storage-add-without-asking': 'Adding downloads',
-    'storage-offer-links': 'Adding downloads',
-    'speed-parts': 'Link downloads',
-    'speed-retry': 'Link downloads',
-    'speed-keep-trying': 'Link downloads',
-    'power-close-when-done': 'When downloads finish',
-    'power-resume-restart': 'When downloads finish',
+    'downloads-add-without-asking': 'Adding downloads',
+    'downloads-offer-links': 'Adding downloads',
+    'downloads-parts': 'Link downloads',
+    'downloads-retry': 'Link downloads',
+    'downloads-keep-trying': 'Link downloads',
+    'downloads-close-when-done': 'When downloads finish',
+    'downloads-resume-restart': 'When downloads finish',
   };
   for (const [id, section] of Object.entries(moved)) {
     const e = byId.get(id);

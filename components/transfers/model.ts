@@ -1,11 +1,14 @@
-import type { DownloadSnapshot, TorrentTelemetry } from 'maglev-engine';
+import type { DebridJob, DownloadSnapshot, TorrentTelemetry } from 'maglev-engine';
 import type { SortKey, TransferSort } from '../../utils/prefs/transfers';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../../constants/format.ts';
 import { resolvingLine } from '../detail/fileHealthMachine.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
 import { downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
+import { sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
+import { actionsFor } from '../detail/errorActions.ts';
+import { ERROR_ACTION_KIND, debridActionLabel, debridDetailCopy, debridErrorCopy, debridRowCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
 
 export type TransferFilter = 'all' | 'downloading' | 'seeding' | 'paused' | 'done' | 'errors';
 
@@ -66,12 +69,14 @@ export function downloadMatchesFilter(d: DownloadSnapshot, f: TransferFilter): b
   }
 }
 
-/** Counts torrents and link downloads together, with the same rule as the list. */
+/** Counts torrents, link downloads and debrid jobs together, with the same rule as the list. */
 export function countByFilter(
   list: readonly TorrentTelemetry[],
   downloads: readonly DownloadSnapshot[] = [],
+  debrid: readonly DebridRow[] = [],
 ): Record<TransferFilter, number> {
-  const out: Record<TransferFilter, number> = { all: list.length + downloads.length, downloading: 0, seeding: 0, paused: 0, done: 0, errors: 0 };
+  const out: Record<TransferFilter, number> = { all: list.length + downloads.length + debrid.length, downloading: 0, seeding: 0, paused: 0, done: 0, errors: 0 };
+  for (const r of debrid) out[debridFilterOf(r)] += 1;
   for (const t of list) {
     for (const f of FILTERS) if (f.id !== 'all' && matchesFilter(t, f.id)) out[f.id] += 1;
   }
@@ -173,13 +178,15 @@ export interface TorrentStatus {
   amount?: string;
   slot?: StatusSlot;
   tone: StatusTone;
+  /** A debrid row: the status line starts with a cloud. */
+  cloud?: boolean;
 }
 
 type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'peersConnected'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -228,6 +235,8 @@ export interface StatusOpts {
   shortAmount?: boolean | ((fullChars: number) => boolean);
   /** How long the current run of 0 speed has lasted (ms), from the flow clock. */
   quietMs?: number;
+  /** Visible root download folder leaf name for sort-fallback row copy. */
+  rootName?: string;
 }
 
 /**
@@ -261,6 +270,17 @@ function line(lead: string, tone: StatusTone, pct: number | null, value?: string
 const CONNECTING_TEXT = 'Connecting to peers';
 const WAITING_TEXT = 'Waiting for peers';
 
+/**
+ * The connecting line. "Found" counts every address ever heard of, most of which may never answer, so the line says how
+ * many of them were reached. Once some are connected and still nothing arrives, it says that instead.
+ */
+export function connectingLead(t: Pick<TorrentTelemetry, 'peersTotal'> & { peersConnected?: number }): string {
+  const live = t.peersConnected ?? 0;
+  if (live > 0) return `Connected to ${live.toLocaleString('en-US')} ${live === 1 ? 'peer' : 'peers'}, waiting for data`;
+  if (t.peersTotal != null && t.peersTotal > 0) return `${CONNECTING_TEXT} · 0 of ${t.peersTotal.toLocaleString('en-US')} reachable`;
+  return CONNECTING_TEXT;
+}
+
 /** What a downloading torrent is doing, for the card and the page: data flowing, connecting, waiting, or neither yet. */
 export type TorrentSituation = 'flowing' | 'connecting' | 'waiting' | 'quiet';
 
@@ -292,10 +312,7 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (!t.lastKnown && ctx.blocks?.some((b) => b.tag === 'offline')) return held(reasonFor('offline')!.short, 'muted');
       const situation = torrentSituation(t, opts, ctx);
       const flowing = situation === 'flowing';
-      if (situation === 'connecting') {
-        const lead = t.peersTotal != null && t.peersTotal > 0 ? `${CONNECTING_TEXT} · ${t.peersTotal} found` : CONNECTING_TEXT;
-        return line(lead, 'muted', null, right.value, right.slot, right.full);
-      }
+      if (situation === 'connecting') return line(connectingLead(t), 'muted', null, right.value, right.slot, right.full);
       if (situation === 'waiting') return line(WAITING_TEXT, 'muted', startedPct(t), right.value, right.slot, right.full);
       const hasEta = !t.lastKnown && t.etaSeconds >= 0 && etaLabel !== '—';
       const pct = hasEta || flowing ? wholePercent(t) : startedPct(t);
@@ -317,18 +334,25 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (t.pausedBy === 'seed_limit') return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
       // A finished torrent never reads 99%. "Done · {reason}", no percent, the size on the right.
       if (t.pausedBy !== 'storage_full' && isFinished(t)) {
-        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' ? t.health : null;
+        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' || t.health === 'files_foreign' ? t.health : null;
         return line(`Done · ${pausedReason(fileTag ?? t.pausedBy, ctx)}`, 'muted', null, total, 'size');
       }
       // Storage full: the card's button ("Free up space") is the way out.
       if (t.pausedBy === 'storage_full') return held(pausedReason(t.pausedBy, ctx), 'danger');
       return held(pausedReason(t.pausedBy, ctx), 'muted');
     case 'COMPLETED':
-      return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
+      return line(
+        t.sortFallback ? sortByTypeCopy.transferRow.savedToRoot(opts.rootName || 'Maglev') : doneLead(t.activeSecs, t.finishedAt),
+        'accent',
+        null,
+        total,
+        'size',
+      );
     case 'MOVING':
       return line('Moving files', 'accent', t.moveProgress != null ? Math.round(t.moveProgress * 100) : null, total, 'size');
     case 'ERROR':
-      return held(t.error?.message ? t.error.message : 'Something went wrong', 'danger');
+      // Words come from the code (Rust's own text can carry a path or a tracker address); an unknown code reads the fallback.
+      return held(actionsFor(t.error?.code ?? '', { pausedBy: t.pausedBy }).message.replace(/\.$/, ''), 'danger');
     case 'QUEUED':
       return held(reasonFor('queued', ctx)!.short, 'muted');
     case 'CHECKING':
@@ -341,14 +365,16 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
   }
 }
 
-/** Ids of everything that is done: completed, seeding and finished-seeding torrents, and finished link downloads. */
+/** Ids of everything that is done: completed, seeding and finished-seeding torrents, finished link downloads and finished debrid jobs. */
 export function finishedTransfers(
   list: readonly TorrentTelemetry[],
   downloads: readonly DownloadSnapshot[] = [],
-): { torrents: string[]; downloads: string[] } {
+  debrid: readonly DebridRow[] = [],
+): { torrents: string[]; downloads: string[]; debrid: string[] } {
   return {
     torrents: list.filter((t) => matchesFilter(t, 'done')).map((t) => t.id),
     downloads: downloads.filter((d) => downloadMatchesFilter(d, 'done')).map((d) => d.id),
+    debrid: debrid.filter((r) => debridFilterOf(r) === 'done').map((r) => r.job.id),
   };
 }
 
@@ -379,18 +405,24 @@ export function resumeAnywayLabel(pausedBy: string | null | undefined): string {
 /** Holds with no Resume: the rule would pause the torrent again at once. */
 const GOVERNANCE_HOLDS: ReadonlySet<string> = new Set(['wifi_only', 'vpn_required', 'network_unvalidated', 'seed_metered']);
 
-export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting';
+export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose';
 export interface TorrentCardAction {
-  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings';
+  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder';
   label: string;
   kind: TorrentCardActionKind;
   /** The settings screen a `setting` action opens. */
   route?: string;
 }
 
-/** True when a file health tag holds the torrent (`files_changed` or `files_missing`). Resume is not offered; Recheck on the page is. */
+/** True when a file health tag holds the torrent (`files_changed`, `files_missing` or `files_foreign`). Resume is not offered; the torrent's page is where it is fixed. */
 export function isHeldByFiles(t: { pausedBy?: string | null; health?: string | null }): boolean {
-  const tags = ['files_changed', 'files_missing'];
+  const tags = ['files_changed', 'files_missing', 'files_foreign'];
+  return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
+}
+
+/** True when the torrent waits for the user to choose what to do with its folder (Needs your choice). */
+export function needsChoice(t: { pausedBy?: string | null; health?: string | null }): boolean {
+  const tags = ['files_missing', 'files_foreign'];
   return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
 }
 
@@ -402,14 +434,16 @@ export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'
       return { icon: 'pause', label: 'Pause', kind: 'pause' };
     case 'PAUSED': {
       const by = t.pausedBy;
-      // A file health tag needs Recheck, never Resume, even when the user paused it first.
+      // Deleted files, or files from an earlier install: the button opens the torrent's page, where the choice is.
+      if (needsChoice(t)) return { icon: 'folder', label: 'Choose folder', kind: 'choose' };
+      // Changed files need Recheck on the page, never Resume, even when the user paused it first.
       if (isHeldByFiles(t)) return null;
       if (by === 'no_peers') return { icon: 'retry', label: 'Keep trying', kind: 'keepTrying' };
       // Finished by the seed limit: the button opens the file. Seed again lives in the detail screen.
       if (by === 'seed_limit') return { icon: 'external', label: 'Open', kind: 'open' };
       // Storage full: the card's button opens the list of finished downloads to remove.
       if (by === 'storage_full') return { icon: 'trash', label: 'Free up space', kind: 'freeSpace' };
-      if (by === 'files_missing' || by === 'files_changed' || by === 'storage_unavailable') return null;
+      if (by === 'files_changed' || by === 'storage_unavailable') return null;
       if (canResumeAnyway(by, ctx)) return { icon: 'play', label: resumeAnywayLabel(by), kind: 'resumeAnyway' };
       // Android stopped the app in the background: a plain Resume starts it again.
       if (by === 'fgs_timeout') return { icon: 'play', label: 'Resume', kind: 'resume' };
@@ -431,7 +465,8 @@ export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'
 
 export type TransferItem<T extends TorrentTelemetry = TorrentTelemetry> =
   | { kind: 'torrent'; key: string; torrent: T }
-  | { kind: 'download'; key: string; download: DownloadSnapshot };
+  | { kind: 'download'; key: string; download: DownloadSnapshot }
+  | { kind: 'debrid'; key: string; row: DebridRow };
 
 function downloadValue(d: DownloadSnapshot, key: SortKey): number {
   switch (key) {
@@ -452,22 +487,29 @@ function downloadValue(d: DownloadSnapshot, key: SortKey): number {
   }
 }
 
-/** Torrents and link downloads in one list, ordered by the current sort. Keys are `t:<id>` and `d:<id>`. */
+/** Torrents, link downloads and debrid jobs in one list, ordered by the current sort. Keys are `t:<id>`, `d:<id>` and `b:<jobId>`. */
 export function mergeTransfers<T extends TorrentTelemetry>(
   torrents: readonly T[],
   downloads: readonly DownloadSnapshot[],
   sort: TransferSort,
+  debrid: readonly DebridRow[] = [],
 ): TransferItem<T>[] {
   const mul = sort.dir === 'asc' ? 1 : -1;
   const items: TransferItem<T>[] = [
     ...torrents.map((torrent): TransferItem<T> => ({ kind: 'torrent', key: `t:${torrent.id}`, torrent })),
     ...downloads.map((download): TransferItem<T> => ({ kind: 'download', key: `d:${download.id}`, download })),
+    ...debrid.map((row): TransferItem<T> => ({ kind: 'debrid', key: `b:${row.job.id}`, row })),
   ];
-  const nameOf = (i: TransferItem<T>) => (i.kind === 'torrent' ? i.torrent.name : i.download.name);
-  const valueOf = (i: TransferItem<T>) => (i.kind === 'torrent' ? value(i.torrent, sort.key) : downloadValue(i.download, sort.key));
+  const nameOf = (i: TransferItem<T>) => (i.kind === 'torrent' ? i.torrent.name : i.kind === 'download' ? i.download.name : i.row.job.name);
+  const valueOf = (i: TransferItem<T>) =>
+    i.kind === 'torrent' ? value(i.torrent, sort.key) : i.kind === 'download' ? downloadValue(i.download, sort.key) : debridValue(i.row, sort.key);
   const recentOf = (i: TransferItem<T>) =>
-    i.kind === 'torrent' ? recentTime(i.torrent.finishedAt, i.torrent.addedAt) : recentTime(i.download.finishedAt, i.download.addedAt);
-  const addedOf = (i: TransferItem<T>) => (i.kind === 'torrent' ? i.torrent.addedAt : i.download.addedAt) ?? 0;
+    i.kind === 'torrent'
+      ? recentTime(i.torrent.finishedAt, i.torrent.addedAt)
+      : i.kind === 'download'
+        ? recentTime(i.download.finishedAt, i.download.addedAt)
+        : recentTime(undefined, i.row.job.addedAt);
+  const addedOf = (i: TransferItem<T>) => (i.kind === 'torrent' ? i.torrent.addedAt : i.kind === 'download' ? i.download.addedAt : i.row.job.addedAt) ?? 0;
   return items.sort((a, b) => {
     if (sort.key === 'recent') {
       const ta = recentOf(a);
@@ -482,4 +524,321 @@ export function mergeTransfers<T extends TorrentTelemetry>(
     if (cmp !== 0) return cmp * mul;
     return newestFirst(recentOf(a), recentOf(b)) || a.key.localeCompare(b.key);
   });
+}
+
+// ---- Debrid jobs: one row per torrent sent to a service ----
+
+/** A job and the link downloads it started. Those downloads are never rows of their own while the job's row shows. */
+export interface DebridRow {
+  job: DebridJob;
+  children: readonly DownloadSnapshot[];
+}
+
+/** Jobs that have a row. A cancelled one has none (its finished files are ordinary downloads again). */
+export function visibleDebridJobs(jobs: readonly DebridJob[]): DebridJob[] {
+  return jobs.filter((j) => j.phase !== 'cancelled');
+}
+
+/** Pairs each visible job with its link downloads, and returns the downloads that belong to no visible job as plain rows. */
+export function splitDebridChildren(
+  jobs: readonly DebridJob[],
+  downloads: readonly DownloadSnapshot[],
+): { rows: DebridRow[]; plain: DownloadSnapshot[] } {
+  const visible = visibleDebridJobs(jobs);
+  const byJob = new Map<string, DownloadSnapshot[]>(visible.map((j) => [j.id, []]));
+  const plain: DownloadSnapshot[] = [];
+  for (const d of downloads) {
+    const kids = d.debridJobId ? byJob.get(d.debridJobId) : undefined;
+    if (kids) kids.push(d);
+    else plain.push(d);
+  }
+  return { rows: visible.map((job) => ({ job, children: byJob.get(job.id) ?? [] })), plain };
+}
+
+export interface DebridTotals {
+  downloaded: number;
+  /** The bytes the job works toward, 0 when not known. */
+  size: number;
+  downBps: number;
+  /** Seconds left at the current speed, -1 when unknown. */
+  eta: number;
+}
+
+/** The job's own numbers: the chosen files' size (else the torrent's) and what its link downloads hold, summed. */
+export function debridTotals(job: DebridJob, children: readonly DownloadSnapshot[]): DebridTotals {
+  const chosen = job.files.filter((f) => f.chosen);
+  const known = chosen.length > 0 && chosen.every((f) => f.size != null);
+  const fromFiles = known ? chosen.reduce((sum, f) => sum + (f.size as number), 0) : 0;
+  const fromChildren = children.reduce((sum, d) => sum + (d.size ?? 0), 0);
+  const size = fromFiles || (job.files.length <= 1 ? job.totalSize ?? 0 : 0) || fromChildren;
+  let downloaded = 0;
+  let downBps = 0;
+  for (const d of children) {
+    downloaded += d.state === 'finished' && d.size ? d.size : d.downloaded;
+    if (d.state === 'downloading') downBps += d.downBps;
+  }
+  const left = size - downloaded;
+  return { downloaded, size, downBps, eta: downBps > 0 && left > 0 ? left / downBps : -1 };
+}
+
+function debridValue(r: DebridRow, key: SortKey): number {
+  const t = debridTotals(r.job, r.children);
+  switch (key) {
+    case 'progress':
+      return debridProgress(r) * 100;
+    case 'downSpeed':
+      return t.downBps;
+    case 'eta':
+      return t.eta > 0 && Number.isFinite(t.eta) ? t.eta : Number.MAX_SAFE_INTEGER;
+    case 'size':
+      return t.size || (r.job.totalSize ?? 0);
+    case 'added':
+      return r.job.addedAt;
+    default:
+      return 0;
+  }
+}
+
+/** True when the job has chosen files and every one of their link downloads is finished. */
+function filesAllIn(r: DebridRow): boolean {
+  return r.children.length > 0 && r.children.every((d) => d.state === 'finished');
+}
+
+/** Unfinished link downloads that sit paused (by the user or by a rule). */
+function allPaused(r: DebridRow): boolean {
+  const open = r.children.filter((d) => d.state !== 'finished');
+  return open.length > 0 && open.every((d) => d.state === 'paused');
+}
+
+/**
+ * Which filter chip holds a row. Nothing moves while a job waits for you (Download all, a question), so those read as
+ * Paused; a stop with no way on but a retry or a change is an Error. A debrid row never seeds.
+ */
+export function debridFilterOf(r: DebridRow): Exclude<TransferFilter, 'all' | 'seeding'> {
+  switch (r.job.phase) {
+    case 'done':
+      return 'done';
+    case 'limit':
+    case 'sign_in':
+    case 'failed':
+      return 'errors';
+    case 'ask':
+    case 'choose':
+      return 'paused';
+    case 'removing':
+      return filesAllIn(r) ? 'done' : 'downloading';
+    case 'downloading':
+      return allPaused(r) ? 'paused' : 'downloading';
+    default:
+      return 'downloading';
+  }
+}
+
+export function debridMatchesFilter(r: DebridRow, f: TransferFilter): boolean {
+  if (f === 'all') return true;
+  return f !== 'seeding' && debridFilterOf(r) === f;
+}
+
+/** 0 to 1: the service's own progress while it fetches, then the bytes that arrived. */
+export function debridProgress(r: DebridRow): number {
+  const { job } = r;
+  if (job.phase === 'done') return 1;
+  if (job.phase === 'cloud') return job.cloudProgress ?? 0;
+  const t = debridTotals(job, r.children);
+  if (t.size <= 0) return 0;
+  return Math.min(1, Math.max(0, t.downloaded / t.size));
+}
+
+export interface DebridBar {
+  progress: number;
+  indeterminate: boolean;
+  tone: 'download' | 'seed' | 'paused' | 'error';
+}
+
+/** The bar of a row. A question or a stop has no progress to show, so its track stays empty. */
+export function debridBar(r: DebridRow): DebridBar {
+  const { phase } = r.job;
+  switch (phase) {
+    case 'checking':
+    case 'adding':
+    case 'ready':
+      return { progress: 0, indeterminate: true, tone: 'download' };
+    case 'removing':
+      return filesAllIn(r) ? { progress: 1, indeterminate: false, tone: 'seed' } : { progress: 0, indeterminate: true, tone: 'download' };
+    case 'cloud':
+      return r.job.cloudProgress == null
+        ? { progress: 0, indeterminate: true, tone: 'download' }
+        : { progress: r.job.cloudProgress, indeterminate: false, tone: 'download' };
+    case 'downloading':
+      return { progress: debridProgress(r), indeterminate: r.children.length === 0, tone: allPaused(r) ? 'paused' : 'download' };
+    case 'done':
+      return { progress: 1, indeterminate: false, tone: 'seed' };
+    case 'limit':
+    case 'sign_in':
+    case 'failed':
+      return { progress: 0, indeterminate: false, tone: 'error' };
+    default:
+      return { progress: 0, indeterminate: false, tone: 'paused' };
+  }
+}
+
+/** The service is asked again by itself: a busy service, not a refusal. */
+function retrying(job: DebridJob): boolean {
+  return job.error?.code === 'DEBRID_UNAVAILABLE';
+}
+
+/**
+ * The status line of a row. Left: one phrase per phase, then the percent while bytes move. Right: "via TorBox", and the
+ * speed or size before it when there is one (a torrent shows its peers in that place).
+ */
+export function debridStatus(
+  r: DebridRow,
+  etaLabel: string,
+  ctx: BlockContext = {},
+  opts: Pick<StatusOpts, 'shortAmount' | 'speedHold'> & { nowMs?: number } = {},
+): TorrentStatus {
+  const { job, children } = r;
+  const svc = job.service;
+  const via = debridRowCopy.via(svc);
+  const t = debridTotals(job, children);
+  const size = t.size > 0 ? formatBytes(t.size) : undefined;
+  const mk = (lead: string, tone: StatusTone, pct: number | null = null, value?: string, slot?: StatusSlot): TorrentStatus => {
+    const left = pct == null ? lead : `${lead} · ${pct}%`;
+    if (value) return { text: [left, value, via].join(' · '), lead, pct: pct == null ? undefined : `${pct}%`, value, amount: via, slot, tone, cloud: true };
+    return { text: `${left} · ${via}`, lead, pct: pct == null ? undefined : `${pct}%`, value: via, slot: 'size', tone, cloud: true };
+  };
+  const note = job.phase === 'done' || job.phase === 'cancelled' ? null : retrying(job) ? debridRowCopy.notAnswering(svc, job.retryAtMs, opts.nowMs ?? Date.now()) : null;
+  if (note) return mk(note, 'muted');
+  switch (job.phase) {
+    case 'checking':
+      return mk(debridRowCopy.checking(svc), 'muted');
+    case 'adding':
+      return mk(debridRowCopy.adding(svc), 'muted');
+    case 'ask':
+      return mk(debridRowCopy.ask(svc), 'muted');
+    case 'limit':
+      return mk(debridRowCopy.limit(svc), 'danger');
+    case 'cloud':
+      if (job.error?.code === 'DEBRID_CHOOSE_ON_SERVICE') return mk(debridRowCopy.chooseOnService(svc), 'muted');
+      if (job.noPeers) return mk(debridRowCopy.noPeers(svc), 'muted');
+      return mk(debridRowCopy.fetching(svc), 'download', job.cloudProgress == null ? null : Math.min(99, Math.round(job.cloudProgress * 100)));
+    case 'choose':
+      return mk(debridRowCopy.choose(svc), 'accent', null, size, size ? 'size' : undefined);
+    case 'ready':
+      return mk(debridRowCopy.ready(svc), 'muted');
+    case 'downloading': {
+      if (children.length === 0) return mk(debridRowCopy.ready(svc), 'muted');
+      if (children.some((d) => d.state === 'needs_link')) return mk(debridRowCopy.freshLink(svc), 'muted');
+      const pct = t.size > 0 ? Math.min(99, Math.round(debridProgress(r) * 100)) : null;
+      if (allPaused(r)) {
+        const by = children.find((d) => d.state === 'paused')?.pausedBy;
+        return mk(by === 'offline' ? debridRowCopy.offline : reasonFor(by, ctx)?.short ?? debridRowCopy.paused, 'muted', t.downloaded > 0 ? pct : null, size, size ? 'size' : undefined);
+      }
+      const hasEta = t.eta >= 0 && etaLabel !== '—';
+      const lead = hasEta ? `${etaLabel} left` : 'Downloading';
+      if (t.downBps > 0 || opts.speedHold) {
+        const amount = t.downloaded > 0 && t.size > 0 ? `${formatBytes(t.downloaded)} of ${formatBytes(t.size)}` : undefined;
+        return { ...mk(lead, 'download', pct, t.downBps > 0 ? formatSpeed(t.downBps) : '—', 'speed'), amount: amount ? `${amount} · ${via}` : via };
+      }
+      return mk(lead, 'download', pct, t.downloaded > 0 && t.size > 0 ? `${formatBytes(t.downloaded)} of ${formatBytes(t.size)}` : size, 'amount');
+    }
+    case 'sign_in':
+      return mk(debridRowCopy.signIn(svc), 'danger');
+    case 'failed':
+      return mk(job.error ? debridErrorCopy(job.error.code, svc).title : debridRowCopy.failed(svc), 'danger');
+    case 'removing':
+      return mk(debridRowCopy.removing(svc), 'muted');
+    case 'done':
+      return mk(debridRowCopy.done, 'accent', null, size, size ? 'size' : undefined);
+    default:
+      return mk(debridRowCopy.checking(svc), 'muted');
+  }
+}
+
+export interface DebridRowAction {
+  kind: DebridRowActionKind;
+  label: string;
+  icon: 'cloud' | 'download' | 'trash' | 'retry' | 'file' | 'pause' | 'play' | 'close' | 'external' | 'share' | 'folder' | 'select';
+}
+
+const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
+  fetch: 'cloud',
+  maglev: 'download',
+  remove: 'trash',
+  retry: 'retry',
+  chooseFiles: 'select',
+  downloadAll: 'download',
+  pause: 'pause',
+  resume: 'play',
+  signIn: 'cloud',
+  resend: 'retry',
+  disconnect: 'close',
+  open: 'external',
+  openFolder: 'folder',
+  share: 'share',
+};
+
+function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service']): DebridRowAction[] {
+  return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc), icon: ACTION_ICON[kind] }));
+}
+
+/** The kinds a row's own button may be: working, needs a choice, or done. A stopped row has none; its actions are on its page and in its menu. */
+const ROW_BUTTON: ReadonlySet<DebridRowActionKind> = new Set(['pause', 'resume', 'chooseFiles', 'open', 'openFolder']);
+
+/** The one button at the right of a row, or null. */
+export function debridRowButton(r: DebridRow): DebridRowAction | null {
+  const first = debridActions(r)[0];
+  return first && ROW_BUTTON.has(first.kind) ? first : null;
+}
+
+/**
+ * What a row offers, the first being the card's button. One list for the card, the swipe and the detail screen. Remove
+ * is always there except while the job has nothing to remove yet.
+ */
+export function debridActions(r: DebridRow): DebridRowAction[] {
+  const { job } = r;
+  const svc = job.service;
+  switch (job.phase) {
+    case 'checking':
+    case 'adding':
+    case 'ready':
+      return actionsOf(['remove'], svc);
+    case 'ask':
+      return actionsOf(['fetch', 'maglev', 'remove'], svc);
+    case 'limit':
+      return actionsOf(['retry', 'maglev', 'remove'], svc);
+    case 'cloud':
+      return actionsOf(['maglev', 'remove'], svc);
+    case 'choose':
+      return actionsOf(['chooseFiles', 'downloadAll', 'remove'], svc);
+    case 'downloading':
+      return actionsOf([allPaused(r) ? 'resume' : 'pause', 'remove'], svc);
+    case 'sign_in':
+      return actionsOf(['signIn', 'maglev', 'remove'], svc);
+    case 'failed': {
+      // The error table decides; a bad magnet and an unknown code fall back to the plain way out.
+      const copy = job.error ? debridErrorCopy(job.error.code, svc) : null;
+      const kinds = copy ? copy.actions.map((a) => ERROR_ACTION_KIND[a]) : (['maglev', 'remove'] as DebridRowActionKind[]);
+      return actionsOf(job.error?.code === 'INVALID_SOURCE' ? ['remove'] : kinds.includes('remove') ? kinds : [...kinds, 'remove'], svc);
+    }
+    case 'removing':
+      return [];
+    case 'done':
+      // Share needs one file; several files open their folder.
+      return actionsOf(r.children.length === 1 ? ['open', 'share', 'remove'] : ['openFolder', 'remove'], svc);
+    default:
+      return [];
+  }
+}
+
+/** "Saved as they came: 3 .rar files." for a finished job whose files are archives, else null. */
+export function debridArchiveLine(job: DebridJob): string | null {
+  const counts = new Map<string, number>();
+  for (const f of job.files) {
+    if (!f.chosen) continue;
+    const m = /\.(rar|zip|7z)$/i.exec(f.path);
+    if (m) counts.set(`.${m[1].toLowerCase()}`, (counts.get(`.${m[1].toLowerCase()}`) ?? 0) + 1);
+  }
+  const [top] = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return top ? debridDetailCopy.archives(top[1], top[0]) : null;
 }

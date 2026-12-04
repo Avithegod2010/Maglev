@@ -16,7 +16,7 @@ interface DoneActionsProps {
   onNotice: (n: { tone: 'info' | 'danger'; text: string }) => void;
 }
 
-type Result = { ok: boolean; message?: string };
+type Result = { ok: boolean; debugMessage?: string };
 
 /** Open, Share and Open folder at the top of a finished torrent. Several videos (a season pack) ask which one. */
 export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
@@ -32,7 +32,7 @@ export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
   const report = async (call: Promise<Result>, fallback: string) => {
     try {
       const res = await call;
-      if (!res.ok) onNotice({ tone: 'danger', text: res.message || fallback });
+      if (!res.ok) onNotice({ tone: 'danger', text: res.debugMessage || fallback });
     } catch {
       onNotice({ tone: 'danger', text: fallback });
     }
@@ -85,7 +85,7 @@ export function OpenFolderButton({ id, onNotice }: { id: string; onNotice: DoneA
   const onPress = async () => {
     try {
       const res = await maglevEngine.openFolder(id);
-      if (!res.ok) onNotice({ tone: 'danger', text: res.message || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) onNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
     } catch {
       onNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }

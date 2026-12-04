@@ -4,6 +4,8 @@
 // `getExternalFilesDir(DOWNLOADS)` (domain "external"), which can be gigabytes. The video-site reader's settings
 // (youtubedl-android's `youtubedl-android.xml`) name the yt-dlp file it downloaded; that file lives in `no_backup`, so
 // a restored name would point at a file that isn't there and stop every update.
+// The WebView's data folder (`app_webview/`, root domain) holds Maglev's browser cookie database and the private
+// profiles. Without the exclusion a sign-in made in Maglev's browser would go to the user's cloud backup.
 // - Android 6-11 reads android:fullBackupContent; Android 12+ reads android:dataExtractionRules (cloud + device transfer).
 // Docs: https://developer.android.com/identity/data/autobackup
 const FULL_BACKUP = '@xml/maglev_backup_rules';
@@ -13,6 +15,9 @@ const EXCLUDES = [
   '<exclude domain="file" path="session/"/>',
   '<exclude domain="external" path="Download/"/>',
   '<exclude domain="sharedpref" path="youtubedl-android.xml"/>',
+  // Debrid API keys: encrypted with a Keystore key that never moves, so a copy could not be opened anyway.
+  '<exclude domain="sharedpref" path="maglev_debrid.xml"/>',
+  '<exclude domain="root" path="app_webview/"/>',
 ];
 
 const fullBackupXml = () =>

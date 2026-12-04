@@ -33,12 +33,6 @@ export default function BrowserSettings() {
         </Card>
       </Section>
 
-      <Section title={groups.downloads}>
-        <Card>
-          <ListRow icon="file-video" title={sections.media} subtitle={summary.media} onPress={go('/settings/browser-media')} />
-        </Card>
-      </Section>
-
       <Section title={groups.pages}>
         <Card>
           <ListRow icon="bookmark" title={bookmarkCopy.screenTitle} onPress={() => router.push('/browser-bookmarks')} />
@@ -48,7 +42,7 @@ export default function BrowserSettings() {
 
       <Section title={groups.more}>
         <Card>
-          <ListRow icon="interface" title={sections.advanced} subtitle={summary.advanced} onPress={go('/settings/browser-advanced')} />
+          <ListRow icon="interface" title={sections.extras} subtitle={summary.more} onPress={go('/settings/browser-more')} />
         </Card>
       </Section>
     </SettingsPage>

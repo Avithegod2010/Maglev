@@ -5,7 +5,7 @@
     },
     "name": "Maglev",
     "slug": "maglev",
-    "version": "1.1.2",
+    "version": "1.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "maglev",
@@ -111,7 +111,7 @@
           ]
         }
       ],
-      "versionCode": 10102
+      "versionCode": 10400
     },
     "web": {
       "favicon": "./assets/favicon.png",

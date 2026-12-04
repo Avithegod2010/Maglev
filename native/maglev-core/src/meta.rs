@@ -31,6 +31,23 @@ pub struct PendingAdd {
     /// Set when the lookup failed. Cleared on the next start.
     #[serde(default)]
     pub error: Option<ErrorInfo>,
+    /// Override sort-by-type captured when the magnet was added.
+    #[serde(default)]
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name captured when the magnet was added.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// The type folder names as they were when the magnet was added, so a rename while the lookup
+    /// runs does not change where it lands. Absent in records from before this existed.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
+    /// `output_folder` is the torrent's own folder, used as it is, not a parent that gets a `<name>`
+    /// subfolder. Set for a torrent held for the user's folder choice, and once the user picked a folder.
+    #[serde(default)]
+    pub folder_exact: bool,
+    /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
+    #[serde(default)]
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -53,9 +70,16 @@ pub struct TorrentMeta {
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
-    /// Health tag: `files_missing`, `files_changed`, `storage_full`,
+    /// Health tag: `files_missing`, `files_foreign`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
+    /// Files whose verified data was found gone when the engine started (deleted while it was closed).
+    /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
+    /// missing until the user chooses. Only read while `health` is `files_missing`.
+    pub lost_files: Vec<u32>,
+    /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
+    /// while that folder exists.
+    pub old_folder: Option<String>,
     /// Wall-clock milliseconds when a magnet started looking for its metadata.
     /// Set when the magnet is added, cleared when the metadata arrives.
     pub resolving_since_ms: Option<i64>,
@@ -71,6 +95,12 @@ pub struct TorrentMeta {
     /// Not persisted: a tick never outlives the engine, so a count from before a restart is never compared.
     #[serde(skip)]
     pub user_gen: u64,
+    /// Type folder segment chosen for this torrent, or None when unsorted.
+    #[serde(default)]
+    pub sorted_into: Option<String>,
+    /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
+    #[serde(default)]
+    pub sort_fallback: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -158,8 +188,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // A name of its own per write: two writers on one temp file truncate each other's bytes before the rename.
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     {
         let mut f = std::fs::File::create(&tmp)?;
@@ -167,6 +200,32 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)
+}
+
+/// A kill between the temp write and the rename of `write_atomic` leaves `maglev*.json.tmp` behind. Deletes those in
+/// `dir` (not below it) once they are older than `min_age`: a younger one may belong to a write still running. Only
+/// Maglev's own names are touched. Returns how many went.
+pub fn sweep_stale_tmp(dir: &Path, min_age: std::time::Duration) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !(name.starts_with("maglev") && name.ends_with(".json.tmp")) {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= min_age);
+        if old && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 #[cfg(test)]
@@ -272,9 +331,24 @@ mod tests {
         let s2 = MetaStore::load(&dir);
         let m = s2.get("abc").unwrap();
         assert_eq!(m.health.as_deref(), Some("files_missing"));
+        assert!(m.lost_files.is_empty() && m.old_folder.is_none());
         assert_eq!(m.resolving_since_ms, Some(1_700_000_000_000));
         // The stall clock is not saved: a reload starts a fresh window.
         assert_eq!(m.stalled_since_ms, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_stale_tmp_removes_only_old_maglev_temp_files() {
+        let dir = temp_dir("sweep-tmp");
+        for n in ["maglev_meta.json.tmp", "maglev-limits.json.tmp", "maglev_meta.json", "other.json.tmp"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        // Nothing is a day old yet: a write may still be running.
+        assert_eq!(sweep_stale_tmp(&dir, std::time::Duration::from_secs(86_400)), 0);
+        assert_eq!(sweep_stale_tmp(&dir, std::time::Duration::ZERO), 2);
+        assert!(dir.join("maglev_meta.json").exists());
+        assert!(dir.join("other.json.tmp").exists());
+        assert!(!dir.join("maglev_meta.json.tmp").exists());
     }
 }

@@ -88,7 +88,7 @@ function errorFor(code: DownloadError['code'], httpStatus?: number): DownloadErr
     case 'HTTP_STATUS':
       return { code, httpStatus: httpStatus ?? null, message: `The server returned an error (${httpStatus ?? '?'}).` };
     case 'FILE_CHANGED':
-      return { code, message: 'The file changed on the server.' };
+      return { code, message: 'That link points to a different file' };
     case 'NOT_A_FILE':
       return { code, message: 'This link opens a web page, not a file.' };
     case 'CHECKSUM_MISMATCH':
@@ -133,6 +133,8 @@ export class MockDownloads {
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
+        ...(i.fromRead ? { fromRead: true } : {}),
+        ...(i.extractAudio ? { extractAudio: true } : {}),
         size: i.size,
         downloaded: i.downloaded,
         downBps: i.state === 'downloading' ? i.downBps : 0,
@@ -149,16 +151,31 @@ export class MockDownloads {
         sessionBytes: i.sessionBytes ?? 0,
         bytesWifi: i.bytesWifi ?? 0,
         bytesMobile: i.bytesMobile ?? 0,
+        ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null, secretLink: true } : {}),
       }));
+  }
+
+  /** Marks a download as one file of a debrid job (the mock's stand-in for Rust's `debrid_job_id` and `file_key`). */
+  tagForDebrid(id: string, jobId: string, fileKey: string): void {
+    const i = this.items.get(id);
+    if (i) {
+      i.debridJobId = jobId;
+      i.fileKey = fileKey;
+    }
+  }
+
+  stateOf(id: string): DownloadSnapshot['state'] | null {
+    return this.items.get(id)?.state ?? null;
   }
 
   private checkOptions(options: DownloadOptions | undefined): EngineResult<any> | null {
     const o = options ?? {};
-    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 8)) {
-      return fail('INVALID_ARGUMENT', 'Use 1 to 8 connections');
+    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 32)) {
+      return fail('INVALID_ARGUMENT', 'Use 1 to 32 connections');
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");
+    if (o.extractAudio && o.parts) return fail('INVALID_ARGUMENT', "Those download options aren't valid");
     return null;
   }
 
@@ -185,7 +202,12 @@ export class MockDownloads {
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const folder = options?.folder || this.hooks.folder();
     for (const i of this.items.values()) {
-      if (i.url === check.url && i.folder === folder && i.state !== 'finished') {
+      if (
+        i.url === check.url
+        && i.folder === folder
+        && i.state !== 'finished'
+        && (i.extractAudio === true) === (options?.extractAudio === true)
+      ) {
         return fail('DUPLICATE', 'This link is already in your downloads', { id: i.id });
       }
     }
@@ -209,6 +231,8 @@ export class MockDownloads {
       notice: null,
       limit: options?.downLimitBps ?? 0,
       pageUrl: cleanPageUrl(options?.pageUrl),
+      ...(options?.fromRead && cleanPageUrl(options?.pageUrl) ? { fromRead: true } : {}),
+      ...(options?.extractAudio ? { extractAudio: true } : {}),
       resolveTicks: 1,
       probeFail: probeFailure(check.url),
       sawExpire: false,
@@ -297,9 +321,31 @@ export class MockDownloads {
     if (!check.ok) return fail('INVALID_SOURCE', 'That link doesn\'t start with http or https.');
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
-    if (i.state !== 'needs_link') return fail('INVALID_STATE', "This download doesn't need a new link");
+    // Same rules as Rust's refresh_url: needs_link as before; a paused plain file keeps its bytes on the same file,
+    // is left alone on another file, and starts over from 0 with `restart`.
+    const paused = i.state === 'paused';
+    if (i.state !== 'needs_link' && !paused) {
+      const working = i.state === 'downloading' || i.state === 'queued' || i.state === 'resolving';
+      return fail('INVALID_STATE', working ? 'Pause the download first, then give it a new link' : "This download doesn't need a new link");
+    }
+    if (options?.restart && !paused) return fail('INVALID_STATE', 'Only a paused download can start over with a new link');
+    if (paused && i.stream) return fail('INVALID_STATE', 'A video stream takes a new link only when it needs one');
     const f = probeFailure(check.url);
     if (f) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
+    if (paused) {
+      if (!options?.restart && i.size != null && mockSizeFor(check.url) !== i.size) return fail('FILE_CHANGED', 'That link points to a different file');
+      i.url = check.url;
+      i.urlDisplay = displayUrl(check.url);
+      if (options?.pageUrl !== undefined) i.pageUrl = cleanPageUrl(options.pageUrl);
+      if (options?.restart) {
+        i.downloaded = 0;
+        i.size = null;
+        i.state = 'queued';
+        i.pausedBy = null;
+      }
+      this.hooks.changed();
+      return { ok: true };
+    }
     if (i.size != null && mockSizeFor(check.url) !== i.size) {
       i.state = 'error';
       i.error = errorFor('FILE_CHANGED');

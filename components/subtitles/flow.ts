@@ -252,6 +252,11 @@ export function sourceProblems(sources: readonly SubtitleSourceStatus[], nameOf:
   });
 }
 
+/** How many sources gave no answer (timed out, failed, a bot check or a limit), for "m didn't answer". */
+export function noAnswerCount(sources: readonly SubtitleSourceStatus[]): number {
+  return failedSources(sources).length;
+}
+
 /** "2 sources didn't respond", the same wording Search uses. Empty when all answered. */
 export function didntRespondLine(sources: readonly SubtitleSourceStatus[]): string {
   const n = failedSources(sources).length;

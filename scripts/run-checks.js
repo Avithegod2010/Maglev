@@ -64,6 +64,7 @@ test-onboarding-layout|ui|Onboarding step columns keep their width, so no step r
 test-service-downloads|engine,downloads|The foreground service stays up for link-only downloads after a restart.
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
 test-add-flow|downloads,ui|Search and Browser are always-shown tiles on the add screens.
+test-add-file-filter|downloads,ui|Add-torrent file filter: path matching, scoped All/None selection, and screen wiring.
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
@@ -109,6 +110,7 @@ test-update|updates|Updater: tag parsing, asset choice per ABI, the state machin
 test-update-native|updates,engine|Updater Kotlin, manifest and plugin keep their safety rules.
 test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trackers, ad list.
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
+test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
 test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
@@ -137,7 +139,6 @@ test-stats|stats|Stats schema, store, recorder, insights, prefs, backup section.
 test-stats-screen|stats|Ranges, buckets, streaks and card kit behind the Stats screen.
 test-stats-delight|stats|Live active time, daily cap, midnight rollover, old-table migration.
 test-download-timing|downloads,engine|Timing and data-use fields pass through types, bridge and dev simulator.
-test-private-docs|build|The private-docs helper skips without the private notes folder and fails loudly on a partial checkout.
 test-blocks|transfers,engine|Why a transfer is held: one copy table, banner order, overrides, per-item lines.
 test-add-collision|downloads,engine|Wiring for moving old files from a previous install to a numbered folder.
 test-swipe|transfers|Swipe actions per row state, the setting and the wiring.
@@ -228,6 +229,7 @@ test-sources-feeds|search,feeds|ShowRSS, DistroWatch and the trusted-uploader fi
 test-sources-anime-adult-games|search|acgrip and u3c3 providers.
 test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which runs Get info once.
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
+test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };
@@ -238,9 +240,8 @@ test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and red
 // line so a passing test that merely mentions the word FAIL does not trip it. "not ok" is the TAP form.
 const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*not ok\b/;
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
-// "skip <what>: <why>" (scripts/lib/privateDocs.js and test-private-docs) and "⏭️  SKIP: <why>" (the reality
-// contracts). A test name that contains the word "skip" is not one.
-const SKIP_LINE = /^\s*(?:⏭️?\s*SKIP:\s|skip [\w -]+:\s)/;
+// "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
+const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
@@ -343,9 +344,7 @@ function judge(r) {
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
   if (skipLines.length) {
     const first = skipLines[0].trim();
-    const note = /is private and not in this checkout/.test(first)
-      ? 'private notes not checked out'
-      : first.replace(/^\S*\s*SKIP:\s*/, '').replace(/^\s*skip\s*/, '').slice(0, 60);
+    const note = first.replace(/^\S*\s*SKIP:\s*/, '').slice(0, 60);
     return { status: 'SKIP', note, evidence: [] };
   }
   return { status: 'PASS', note: '', evidence: [] };
@@ -358,9 +357,6 @@ async function main() {
   const quiet = flag('--quiet');
   const results = [];
 
-  // test-private-docs makes and removes a private notes folder. Other checks read that folder, so it runs alone first.
-  const alone = selected.filter((c) => c.name === 'test-private-docs');
-  const rest = selected.filter((c) => c.name !== 'test-private-docs');
   const width = Math.max(...selected.map((c) => c.name.length));
 
   const report = (r) => {
@@ -400,11 +396,10 @@ async function main() {
     }
   }
 
-  for (const c of alone) report(await run(c));
   let next = 0;
   await Promise.all(
     Array.from({ length: jobs }, async () => {
-      while (next < rest.length) report(await run(rest[next++]));
+      while (next < selected.length) report(await run(selected[next++]));
     })
   );
 

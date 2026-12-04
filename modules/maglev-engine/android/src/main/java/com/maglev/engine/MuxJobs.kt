@@ -3,10 +3,47 @@ package com.maglev.engine
 import com.maglev.engine.storage.StreamMuxer
 import java.io.File
 
-/** One stream download that waits for its video and audio parts to be joined. */
-internal data class MuxJob(val id: String, val folder: String, val name: String, val combined: Boolean = false) {
+/**
+ * How the extracted sound is converted (`audio_convert` in the download's snapshot). [format] is `mp3` (decoded and
+ * encoded again) or `opus` (the Opus packets rewrapped into an Ogg Opus file as they are). [kbps] is for MP3 only: 0
+ * means variable bit rate, otherwise a constant one; it is 0 for Opus. [coverPath] is a picture file in app storage,
+ * empty for none.
+ */
+internal data class AudioConvert(
+    val format: String,
+    val kbps: Int,
+    val title: String,
+    val artist: String,
+    val coverPath: String,
+) {
+    companion object {
+        /** Reads the snapshot's `audio_convert` map. Null when the download keeps the site's sound as it is. */
+        fun from(raw: Any?): AudioConvert? {
+            val m = raw as? Map<*, *> ?: return null
+            val format = m["format"] as? String
+            if (format != "mp3" && format != "opus") return null
+            return AudioConvert(
+                format = format,
+                kbps = (m["kbps"] as? Number)?.toInt() ?: 0,
+                title = m["title"] as? String ?: "",
+                artist = m["artist"] as? String ?: "",
+                coverPath = m["cover_path"] as? String ?: "",
+            )
+        }
+    }
+}
+
+/** One download that waits for its video+audio parts to be joined or its audio track extracted. */
+internal data class MuxJob(
+    val id: String,
+    val folder: String,
+    val name: String,
+    val extractAudio: Boolean = false,
+    val convert: AudioConvert? = null,
+) {
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
+    val source: File get() = File(folder, "$name.part")
     val output: File get() = File(folder, name)
 }
 
@@ -30,7 +67,9 @@ internal class MuxTracker {
                     if (started.add(id)) {
                         val folder = d["folder"] as? String
                         val name = d["name"] as? String
-                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, combined = d["mux_combined"] == true))
+                        val extractAudio = d["extract_audio"] == true
+                        val convert = AudioConvert.from(d["audio_convert"])
+                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, extractAudio, convert))
                     }
                 }
             }
@@ -38,6 +77,12 @@ internal class MuxTracker {
         }
         return jobs
     }
+
+    /**
+     * True while [id] is still waiting for its join or conversion. The poll drops an id when its download is removed or
+     * leaves `verifying`, so a long conversion reads this to learn that nobody wants its result any more.
+     */
+    fun isWaiting(id: String): Boolean = synchronized(started) { id in started }
 
     /** Lets the next poll hand [id] out again (Rust could not be told, so the join must be reported again). */
     fun release(id: String) {
@@ -71,8 +116,10 @@ internal object MuxRunner {
      */
     fun run(
         job: MuxJob,
-        mux: (File, File?, File) -> Unit,
+        mux: (File, File, File) -> Unit,
         finish: (id: String, ok: Boolean, message: String) -> Boolean,
+        extract: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("Audio extraction isn't configured") },
+        convert: (File, File, AudioConvert) -> Unit = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
     ): MuxOutcome {
         val out = job.output
         var ok = false
@@ -81,18 +128,32 @@ internal object MuxRunner {
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
-            } else if (!job.video.isFile || (!job.combined && !job.audio.isFile)) {
+            } else if (job.extractAudio) {
+                if (!job.source.isFile) {
+                    message = "A downloaded part is missing"
+                } else {
+                    if (out.exists()) out.delete()
+                    if (job.convert != null) convert(job.source, out, job.convert) else extract(job.source, out)
+                    ok = true
+                    createdNow = true
+                }
+            } else if (!job.video.isFile || !job.audio.isFile) {
                 message = "A downloaded part is missing"
             } else {
                 if (out.exists()) out.delete()
-                mux(job.video, if (job.combined) null else job.audio, out)
+                mux(job.video, job.audio, out)
                 ok = true
                 createdNow = true
             }
         } catch (e: StreamMuxer.MuxException) {
             message = e.message
-        } catch (t: Throwable) {
-            message = t.javaClass.simpleName
+        } catch (_: Throwable) {
+            // Anything the platform threw: plain words for the person, the detail was logged where it happened.
+            message = when (job.convert?.format) {
+                "mp3" -> com.maglev.engine.storage.Mp3Route.FAILED
+                "opus" -> com.maglev.engine.storage.OpusRoute.FAILED
+                else -> StreamMuxer.failedMessage(job.extractAudio)
+            }
         }
         val told = finish(job.id, ok, message ?: "")
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED

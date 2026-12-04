@@ -9,6 +9,9 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { audioCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { debridRowCopy } from './debridCopy.ts';
+import type { DebridService } from 'maglev-engine';
 
 export type DownloadTone = 'muted' | 'accent' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -84,6 +87,7 @@ export function isGovernancePause(pausedBy: string | null | undefined): boolean 
 
 type ErrorKind =
   | 'fileChanged'
+  | 'changedWhileDownloading'
   | 'notAFile'
   | 'checksum'
   | 'permission'
@@ -108,6 +112,7 @@ function isFinal4xx(status: number | null | undefined): boolean {
 /** Sorts an engine error code into what the card does about it. Unknown codes land in `other`. */
 function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined, httpStatus?: number | null): ErrorKind {
   if (c === 'FILE_CHANGED') return 'fileChanged';
+  if (c === 'CHANGED_WHILE_DOWNLOADING') return 'changedWhileDownloading';
   if (c === 'NOT_A_FILE') return 'notAFile';
   if (c === 'CHECKSUM_MISMATCH') return 'checksum';
   if (c === 'PERMISSION') return 'permission';
@@ -129,8 +134,36 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
   return d.state !== 'finished' && (!d.size || d.size <= 0);
 }
 
-/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. */
+/**
+ * True while a download is turning its sound into an MP3 or an Opus file: from the moment its parts are in, until the
+ * engine has the finished file. The whole stretch says what is being made ("Making MP3…", "Making the Opus file…"), so
+ * the row never falls back to a bare "Finishing" in the middle. The name keeps its old spelling.
+ */
+export function isMakingMp3(d: DownloadSnapshot): boolean {
+  return d.state === 'verifying' && !!d.audioConvert && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
+}
+
+/** The lead of a converting row: the Opus rewrap is not an MP3 and must not say so. */
+export function makingLead(d: DownloadSnapshot): string {
+  return d.audioConvert?.format === 'opus' ? audioCopy.makingOpus : audioCopy.makingMp3;
+}
+
+/** The engine's mark for "the file is in place, waiting for the engine to take it" (thousandths). */
+const MUX_DONE = 1000;
+
+/**
+ * How far an MP3 conversion is, 0 to 1, or null when there is no real number yet (the conversion has not reported, or
+ * it is done and the engine is taking the file). The engine reports thousandths for the whole conversion: the decode
+ * and encode, then the copy out of app storage; 1000 means the file is in place.
+ */
+export function audioConvertFraction(d: DownloadSnapshot): number | null {
+  if (!isMakingMp3(d)) return null;
+  return typeof d.muxProgress === 'number' && d.muxProgress >= 0 && d.muxProgress < MUX_DONE ? d.muxProgress / 1000 : null;
+}
+
+/** Bar mode: indeterminate while resolving, finishing, or downloading a file of unknown size. A conversion with a real percent is not. */
 export function isIndeterminate(d: DownloadSnapshot): boolean {
+  if (audioConvertFraction(d) !== null) return false;
   return d.state === 'resolving' || d.state === 'verifying' || (d.state === 'downloading' && isSizeUnknown(d));
 }
 
@@ -141,13 +174,15 @@ export function downloadProgressLabel(d: DownloadSnapshot): string {
     const known = d.size && d.size > 0 ? d.size : d.downloaded;
     return known > 0 ? `done, ${formatBytes(known)}` : 'done';
   }
-  if (isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
+  if (audioConvertFraction(d) === null && isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
   return `${Math.round(downloadProgress(d) * 100)} percent`;
 }
 
 /** 0 to 1. Unknown size reads as 0; check `isSizeUnknown` and show an indeterminate bar instead. */
 export function downloadProgress(d: DownloadSnapshot): number {
   if (d.state === 'finished') return 1;
+  const converting = audioConvertFraction(d);
+  if (converting !== null) return converting;
   if (!d.size || d.size <= 0) return 0;
   return Math.min(1, Math.max(0, d.downloaded / d.size));
 }
@@ -231,7 +266,14 @@ export function downloadStatus(
   d: DownloadSnapshot,
   etaLabel?: string,
   ctx: BlockContext = {},
-  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number } = {},
+  opts: {
+    speedHold?: boolean;
+    shortAmount?: boolean | ((fullChars: number) => boolean);
+    quietMs?: number;
+    rootName?: string;
+    /** The job that owns a debrid child: its service for "Getting a fresh link from TorBox", and the title of the stop when it stopped. */
+    debrid?: { service: DebridService; stoppedTitle?: string | null } | null;
+  } = {},
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
   const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
@@ -267,12 +309,28 @@ export function downloadStatus(
       if (d.pausedBy === 'storage_unavailable') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
       return held(reasonFor(d.pausedBy, ctx)?.short ?? 'Paused', 'muted');
     }
-    case 'verifying':
-      return mk('Finishing', 'muted', null, d.size && d.size > 0 ? formatBytes(d.size) : '—', 'size');
+    case 'verifying': {
+      // A conversion (MP3 or Opus) says so for its whole length. The percent shows once the conversion has reported one; before
+      // that, and when the number is unknown, the bar loops with no number. Only the last moment, with the file in
+      // place and the engine about to take it, says Finishing.
+      const size = d.size && d.size > 0 ? formatBytes(d.size) : '—';
+      if (isMakingMp3(d)) {
+        const converting = audioConvertFraction(d);
+        return mk(makingLead(d), 'muted', converting === null ? null : Math.floor(Math.round(converting * 1000) / 10), size, 'size');
+      }
+      return mk('Finishing', 'muted', null, size, 'size');
+    }
     case 'finished':
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
+      if (d.sortFallback) {
+        const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
+        const lead = sortByTypeCopy.transferRow.savedToRoot(rootLeaf);
+        return d.size ? mk(lead, 'accent', null, formatBytes(d.size), 'size') : mk(lead, 'accent', null);
+      }
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
+      // A debrid link is renewed by its job, so there is never a link to paste: the job's own words, or the job's stop.
+      if (d.debridJobId) return held(opts.debrid?.stoppedTitle || debridRowCopy.freshLink(opts.debrid?.service ?? null), opts.debrid?.stoppedTitle ? 'danger' : 'muted');
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
       return held(
         d.error?.code === 'AUTH_REQUIRED'
@@ -317,7 +375,9 @@ export function smoothDownloadsSpeed(
 function errorLine(d: DownloadSnapshot): string {
   switch (errorKind(d.error?.code, d.error?.httpStatus)) {
     case 'fileChanged':
-      return 'The file changed on the server · Restart';
+      return 'That link points to a different file · Start over';
+    case 'changedWhileDownloading':
+      return 'The file changed on the server while downloading · Download again';
     case 'notAFile':
       return 'This link opens a web page, not a file';
     case 'checksum':
@@ -354,6 +414,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
+  if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
   if (d.state === 'needs_link' && d.error?.code === 'LINK_REFUSED') return offersFreshLink(d) ? VIDEO_SITES_UPDATE_TEXT : LINK_REFUSED_TEXT;
   if (d.state === 'error') {
@@ -371,13 +432,14 @@ const A = {
   resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: 'Resume anyway' },
   resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
   retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
-  restart: { kind: 'restart', icon: 'retry', label: 'Restart' },
+  restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
   downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
+  debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
   pickFolder: { kind: 'pickFolder', icon: 'folder', label: 'Pick folder again' },
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
@@ -386,6 +448,8 @@ const A = {
 
 /** Every action that makes sense now, the most useful first. The card shows the first; the sheet shows all. */
 export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): DownloadAction[] {
+  // A debrid file never takes a pasted link: its job gets a fresh one from the service.
+  if (d.debridJobId && needsFreshDebridLink(d)) return [A.debridFresh];
   switch (d.state) {
     case 'downloading':
     case 'queued':
@@ -413,6 +477,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
           return [A.restart];
+        // The finished file is kept but can't be trusted, so it is never offered to open.
+        case 'changedWhileDownloading':
+          return [A.downloadAgain];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':
@@ -439,8 +506,14 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
   }
 }
 
-/** True when the sheet should ask for a new link (the link expired, or the site wants a sign-in again). */
+/** A debrid file whose link stopped working: waiting for one, or refused after the job gave up on it. */
+function needsFreshDebridLink(d: DownloadSnapshot): boolean {
+  return d.state === 'needs_link' || (d.state === 'error' && ['authRequired', 'linkRefused'].includes(errorKind(d.error?.code, d.error?.httpStatus)));
+}
+
+/** True when the sheet should ask for a new link (the link expired, or the site wants a sign-in again). A debrid file never does. */
 export function needsNewLink(d: DownloadSnapshot): boolean {
+  if (d.debridJobId) return false;
   return d.state === 'needs_link' || (d.state === 'error' && ['authRequired', 'linkRefused'].includes(errorKind(d.error?.code, d.error?.httpStatus)));
 }
 
@@ -525,6 +598,8 @@ export const SHARE_FAILED_TEXT = "Couldn't share this file.";
 
 /** What the page says when a tap copies the link. */
 export const LINK_COPIED_TEXT = 'Link copied';
+/** A debrid link belongs to the user's account and expires, so Source has nothing to copy. */
+export const LINK_PRIVATE_TEXT = 'This link is private to your account';
 /** The one-line hint under the progress card while a download that can't resume is running. */
 export const CANT_RESUME_HINT = "This server can't resume. Pausing starts over.";
 
@@ -552,6 +627,12 @@ export const whyCopy = {
   waitingTitle: 'Why it stopped',
   torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
   torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
+  /** Peers are known but none has answered yet. */
+  torrentNoneReached: (found: number) =>
+    `Maglev found ${found.toLocaleString('en-US')} ${found === 1 ? 'peer' : 'peers'} but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.`,
+  /** Peers are connected but none has sent anything yet. */
+  torrentConnectedNoData: (n: number) =>
+    `Connected to ${n} ${n === 1 ? 'peer' : 'peers'}, waiting for one to send data. Peers often make a newcomer wait a little.`,
   torrentWaiting: (quiet: string) => `No data for ${quiet}. The peers it had stopped sending. Maglev keeps looking.`,
   stopsWaiting: (limit: string) => ` After ${limit} with no one sharing, it stops waiting.`,
   /** A torrent that has no file list yet. */
@@ -629,6 +710,12 @@ export interface TorrentWhyInput {
   peerTimeoutMins: number;
 }
 
+/** After a minute with nobody reached, "connecting to them" is no longer the honest sentence. */
+const NONE_REACHED_AFTER_MS = 60_000;
+function quietLong(ms: number): boolean {
+  return ms >= NONE_REACHED_AFTER_MS;
+}
+
 /** The torrent page's block. */
 export function torrentWhy(i: TorrentWhyInput): WhyModel {
   const L = whyCopy.labels;
@@ -642,7 +729,14 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
     return {
       kind: 'connecting',
       title: whyCopy.connectingTitle,
-      sentence: i.peersTotal === 0 ? whyCopy.torrentNoPeers : whyCopy.torrentConnecting,
+      sentence:
+        i.peersTotal === 0
+          ? whyCopy.torrentNoPeers
+          : i.peersConnected > 0
+            ? whyCopy.torrentConnectedNoData(i.peersConnected)
+            : i.peersTotal != null && quietLong(i.quietMs)
+              ? whyCopy.torrentNoneReached(i.peersTotal)
+              : whyCopy.torrentConnecting,
       stats,
       askTrackers: true,
     };

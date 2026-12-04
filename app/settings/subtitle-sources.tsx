@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { EmptyBlock, SectionHeader } from '../../components/ui';
@@ -13,6 +13,9 @@ import { listSubtitleEntries } from '../../utils/lists/store';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { relativeTime } from '../../utils/feeds';
 import { SUBTITLE_PROVIDERS } from '../../utils/subtitles/providers';
+import { useOpenSubtitlesPrefs } from '../../utils/subtitles/opensubtitlesApp';
+import { openSubtitlesStatus } from '../../utils/subtitles/opensubtitlesPrefs';
+import { ID as OPENSUBTITLES_ID } from '../../utils/subtitles/providers/opensubtitles';
 import { withSourceEnabled } from '../../utils/subtitles/prefs';
 import { TURNED_OFF_BY_MAGLEV } from '../../utils/subtitles/copy';
 import { sourceRows, type SourceRow } from '../../utils/subtitleSettings';
@@ -24,13 +27,18 @@ const copy = subtitleSettingsCopy.sources;
 export default function SubtitleSourcesSettings() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const router = useRouter();
   const [sub, patch] = useSubtitleSettings();
   const [listPrefs] = useListPrefs();
+  const osPrefs = useOpenSubtitlesPrefs();
   const [openId, setOpenId] = useState<string | null>(null);
 
   // A new source list changes mirrors and which sources are turned off.
   const listsVersion = useListsVersion();
-  const rows = useMemo(() => sourceRows(SUBTITLE_PROVIDERS, sub, listSubtitleEntries()), [sub, listsVersion]);
+  const rows = useMemo(
+    () => sourceRows(SUBTITLE_PROVIDERS, sub, listSubtitleEntries(), osPrefs.hasKey),
+    [sub, listsVersion, osPrefs.hasKey],
+  );
   const onList = rows.filter((r) => r.on);
   const offList = rows.filter((r) => !r.on);
   const open = rows.find((r) => r.id === openId) ?? null;
@@ -39,10 +47,16 @@ export default function SubtitleSourcesSettings() {
   const listLine = listPrefs.appliedSerial > 0 && stamp ? listsCopy.sources.updated(relativeTime(stamp)) : listsCopy.sources.builtIn;
 
   const setEnabled = (id: string, on: boolean) => patch({ sourceEnabled: withSourceEnabled(sub, id, on) });
-  const note = (r: SourceRow): { text: string; tone: 'normal' | 'warning' } =>
-    r.turnedOff
-      ? { text: r.turnedOff.note ? listsCopy.providers.turnedOffWithNote(r.turnedOff.note) : TURNED_OFF_BY_MAGLEV, tone: 'warning' }
-      : { text: `${r.matches} · ${r.languages}`, tone: 'normal' };
+  const note = (r: SourceRow): { text: string; tone: 'normal' | 'warning' | 'danger' } => {
+    if (r.turnedOff) {
+      return { text: r.turnedOff.note ? listsCopy.providers.turnedOffWithNote(r.turnedOff.note) : TURNED_OFF_BY_MAGLEV, tone: 'warning' };
+    }
+    if (r.id === OPENSUBTITLES_ID) {
+      const st = openSubtitlesStatus(osPrefs, r.on, Date.now());
+      return { text: st.line, tone: st.tone };
+    }
+    return { text: `${r.matches} · ${r.languages}`, tone: 'normal' };
+  };
 
   const renderRow = (r: SourceRow, i: number) => {
     const n = note(r);
@@ -56,7 +70,7 @@ export default function SubtitleSourcesSettings() {
         first={i === 0}
         locked={!!r.turnedOff}
         toggleLabel={copy.toggle(r.name)}
-        onOpen={() => setOpenId(r.id)}
+        onOpen={() => (r.id === OPENSUBTITLES_ID ? router.push('/settings/opensubtitles' as never) : setOpenId(r.id))}
         onToggle={(on) => setEnabled(r.id, on)}
       />
     );

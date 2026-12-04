@@ -3,7 +3,7 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
-import type { BrowserPageEvent, FoundItem } from 'maglev-engine';
+import type { BrowserBlockedPageEvent, BrowserPageEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
 
@@ -20,9 +20,12 @@ export type TabData = {
   notes: Set<string>;
   // The "Maglev found N files" hint: once per page load.
   hint: FoundHintState;
+  // A main-frame load the filter lists blocked as a page, or the first engine that never came: the blocked page covers
+  // the empty page under it until the tab goes elsewhere.
+  blockedPage: BrowserBlockedPageEvent | null;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle' });
+const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */

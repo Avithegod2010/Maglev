@@ -103,8 +103,9 @@ async function main() {
     check('remove settled once the engine list lacks the row', settlePending(rm, [a, b], 1300, T).c === undefined);
     const rs = beginPending(EMPTY_PENDING, ['b'], 'resume', 5, 1000);
     check('resume held while the engine still says PAUSED', settlePending(rs, [a, b, c], 1200, T) === rs);
-    check('resume settled once the engine leaves PAUSED (any state)', settlePending(rs, [a, row('b', 'QUEUED'), c], 1300, T).b === undefined);
-    check('resume settled on ERROR too (the engine answered)', settlePending(rs, [a, row('b', 'ERROR'), c], 1300, T).b === undefined);
+    const rsOk = confirmGroup(rs, 5);
+    check('resume settled once the engine leaves PAUSED (any state)', settlePending(rsOk, [a, row('b', 'QUEUED'), c], 1300, T).b === undefined);
+    check('resume settled on ERROR too (the engine answered)', settlePending(rsOk, [a, row('b', 'ERROR'), c], 1300, T).b === undefined);
     check('pause/resume entry dropped when the torrent is gone', settlePending(m, [b, c], 1300, T).a === undefined);
   }
 

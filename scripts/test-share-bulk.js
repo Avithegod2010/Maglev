@@ -5,7 +5,7 @@ const assert = require('assert');
 
 async function main() {
   const { parsePackedShare, setShareQueue, takeNextShared, sharedWaiting } = await import('../utils/shareQueue.ts');
-  const { bulkSummary } = await import('../utils/bulkSummary.ts');
+  const { bulkSummary, selectionKey, splitSelection } = await import('../utils/bulkSummary.ts');
 
   const a = 'content://x/a.torrent';
   const b = 'content://x/b one.torrent';
@@ -26,6 +26,8 @@ async function main() {
   assert.strictEqual(bulkSummary('Paused', [true, true]), null);
   assert.strictEqual(bulkSummary('Deleted', [false, false]), "Couldn't delete 2.");
   assert.strictEqual(bulkSummary('Resumed', []), null);
+  // A selection holds torrents (t:), link downloads (d:) and debrid jobs (b:), and the three id spaces never mix.
+  assert.deepStrictEqual(splitSelection([selectionKey('t', 'x'), selectionKey('d', 'x'), selectionKey('b', 'x'), 'bare']), { torrents: ['x', 'bare'], downloads: ['x'], debrid: ['x'] });
   console.log('share + bulk summary tests passed');
 }
 main().catch((e) => {

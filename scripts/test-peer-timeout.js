@@ -5,7 +5,6 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
-const { readPrivateDoc } = require('./lib/privateDocs');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
@@ -65,13 +64,13 @@ async function main() {
 
   console.log('settings row and search');
   const q = read('components/settings/QueueSection.tsx');
-  check('row label', /label="Stop waiting for peers after"/.test(q));
+  check('row label', /label="Give up on a stuck torrent after"/.test(q));
   check('options 10 min, 30 min, 1 hour, 6 hours, Never', ['10 min', '30 min', '1 hour', '6 hours', 'Never'].every((l) => q.includes(`label: '${l}'`)));
   check('row writes peerTimeoutMins', /peerTimeoutMins: v/.test(q));
-  const entry = SETTINGS_INDEX.find((x) => x.title === 'Stop waiting for peers after');
+  const entry = SETTINGS_INDEX.find((x) => x.title === 'Give up on a stuck torrent after');
   check('search entry exists on the speed page', !!entry && entry.page === 'speed');
   for (const kw of ['timeout', 'peers', 'stalled', 'stuck', 'waiting']) {
-    check(`searching "${kw}" finds it`, searchSettings(kw).some((r) => (r.entry ?? r).title === 'Stop waiting for peers after'));
+    check(`searching "${kw}" finds it`, searchSettings(kw).some((r) => (r.entry ?? r).title === 'Give up on a stuck torrent after'));
   }
 
   console.log('Rust wiring');
@@ -87,10 +86,6 @@ async function main() {
   check('Keep trying resets the stall clock', /m\.stalled_since_ms = None;/.test(eng2));
   check('snapshot exports stalled_secs', /pub stalled_secs: Option<i64>/.test(read('native/maglev-core/src/types.rs')));
   check('meta keeps stalled_since_ms in memory only (fresh window per process)', /#\[serde\(skip\)\]\s*pub stalled_since_ms: Option<i64>/.test(read('native/maglev-core/src/meta.rs')));
-  {
-    const contract = readPrivateDoc('NATIVE_CONTRACT.md');
-    if (contract !== null) check('contract section exists', /### 20\.1 Stop waiting for peers after/.test(contract));
-  }
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

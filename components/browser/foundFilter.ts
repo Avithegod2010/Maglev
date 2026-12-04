@@ -21,6 +21,19 @@ export const FILTER_LABEL: Record<FoundFilter, string> = {
 const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
+/** The most User-Agent candidates one item keeps. Matches the native side. */
+export const MAX_USER_AGENTS = 3;
+
+/** The newest list first (it already holds the older ones), then what we had; deduped and capped. */
+export function mergeUserAgents(incoming: readonly string[] | undefined, previous: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const u of [...(incoming ?? []), ...(previous ?? [])]) {
+    const t = typeof u === 'string' ? u.trim() : '';
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, MAX_USER_AGENTS);
+}
+
 /** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
 export function mergeFound(existing: readonly FoundItem[], incoming: readonly FoundItem[]): FoundItem[] {
   const indexById = new Map<string, number>();
@@ -31,9 +44,16 @@ export function mergeFound(existing: readonly FoundItem[], incoming: readonly Fo
     if (idx !== undefined) {
       const prev = next[idx];
       const referer = prev.referer ?? item.referer;
-      const userAgent = prev.userAgent ?? item.userAgent;
-      if (referer !== prev.referer || userAgent !== prev.userAgent) {
-        next[idx] = { ...prev, ...(referer !== undefined ? { referer } : {}), ...(userAgent !== undefined ? { userAgent } : {}) };
+      const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
+      const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
+      const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
+      if (referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+        next[idx] = {
+          ...prev,
+          ...(referer !== undefined ? { referer } : {}),
+          ...(userAgent !== undefined ? { userAgent } : {}),
+          ...(userAgents.length ? { userAgents } : {}),
+        };
       }
       continue;
     }

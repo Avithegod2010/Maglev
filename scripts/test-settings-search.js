@@ -42,7 +42,7 @@ async function main() {
   );
   const indexedPages = new Set(SETTINGS_INDEX.map((e) => e.page));
 
-  for (const e of SETTINGS_INDEX) {
+  for (const e of SETTINGS_INDEX.filter((x) => !x.route)) {
     const file = `app/settings/${e.page}.tsx`;
     check(
       `entry "${e.id}" page file ${file} exists`,
@@ -330,7 +330,7 @@ async function main() {
   );
   check(
     "synonym: 'start on boot' finds resume after restart",
-    top("start on boot", 3).includes("power-resume-restart"),
+    top("start on boot", 3).includes("downloads-resume-restart"),
     top("start on boot", 3).join(","),
   );
   check(
@@ -475,6 +475,7 @@ async function main() {
     "Hide from gallery",
     "Offer to download copied links",
     "Parts per download",
+    "Video stream chunks at once",
     "Retry failed downloads",
     "Keep trying",
     "Read the licence",
@@ -501,6 +502,77 @@ async function main() {
       top(q, 3).join(","),
     );
   }
+
+  // The 1.3 audit: queries that used to land on the wrong row or on nothing, each with the row that must come first.
+  for (const [q, id] of [
+    ["update", "updates-check"],
+    ["incognito", "browser-private-browsing"],
+    ["sign out", "video-sites-sign-in"],
+    ["log out", "video-sites-sign-in"],
+    ["background", "notifications-progress"],
+    ["stop seeding", "speed-share-for"],
+    ["stop uploading", "speed-share-for"],
+    ["language app", "subtitles-languages"],
+    ["sound quality", "video-sites-audio-quality"],
+    ["audio quality", "video-sites-audio-quality"],
+    ["mp3", "video-sites-audio-format"],
+    ["format", "video-sites-audio-format"],
+    ["stats", "stats-open"],
+    ["clear cookies", "browser-clear-data"],
+    ["cookies", "browser-block-cookies"],
+    ["change link", "tips-open"],
+    ["expired link", "tips-open"],
+    ["sort downloads", "storage-sort-by-type"],
+    ["organise files", "storage-sort-by-type"],
+    ["best quality", "video-sites-quality"],
+    ["ask each time", "video-sites-quality"],
+    ["always ask", "video-sites-quality"],
+    ["preferred quality", "video-sites-quality"],
+    ["vibrate", "notifications-finished"],
+    ["auto retry", "downloads-retry"],
+    ["folder", "storage-folder"],
+    ["where do downloads go", "storage-folder"],
+    ["sign in", "video-sites-sign-in"],
+    ["how many at once", "speed-active-downloads"],
+    ["port", "network-port"],
+    ["cookies.txt", "video-sites-sign-in-other"],
+    ["download saves", "video-sites-type"],
+    ["site choices", "browser-keep-private-site-choices"],
+    ["video site reader", "video-sites-helper"],
+    ["yt-dlp", "video-sites-helper"],
+    ["youtube not working", "video-sites-keep-working"],
+    ["block listed ips", "network-ip-blocklist"],
+    ["clear site checks", "search-clear-checks"],
+    ["stop waiting for peers", "speed-peer-timeout"],
+  ]) {
+    check(`audit: '${q}' finds ${id} first`, top(q, 1)[0] === id, top(q, 3).join(","));
+  }
+  const typo = searchSettings("downlaod")[0];
+  check("audit: 'downlaod' finds a row with download in its title", !!typo && /download/i.test(typo.title), typo && typo.title);
+  // Two words, one of them weak: the other word alone qualifies; two strong words still both need to match.
+  check("audit: 'dark zzzz' still finds nothing", searchSettings("dark zzzz").length === 0);
+
+  // Moved, renamed and merged rows: the index points at the page that shows them, under the visible label.
+  for (const [id, page, title] of [
+    ["video-sites-keep-working", "video-sites", "Keep video sites working"],
+    ["video-sites-update-mobile", "video-sites", "Update on mobile data"],
+    ["video-sites-helper", "video-sites", "Video site helper"],
+    ["video-sites-type", "video-sites", "Save as"],
+    ["browser-hide-small", "browser-more", "Hide small files in Find videos"],
+    ["browser-https-first", "browser-more", "Try https first"],
+    ["browser-keep-private-site-choices", "browser-privacy", "Keep pop-up and ad choices from private tabs"],
+  ]) {
+    const entry = SETTINGS_INDEX.find((x) => x.id === id);
+    check(`entry ${id} is "${title}" on ${page}`, !!entry && entry.page === page && entry.title === title, entry && `${entry.page} / ${entry.title}`);
+  }
+  check("the Browser hub entries for the removed pages are gone", !SETTINGS_INDEX.some((x) => x.id === "browser-hub-media" || x.id === "browser-hub-advanced"));
+  check("the removed browser pages have no file", !exists("app/settings/browser-media.tsx") && !exists("app/settings/browser-advanced.tsx") && exists("app/settings/browser-more.tsx"));
+  check(
+    "Private browsing: the site-choices row sits right under it and is greyed out while it is off",
+    /historyCopy\.settings\.private\}[\s\S]{0,400}historyCopy\.settings\.keepSiteChoices\}[\s\S]{0,300}disabled=\{!prefs\.privateBrowsing\}/.test(read("app/settings/browser-privacy.tsx")),
+  );
+  const home = read("app/(tabs)/settings.tsx");
+  check("Settings home: Browser has its own icon and sits outside Network and power", /icon: 'browser', title: 'Browser'/.test(home) && !/networkRows[\s\S]{0,400}title: 'Browser'/.test(home));
 
   if (failed > 0) {
     console.error(`\n${failed} check(s) failed`);

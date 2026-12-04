@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FlatList, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineActions } from '../../context/EngineContext';
+import { useEngineActions, useTapView } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatProgressPercent, formatSpeed } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl } from '../../components/ui';
+import { Banner, Button, Dialog, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl, TextField } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -40,6 +40,7 @@ import {
   FILE_HEALTH_INITIAL,
   fileHealthBanner,
   fileHealthStep,
+  folderChoiceDialog,
   healthBannerFor,
   type BannerButtonId,
   type HealthBanner,
@@ -61,7 +62,9 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { banners, empty, notices, playCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
+import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
 
@@ -95,6 +98,9 @@ function useMachine<S, E, F>(
   return [state, send];
 }
 
+/** How long after a failed Resume on this screen a Needs your choice state still counts as its answer (two polls). */
+const RESUME_INVITES_CHOICE_MS = 5000;
+
 const TABS = [
   { value: 'files', label: 'Files' },
   { value: 'peers', label: 'Peers' },
@@ -109,8 +115,9 @@ interface Notice {
 
 export default function TorrentDetailScreen() {
   const { colors } = useTheme();
+  const { settings } = useSettings();
   // Compact or Detailed, from Settings > Appearance > Download page.
-  const compact = useSettings().settings.appearance.telemetryDensity === 'COMPACT';
+  const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -137,6 +144,8 @@ export default function TorrentDetailScreen() {
   const [prioTarget, setPrioTarget] = useState<number[] | null>(null);
   const [prioError, setPrioError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Set<number> | null>(null);
+  const [fileQuery, setFileQuery] = useState('');
+  const deferredFileQuery = useDeferredValue(fileQuery);
   const [limitOpen, setLimitOpen] = useState(false);
   const [limitPending, setLimitPending] = useState<TorrentLimits | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -185,7 +194,7 @@ export default function TorrentDetailScreen() {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
                 send({ type: 'NOTICE_SHOWN' });
               } else {
-                send({ type: 'RESULT_ERR', code: res.code, message: res.message });
+                send({ type: 'RESULT_ERR', code: res.code, message: res.debugMessage });
               }
             })
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
@@ -214,7 +223,7 @@ export default function TorrentDetailScreen() {
               .addTrackers(id, e.urls)
               .then((res) => {
                 if (res.ok) send({ type: 'OK', addedCount: res.added });
-                else send({ type: 'ERR', message: res.message || "Couldn't add the trackers." });
+                else send({ type: 'ERR', message: res.debugMessage || "Couldn't add the trackers." });
               })
               .catch(() => send({ type: 'ERR', message: "Couldn't add the trackers. Try again." }));
           } else {
@@ -226,7 +235,7 @@ export default function TorrentDetailScreen() {
                   setHiddenTrackers((h) => [...h, url]);
                   send({ type: 'OK' });
                 } else {
-                  send({ type: 'ERR', message: res.message || "Couldn't remove the tracker." });
+                  send({ type: 'ERR', message: res.debugMessage || "Couldn't remove the tracker." });
                 }
               })
               .catch(() => send({ type: 'ERR', message: "Couldn't remove the tracker." }));
@@ -247,8 +256,9 @@ export default function TorrentDetailScreen() {
           haptic(EFFECT_HAPTIC[e.style]);
           break;
         case 'pickFolder':
+          // Pick a folder opens the picker at the torrent's own folder, so the person starts from where its files are.
           maglevEngine
-            .pickFolder()
+            .pickFolder(detail?.snapshot.outputFolder ?? null)
             .then((picked) => send('cancelled' in picked ? { type: 'FOLDER_CANCELLED' } : { type: 'FOLDER_PICKED', dir: picked.uri }))
             .catch(() => send({ type: 'PICK_FAILED' }));
           break;
@@ -259,7 +269,7 @@ export default function TorrentDetailScreen() {
           }
           maglevEngine
             .resolveFiles(id, e.action, e.indices, e.dir)
-            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.message }))
+            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage }))
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
           break;
       }
@@ -291,6 +301,33 @@ export default function TorrentDetailScreen() {
   }, [id, healthTag, tick, sendFh]);
   const missingSet = useMemo(() => new Set(missingIdx), [missingIdx]);
 
+  // Needs your choice. The dialog opens only for something you did on this screen: opening a torrent that already needs a
+  // choice (also after adding it, or from its Choose folder button), or a Resume here that found its files gone. A check
+  // that finds a problem while you only look at the page (the file scan) changes the banner and the row, never opens it.
+  // It comes back after a picker you backed out of or a folder that was refused, and closes on Cancel or once the choice
+  // went through.
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const choiceAtOpen = useRef<boolean | null>(null);
+  const resumeTriedAt = useRef(0);
+  useEffect(() => {
+    if (choiceAtOpen.current === null && detail) {
+      const h = detail.snapshot.health;
+      choiceAtOpen.current = h === 'files_missing' || h === 'files_foreign';
+    }
+  }, [detail]);
+  useEffect(() => {
+    if (fh.kind === 'missing' || fh.kind === 'foreign') {
+      const invited = choiceAtOpen.current === true || Date.now() - resumeTriedAt.current < RESUME_INVITES_CHOICE_MS;
+      if (invited) {
+        choiceAtOpen.current = false;
+        resumeTriedAt.current = 0;
+        setChoiceOpen(true);
+      }
+    } else if (fh.kind === 'idle' || fh.kind === 'changed' || fh.kind === 'kept') {
+      setChoiceOpen(false);
+    }
+  }, [fh.kind]);
+
   // Tick once a second while the "Find more peers" cool-down is showing (in the menu, or on "Ask trackers again").
   useEffect(() => {
     if (retryUntil <= Date.now()) return;
@@ -313,6 +350,12 @@ export default function TorrentDetailScreen() {
   }, [detail]);
 
   const snap = detail?.snapshot ?? null;
+  // Pause/Resume follows the list row, which shows a tap at once. The polled snapshot can be up to a
+  // second behind, and a quick second tap on a stale button would send the same action again.
+  const tapView = useTapView(id);
+  const btn = tapView ?? snap;
+  const btnRunning =
+    tapView?.pendingAction === 'resume' || btn?.state === 'DOWNLOADING' || btn?.state === 'SEEDING' || btn?.state === 'QUEUED';
   const blockCtx = useLiveBlockContext();
   // Forget a hidden tracker once the engine no longer lists it.
   useEffect(() => {
@@ -383,6 +426,19 @@ export default function TorrentDetailScreen() {
     () => (detail ? detail.files.map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)) : []),
     [detail, pending],
   );
+  const visibleFiles = useMemo(() => filterTorrentFiles(files, deferredFileQuery), [files, deferredFileQuery]);
+  const hasFileQuery = deferredFileQuery.trim().length > 0;
+  // What is ticked is always on screen: First, Normal, Skip and Remove act on the selection, so a file the filter
+  // hides must not stay ticked, or Remove could delete a file the user can no longer see.
+  useEffect(() => {
+    setSelection((prev) => {
+      if (!prev) return prev;
+      const shown = new Set(visibleFiles.map((f) => f.index));
+      if ([...prev].every((i) => shown.has(i))) return prev;
+      const kept = new Set([...prev].filter((i) => shown.has(i)));
+      return kept.size === 0 ? null : kept;
+    });
+  }, [visibleFiles]);
 
   const goBack = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -392,6 +448,19 @@ export default function TorrentDetailScreen() {
   const applyPriority = useCallback(
     async (indices: number[], priority: FilePriority) => {
       if (!id) return;
+      // A finished file has nothing left to skip; only Remove can get rid of it. One already skipped isn't a change.
+      let blocked = 0;
+      if (priority === 'skip') {
+        const finished = new Set(files.filter((f) => f.length > 0 && f.progressBytes >= f.length && f.priority !== 'skip').map((f) => f.index));
+        blocked = indices.filter((i) => finished.has(i)).length;
+        if (blocked === indices.length && blocked > 0) {
+          showNotice({ tone: 'info', text: notices.detail.finishedCantSkip });
+          setPrioTarget(null);
+          setSelection(null);
+          return;
+        }
+        if (blocked > 0) indices = indices.filter((i) => !finished.has(i));
+      }
       const chosen = new Set(indices);
       const next = files.map((f) => ({ index: f.index, priority: chosen.has(f.index) ? priority : f.priority }));
       if (next.every((e) => e.priority === 'skip')) {
@@ -402,6 +471,10 @@ export default function TorrentDetailScreen() {
         return;
       }
       haptic('select');
+      if (blocked > 0) {
+        const done = indices.filter((i) => files.find((f) => f.index === i)?.priority !== 'skip').length;
+        showNotice({ tone: 'info', text: notices.detail.skippedSome(done) });
+      }
       setPrioError(null);
       setPrioTarget(null);
       setSelection(null);
@@ -413,7 +486,7 @@ export default function TorrentDetailScreen() {
           for (const i of indices) delete rest[i];
           return rest;
         });
-        showNotice({ tone: 'danger', text: res.message || notices.detail.priorityFailed });
+        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.priorityFailed });
       }
     },
     [files, id, prioTarget, showNotice],
@@ -462,7 +535,7 @@ export default function TorrentDetailScreen() {
       setRetryUntil(Date.now() + res.retryAfterSecs * 1000);
       showNotice({ tone: 'info', text: notices.detail.retryIn(res.retryAfterSecs) });
     } else {
-      showNotice({ tone: 'danger', text: res.message || notices.detail.peersFailed });
+      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.peersFailed });
     }
   }, [id, showNotice]);
 
@@ -499,7 +572,7 @@ export default function TorrentDetailScreen() {
       haptic('done');
       setSavedTorrent({ path: res.path, name: res.name, folder: res.folder });
     } else {
-      showNotice({ tone: 'danger', text: res.message || notices.detail.torrentSaveFailed });
+      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
     }
   }, [id, showNotice]);
 
@@ -510,7 +583,7 @@ export default function TorrentDetailScreen() {
       const res = await maglevEngine.setTorrentLimits(id, next);
       if (!res.ok) {
         setLimitPending(null);
-        showNotice({ tone: 'danger', text: res.message || notices.detail.limitFailed });
+        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.limitFailed });
       }
     },
     [id, showNotice],
@@ -527,7 +600,7 @@ export default function TorrentDetailScreen() {
           setMoveOpen(false);
           showNotice({ tone: 'info', text: notices.detail.moving });
         } else {
-          setMoveError(moveFailure(res.code, res.message));
+          setMoveError(moveFailure(res.code, res.debugMessage));
           haptic('fail');
         }
       } finally {
@@ -553,7 +626,7 @@ export default function TorrentDetailScreen() {
     setFixOpen(false);
     if (!id) return;
     const res = await maglevEngine.recheck(id);
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.message });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
   }, [id, showNotice]);
 
   // Free up space opens the list of finished downloads, largest first.
@@ -577,7 +650,7 @@ export default function TorrentDetailScreen() {
     setMoreOpen(false);
     if (!id) return;
     const res = await maglevEngine.openFolder(id);
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.detail.openFolderFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.openFolderFailed });
   }, [id, showNotice]);
 
   const handleDelete = useCallback(
@@ -598,31 +671,36 @@ export default function TorrentDetailScreen() {
   );
 
   const handlePlayPause = useCallback(async () => {
-    if (!id || !snap) return;
+    if (!id || !btn) return;
     haptic('tap');
-    const running = snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED';
-    const ok = running ? await pauseTorrent(id) : await resumeTorrent(id);
+    // A Resume that failed because files are gone (or are an earlier install's) puts the torrent in Needs your choice,
+    // and the dialog answers this tap. Any other failure leaves the dialog shut, even if a scan finds a problem soon after.
+    const ok = btnRunning
+      ? await pauseTorrent(id)
+      : await resumeTorrent(id, () => {
+          resumeTriedAt.current = Date.now();
+        });
     if (!ok) showNotice({ tone: 'danger', text: notices.detail.stateFailed });
-  }, [id, pauseTorrent, resumeTorrent, showNotice, snap]);
+  }, [id, pauseTorrent, resumeTorrent, showNotice, btn, btnRunning]);
 
   // Runs this torrent once although a rule (Wi-Fi only, battery, charger, schedule) paused it.
   const handleResumeAnyway = useCallback(async () => {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.detail.stateFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
   }, [id, showNotice]);
 
   const handleScanFiles = useCallback(async () => {
     const res = await maglevEngine.scanFileHealth();
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.message });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
   }, [showNotice]);
 
   const handleKeepTrying = useCallback(async () => {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.setHealth(id, '');
-    if (!res.ok) showNotice({ tone: 'danger', text: res.message || notices.common.retryFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
   }, [id, showNotice]);
 
   const handleBannerButton = useCallback(
@@ -699,19 +777,15 @@ export default function TorrentDetailScreen() {
         pausedBy: snap.pausedBy,
       }
     : null;
-  const ruleResume = snap?.state === 'PAUSED' && canResumeAnyway(snap.pausedBy, blockCtx);
+  const ruleResume = !btnRunning && btn?.state === 'PAUSED' && canResumeAnyway(btn.pausedBy, blockCtx);
   // A file health tag holds the torrent; the Recheck banner is the way out, not Resume.
   const heldByFiles = snap?.state === 'PAUSED' && isHeldByFiles(snap);
   const headerActions = snap ? (
     <>
       {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles ? null : (
         <IconButton
-          icon={
-            snap.state === 'ERROR' ? 'retry' : snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED' ? 'pause' : 'play'
-          }
-          accessibilityLabel={
-            snap.state === 'ERROR' ? 'Retry' : snap.state === 'DOWNLOADING' || snap.state === 'SEEDING' || snap.state === 'QUEUED' ? 'Pause' : 'Resume'
-          }
+          icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
+          accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
           onPress={ruleResume ? handleResumeAnyway : handlePlayPause}
         />
       )}
@@ -796,6 +870,7 @@ export default function TorrentDetailScreen() {
   const healthBanner: HealthBanner | null = fileHealthBanner(fh) ?? healthBannerFor(snap.health);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
   const busyButton = fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck' : null;
+  const choice = choiceOpen ? folderChoiceDialog(fh) : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
@@ -814,12 +889,22 @@ export default function TorrentDetailScreen() {
   const allDone = !moving && includedFiles.length > 0 && includedFiles.every((f) => f.progressBytes >= f.length);
   // Files deleted outside Maglev still read as complete until the banner's choice is made, and Open, Share and Open
   // folder would only fail. The file-health banner above is the way out.
-  const filesGone = snap.health === 'files_missing' || snap.pausedBy === 'files_missing';
+  const filesGone =
+    snap.health === 'files_missing' || snap.pausedBy === 'files_missing' || snap.health === 'files_foreign' || snap.pausedBy === 'files_foreign';
+
+  const openOldFolder = async () => {
+    try {
+      const res = await maglevEngine.openOldFolder(id);
+      if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
+    } catch {
+      showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
+    }
+  };
 
   const openSavedFolder = async () => {
     try {
       const res = await maglevEngine.openFolder(id);
-      if (!res.ok) showNotice({ tone: 'danger', text: res.message || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
     } catch {
       showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }
@@ -831,6 +916,15 @@ export default function TorrentDetailScreen() {
       <View style={styles.nameRow}>
         <LongName name={snap.name || 'Torrent'} heading testID="detail-name" />
       </View>
+      {snap.sortFallback && snap.sortedInto ? (
+        <View style={styles.block}>
+          <Banner
+            tone="info"
+            title={sortByTypeCopy.detailBanner.title(rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(snap.outputFolder)))}
+            body={sortByTypeCopy.detailBanner.body(snap.sortedInto)}
+          />
+        </View>
+      ) : null}
       {notice ? (
         <View style={styles.block}>
           <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />
@@ -965,6 +1059,13 @@ export default function TorrentDetailScreen() {
         </View>
       ) : null}
 
+      {snap.oldFolder ? (
+        <View style={[styles.block, { gap: spacing.sm }]}>
+          <Text style={styles.muted}>{`The old files are still in ${friendlyPath(snap.oldFolder)}.`}</Text>
+          <Button label="Open folder" icon="folder" variant="secondary" onPress={() => void openOldFolder()} />
+        </View>
+      ) : null}
+
       {snap.outputFolder ? (
         <View style={styles.block}>
           <ListRow
@@ -1011,6 +1112,40 @@ export default function TorrentDetailScreen() {
       <View style={styles.tabs}>
         <SegmentedControl options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
       </View>
+      {tab === 'files' && files.length > 1 ? (
+        <View style={styles.filterBlock}>
+          <TextField
+            leadingIcon="search"
+            clearable
+            clearLabel={addTorrentFilterCopy.clear}
+            size="lg"
+            mono
+            value={fileQuery}
+            onChangeText={setFileQuery}
+            placeholder={addTorrentFilterCopy.placeholder}
+            returnKeyType="search"
+            accessibilityLabel={addTorrentFilterCopy.label}
+            testID="detail-file-filter"
+          />
+          {hasFileQuery ? (
+            <View style={styles.filterRow}>
+              <Text style={styles.muted}>
+                {visibleFiles.length} {visibleFiles.length === 1 ? addTorrentFilterCopy.match : addTorrentFilterCopy.matches}
+              </Text>
+              <Button
+                label={addTorrentFilterCopy.selectThese}
+                variant="ghost"
+                disabled={visibleFiles.length === 0 || visibleSelectionFlags(selection ?? new Set(), visibleFiles).allVisibleSelected}
+                accessibilityLabel={addTorrentFilterCopy.selectAllMatching}
+                onPress={() => {
+                  haptic('select');
+                  setSelection((prev) => selectVisibleFiles(prev ?? new Set(), visibleFiles));
+                }}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {tab === 'trackers' ? (
         <View style={styles.block}>
           <Button
@@ -1027,6 +1162,15 @@ export default function TorrentDetailScreen() {
   );
 
   const emptyFor = (): React.ReactElement | null => {
+    if (tab === 'files' && hasFileQuery && files.length > 0)
+      return (
+        <EmptyBlock
+          icon="search"
+          title={empty.detail.noMatchingFiles.title}
+          body={empty.detail.noMatchingFiles.body}
+          secondary={{ label: addTorrentFilterCopy.clearButton, onPress: () => setFileQuery('') }}
+        />
+      );
     if (tab === 'files')
       return <EmptyBlock icon="file" title={empty.detail.noFiles.title} body={empty.detail.noFiles.body} />;
     if (tab === 'peers' && snap && snap.peersLive > 0)
@@ -1038,7 +1182,7 @@ export default function TorrentDetailScreen() {
     return null;
   };
 
-  const data: unknown[] = tab === 'files' ? files : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
+  const data: readonly unknown[] = tab === 'files' ? visibleFiles : tab === 'peers' ? detail.peers : tab === 'trackers' ? trackers : [];
   // Peers and trackers can repeat (one address on two ports lists twice; a tracker can be added twice). Each row's key is
   // its address or URL plus how many times that value appeared earlier in the list: stable, never the render index.
   const rowKeys = new Map<unknown, string>();
@@ -1095,13 +1239,25 @@ export default function TorrentDetailScreen() {
           <View style={styles.selectHead}>
             <IconButton icon="close" accessibilityLabel="Stop selecting" onPress={() => setSelection(null)} />
             <Text style={styles.selectCount}>{selection.size} selected</Text>
-            <Button
-              label={selection.size === files.length ? 'Select none' : 'Select all'}
-              variant="ghost"
-              onPress={() =>
-                setSelection(selection.size === files.length ? null : new Set(files.map((f) => f.index)))
-              }
-            />
+            {(() => {
+              // With a filter, Select all and Select none act on the files that match, like on Add torrent.
+              const allShown = visibleSelectionFlags(selection, visibleFiles).allVisibleSelected;
+              return (
+                <Button
+                  label={allShown ? 'Select none' : 'Select all'}
+                  variant="ghost"
+                  accessibilityLabel={
+                    hasFileQuery
+                      ? allShown ? addTorrentFilterCopy.deselectAllMatching : addTorrentFilterCopy.selectAllMatching
+                      : allShown ? addTorrentFilterCopy.deselectAll : addTorrentFilterCopy.selectAll
+                  }
+                  onPress={() => {
+                    const next = allShown ? deselectVisibleFiles(selection, visibleFiles) : selectVisibleFiles(selection, visibleFiles);
+                    setSelection(next.size === 0 ? null : next);
+                  }}
+                />
+              );
+            })()}
           </View>
           {/* The choices sit in the bar itself: no "Set priority" step and no sheet. Remove asks first. */}
           <View style={styles.selectActions} accessibilityRole="toolbar">
@@ -1124,6 +1280,24 @@ export default function TorrentDetailScreen() {
           </View>
         </View>
       ) : null}
+
+      <Dialog
+        visible={!!choice}
+        onClose={() => setChoiceOpen(false)}
+        title={choice?.title ?? ''}
+        icon="folder"
+        actions={
+          <>
+            {(choice?.buttons ?? []).map((b) => (
+              <Button key={b.id} label={b.label} variant={b.variant} fullWidth onPress={() => handleBannerButton(b.id)} />
+            ))}
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+          </>
+        }
+      >
+        <Text style={styles.muted}>{choice?.body}</Text>
+        {fh.error ? <Text style={styles.muted}>{fh.error}</Text> : null}
+      </Dialog>
 
       <PrioritySheet
         visible={!!prioTarget}
@@ -1315,6 +1489,8 @@ const makeStyles = (c: ThemeColors) =>
     limitRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     limitText: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     tabs: { marginBottom: spacing.md },
+    filterBlock: { marginBottom: spacing.md, gap: spacing.sm },
+    filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xxxl },
     loadingBar: { width: '60%' },
     selectBar: {

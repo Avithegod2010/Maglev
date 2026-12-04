@@ -23,7 +23,7 @@ The [pull request template](../.github/pull_request_template.md) has a section f
 
 1. **Name the rules it keeps.** Write the things that must stay true after your change, one per line: "A paused download never starts again on its own." A reviewer checks the code against these, not against your intentions. For a state change, link the model and name its invariants instead. The invariants are the rules.
 2. **Link the model**, if there is one, and say that `npm run models` passes.
-3. **List the checks you ran, with their output.** Paste the lines that matter: the pass count, and the check that covers your change. "Tests pass" on its own can't be checked. [Testing](testing.md) says which checks to run for each part of the app. `npm run check` runs what CI runs, one line per check. Also run `npm run check:refs`, and `npm run models` when you touched a model or a feature's states.
+3. **List the checks you ran, with their output.** Paste the lines that matter: the pass count, and the check that covers your change. "Tests pass" on its own can't be checked. [Testing](testing.md) says which checks to run for each part of the app. `npm run check` runs what CI runs, one line per check. Also run `npm run models` when you touched a model or a feature's states.
 4. **Give steps someone can repeat on a phone.** Numbered, each with what they should see. Name the phone or emulator and the Android version. If the steps need a particular link or file, give it, or say how to get one.
 5. **Show anything on screen.** Before and after screenshots, or a short recording. For a bug, put the debug log (Settings → About → Export debug log) under "How a reviewer can check it".
 
@@ -68,8 +68,6 @@ Each rule is something a reviewer can test, and the cause says which code to rea
 > ...
 > PASS  0.4s  test-blocks  Why a transfer is held: one copy table, banner order, overrides, per-item lines.
 > ...
-> $ npm run check:refs
-> No private references in lines added since origin/dev (9f495c5).
 > ```
 > The device steps below carry the proof for this fix: on `dev`, step 2 shows the download starting on mobile data.
 >

@@ -7,7 +7,7 @@ import org.json.JSONObject
 data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int)
 
 /** What one report from the page holds. */
-data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean)
+data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
 
 /**
  * The page scan: the script we inject and the parser for what it sends back.
@@ -19,6 +19,7 @@ object PageScan {
     const val MAX_REPORT_CHARS = 256 * 1024
     const val MAX_ENTRIES = 300
     const val MAX_URL_CHARS = 2048
+    const val MAX_UA_CHARS = 512
     private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link")
 
     /**
@@ -37,6 +38,8 @@ object PageScan {
   var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
   function post(o){ try { o.n = N; B.report(JSON.stringify(o)); } catch (e) {} }
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
+  // The UA this page was served to, reported once per page load. Frames of the page share it.
+  setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
   function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
   function push(list, u, t, w, h){
     if (!u || typeof u !== 'string') return;
@@ -111,20 +114,7 @@ object PageScan {
 })();
 """
 
-    /** Hides common ad containers. Injected only when ad blocking is on for the site. */
-    private val COSMETIC_JS = """
-(function(){
-  var id = '__mg_cosmetic';
-  if (document.getElementById(id)) return;
-  var s = document.createElement('style'); s.id = id;
-  s.textContent = 'ins.adsbygoogle,.adsbygoogle,[id^="google_ads_iframe"],[id^="div-gpt-ad"],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],.ad-banner,.ad-slot,.ad-container,.advertisement,#ad-banner,.adsbox{display:none!important}';
-  (document.head || document.documentElement).appendChild(s);
-})();
-"""
-
     fun scanScript(nonce: String): String = SCAN_JS.replace("%NONCE%", nonce)
-
-    val cosmeticScript: String get() = COSMETIC_JS
 
     /** Runs the scan again and resends everything (new items only reach JS; the tracker dedupes). */
     const val RESCAN_JS = "if (window.__maglevScanNow) window.__maglevScanNow(true);"
@@ -149,7 +139,8 @@ object PageScan {
                 out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0))))
             }
         }
-        return ScanReport(out, o.optBoolean("eme", false), o.optBoolean("blob", false))
+        val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
+        return ScanReport(out, o.optBoolean("eme", false), o.optBoolean("blob", false), ua)
     }
 
     /** Turns a scan entry into an item, or null when it doesn't qualify. */

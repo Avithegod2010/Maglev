@@ -2,34 +2,69 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
+import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { saveTo } from '../../constants/copy';
 import { Chip, TextField } from '../ui';
 import { friendlyPath } from '../settings/SettingsParts';
-import { saveFolder, subfolderName } from './saveTo';
+import { buildSavePreview } from '../../utils/sortDestination';
+import { saveFolder, saveRoot, subfolderName } from './saveTo';
+
+/** The folder a subfolder goes under, or null when the download folder is staged and a subfolder can't work. */
+export function useSaveRoot(): string | null {
+  const { defaultStoragePath } = useMaglevEngine();
+  const { settings } = useSettings();
+  return saveRoot(defaultStoragePath, settings.downloadFolder);
+}
 
 /**
  * "Save to" for one download. The default folder, or a subfolder of the default root. The choice goes to
  * `startDownload` as `folder` and never touches the engine's target, so the next download is not affected.
  * `value` is null for the default folder, else the typed subfolder name.
  */
-export function SaveToChoice({ value, onChange, root, disabled }: { value: string | null; onChange: (next: string | null) => void; root: string; disabled?: boolean }) {
+export function SaveToChoice({
+  value,
+  onChange,
+  root,
+  previewFolder = null,
+  disabled,
+}: {
+  value: string | null;
+  onChange: (next: string | null) => void;
+  root: string | null;
+  previewFolder?: string | null;
+  disabled?: boolean;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { defaultStoragePath } = useMaglevEngine();
-  const folder = value != null ? saveFolder(root, value) : null;
-  const shown = friendlyPath(folder ?? (value != null ? root : defaultStoragePath));
+  const { defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { settings } = useSettings();
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const folder = value != null && root ? saveFolder(root, value) : null;
+  const canSub = root != null;
+  const preview = buildSavePreview({
+    sortEnabled: sortEnabled && value == null,
+    customFolderLabel: null,
+    isStagingRoot: settings.downloadFolder?.mode === 'staging',
+    previewFolder,
+    storageStatus,
+    rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
+  });
+  const shown = value != null ? friendlyPath(folder ?? root ?? '') : preview.destination;
+  const noteText = value != null ? saveTo.onlyThis : (preview.note ?? saveTo.onlyThis);
   return (
     <View style={styles.box}>
       <Text style={styles.meta}>{saveTo.title}</Text>
       <Text style={styles.dest} numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`${saveTo.title} ${shown}`}>
         {shown}
       </Text>
-      <View style={styles.chips} accessibilityRole="radiogroup">
-        <Chip label={saveTo.defaultFolder} role="radio" selected={value == null} disabled={disabled} onPress={() => onChange(null)} />
-        <Chip label={saveTo.subfolder} role="radio" selected={value != null} disabled={disabled} onPress={() => onChange(value ?? '')} />
-      </View>
-      {value != null ? (
+      {canSub ? (
+        <View style={styles.chips} accessibilityRole="radiogroup">
+          <Chip label={saveTo.defaultFolder} role="radio" selected={value == null} disabled={disabled} onPress={() => onChange(null)} />
+          <Chip label={saveTo.subfolder} role="radio" selected={value != null} disabled={disabled} onPress={() => onChange(value ?? '')} />
+        </View>
+      ) : null}
+      {value != null && canSub ? (
         <TextField
           onSurface
           value={value}
@@ -39,10 +74,11 @@ export function SaveToChoice({ value, onChange, root, disabled }: { value: strin
           placeholder={saveTo.namePlaceholder}
           mono
           maxLength={64}
+          error={folder == null ? saveTo.nameNeeded : undefined}
           accessibilityLabel={saveTo.namePlaceholder}
         />
       ) : null}
-      <Text style={styles.meta}>{saveTo.onlyThis}</Text>
+      <Text style={styles.meta}>{noteText}</Text>
     </View>
   );
 }

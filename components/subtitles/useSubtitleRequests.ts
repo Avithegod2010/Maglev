@@ -7,6 +7,9 @@ import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
 import { fileKind } from '../../utils/fileKind';
 import { enabledProviders } from '../../utils/subtitles/providers';
+import { openSubtitlesPrefs } from '../../utils/subtitles/opensubtitlesApp';
+import { isQuotaExhausted } from '../../utils/subtitles/opensubtitlesMachine';
+import { ID as OPENSUBTITLES_ID } from '../../utils/subtitles/providers/opensubtitles';
 import { effectiveLanguages } from '../../utils/subtitles/prefs';
 import { searchSubtitles, type SubtitleFile } from '../../utils/subtitles/search';
 import { hasExistingSubtitle } from '../../utils/subtitles/existing';
@@ -168,7 +171,12 @@ export function useSubtitleRequests(): void {
     const keys = Object.keys(reqs);
     if (keys.length === 0) return;
 
-    const providers = enabledProviders(sub, listSubtitleEntries());
+    const osState = openSubtitlesPrefs.get();
+    const providers = enabledProviders(sub, listSubtitleEntries()).filter((p) => {
+      if (p.id !== OPENSUBTITLES_ID) return true;
+      // Auto runs never burn OpenSubtitles's 5-20/day download allowance unless opted in and quota remains.
+      return osState.useForAuto && !isQuotaExhausted(osState, Date.now());
+    });
     const languages = effectiveLanguages(sub);
     const gate = { enabled: sub.enabled, providers: providers.length, autoOn: sub.autoNewVideos };
     // Turning Subtitles off, every source off, or automatic mode off aborts the runs at once.
@@ -312,8 +320,12 @@ export function useSubtitleRequests(): void {
             if (r === 'has-already') writeCard(ref, target, 'clear', languages[0]);
           } else {
             const code = saved.error.code;
-            if (code === 'limit') fail('limited');
-            else if (code === 'offline' || code === 'timeout' || code === 'error' || code === 'challenge') fail(onlineRef.current ? 'failed' : 'offline');
+            if (code === 'limit') {
+              if (provider.id === OPENSUBTITLES_ID) {
+                finish('needs-pick', tries);
+                writeCard(ref, target, 'needs-look', out.pick.candidate.language);
+              } else fail('limited');
+            } else if (code === 'offline' || code === 'timeout' || code === 'error' || code === 'challenge') fail(onlineRef.current ? 'failed' : 'offline');
             else {
               finish('needs-pick', tries);
               writeCard(ref, target, 'needs-look', out.pick.candidate.language);

@@ -25,7 +25,7 @@ const sugg = read('components/browser/HistorySuggestions.tsx');
 const copy = read('constants/copy.ts');
 
 console.log('recording');
-check('recordVisit is called from onPage', /onPage: \(id, e\) =>[\s\S]{0,1500}recordVisit\(/.test(browser));
+check('recordVisit is called from onPage', /onPage: \(id, e\) =>[\s\S]{0,2500}recordVisit\(/.test(browser));
 check('recordVisit is guarded by loading === false', /e\.loading === false[^)]*\)\s*\{[^}]*recordVisit\(/.test(browser));
 check('refused and crashed pages are never recorded', /!skipRecord\) \{[^}]*recordVisit/.test(browser) && /skipRecord = d\.crashed \|\| d\.refused != null/.test(browser) && /d\.refused = e\.reason/.test(browser) && /d\.crashed = true/.test(browser));
 check('recordVisit is called nowhere else', (browser.match(/recordVisit\(/g) || []).length === 1);
@@ -38,6 +38,12 @@ check('suggestions are capped at 6 and ask the store', /suggestHistory\(query, 6
 check('suggestions are debounced about 120 ms', /SUGGEST_DEBOUNCE_MS = 120/.test(sugg) && /setTimeout\([\s\S]{0,400}SUGGEST_DEBOUNCE_MS/.test(sugg));
 check('a tapped suggestion loads through go()', /onPick=\{[\s\S]{0,200}go\(u\)/.test(browser));
 check('typed text still goes through go(draft)', /go\(draft\)/.test(browser));
+
+console.log('copied-link row');
+check('the clipboard is read only when the bar opens, asking hasStringAsync first', /Clipboard\.hasStringAsync\(\)[\s\S]{0,200}Clipboard\.getStringAsync\(\)/.test(browser) && (browser.match(/Clipboard\.getStringAsync\(/g) || []).length === 1);
+check('the read is capped at 2000 characters and wrapped in try/catch', /clip\.length <= 2000/.test(browser) && /Clipboard\.hasStringAsync[\s\S]{0,600}catch/.test(browser));
+check('the copied row shows only while nothing is typed and goes through onPick', /!idle \|\| !clip/.test(sugg) && /pick: clip/.test(sugg) && /renderRow\(copiedItem\)/.test(sugg));
+check('the copied row reuses toBrowserUrl', /toBrowserUrl\(clip,/.test(sugg));
 
 console.log('settings');
 check('three history toggles', /prefs\.saveHistory/.test(settings) && /prefs\.suggestFromHistory/.test(settings) && /prefs\.clearHistoryOnClose/.test(settings));

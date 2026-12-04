@@ -9,7 +9,7 @@ export type TorrentState =
   | 'COMPLETED'
   | 'MOVING';
 
-import type { DownloadFolder } from './MaglevSettings.types.ts';
+import type { DownloadFolder, SortByTypeFolders, SortCategoryId } from './MaglevSettings.types.ts';
 
 export * from './MaglevSettings.types.ts';
 
@@ -17,10 +17,11 @@ export * from './MaglevSettings.types.ts';
  * Why a torrent is stopped by its own condition. While set the engine keeps
  * the torrent paused; `paused_by` carries the same tag unless the user paused it first.
  */
-export type HealthTag = 'files_missing' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTag = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 
 export const HEALTH_TAGS: readonly HealthTag[] = [
   'files_missing',
+  'files_foreign',
   'files_changed',
   'storage_full',
   'storage_unavailable',
@@ -99,6 +100,10 @@ export interface TorrentTelemetry {
   bytesMobile?: number;
   /** Seconds a torrent with metadata has waited with no peer and no byte, null otherwise. */
   stalledSecs?: number | null;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export interface AggregatedTelemetry {
@@ -183,7 +188,29 @@ export interface SubtitleZipEntry {
   base64: string;
 }
 
+/**
+ * What a debrid service said no to, as Rust names it (`debrid/errors.rs`). A code this app does not know is read as
+ * `DEBRID_UNKNOWN`. `DEBRID_UNAVAILABLE` is retried by itself.
+ */
+export type DebridCode =
+  | 'DEBRID_SIGN_IN'
+  | 'DEBRID_CONFIRM'
+  | 'DEBRID_ACCOUNT_CLOSED'
+  | 'DEBRID_PLAN'
+  | 'DEBRID_PLAN_NO_APPS'
+  | 'DEBRID_TOO_LARGE'
+  | 'DEBRID_LIMIT'
+  | 'DEBRID_QUOTA'
+  | 'DEBRID_UNAVAILABLE'
+  | 'DEBRID_FAILED'
+  | 'DEBRID_REFUSED'
+  | 'DEBRID_NETWORK_REFUSED'
+  | 'DEBRID_GONE'
+  | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_UNKNOWN';
+
 export type EngineErrorCode =
+  | DebridCode
   | 'INVALID_SOURCE'
   | 'DUPLICATE'
   | 'METADATA_TIMEOUT'
@@ -207,6 +234,8 @@ export type EngineErrorCode =
   | 'LINK_REFUSED'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
+  /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
+  | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
@@ -218,6 +247,8 @@ export type EngineErrorCode =
   | 'STORAGE_UNAVAILABLE'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
+  /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
+  | 'COPY_FAILED'
   /** A redirect pointed at a device on the local network. */
   | 'LOCAL_REDIRECT'
   /** The link is blocked by the user's own rules. */
@@ -232,7 +263,47 @@ export type EngineErrorCode =
   | 'SITE_NEEDS_LOGIN'
   | 'SITE_NO_VIDEO'
   | 'SITE_FAILED'
-  | 'VIDEO_SITES_UNAVAILABLE';
+  | 'VIDEO_SITES_UNAVAILABLE'
+  /** Sign-in for video sites: what a read with your account can end on. */
+  | 'SITE_SIGN_IN_REFUSED'
+  | 'SITE_BLOCKED_WITH_SIGN_IN'
+  | 'SITE_RATE_LIMITED'
+  | 'SIGN_IN_PRIVATE'
+  | 'SIGN_IN_BROWSER_UNSUPPORTED'
+  | 'SIGN_IN_MISSING'
+  | 'SIGN_IN_FILE_UNREADABLE'
+  | 'SIGN_IN_UNAVAILABLE'
+  | 'SIGN_IN_BAD_SITE'
+  /** Importing a cookies file. */
+  | 'COOKIES_FILE_UNREADABLE'
+  | 'COOKIES_FILE_TOO_BIG'
+  | 'COOKIES_FILE_JSON'
+  | 'COOKIES_FILE_NOT_NETSCAPE'
+  | 'COOKIES_FILE_EMPTY'
+  /** The page has video, but none Maglev can save (TS decides this one). */
+  | 'SITE_NO_FORMAT'
+  /** The read failed while the yt-dlp that came with the app still runs: Update now. */
+  | 'VIDEO_SITES_OUTDATED'
+  /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
+  | 'SITE_STREAM_ONLY'
+  | 'SITE_PROTECTED'
+  | 'SITE_UNAVAILABLE'
+  | 'SITE_UPCOMING'
+  | 'PLAYLIST_EMPTY'
+  | 'READ_TIMEOUT'
+  /** App updates: checks, downloads and installs. */
+  | 'RATE_LIMITED'
+  | 'MANAGED'
+  | 'FOREIGN_BUILD'
+  | 'CANT_INSTALL_HERE'
+  | 'UPDATE_PULLED'
+  | 'UPDATE_SUPERSEDED'
+  | 'CHECK_FIRST'
+  | 'INSTALL_BLOCKED'
+  | 'UPDATE_INVALID'
+  | 'STORAGE_FULL'
+  | 'INSTALL_FAILED'
+  | 'INSTALL_CANCELLED';
 
 /** Progress of a magnet looking for its metadata. */
 export interface ResolveActivity {
@@ -241,20 +312,43 @@ export interface ResolveActivity {
   elapsedMs: number;
 }
 
+/** What a video-site or sign-in error says about itself, apart from its code. Never a cookie name or value. */
+export interface ErrorDetails {
+  /** The site that asked for an account (`youtube.com`), after the alias table. */
+  site?: string;
+  /** Where the account would have come from, for `SIGN_IN_MISSING`. */
+  source?: SignInSource;
+}
+
 export type EngineResult<T = object> =
   | ({ ok: true } & T)
   | {
       ok: false;
       code: EngineErrorCode;
-      message: string;
+      /**
+       * The engine's own text, for the debug log only. Never shown: screens build their words from `code` (copy only
+       * from codes). Named so the type checker finds every reader.
+       */
+      debugMessage: string;
+      /** Set by video-site and sign-in errors only. */
+      details?: ErrorDetails;
       id?: string;
       retryAfterSecs?: number;
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
+      retryAt?: number;
+      /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
+      reason?: string;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
+
+export interface NativeSortByType {
+  enabled: boolean;
+  folders: SortByTypeFolders;
+}
 
 export interface NativeConfig {
   listen_port: number;
@@ -274,6 +368,11 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  /** What to do with a torrent the debrid service doesn't have yet. Live, no restart. */
+  debrid_not_cached: 'ask' | 'fetch' | 'maglev';
+  /** Remove a finished torrent from the service. Live, no restart. */
+  debrid_remove_done: boolean;
+  sort_by_type: NativeSortByType;
 }
 
 /** `unreadable`: the setting is on but the file is missing, empty or has no rule we can read. */
@@ -343,8 +442,10 @@ export interface Snapshot {
   upLimitBps: number;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
-  /** Why the torrent is stopped by its own condition. Null when healthy. */
+  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing` and `files_foreign` mean it needs your choice. */
   health: HealthTag | null;
+  /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
+  oldFolder?: string | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -367,6 +468,10 @@ export interface Snapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this torrent, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -417,6 +522,22 @@ export interface TorrentExport {
   bytes: number;
 }
 
+export type SortPreviewFile =
+  | { path: string; length: number }
+  | { name: string; size: number };
+
+export interface SortPreviewRequest {
+  name?: string | null;
+  contentType?: string | null;
+  files?: SortPreviewFile[] | null;
+}
+
+export interface SortPreviewResult {
+  /** Type folder name (e.g. "Videos"), or null when the type is not yet known. */
+  folder: string | null;
+  known: boolean;
+}
+
 /** Whether a file is as expected, gone, or changed outside Maglev. */
 export type FileHealthState = 'ok' | 'missing' | 'changed';
 
@@ -453,6 +574,10 @@ export interface AddTorrentOptions {
   /** 0 or absent = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** Override sort-by-type for this add. Absent follows settings unless outputFolder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface FreeSpace {
@@ -490,8 +615,26 @@ export interface GovernanceConfig {
   seedOnMobileData: boolean;
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
+  /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
+  debridDefault?: 'maglev' | DebridService;
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
+  /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
+  videoQuality?: '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'ask';
+  /** What the Quick card for a video link starts on. Saved for Kotlin. */
+  videoType?: 'video' | 'audio';
+  /** Sound language for video links: the original, or the phone's language when the video has it. Saved for Kotlin. */
+  soundLanguage?: 'original' | 'phone';
+  /** Audio quality: the highest bitrate taken, or the best or the smallest sound. Saved for Kotlin. */
+  audioQuality?: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+  /** The file an Audio download makes. Saved for Kotlin. */
+  audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+  /** The MP3 rate when the format is MP3. Saved for Kotlin. */
+  mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  downloadParts?: number;
+  /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
+  streamChunks?: number;
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -500,6 +643,10 @@ export interface TelemetryEvent {
   torrents: Snapshot[];
   /** Downloads from http(s) links. Missing from an older engine. */
   downloads?: DownloadSnapshot[];
+  /** Torrents sent to a debrid service. Missing from an older engine, empty with no account. */
+  debridJobs?: DebridJob[];
+  /** Services Rust holds a key for, and whether it was refused. */
+  debridAccounts?: DebridAccountState[];
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +666,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -527,8 +674,12 @@ export interface DownloadError {
 
 export interface DownloadSnapshot {
   id: string;
-  /** Scheme, host and path only. Never a user name, password or query. */
+  /** Scheme, host and path only. Never a user name, password or query. A secret link shows its host only. */
   urlDisplay: string;
+  /** The link is private to the user's debrid account: never copy, show or save it. Absent means false. */
+  secretLink?: boolean;
+  /** The debrid job that owns this download. Absent or null for an ordinary download. */
+  debridJobId?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
@@ -537,6 +688,8 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
   pageUrl?: string | null;
+  /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
+  fromRead?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -556,8 +709,14 @@ export interface DownloadSnapshot {
   stalled?: boolean;
   /** Set for a saved HLS or DASH stream. `size` is an estimate until it finishes. */
   stream?: DownloadStream | null;
-  /** True while the video and audio parts of a stream are being joined (state `verifying`). */
+  /** True while the video and audio parts of a stream are being joined, or audio is being extracted (state `verifying`). */
   muxNeeded?: boolean;
+  /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
+  extractAudio?: boolean;
+  /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
+  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
+  muxProgress?: number | null;
   /**
    * True on a `finished` download whose file the latest check found absent: deleted or moved outside Maglev. Kotlin
    * sets it; a check that can't look (storage unmounted, permission revoked) leaves it as it was. Absent means false.
@@ -574,6 +733,133 @@ export interface DownloadSnapshot {
   bytesWifi?: number;
   /** The same on a metered link. */
   bytesMobile?: number;
+  /** Type folder segment chosen for this download, or null when unsorted. */
+  sortedInto?: string | null;
+  /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
+  sortFallback?: boolean;
+  /** The file's key inside its debrid job (`debridJobId`). Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". It is the file path in the torrent. */
+  fileKey?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
+// ---------------------------------------------------------------------------
+
+/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+
+/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
+export type DebridAccountStatus = 'ok' | 'sign_in';
+
+/** One entry of `debridAccounts()`. Never holds a key. */
+export interface DebridAccount {
+  service: DebridService;
+  connected: boolean;
+  state: DebridAccountStatus;
+  /** The account's user name, or null when not connected or the service did not say. */
+  name: string | null;
+  plan: 'free' | 'paid' | 'unknown';
+  /** Unix seconds when premium ends, or null when unknown or not applicable. */
+  premiumUntil: number | null;
+  isTrial: boolean;
+}
+
+/** The snapshot's `debridAccounts`: what Rust knows, which is how Kotlin learns a key was refused. */
+export interface DebridAccountState {
+  service: DebridService;
+  state: DebridAccountStatus;
+}
+
+/** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
+export interface DebridConnectStart {
+  userCode: string;
+  verifyUrl: string;
+  expiresInSec: number;
+  intervalSec: number;
+}
+
+export type DebridConnectState = 'waiting' | 'connected' | 'expired' | 'denied';
+
+export type DebridCached = 'yes' | 'no' | 'unknown';
+
+export interface DebridCheck {
+  cached: DebridCached;
+  /** The files the service lists for a cached torrent, or null when it did not say. */
+  files: { path: string; size: number | null }[] | null;
+}
+
+export type DebridPhase =
+  | 'checking'
+  | 'adding'
+  | 'ask'
+  | 'limit'
+  | 'cloud'
+  | 'choose'
+  | 'ready'
+  | 'downloading'
+  | 'sign_in'
+  | 'failed'
+  | 'removing'
+  | 'done'
+  /** A job that was removed or disconnected. */
+  | 'cancelled';
+
+export interface DebridJobFile {
+  /** The file's path in the torrent; the key `debridChooseFiles` takes. */
+  key: string;
+  path: string;
+  size: number | null;
+  chosen: boolean;
+  /** The link download for this file, once one started. */
+  downloadId: string | null;
+}
+
+export interface DebridJobError {
+  /**
+   * A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`.
+   * A `cloud` job can also carry `DEBRID_CHOOSE_ON_SERVICE`: a Real-Debrid torrent that was already on the account
+   * waits for its owner to pick the files there.
+   */
+  code: string;
+  message: string;
+}
+
+/** One torrent sent to a service. */
+export interface DebridJob {
+  id: string;
+  service: DebridService;
+  name: string;
+  phase: DebridPhase;
+  /** 0..1 while the service fetches the torrent; null when unknown. */
+  cloudProgress: number | null;
+  /** The service reports that nobody shares it. */
+  noPeers: boolean;
+  files: DebridJobFile[];
+  totalSize: number | null;
+  error: DebridJobError | null;
+  /** Epoch ms of the next automatic try, or null. */
+  retryAtMs: number | null;
+  /** A copy Maglev could not remove from the service. */
+  stillOnService: boolean;
+  /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
+  addedByMaglev?: boolean;
+  /** Unix seconds. */
+  addedAt: number;
+}
+
+/**
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
+ */
+export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';
+
+export interface AddDebridOptions {
+  service: DebridService;
+  /** Keys of the files to take; omitted means all of them (or a choice later when there are several). */
+  onlyFiles?: string[];
+  folder?: string;
+  /** The user already agreed to have the service fetch an uncached torrent. */
+  approved?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -626,7 +912,7 @@ export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
-  /** 1 to 8. The engine downloads on one connection today. */
+  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -634,6 +920,8 @@ export interface DownloadOptions {
     'User-Agent'?: string;
     /** The page's origin ("https://host"). Streams send it on every request. */
     Origin?: string;
+    /** The page's origin for a direct file. Not sent on the first request; the engine adds it once after a 400, 401 or 403. */
+    RetryOrigin?: string;
     /** WebView jar cookies per host. Streams send each host its own. */
     Cookies?: { host: string; cookie: string }[];
   };
@@ -648,6 +936,11 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
+  /**
+   * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from
+   * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
+   */
+  fromRead?: boolean;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**
@@ -655,6 +948,36 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /** 1 to 12 chunks of a stream (or of a joined pair) fetched at once. Left out, the engine uses the Video stream chunks setting Kotlin was last given (6 before the first push). */
+  streamChunks?: number;
+  /**
+   * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
+   * downloads from 0 on the new link, whatever file it points at.
+   */
+  restart?: boolean;
+  /**
+   * Download a single combined video file, or one HLS/DASH track (`stream`), and copy its audio track out into `name`
+   * (`.m4a`, no re-encoding) when all bytes arrive. A stream with a separate sound track keeps only the sound. Not with `parts`.
+   */
+  extractAudio?: boolean;
+  /**
+   * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
+   * encoder, so the core decodes the sound and encodes it with LAME. `'opus'` rewraps the site's Opus sound into an Ogg
+   * Opus file (give it a `.opus` name) with no re-encoding. Both imply `extractAudio`, so they are not allowed
+   * with `parts` (a `stream` is fine for MP3). `'m4a'` or absent keeps the site's sound as it is. MP3 takes longer and loses a little quality.
+   */
+  audioFormat?: 'm4a' | 'mp3' | 'opus';
+  /** For MP3: `0` / absent is Variable (about 190 kbps at most); 96, 128, 192, 256 and 320 are constant bitrates. Any other value is refused. */
+  mp3Bitrate?: number;
+  /** Written into the MP3 or Opus file as its title and artist (the uploader), when not empty. */
+  audioTitle?: string;
+  audioArtist?: string;
+  /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
+  audioCoverPath?: string;
+  /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
+  sort?: boolean;
+  /** Custom folder name override for the sorted subfolder when already previewed. */
+  category?: string | null;
 }
 
 export interface UrlProbe {
@@ -670,10 +993,17 @@ export interface TorrentCompletedEvent {
 export interface NotificationActionEvent {
   action: NotificationActionName;
 }
+export interface TypeFolderHealth {
+  id: SortCategoryId;
+  name: string;
+  usable: boolean;
+}
+
 export interface StorageStatus {
   path: string;
   fallback: boolean;
   safLost: boolean;
+  typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
@@ -778,8 +1108,14 @@ export interface MaglevEngineApi {
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;
   /** The pending `resolveMetadata` then returns CANCELLED. */
   cancelResolve(infoHash: string): Promise<EngineResult>;
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string }>>;
-  listTorrents(): Promise<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>;
+  /**
+   * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
+   * or created, and the torrent waits in Needs your choice.
+   */
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
+  listTorrents(): Promise<
+    EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+  >;
   getDetail(id: string): Promise<EngineResult<Detail>>;
   pause(id: string): Promise<EngineResult>;
   resume(id: string): Promise<EngineResult>;
@@ -852,15 +1188,23 @@ export interface MaglevEngineApi {
   /** What this phone can decode and display (CodecProbe.kt). Cached natively for the process. */
   getPlaybackSupport(): Promise<PlaybackSupport>;
   streamUrl(id: string, fileIndex: number): Promise<EngineResult<{ url: string; mime: string }>>;
+  sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult>;
   version(): Promise<{ engine: string; version: string }>;
   // Storage
   pickDownloadFolder(): Promise<PickFolderResult>;
-  /** Same picker, but the choice does not become the default download folder (used by Move). */
-  pickFolder(): Promise<PickFolderResult>;
+  /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
+  useDefaultDownloadFolder(): Promise<void>;
+  /**
+   * Same picker, but the choice does not become the default download folder (Move, Pick a folder). `initialPath` opens
+   * the picker at that folder (Pick a folder starts at the torrent's own folder); the person can still choose another one.
+   */
+  pickFolder(initialPath?: string | null): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;
   openFile(id: string, fileIndex: number): Promise<EngineResult>;
   shareFile(id: string, fileIndex: number): Promise<EngineResult>;
   openFolder(id: string): Promise<EngineResult>;
+  /** Opens the folder a "Pick a folder" answer left the torrent's old files in (`oldFolder`). NOT_FOUND when it is gone. */
+  openOldFolder(id: string): Promise<EngineResult>;
   /** Opens a link download's folder in any state (downloading, paused, finished). Same result as `openFolder`. NOT_FOUND when the id or folder is unknown or no file manager can open it. */
   openDownloadFolder(id: string): Promise<EngineResult>;
   // Scheduler and feeds
@@ -904,7 +1248,7 @@ export interface MaglevEngineApi {
   cancelUpdateDownload(): Promise<EngineResult>;
   /** Errors: UPDATE_INVALID, MANAGED, INSTALL_FAILED, STORAGE_FULL. */
   /** `sha256` is the release hash from `pending`; native verifies against it, not the file name. */
-  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user' }>>;
+  installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user'; sessionId?: number }>>;
   /** Opens "Install unknown apps" for Maglev. */
   openInstallPermissionSettings(): Promise<EngineResult>;
   /** Deletes downloaded updates except the pending one. */
@@ -918,6 +1262,22 @@ export interface MaglevEngineApi {
   fetchReleases(appVersion: string): Promise<EngineResult<{ body: string }>>;
   /** What the background check found since the last call (then forgotten). `path`: the downloaded, checked APK. */
   takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>>;
+  /**
+   * The picker: each release's signed manifest, 1.1.2's list reader only if that throws. Errors: NETWORK,
+   * HTTP_STATUS, RATE_LIMITED. `UNSUPPORTED` without the native module (dev, web).
+   */
+  checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /** "Check GitHub without the update signature": tags and GitHub's digests, after a warning. Writes nothing that sticks. */
+  checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>>;
+  /**
+   * For an install the app thinks is running: `live` while PackageInstaller holds the committed session, `result` an
+   * onUpdateResult body that arrived while JS wasn't listening, for this session; kept until asked again with its `resultId` (it names the result it forgets).
+   */
+  installStatus(consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>>;
+  /** One line in the updater's audit trail (last 40 events, in the exported debug log). Codes and state names only. */
+  recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult>;
+  /** What the updater remembers: pulled base versionCodes and APK versionCodes that can't install here. */
+  updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>>;
   // Lists that update themselves
   /** True only when `sigB64` is a valid ECDSA P-256 signature of `body` under the key embedded in the app. Never throws. */
   verifyListSignature(body: string, sigB64: string): Promise<boolean>;
@@ -932,8 +1292,86 @@ export interface MaglevEngineApi {
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
   addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>>;
-  /** (Prototype.) The page's files as trimmed yt-dlp JSON text. Never throws. */
-  videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>>;
+  /**
+   * Reads the player page of a found stream once, with the one `userAgent` given (at least a 10 s read), and returns a
+   * link whose path equals `foundUrl`'s from the page or a script it packs. `url` is the fresh link; `userAgent`
+   * is the one the page was read with, which the link must be fetched with. Errors: NOT_FOUND (no such link on the
+   * page), NETWORK, INVALID_SOURCE. Never throws.
+   */
+  resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null },
+    timeoutMs: number,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
+  /**
+   * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
+   * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`
+   * skips the cache (a refresh of expired links, or Try again).
+   */
+  videoSitesResolve(url: string, readId?: string, fresh?: boolean, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>>;
+  /**
+   * Download options' read. Like `videoSitesResolve`, plus `takeOver`: the holder the Quick card handed its running read
+   * to, moved to `readId` in one step. `readAt` is when the answer was read (epoch ms), so the screen can tell when it is
+   * 10 minutes old and read again. `since` is when the Quick card began the read (epoch ms): the 3-minute limit counts
+   * from it, and the native side kills the read at that limit (it then resolves `CANCELLED`).
+   */
+  videoSitesOptions(
+    url: string,
+    readId: string,
+    takeOver?: string | null,
+    fresh?: boolean,
+    since?: number | null,
+    signIn?: SignInMode,
+  ): Promise<EngineResult<{ json: string; readAt: number; signIn: SignInUse }>>;
+  /**
+   * Fetches the site's subtitles for a download just added and saves them next to the video when it finishes. Returns at
+   * once; a failure shows on the finished notice and never touches the video. `languages` are the site's own codes.
+   */
+  videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>>;
+  /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
+  videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
+  /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
+  videoSitesResolvePlaylist(url: string, start?: number, readId?: string, signIn?: SignInMode): Promise<EngineResult<{ json: string; signIn: SignInUse }>>;
+  /**
+   * Starts the durable playlist queue in Kotlin: only the picked entries, one quality for all. The queue is on disk
+   * before this answers. JS never adds a playlist's videos itself.
+   */
+  videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
+  /**
+   * A queue that is done: one grant per site its entries need, `signIn` to `auto`, and the entries that needed your
+   * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
+   */
+  videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
+  videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
+  /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
+  videoQueueStop(id: string): Promise<EngineResult<{}>>;
+  /** Every playlist queue and background video job that still has something to show. */
+  videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
+  /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
+  videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
+  signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
+  signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
+  /** Adds the site (or does nothing when listed) and takes it off the declined list. */
+  signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
+  /** The next-time question's No: the question never shows for the site again. */
+  signInDeclineSite(site: string): Promise<EngineResult<{}>>;
+  /** The sign-in tab's first page has loaded: Kotlin notes the cookies the jar holds for the site. */
+  signInBeginTab(site: string): Promise<EngineResult<{ tabToken: string }>>;
+  /** Back to the video: records "signed in here" only when a new cookie appeared during the tab. */
+  signInRecordTab(site: string, tabToken?: string | null): Promise<EngineResult<{ recorded: boolean }>>;
+  /** The Quick card's one-shot sign-in ticket: the site it was issued for, once, or null. */
+  signInTakeTicket(ticket: string): Promise<EngineResult<{ site: string | null }>>;
+  /** Takes the site off the list (and its queue grants). With `signOut`, also signs out of it in Maglev's browser. */
+  signInRemoveSite(site: string, signOut: boolean): Promise<EngineResult<{ signedOut: number }>>;
+  /** Imports a Netscape cookies.txt (a content URI), replacing any earlier file. Errors are `COOKIES_FILE_*`. */
+  signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>>;
+  signInRemoveCookies(): Promise<EngineResult<{}>>;
+  /** True when private browser views get their own profile (private cookies never reach the normal jar). */
+  browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */
@@ -957,9 +1395,39 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
-  /** Only for `needs_link`. FILE_CHANGED when the new link is another file. */
+  /**
+   * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
+   * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
+   * changes nothing and answers FILE_CHANGED; `options.restart` starts over from 0 on the new link. INVALID_STATE for
+   * any other state, for a paused stream, and when the download left its pause while the link was checked.
+   */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
+  // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
+  /** Every service, connected or not. */
+  debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
+  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  /** Kotlin saves the key when the user approved; the answer never holds it. */
+  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
+  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  /** Forgets the key and stops that service's jobs. */
+  debridDisconnect(service: DebridService): Promise<EngineResult>;
+  /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
+  debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>>;
+  /** Does the service have it? Only TorBox can say; the others always answer `unknown` without a call. DEBRID_SIGN_IN with no key. */
+  debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
+  /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
+  addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;
+  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>>;
+  /** `'all'` or the keys of the files to take. */
+  debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult>;
+  /** Gives up on the service for this job and starts the torrent engine on the same source. */
+  debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>>;
+  /** For a download that waits for a link: get one now. INVALID_STATE when the job is not at that point. */
+  debridRefreshLink(jobId: string): Promise<EngineResult>;
   // Events
   onTelemetry(listener: (event: TelemetryEvent) => void): Unsubscribe;
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;
@@ -999,6 +1467,23 @@ export interface BackgroundRelease {
   apkUrl: string;
   sha256: string;
   size: number;
+  /** The APK's versionCode. */
+  versionCode?: number;
+  /** 0 when unknown. */
+  minSdk?: number;
+  mode?: 'signed' | 'backup' | 'manual';
+}
+/** What `checkUpdate` answers. */
+export interface UpdateCheck {
+  info: BackgroundRelease | null;
+  /** `found`, `none`, `unverified` (the newest release's manifest doesn't check out) or `noKey` (no update key in this build). */
+  reason: 'found' | 'none' | 'unverified' | 'noKey';
+  /** The newest release this phone's Android is too old for, when it is newer than anything offered. */
+  newerAndroid: { version: string; minSdk: number } | null;
+  /** Base versionCodes of every release known to be pulled. */
+  pulled: number[];
+  /** `github` when the API couldn't answer and github.com's signed manifest did. */
+  source?: 'api' | 'github';
 }
 export interface UpdateNetwork {
   connected: boolean;
@@ -1012,8 +1497,8 @@ export interface UpdateProgressEvent {
 }
 /** From the install session. `ok: true` carries `status`; `ok: false` carries a code and a plain message. */
 export type UpdateResultEvent =
-  | { ok: true; status: 'needs_user' | 'installed' }
-  | { ok: false; code: string; message: string };
+  | { ok: true; status: 'needs_user' | 'installed'; sessionId?: number; resultId?: number }
+  | { ok: false; code: string; message: string; retryAt?: number; sessionId?: number; resultId?: number };
 
 export type CodecSupport = 'hardware' | 'software' | 'none' | 'unknown';
 
@@ -1062,3 +1547,131 @@ export interface ActiveBlock {
   /** Epoch ms when this block started (Kotlin's clock). */
   sinceMs: number;
 }
+
+export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+
+export interface VideoQueueRequest {
+  title: string;
+  pageUrl: string;
+  quality: VideoQueueQuality;
+  /** Audio queues only: the audio settings as they were when the queue started. Absent means the current settings. */
+  audio?: {
+    audioFormat: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
+    audioQuality: 'best' | '160' | '128' | '96' | '64' | 'smallest';
+    mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
+  };
+  folder?: string;
+  /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
+  signIn?: 'auto' | 'off';
+  /** The site the playlist read used your account for, or null. Required with `useAccount`. */
+  usedSite?: string | null;
+  /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
+  useAccount?: boolean;
+  entries: { id: string; title: string; url: string }[];
+}
+
+export type VideoQueueEntryResult =
+  | 'waiting' | 'reading' | 'adding' | 'added' | 'duplicate' | 'failed' | 'timeout' | 'no_space' | 'stopped'
+  /** The list stopped itself before this entry ran (see `listStoppedBy` on the queue). */
+  | 'listStopped';
+
+export interface VideoQueueEntry {
+  id: string;
+  title: string;
+  url: string;
+  result: VideoQueueEntryResult;
+  /** The read's error code, set with `failed`. */
+  code?: string | null;
+  /** The site that asked for an account (`details.site`), set with a sign-in code. */
+  site?: string | null;
+  source?: SignInSource | null;
+}
+
+export interface VideoQueue {
+  id: string;
+  title: string;
+  pageUrl: string;
+  state: 'running' | 'stopped' | 'full' | 'done';
+  total: number;
+  done: number;
+  entries: VideoQueueEntry[];
+  /** The error code that made the list stop itself, and the site it concerned. Null for any other end. */
+  listStoppedBy?: string | null;
+  listStoppedSite?: string | null;
+  /** `account` when the stop was `SIGN_IN_MISSING` (Try these with my account also runs the stopped entries). */
+  stoppedWhy?: 'account' | 'other' | null;
+  /** The site the playlist read used your account for, when it did. */
+  usedSite?: string | null;
+  /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
+  usesAccount?: boolean;
+  /** What the queue was started with, so a plain Try again keeps it. */
+  quality?: VideoQueueQuality;
+  /** The audio settings an Audio queue started with, so a plain Try again keeps them. */
+  audio?: VideoQueueRequest['audio'];
+  signIn?: 'auto' | 'off';
+  folder?: string | null;
+}
+
+export interface VideoJob {
+  id: string;
+  url: string;
+  title: string;
+  state: 'waiting' | 'reading' | 'adding' | 'failed';
+  /** Null until the job failed. */
+  code: string | null;
+  /** Kotlin's own text for the debug log. Never shown: the held line comes from `code` (and `site`, `source`). */
+  message: string | null;
+  /** The site that asked for an account, set with a sign-in code. */
+  site?: string | null;
+  source?: SignInSource | null;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
+}
+
+// region sign-in for video sites
+/** How a read uses your account: `auto` (the list decides), `on` (this read, from a tap) or `off`. */
+export type SignInMode = 'auto' | 'on' | 'off';
+export type SignInSource = 'browser' | 'file';
+
+/** What a read's answer says about your account. */
+export interface SignInUse {
+  /** The answer came from a read with your account. */
+  used: boolean;
+  /** `youtube.com`. */
+  site: string;
+  /** Null when not used. */
+  source: SignInSource | null;
+  /** `youtube.com` only: yt-dlp warned that the account cookies were rotated. */
+  stale: boolean;
+}
+
+export type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
+
+export interface SignInStatus {
+  site: string;
+  listed: boolean;
+  /** You answered No to the next-time question. */
+  declined: boolean;
+  /** Maglev knows you're signed in. */
+  known: boolean;
+  status: SignInStatusWord;
+  browser: { available: boolean; found: boolean; signedIn: boolean | null; here: boolean };
+  file: { covers: boolean; unreadable: boolean };
+  /** The fallback private-browsing marker is set. */
+  privateActive: boolean;
+  /** `youtube.com` only. */
+  stale: boolean;
+}
+
+export interface SignInSite {
+  site: string;
+  status: SignInStatusWord;
+  addedAt: number;
+}
+
+export interface CookiesFileInfo {
+  importedAt: number;
+  sites: string[];
+  cookies: number;
+  unreadable: boolean;
+}
+// endregion sign-in for video sites

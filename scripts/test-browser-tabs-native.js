@@ -28,8 +28,8 @@ check('no loadUrl with the popup target anywhere (openPopupTarget removed)', !vi
 const nw = body('handleNewWindow');
 check('handleNewWindow drops empty and about:blank', /isEmpty\(\)/.test(nw) && /about:blank/.test(nw));
 check('handleNewWindow runs mainFrameRefusal then refuse', /mainFrameRefusal\(/.test(nw) && /refuse\(url, reason\)/.test(nw));
-check('handleNewWindow: a trusted tap emits onNewWindow gesture true', /if \(trustTap\(gesture,[^\n]*\{\s*onNewWindow\(mapOf\("url" to url, "gesture" to true\)\)/.test(nw));
-check('handleNewWindow: untapped follows the policy (open, ask, block)', /onNewWindow\(mapOf\("url" to url, "gesture" to false\)\)/.test(nw) && /emitRequest\(url, "window"\)/.test(nw) && /emitBlocked\(url, "window"\)/.test(nw));
+check('handleNewWindow: a trusted tap emits onNewWindow gesture true', /if \(trustTap\(gesture,[^\n]*\{\s*onNewWindow\(mapOf\("url" to url, "gesture" to true, "openerTabId" to tabId\)\)/.test(nw));
+check('handleNewWindow: untapped follows the policy (open, ask, block)', /onNewWindow\(mapOf\("url" to url, "gesture" to false, "openerTabId" to tabId\)\)/.test(nw) && /emitRequest\(url, "window", gesture\)/.test(nw) && /emitBlocked\(url, "window"\)/.test(nw));
 check('the capture handler calls handleNewWindow', /handleNewWindow\(url, isUserGesture\)/.test(create));
 
 console.log('redirects');
@@ -42,7 +42,7 @@ check('held redirect: kind "redirect" for ask and block', /emitRequest\(uri\.toS
 check('allowed or allow lets the redirect load (return false)', /PopupRules\.OPEN -> \{[\s\S]*?return false/.test(sou));
 check('loadedOnce is set in onPageFinished', /onPageFinished[\s\S]*?loadedOnce = true/.test(view));
 check('loadedOnce resets in onPageStarted only for a non-redirect load', /if \(!redirectInFlight\) loadedOnce = false/.test(view));
-check('followRedirect uses mainFrameRefusal and a one-shot allowance', /fun followRedirect[\s\S]*?mainFrameRefusal[\s\S]*?followAllowUrl = url/.test(view) && /followAllowUrl == uri\.toString\(\)/.test(sou));
+check('followRedirect uses mainFrameRefusal and a one-shot allowance', /fun followRedirect[\s\S]*?mainFrameRefusal[\s\S]*?followAllowUrl = clean/.test(view) && /followAllowUrl == uri\.toString\(\)/.test(sou));
 check('registrable host: last two labels, or three under a fixed second-level list (co.uk style)', /takeLast\(take\)/.test(host) && /second in SECOND_LEVEL/.test(host) && /length == 2/.test(host) && /"co", "com"/.test(host));
 check('PopupRules.decide: untapped app is always blocked', /kind == "app" && !gesture\) return BLOCK/.test(host));
 

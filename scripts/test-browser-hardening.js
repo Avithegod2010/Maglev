@@ -106,17 +106,32 @@ check('hint: copy is plain', h.foundHintText(1) === 'Maglev found 1 file on this
 // ---- Kotlin and screen wiring (source checks) ----
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const view = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'));
-const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BlocklistStore.kt'));
+const store = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MinerList.kt'));
 const screen = read('app/browser.tsx');
 check('kotlin: download event carries tapped, from the rule', /"tapped" to tapped/.test(view) && /DownloadRules\.tapped\(tapAge\(\), dlTapUses, pendingUserNav, /.test(view));
 check('kotlin: Back uses BackRules over a history list and goBackOrForward', /BackRules\.steps\(history\.flags\(\), webView\.copyBackForwardList\(\)\.currentIndex\)/.test(view) && /goBackOrForward\(-steps\)/.test(view));
 check('kotlin: history is recorded from doUpdateVisitedHistory, not for reloads', /if \(url != null && !isReload\) recordHistory\(url\)/.test(view));
 check('kotlin: canGoBack still comes from the WebView', /"canGoBack" to \(customView != null \|\| w\.canGoBack\(\)\)/.test(view));
 check('kotlin: https-first on typed loads and link or redirect navigations', /httpsTryFor\(url\)/.test(view) && /httpsTryFor\(url, request\.method/.test(view) && /if \(httpsFirst\) HttpsFirst\.upgrade\(url, fallbackHostsInUse\(\), method\)/.test(view));
+// loadUrl never reaches shouldOverrideUrlLoading, so a typed, deep-linked or held-redirect load is cleaned where the
+// view starts it, before the https try; a link or a server redirect is cleaned in shouldOverrideUrlLoading.
+check('kotlin: $removeparam cleans every top-level load the view starts, before the https try', (() => {
+  const start = /private fun startLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const begin = /private fun beginLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const follow = /fun followRedirect\(raw: String, promise: Promise\) \{[\s\S]*?\n    \}/.exec(view);
+  if (!start || !begin || !follow) return false;
+  return /beginLoad\(withoutTracking\(url\)\)/.test(start[0]) &&
+    // Right after a cold start the lists may still be loading: the load waits for them off the main thread.
+    /if \(cleanable\(url\) && !FilterStore\.ready\(\)\) \{[\s\S]*?FilterStore\.awaitPage\(context\)[\s\S]*?token == startToken/.test(start[0]) &&
+    /httpsTryFor\(url\)/.test(begin[0]) &&
+    /val clean = withoutTracking\(url\)[\s\S]*?httpsTryFor\(clean\)/.test(follow[0]) &&
+    /private fun withoutTracking\(url: String\): String = if \(cleanable\(url\)\) FilterStore\.rewriteUrl\(url, url\) \?: url else url/.test(view) &&
+    /val clean = FilterStore\.rewriteUrl\(url, url\)/.test(view);
+})());
 check('kotlin: the fallback runs before the SSL refusal and only for the upgrade', (() => {
   const i = view.indexOf('override fun onReceivedSslError');
   const body = view.slice(i, i + 700);
-  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(error.url');
+  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
 check('kotlin: main-frame errors fall back only for the pending upgrade', /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)/.test(view) && /request\.isForMainFrame && pending\.owns\(request\.url/.test(view));
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
@@ -135,7 +150,8 @@ check('miners asset: header names source and MIT licence', /Source: https:\/\/ra
 check('miners asset: declared count matches, valid unique domains', Number(/Domains: (\d+)/.exec(head)[1]) === domains.length && new Set(domains).size === domains.length && domains.length >= 100
   && domains.every((d) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d)));
 check('miners asset: well-known CoinHive hosts are listed', domains.includes('coinhiveproxy.com') && domains.includes('authedmine.com'));
-check('store: mining domains join every list, bundled or downloaded, with no new setting', /loadMiners\(context\)/.test(store) && (store.match(/withMiners\(/g) || []).length >= 4 && !/DomainSet\(all\)|DomainSet\(domains\)/.test(store.replace(/private fun withMiners[^\n]*/, '')));
+check('miners: checked on every subresource before the ad-block switch, Allowed sites or a visit exemption', /ASSET = "miners\.txt"/.test(store)
+  && /MinerList\.matcher\(\)\.matches\(host\)/.test(view) && view.indexOf('MinerList.matcher()') < view.indexOf('if (!filtersOn) return null'));
 check('build script exists', fs.existsSync(path.join(ROOT, 'scripts/build-miners.js')));
 check('Kotlin JVM test exists', fs.existsSync(path.join(ROOT, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/BrowserHardeningTest.kt')));
 

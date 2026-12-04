@@ -11,7 +11,7 @@ import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from "./ui";
 import { useMotion } from "./ui/useMotion";
-import { torrentCardAction, torrentProgressPercent, torrentStatus } from "./transfers/model";
+import { torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
@@ -22,6 +22,10 @@ import { SubtitleCardIcon } from "./subtitles/SubtitleCardIcon";
 import { sameCardIcon, type CardIconModel } from "./subtitles/flow";
 import { torrentCardGlyph } from "../utils/cardIcon";
 import { DEFAULT_NAME_LINES, type NameLines } from "../utils/prefs/transfers";
+import { useSettings } from "../context/SettingsContext";
+import { friendlySavePath, rootFolderLeaf } from "../utils/sortDestination";
+
+const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: "Pause", kind: "pause" };
 
 /**
  * Name (two lines by default), one bar, one status line. At the default font size the height never changes
@@ -145,6 +149,8 @@ function TransferCardImpl({
 }: TransferCardProps) {
   const router = useRouter();
   const { colors } = useTheme();
+  const { settings } = useSettings();
+  const rootName = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(t.outputFolder ?? ''));
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
   // The time left only changes label when it moves more than 10% or crosses a step.
@@ -154,7 +160,9 @@ function TransferCardImpl({
   const etaLabel = formatEta(t.state === "DOWNLOADING" ? t.etaSeconds : -1, prevEta);
   etaRef.current = etaLabel === "—" ? null : { id: t.id, label: etaLabel };
   const blockCtx = useBlockContext();
-  const action = torrentCardAction(t, blockCtx);
+  // A resume you just tapped offers Pause at once, so a quick second tap undoes it (a tapped pause
+  // already shows the row as paused, with Resume).
+  const action = t.pendingAction === "resume" ? PAUSE_ACTION : torrentCardAction(t, blockCtx);
   // Play sits left of the state button; the card has no file list, so it needs a media file name (cardCanPlay).
   const showPlay = !!onPlay && !selectionMode && cardCanPlay(t);
   const statusOpts = useStatusOpts(t.id, t.state === "DOWNLOADING" && !t.lastKnown ? t.downloadSpeedBytes : 0, {
@@ -162,7 +170,7 @@ function TransferCardImpl({
     hasPlay: showPlay,
     hasAction: !!action && !selectionMode,
   }, t.state === "DOWNLOADING" && !t.lastKnown);
-  const status = torrentStatus(t, etaLabel, blockCtx, statusOpts);
+  const status = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
   const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(
@@ -188,7 +196,10 @@ function TransferCardImpl({
   // Optimistic action in flight (or the saved list before the engine answers): the button dims
   // and stops taking presses. No spinner, no fake progress; the next engine update settles it.
   const actionBusy = !!t.pending || !!t.lastKnown;
-  const canAct = !!action && !selectionMode && !actionBusy;
+  // Pause and Resume keep taking taps while one is in flight: the last tap wins (EngineContext queues it).
+  const tapAction = action?.kind === "pause" || action?.kind === "resume";
+  const buttonBusy = tapAction ? !!t.lastKnown : actionBusy;
+  const canAct = !!action && !selectionMode && !buttonBusy;
   const playRight = spacing.sm + (action ? touch.min : 0);
   const a11yActions = [
     { name: "activate", label: selectionMode ? (selected ? "Deselect" : "Select") : "Open" },
@@ -238,6 +249,9 @@ function TransferCardImpl({
             case "freeSpace":
               router.push("/free-space");
               break;
+            case "choose":
+              router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
+              break;
             case "setting":
               if (action?.route) router.push(action.route as never);
               break;
@@ -265,7 +279,7 @@ function TransferCardImpl({
           progress={pct / 100}
           tone={toneFor(t)}
           indeterminate={indeterminate}
-          accessibilityLabel={`${t.name} progress`}
+          decorative
           resetKey={t.id}
         />
         <StatusLine
@@ -288,7 +302,7 @@ function TransferCardImpl({
         <View style={styles.actionAnchor}>
           <IconButton
             icon={action.icon}
-            disabled={actionBusy}
+            disabled={buttonBusy}
             accessibilityLabel={`${action.label} ${t.name}`}
             onPress={() => {
               switch (action.kind) {
@@ -302,6 +316,8 @@ function TransferCardImpl({
                   return onResumeAnyway?.(t.id);
                 case "freeSpace":
                   return router.push("/free-space");
+                case "choose":
+                  return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
                 case "setting":
                   return action.route ? router.push(action.route as never) : undefined;
                 default:
@@ -350,6 +366,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&
+    x.peersConnected === y.peersConnected &&
     x.error?.message === y.error?.message &&
     x.downloadSpeedBytes === y.downloadSpeedBytes &&
     x.uploadSpeedBytes === y.uploadSpeedBytes &&
@@ -360,7 +377,16 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.totalSizeBytes === y.totalSizeBytes &&
     x.etaSeconds === y.etaSeconds &&
     x.pending === y.pending &&
-    x.lastKnown === y.lastKnown
+    x.pendingAction === y.pendingAction &&
+    x.lastKnown === y.lastKnown &&
+    // The rest of what the row's text reads (components/transfers/model.ts): the held line comes from the error code,
+    // the seeding line from the ratio, and "Done in …" from the timing fields.
+    x.error?.code === y.error?.code &&
+    x.ratio === y.ratio &&
+    x.finished === y.finished &&
+    x.addedAt === y.addedAt &&
+    x.activeSecs === y.activeSecs &&
+    x.finishedAt === y.finishedAt
   );
 }
 

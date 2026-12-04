@@ -1,7 +1,16 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
 import type {
   ActiveBlock,
+  AddDebridOptions,
   AddTorrentOptions,
+  DebridAccount,
+  DebridAccountState,
+  DebridCheck,
+  DebridConnectStart,
+  DebridConnectState,
+  DebridJob,
+  DebridJobAction,
+  DebridService,
   Detail,
   DownloadOptions,
   StreamProbe,
@@ -37,6 +46,8 @@ import type {
   ScheduleConfig,
   ScheduleStatus,
   Snapshot,
+  SortPreviewRequest,
+  SortPreviewResult,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -50,6 +61,15 @@ import type {
   UpdateResultEvent,
   UpdateScheduleConfig,
   BackgroundRelease,
+  UpdateCheck,
+  VideoQueueRequest,
+  SignInMode,
+  SignInUse,
+  SignInStatus,
+  SignInSite,
+  CookiesFileInfo,
+  VideoQueue,
+  VideoJob,
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
@@ -87,10 +107,25 @@ try {
   NativeModule = null;
 }
 
+/**
+ * Kotlin still names the engine's own text `message`. It is moved to `debugMessage` here, once, so no screen can read
+ * it by habit: words on screen come from `code` (see `utils/videoSites.ts` and `constants/copy.ts`).
+ */
+function withDebugMessage<T>(res: T): T {
+  const r = res as any;
+  if (r && typeof r === 'object' && r.ok === false && typeof r.message === 'string') {
+    const { message, ...rest } = r;
+    return { ...rest, debugMessage: message } as T;
+  }
+  return res;
+}
+
+const VIDEO_SITES_OFF = "Video sites aren't available in this build.";
+
 const unavailable = (message: string, code: EngineErrorCode = 'ENGINE_UNAVAILABLE'): EngineResult<any> => ({
   ok: false,
   code,
-  message,
+  debugMessage: message,
 });
 
 /**
@@ -154,17 +189,24 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Link downloads
   'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
+  // Debrid: sign-in, lookups and everything that changes a job
+  'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
+  'debridChooseFiles', 'debridToTorrent', 'debridRefreshLink',
   // Feeds: "Check now" adds torrents
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
-  'version', 'pickDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
+  // Debrid: account reads, and the calls that only forget or cancel
+  'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
+
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -180,6 +222,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private restartNeeded = false;
   private warning: string | null = null;
   private lastSettings: MaglevSettings | null = null;
+  /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
+  private videoPrefs: VideoSitePrefs | null = null;
+  private downloadParts: number | null = null;
+  private streamChunks: number | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -307,7 +353,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
 
   private async pushGovernanceAndLimits(settings: MaglevSettings, config: NativeConfig): Promise<void> {
-    await this.setGovernance(toGovernance(settings));
+    await this.setGovernance(this.withVideoQuality(toGovernance(settings)));
     await this.setGlobalLimits(config.download_limit_bps, config.upload_limit_bps);
   }
 
@@ -322,10 +368,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
         return this.markReady('Native engine running.', false);
       }
       if (res.code !== 'ENGINE_UNAVAILABLE') {
-        this.setState({ status: { kind: 'unavailable', message: res.message, code: res.code } });
+        this.setState({ status: { kind: 'unavailable', message: res.debugMessage, code: res.code } });
         return res;
       }
-      return this.fallbackOrFail(res.message, config);
+      return this.fallbackOrFail(res.debugMessage, config);
     }
     return this.fallbackOrFail("The downloader isn't installed in this build.", config);
   }
@@ -367,7 +413,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       sub('onTelemetry', (p) => {
         const torrents: Snapshot[] = Array.isArray(p) ? p : (p?.torrents ?? []);
         const downloads: DownloadSnapshot[] = Array.isArray(p?.downloads) ? p.downloads : [];
-        this.telemetryListeners.forEach((l) => l({ torrents, downloads }));
+        const debridJobs: DebridJob[] = Array.isArray(p?.debridJobs) ? p.debridJobs : [];
+        const debridAccounts: DebridAccountState[] = Array.isArray(p?.debridAccounts) ? p.debridAccounts : [];
+        this.telemetryListeners.forEach((l) => l({ torrents, downloads, debridJobs, debridAccounts }));
       }, false);
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
@@ -398,11 +446,11 @@ export class MaglevEngineBridge implements MaglevEngineApi {
         return unavailable(`Native method "${method}" is missing.`) as T;
       }
       const raw = await fn.apply(NativeModule, args);
-      return camelizeKeys<T>(raw);
+      return withDebugMessage(camelizeKeys<T>(raw));
     } catch (e: any) {
       // Expo rejections carry a code such as NO_APP. Keep it when it looks like an engine code.
       const code = typeof e?.code === 'string' && /^[A-Z][A-Z_]+$/.test(e.code) ? e.code : 'INTERNAL';
-      return { ok: false, code, message: String(e?.message ?? e) } as T;
+      return { ok: false, code, debugMessage: String(e?.message ?? e) } as T;
     }
   }
 
@@ -464,7 +512,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       try {
         return await (this.impl[method] as (...a: unknown[]) => Promise<T>)(...args);
       } catch (e: any) {
-        return { ok: false, code: 'INTERNAL', message: String(e?.message ?? e) } as T;
+        return { ok: false, code: 'INTERNAL', debugMessage: String(e?.message ?? e) } as T;
       }
     }
     return (this.startPromise === null && this.status.kind === 'starting'
@@ -489,10 +537,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
-    return this.route<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>('listTorrents');
+    return this.route<
+      EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+    >('listTorrents');
   }
   public getDetail(id: string): Promise<EngineResult<Detail>> {
     return this.route('getDetail', id);
@@ -595,13 +645,24 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const res = await this.route<{ engine?: string; version?: string }>('version');
     return { engine: res?.engine ?? 'unavailable', version: res?.version ?? '' };
   }
+  public async sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult> {
+    const res = await this.route<{ folder?: string | null; known?: boolean; ok?: boolean }>('sortPreview', request);
+    if (res && res.ok !== false && typeof res.known === 'boolean') {
+      return { folder: typeof res.folder === 'string' ? res.folder : null, known: res.known };
+    }
+    return { folder: null, known: false };
+  }
   public async pickDownloadFolder(): Promise<PickFolderResult> {
     const res = await this.route<any>('pickDownloadFolder');
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
-  public async pickFolder(): Promise<PickFolderResult> {
-    const res = await this.route<any>('pickFolder');
+  public async useDefaultDownloadFolder(): Promise<void> {
+    await this.route<any>('useDefaultDownloadFolder');
+  }
+  public async pickFolder(initialPath: string | null = null): Promise<PickFolderResult> {
+    // Always passed, null included, so the native function never sees a missing argument.
+    const res = await this.route<any>('pickFolder', initialPath);
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
@@ -630,6 +691,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public openFolder(id: string): Promise<EngineResult> {
     return this.route('openFolder', id);
   }
+  public openOldFolder(id: string): Promise<EngineResult> {
+    return this.route('openOldFolder', id);
+  }
   public openDownloadFolder(id: string): Promise<EngineResult> {
     return this.route('openDownloadFolder', id);
   }
@@ -640,15 +704,118 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public probeStream(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
     return this.route('probeStream', url, options, timeoutMs);
   }
+  /** Kotlin reads the page; the engine is not involved, so this skips `route` and its restart rule. */
+  public resolveFreshStreamLink(
+    frameUrl: string,
+    foundUrl: string,
+    userAgent: string,
+    options: { cookie?: string | null; referer?: string | null } = {},
+    timeoutMs = 12_000,
+  ): Promise<EngineResult<{ url: string; userAgent: string }>> {
+    if (NativeModule) return this.callNative('resolveFreshStreamLink', frameUrl, foundUrl, userAgent, options.cookie ?? null, options.referer ?? null, timeoutMs);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Maglev can't read that page here.", 'NOT_FOUND') as EngineResult<{ url: string; userAgent: string }>);
+    return sim.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, timeoutMs);
+  }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.route('addDownload', url, options);
   }
   // Video sites (prototype). They do not need the engine, so they skip `route` and its restart rule.
-  public videoSitesResolve(url: string): Promise<EngineResult<{ json: string }>> {
-    if (NativeModule) return this.callNative('videoSitesResolve', url);
+  public videoSitesResolve(url: string, readId?: string, fresh?: boolean, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>> {
+    if (NativeModule) return this.callNative('videoSitesResolve', url, readId ?? null, fresh ?? null, signIn ?? null);
     const sim = simulatorIfAllowed();
-    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string }>);
-    return sim.videoSitesResolve(url);
+    if (!sim) return Promise.resolve(unavailable(VIDEO_SITES_OFF, 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>);
+    return sim.videoSitesResolve(url, readId, fresh, signIn);
+  }
+  public videoSitesOptions(url: string, readId: string, takeOver?: string | null, fresh?: boolean, since?: number | null, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt: number; signIn: SignInUse }>> {
+    if (NativeModule) return this.callNative('videoSitesOptions', url, readId, takeOver ?? null, fresh ?? null, since ?? null, signIn ?? null);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable(VIDEO_SITES_OFF, 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string; readAt: number; signIn: SignInUse }>);
+    return sim.videoSitesOptions(url, readId, takeOver, fresh, since, signIn);
+  }
+  public videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoSitesSubtitles', url, languages, downloadId, signIn ?? null);
+    return Promise.resolve({ ok: true });
+  }
+  public videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>> {
+    if (NativeModule) return this.callNative('videoSitesCancel', readId);
+    return Promise.resolve({ ok: true, killed: false });
+  }
+  public videoSitesResolvePlaylist(url: string, start?: number, readId?: string, signIn?: SignInMode): Promise<EngineResult<{ json: string; signIn: SignInUse }>> {
+    if (NativeModule) return this.callNative('videoSitesResolvePlaylist', url, start ?? null, readId ?? null, signIn ?? null);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable(VIDEO_SITES_OFF, 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ json: string; signIn: SignInUse }>);
+    return sim.videoSitesResolvePlaylist(url, start, readId, signIn);
+  }
+  public videoQueueStart(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (NativeModule) return this.callNative('videoQueueStart', queue);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ id: string }>);
+    return sim.videoQueueStart(queue);
+  }
+  public videoQueueStop(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoQueueStop', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoQueueStop(id);
+  }
+  // Sign-in for video sites. Like the other video-site calls they skip `route`; the simulator has no account to use.
+  private signInCall<T>(method: string, ...args: unknown[]): Promise<EngineResult<T>> {
+    if (NativeModule) return this.callNative(method, ...args);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable(VIDEO_SITES_OFF, 'VIDEO_SITES_UNAVAILABLE') as EngineResult<T>);
+    return (sim as any)[method](...args);
+  }
+  public signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>> {
+    return this.signInCall('signInStatus', siteOrUrl);
+  }
+  public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
+    return this.signInCall('signInSites');
+  }
+  public signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
+    return this.signInCall('signInAddSite', siteOrUrl);
+  }
+  public signInDeclineSite(site: string): Promise<EngineResult<{}>> {
+    return this.signInCall('signInDeclineSite', site);
+  }
+  public signInBeginTab(site: string): Promise<EngineResult<{ tabToken: string }>> {
+    return this.signInCall('signInBeginTab', site);
+  }
+  public signInRecordTab(site: string, tabToken?: string | null): Promise<EngineResult<{ recorded: boolean }>> {
+    return this.signInCall('signInRecordTab', site, tabToken ?? null);
+  }
+  public signInTakeTicket(ticket: string): Promise<EngineResult<{ site: string | null }>> {
+    return this.signInCall('signInTakeTicket', ticket);
+  }
+  public signInRemoveSite(site: string, signOut: boolean): Promise<EngineResult<{ signedOut: number }>> {
+    return this.signInCall('signInRemoveSite', site, signOut);
+  }
+  public signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>> {
+    return this.signInCall('signInImportCookies', contentUri);
+  }
+  public signInRemoveCookies(): Promise<EngineResult<{}>> {
+    return this.signInCall('signInRemoveCookies');
+  }
+  public browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>> {
+    return this.signInCall('browserPrivateIsolation');
+  }
+  public videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>> {
+    return this.signInCall('videoQueueRetryWithAccount', id);
+  }
+  public videoQueueStopAccount(id: string): Promise<EngineResult<{}>> {
+    return this.signInCall('videoQueueStopAccount', id);
+  }
+  public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
+    if (NativeModule) return this.callNative('videoWorkList');
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>);
+    return sim.videoWorkList();
+  }
+  public videoWorkDismiss(id: string): Promise<EngineResult<{}>> {
+    if (NativeModule) return this.callNative('videoWorkDismiss', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
+    return sim.videoWorkDismiss(id);
   }
   public async videoSitesVersion(): Promise<string | null> {
     if (!NativeModule || typeof NativeModule.videoSitesVersion !== 'function') return null;
@@ -733,6 +900,49 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.route('refreshDownloadUrl', id, url, options);
+  }
+  // Debrid services. Keys stay in Kotlin: the only one that passes here is a pasted one, on its way in.
+  public debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>> {
+    return this.route('debridAccounts');
+  }
+  public debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>> {
+    return this.route('debridConnectStart', service);
+  }
+  public debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>> {
+    return this.route('debridConnectPoll', service);
+  }
+  public debridConnectCancel(service: DebridService): Promise<EngineResult> {
+    return this.route('debridConnectCancel', service);
+  }
+  public debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>> {
+    return this.route('debridSaveKey', service, key);
+  }
+  public debridDisconnect(service: DebridService): Promise<EngineResult> {
+    return this.route('debridDisconnect', service);
+  }
+  public debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>> {
+    return this.route('debridRefreshAccount', service);
+  }
+  public debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>> {
+    return this.route('debridCheck', service, source);
+  }
+  public addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>> {
+    // The module forwards options to Rust as JSON, so they keep their snake_case keys.
+    const wire = this.usingNative ? snakeizeKeys(options) : options;
+    return this.route('addDebridTorrent', source, wire);
+  }
+  public debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>> {
+    return this.route('debridJobAction', jobId, action);
+  }
+  public debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult> {
+    // One JSON string, so the module takes the same argument for "all" and for a list.
+    return this.route('debridChooseFiles', jobId, this.usingNative ? JSON.stringify(files) : files);
+  }
+  public debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>> {
+    return this.route('debridToTorrent', jobId);
+  }
+  public debridRefreshLink(jobId: string): Promise<EngineResult> {
+    return this.route('debridRefreshLink', jobId);
   }
   public setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult> {
     return this.route('setDownloadLimits', id, limits);
@@ -858,7 +1068,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public cancelUpdateDownload(): Promise<EngineResult> {
     return this.updateCall('cancelUpdateDownload');
   }
-  public installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user' }>> {
+  public installUpdate(path: string, silent: boolean, sha256: string): Promise<EngineResult<{ status: 'started' | 'needs_permission' | 'needs_user'; sessionId?: number }>> {
     return this.updateCall('installUpdate', path, silent, sha256);
   }
   public openInstallPermissionSettings(): Promise<EngineResult> {
@@ -882,6 +1092,21 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public takeBackgroundUpdate(): Promise<EngineResult<{ info: BackgroundRelease | null; path: string | null }>> {
     return this.updateCall('takeBackgroundUpdate');
   }
+  public checkUpdate(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdate', appVersion);
+  }
+  public installStatus(consumeId: number | null): Promise<EngineResult<{ live: boolean; result: UpdateResultEvent | null }>> {
+    return this.updateCall('installStatus', consumeId);
+  }
+  public recordUpdateEvent(trigger: string, event: string, from: string, to: string, code: string | null): Promise<EngineResult> {
+    return this.updateCall('recordUpdateEvent', trigger, event, from, to, code);
+  }
+  public checkUpdateUnsigned(appVersion: string): Promise<EngineResult<UpdateCheck>> {
+    return this.updateCall('checkUpdateUnsigned', appVersion);
+  }
+  public updateMemory(): Promise<EngineResult<{ pulled: number[]; cantInstall: number[] }>> {
+    return this.updateCall('updateMemory');
+  }
   public onUpdateProgress(listener: (e: UpdateProgressEvent) => void): Unsubscribe {
     if (!NativeModule) return () => {};
     const sub = NativeModule.addListener('onUpdateProgress', (p: unknown) => listener(camelizeKeys<UpdateProgressEvent>(p)));
@@ -897,6 +1122,67 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const res = await this.callNative<any>(method);
     return res && res.ok === false ? res : { ok: true };
   }
+  private withVideoQuality<T extends GovernanceConfig>(g: T): T {
+    const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
+    const withParts = this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    return this.streamChunks ? { ...withParts, streamChunks: this.streamChunks } : withParts;
+  }
+
+  /**
+   * A Video sites setting changed (or the app started): Kotlin keeps them for the Quick card, which runs with no JS.
+   * [q] is the quality setting's own value ('2160' to '360', or 'ask').
+   */
+  public async setVideoSitePrefs(
+    q: string,
+    type: 'video' | 'audio',
+    soundLanguage: 'original' | 'phone',
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>,
+  ): Promise<void> {
+    const quality = q === 'ask' ? 'ask' : `${q}p`;
+    const next: VideoSitePrefs = {
+      videoQuality: quality as VideoSitePrefs['videoQuality'],
+      videoType: type,
+      soundLanguage,
+      audioQuality: audio.audioQuality,
+      audioFormat: audio.audioFormat,
+      mp3Bitrate: audio.mp3Bitrate,
+    };
+    const prev = this.videoPrefs;
+    if (
+      prev &&
+      prev.videoQuality === next.videoQuality &&
+      prev.videoType === next.videoType &&
+      prev.soundLanguage === next.soundLanguage &&
+      prev.audioQuality === next.audioQuality &&
+      prev.audioFormat === next.audioFormat &&
+      prev.mp3Bitrate === next.mp3Bitrate
+    ) {
+      return;
+    }
+    this.videoPrefs = next;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Parts setting changed (or the app started). Kotlin keeps it and gives it to every download added without a
+   * `segments` of its own: the Quick card, the playlist queue, feeds and the rest that run with no JS.
+   */
+  public async setDownloadParts(parts: number): Promise<void> {
+    if (this.downloadParts === parts) return;
+    this.downloadParts = parts;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Video stream chunks setting changed (or the app started). Kotlin keeps it and gives it to every stream or joined
+   * pair added without a `streamChunks` of its own.
+   */
+  public async setStreamChunks(chunks: number): Promise<void> {
+    if (this.streamChunks === chunks) return;
+    this.streamChunks = chunks;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
   public setGovernance(config: GovernanceConfig): Promise<EngineResult> {
     return this.route('setGovernance', config);
   }

@@ -13,6 +13,10 @@ android {
 const once = applyAbiSplits(sample);
 assert(/splits\s*\{\s*abi\s*\{/.test(once), 'splits block missing');
 assert(once.includes('universalApk true'), 'universalApk missing');
+// One ABI (com.maglev.pr builds): no universal APK, which would only repeat the arm64 APK under digit 0.
+const arm64Only = applyAbiSplits(sample, ['arm64-v8a']);
+assert(arm64Only.includes('universalApk false'), 'a one-ABI build must not make a universal APK');
+assert(arm64Only.includes('include "arm64-v8a"'), 'a one-ABI build includes its ABI');
 assert(/enable !gradle\.startParameter\.taskNames\.any \{ it\.toLowerCase\(\)\.contains\("bundle"\) \}/.test(once), 'splits must be off for bundle tasks');
 for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64']) assert(once.includes(`"${abi}"`), abi);
 assert(!/"x86"/.test(once), 'x86 must not be present');
@@ -61,5 +65,25 @@ assert(versionCodeFor(19, null) > versionCodeFor(18, 'arm64-v8a'), 'next release
 // The Gradle block must apply the scheme to ALL outputs (no ABI-only guard), or the AAB keeps the plain base.
 assert(!/abiFilter\s*!=\s*null/.test(once), 'versionCode must not be limited to ABI-filtered outputs');
 assert(/base \* 10 \+ abiCodes\.get\(abiFilter\?\.identifier, 0\)/.test(once), 'versionCode must be base*10 + digit (0 without an ABI)');
+
+// Dev and pull request builds (MAGLEV_BUILD_LABEL) sit one base below the release and carry a versionName suffix, so the
+// updater always sees the real release as newer. A release build (no label) is unchanged.
+const { resolveBuildLabel, baseCodeFor } = require('../plugins/withAbiSplits');
+assert.strictEqual(resolveBuildLabel(undefined), '');
+assert.strictEqual(resolveBuildLabel(''), '');
+assert.strictEqual(resolveBuildLabel(' dev.123 '), 'dev.123');
+assert.strictEqual(resolveBuildLabel('pr.45'), 'pr.45');
+for (const bad of ['dev', 'dev.', 'nightly.3', 'dev.1.2', 'dev.x', '1.4-dev.3']) assert.throws(() => resolveBuildLabel(bad), /MAGLEV_BUILD_LABEL/, bad);
+assert.strictEqual(baseCodeFor(10400), 10400);
+assert.strictEqual(baseCodeFor(10400, 'dev.9'), 10399);
+for (const abi of [null, 'arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+  assert(versionCodeFor(10400, abi, 'dev.9') < versionCodeFor(10400, abi), 'the release beats a dev build of its version');
+  assert(versionCodeFor(10400, abi, 'pr.9') > versionCodeFor(10304, 'arm64-v8a'), 'a 1.4 dev build still beats every 1.3 release, so it installs over one');
+}
+const labelled = applyAbiSplits(sample, ['arm64-v8a'], 'dev.123');
+assert(labelled.includes('def base = output.versionCode.getOrElse(1) - 1'), 'a labelled build is one base below');
+assert(labelled.includes('versionNameSuffix "-dev.123"'), 'a labelled build gets the versionName suffix');
+assert(!once.includes('versionNameSuffix') && !/getOrElse\(1\) - 1/.test(once), 'a release build has neither');
+assert.strictEqual(applyAbiSplits(labelled, ['arm64-v8a'], 'dev.123'), labelled, 'labelled output is idempotent');
 
 console.log('test-abi-splits: all assertions passed');

@@ -1,5 +1,8 @@
-// Error → action mapping for the torrent detail error banner.
-// Pure TS: no React import. Unknown codes fall back to the INTERNAL row.
+// Error → action mapping for the torrent detail error banner, and for a debrid job's stop.
+// Pure TS: no React import. Unknown codes fall back to the INTERNAL row (a debrid code, to DEBRID_UNKNOWN).
+
+import type { DebridService } from 'maglev-engine';
+import { ERROR_ACTION_KIND, debridErrorCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
 
 export type ErrorAction = 'freeSpace' | 'move' | 'pickFolder' | 'filesMissing' | 'retry' | 'recheck' | 'none';
 
@@ -29,4 +32,23 @@ export function actionsFor(code: string, ctx: { pausedBy?: string | null }): Err
   if (code === 'FILES_MISSING') return { ...FILES_MISSING };
   if (code === 'NETWORK' || code.includes('TRACKER')) return { ...NETWORK };
   return { ...INTERNAL };
+}
+
+// ---- Debrid jobs ----
+
+/** What a stopped debrid job shows: the message and up to two buttons, from the error table (`utils/debridCopy.ts`). */
+export interface DebridErrorActions {
+  message: string;
+  primary: DebridRowActionKind;
+  secondary?: DebridRowActionKind;
+}
+
+/**
+ * Maps a debrid error code to its banner message and buttons. An unknown code reads as `DEBRID_UNKNOWN`. Every code has
+ * a way out; the rest of the table's actions (a third button) are on the job's page.
+ */
+export function debridActionsFor(code: string, service: DebridService, opts: { vpnOnly?: boolean } = {}): DebridErrorActions {
+  const copy = debridErrorCopy(code, service, opts);
+  const [primary, secondary] = copy.actions.map((a) => ERROR_ACTION_KIND[a]);
+  return secondary ? { message: copy.title, primary, secondary } : { message: copy.title, primary };
 }

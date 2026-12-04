@@ -8,6 +8,8 @@ import {
   settingsStore,
 } from 'maglev-engine';
 import { kvGet, kvSet } from '../utils/prefs/kv';
+import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
+import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -46,6 +48,49 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    // The Video sites defaults live with the browser's prefs (the stream sheet reads the quality too) and set what
+    // the Quick card for a shared video link does, which Kotlin reads with no JS running: send them now and on every change.
+    const push = () => {
+      const p = getBrowserPrefs();
+      void maglevEngine.setVideoSitePrefs(p.streamQuality, p.videoType, p.soundLanguage, {
+        audioQuality: p.audioQuality,
+        audioFormat: p.audioFormat,
+        mp3Bitrate: p.mp3Bitrate,
+      });
+    };
+    push();
+    return subscribeBrowserPrefs(push);
+  }, []);
+
+  useEffect(() => {
+    // The Parts and Video stream chunks settings are also the default for every download added with no count of its own (Quick card, playlists,
+    // feeds), and Kotlin adds those with no JS running: send it now and on every change.
+    const push = () => {
+      const p = getLinkDownloadPrefs();
+      void maglevEngine.setDownloadParts(p.downloadParts);
+      void maglevEngine.setStreamChunks(p.streamChunks);
+    };
+    push();
+    return subscribeLinkDownloadPrefs(push);
+  }, []);
+
+  // A build from before the "Use debrid" switch may already have an account connected: for those users it starts on. Once
+  // decided it is never asked again; an unreadable answer leaves it undecided (off) until the next start.
+  const debridUndecided = settings.debrid.enabled === null;
+  useEffect(() => {
+    if (!debridUndecided) return;
+    let alive = true;
+    void maglevEngine.debridAccounts().then((res) => {
+      if (!alive || !res.ok) return;
+      const connected = res.accounts.some((a) => a.connected);
+      settingsStore.updateSettings((prev) => (prev.debrid.enabled === null ? { debrid: { ...prev.debrid, enabled: connected } } : {}));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [debridUndecided]);
 
   const updateSettings = useCallback(
     (updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)) => {

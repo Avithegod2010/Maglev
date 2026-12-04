@@ -1,17 +1,19 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { textSizeCopy, browserTabs } from '../../constants/copy';
 import { browserSettingsCopy, searchEngineNames } from '../../constants/browserSettingsCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { ListRow, RadioCard, Toggle } from '../../components/ui';
+import { IconButton, ListRow, RadioCard, Toggle } from '../../components/ui';
+import { SearchEngineSheet } from '../../components/settings/SearchEngineSheet';
+import { useMaglevEngine } from '../../context/EngineContext';
 import { Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { SEARCH_URLS, hostOf, type SearchEngine } from '../../utils/browserUrl';
+import { MAX_CUSTOM_ENGINES, SEARCH_ENGINES, SEARCH_TEMPLATES, customEngineId, hostOf, resolveEngine, type CustomEngine } from '../../utils/browserUrl';
 
-const ENGINES: SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
+const UNDO_MS = 5000;
 
 /** Exact sizes in percent. normalizeTextZoom keeps every one of them as it is. */
 const TEXT_SIZES = [80, 90, 100, 115, 130, 150, 175, 200].map((v) => ({ value: v, label: textSizeCopy.value(v) }));
@@ -21,6 +23,45 @@ export default function BrowserGeneralSettings() {
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [prefs, setPrefs] = useBrowserPrefs();
   const h = browserSettingsCopy.headers;
+  const copy = browserSettingsCopy.general;
+  const { showNotice } = useMaglevEngine();
+  const [sheet, setSheet] = useState<{ editing: CustomEngine | null } | null>(null);
+  const customs = prefs.customEngines;
+  // A selection that no longer exists reads as DuckDuckGo, so the radio list always shows one choice.
+  const selected = resolveEngine(prefs.searchEngine, customs).id;
+  const full = customs.length >= MAX_CUSTOM_ENGINES;
+
+  const save = (name: string, template: string) => {
+    const editing = sheet?.editing;
+    if (editing) {
+      setPrefs({ customEngines: customs.map((c) => (c.id === editing.id ? { ...c, name, template } : c)) });
+      return;
+    }
+    // Time plus a random part: unique enough for eight entries, and never reused after a delete.
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setPrefs({ customEngines: [...customs, { id, name, template }], searchEngine: customEngineId(id) });
+  };
+
+  const remove = (c: CustomEngine) => {
+    const index = customs.findIndex((x) => x.id === c.id);
+    const wasSelected = prefs.searchEngine === customEngineId(c.id);
+    setPrefs({ customEngines: customs.filter((x) => x.id !== c.id), ...(wasSelected ? { searchEngine: 'duckduckgo' as const } : {}) });
+    showNotice(
+      {
+        message: wasSelected ? copy.deletedFallback(c.name) : copy.deleted(c.name),
+        actionLabel: copy.undo,
+        // Put it back where it was, and the selection too if it was the one in use.
+        onAction: () =>
+          setPrefs((p) => {
+            if (p.customEngines.some((x) => x.id === c.id) || p.customEngines.length >= MAX_CUSTOM_ENGINES) return {};
+            const list = [...p.customEngines];
+            list.splice(Math.min(index, list.length), 0, c);
+            return { customEngines: list, ...(wasSelected ? { searchEngine: customEngineId(c.id) } : {}) };
+          }),
+      },
+      UNDO_MS,
+    );
+  };
 
   return (
     <SettingsPage title={browserSettingsCopy.sections.general}>
@@ -28,19 +69,45 @@ export default function BrowserGeneralSettings() {
 
       <Section title={h.searchEngine} caption={browserSettingsCopy.general.engineCaption}>
         <View accessibilityRole="radiogroup" style={s.radioGroup}>
-          {ENGINES.map((e) => (
+          {SEARCH_ENGINES.map((e) => (
             <FocusAnchor key={e} anchorKey={rowKey(searchEngineNames[e])}>
               <RadioCard
                 icon="search"
                 title={searchEngineNames[e]}
-                description={hostOf(SEARCH_URLS[e])}
-                selected={prefs.searchEngine === e}
+                description={hostOf(SEARCH_TEMPLATES[e])}
+                selected={selected === e}
                 onPress={() => setPrefs({ searchEngine: e })}
               />
             </FocusAnchor>
           ))}
+          {customs.map((c) => (
+            <View key={c.id} style={s.customRow}>
+              <View style={s.customMain}>
+                <RadioCard
+                  icon="search"
+                  title={c.name}
+                  description={hostOf(c.template)}
+                  selected={selected === customEngineId(c.id)}
+                  onPress={() => setPrefs({ searchEngine: customEngineId(c.id) })}
+                />
+              </View>
+              <IconButton icon="pencil" accessibilityLabel={copy.editLabel(c.name)} onPress={() => setSheet({ editing: c })} />
+              <IconButton icon="trash" accessibilityLabel={copy.deleteLabel(c.name)} onPress={() => remove(c)} />
+            </View>
+          ))}
         </View>
+        <Card>
+          <ListRow
+            icon="plus"
+            title={browserSettingsCopy.general.addEngine}
+            subtitle={full ? copy.full(MAX_CUSTOM_ENGINES) : copy.addEngineSubtitle}
+            disabled={full}
+            onPress={() => setSheet({ editing: null })}
+          />
+        </Card>
       </Section>
+
+      <SearchEngineSheet visible={sheet !== null} onClose={() => setSheet(null)} editing={sheet?.editing ?? null} onSave={save} />
 
       <Section title={h.textSize}>
         <Card>
@@ -72,6 +139,8 @@ export default function BrowserGeneralSettings() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     radioGroup: { gap: spacing.sm },
+    customRow: { flexDirection: 'row', alignItems: 'center' },
+    customMain: { flex: 1 },
     // Fixed height so the card does not jump while the size changes; long lines wrap inside it.
     preview: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, minHeight: 64 },
     previewText: { ...type.body, color: c.textMuted },

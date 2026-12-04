@@ -151,6 +151,8 @@ pub struct Session {
     #[cfg(feature = "disable-upload")]
     _disable_upload: bool,
     pub ipv4_only: bool,
+    /// MAGLEV PATCH: incoming connection counters.
+    pub(crate) maglev_incoming: crate::maglev_diag::IncomingDiagAtomic,
     pub peer_limit: Option<usize>,
     client_name_and_version: String,
 }
@@ -317,6 +319,12 @@ pub struct AddTorrentOptions {
     /// Never contact the web seeds of this torrent. They are still listed and persisted.
     #[serde(default)]
     pub disable_web_seeds: bool,
+
+    /// MAGLEV PATCH (hunk 27): an included file that does not exist is left missing by
+    /// `FilesystemStorage::init` (opened lazily, created by its first write) instead of being created
+    /// empty. Not persisted: it only applies to this add.
+    #[serde(skip)]
+    pub keep_missing_files: bool,
 }
 
 pub struct ListOnlyResponse {
@@ -509,6 +517,11 @@ pub struct SessionOptions {
     /// Override the client name and version used in User-Agent headers and
     /// peer extended handshakes. Defaults to "rqbit X.Y.Z".
     pub client_name_and_version: Option<String>,
+
+    /// MAGLEV PATCH (hunk 27, see MAGLEV_PATCH.md): torrents whose files were deleted while the app was
+    /// closed. When the persisted session is restored they are added paused, and `FilesystemStorage::init`
+    /// leaves their missing files missing instead of creating them empty.
+    pub hold_on_restore: HashSet<Id20>,
 }
 
 impl Default for SessionOptions {
@@ -538,6 +551,7 @@ impl Default for SessionOptions {
             disable_local_service_discovery: false,
             ipv4_only: false,
             client_name_and_version: None,
+            hold_on_restore: HashSet::new(), // MAGLEV PATCH (hunk 27)
         }
     }
 }
@@ -607,6 +621,7 @@ impl Session {
                 .peer_id
                 .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
+            let hold_on_restore = std::mem::take(&mut opts.hold_on_restore); // MAGLEV PATCH (hunk 27)
 
             #[cfg(feature = "disable-upload")]
             if opts.disable_upload {
@@ -835,6 +850,7 @@ impl Session {
                 udp_tracker_client,
                 ratelimits: Limits::new(opts.ratelimits),
                 ipv4_only: opts.ipv4_only,
+                maglev_incoming: Default::default(),
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
                 disable_web_seeds: opts.disable_web_seeds,
@@ -915,8 +931,14 @@ impl Session {
                                 Some(st) => {
                                     let (id, st) = st?;
                                     let span = add_torrent_span(st.info_hash());
+                                    let held = hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
                                     let (add_torrent, mut opts) = st.into_add_torrent()?;
                                     opts.preferred_id = Some(id);
+                                    if held {
+                                        // MAGLEV PATCH (hunk 27): stopped, and its deleted files are not made again.
+                                        opts.paused = true;
+                                        opts.keep_missing_files = true;
+                                    }
                                     let fut = session.add_torrent(add_torrent, Some(opts));
                                     let fut = fut.instrument(span);
                                     futs.push(fut);
@@ -964,10 +986,12 @@ impl Session {
         }
 
         let mut read_buf = ReadBuf::new();
-        let h = read_buf
-            .read_handshake(&mut reader, rwtimeout)
-            .await
-            .context("error reading handshake")?;
+        // MAGLEV PATCH: count incoming connections and whether their first bytes were a BitTorrent handshake.
+        self.maglev_incoming.accepted(kind);
+        let h = read_buf.read_handshake(&mut reader, rwtimeout).await;
+        self.maglev_incoming
+            .handshake_result(&h.as_ref().map(|_| ()));
+        let h = h.context("error reading handshake")?;
         trace!("received handshake from {addr}: {:?}", h);
 
         if h.peer_id == self.peer_id {
@@ -1053,6 +1077,11 @@ impl Session {
     ) -> anyhow::Result<()> {
         let pf = librqbit_upnp::UpnpPortForwarder::new(vec![port], None, bind_device)?;
         pf.run_forever().await
+    }
+
+    /// MAGLEV PATCH: incoming connections since the session started, and how their handshakes went.
+    pub fn maglev_incoming_diag(&self) -> crate::maglev_diag::IncomingDiag {
+        self.maglev_incoming.snapshot()
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {
@@ -1397,6 +1426,7 @@ impl Session {
                     peer_read_write_timeout: peer_opts.read_write_timeout,
                     peer_max_request_window: peer_opts.max_request_window,
                     allow_overwrite: opts.overwrite,
+                    keep_missing_files: opts.keep_missing_files, // MAGLEV PATCH (hunk 27)
                     output_folder,
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),

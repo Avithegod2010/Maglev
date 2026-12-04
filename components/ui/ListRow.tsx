@@ -4,14 +4,19 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
+import { ExperimentalTag } from './ExperimentalTag';
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 
 export interface ListRowProps {
   title: string;
+  /** Shows the Experimental tag after the title, and says it to screen readers. */
+  experimental?: boolean;
   subtitle?: string;
   /** 'danger' paints the subtitle in the danger colour (an error the row can't fix itself). */
   subtitleTone?: 'danger';
   icon?: PixelIconName;
+  /** 'accent' paints the icon in the accent colour, for the one row that should stand out. */
+  iconTone?: 'accent';
   /** Muted trailing text; shown with a chevron when the row is pressable. */
   value?: string;
   /** Trailing control (e.g. Toggle). Replaces value and chevron. */
@@ -36,9 +41,11 @@ export function ListRow(props: ListRowProps) {
 
 function ListRowBody({
   title,
+  experimental,
   subtitle,
   subtitleTone,
   icon,
+  iconTone,
   value,
   accessory,
   onPress,
@@ -57,13 +64,23 @@ function ListRowBody({
     <>
       {icon ? (
         <View style={styles.tile}>
-          <PixelIcon name={icon} size={16} color={destructive ? colors.danger : colors.textMuted} />
+          <PixelIcon name={icon} size={16} color={destructive ? colors.danger : iconTone === 'accent' ? colors.accent : colors.textMuted} />
         </View>
       ) : null}
       <View style={styles.text}>
-        <Text style={[styles.title, { color: tint }]} numberOfLines={1}>
-          {title}
-        </Text>
+        {/* Two lines, like the subtitle: a long title, or any title at a large font size, would otherwise lose its end. */}
+        {experimental ? (
+          <View style={styles.titleLine}>
+            <Text style={[styles.title, styles.titleShrink, { color: tint }]} numberOfLines={2}>
+              {title}
+            </Text>
+            <ExperimentalTag />
+          </View>
+        ) : (
+          <Text style={[styles.title, { color: tint }]} numberOfLines={2}>
+            {title}
+          </Text>
+        )}
         {subtitle ? (
           <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} numberOfLines={2}>
             {subtitle}
@@ -97,7 +114,7 @@ function ListRowBody({
         style={styles.row}
         testID={testID}
         accessible={!accessory}
-        accessibilityLabel={accessibilityLabel ?? (subtitle ? `${title}, ${subtitle}` : title)}
+        accessibilityLabel={accessibilityLabel ?? [title, experimental ? 'Experimental' : null, subtitle].filter(Boolean).join(', ')}
       >
         {body}
       </View>
@@ -109,7 +126,7 @@ function ListRowBody({
       disabled={disabled}
       testID={testID}
       accessibilityRole={selected !== undefined ? 'radio' : 'button'}
-      accessibilityLabel={accessibilityLabel ?? [title, value, subtitle].filter(Boolean).join(', ')}
+      accessibilityLabel={accessibilityLabel ?? [title, experimental ? 'Experimental' : null, value, subtitle].filter(Boolean).join(', ')}
       accessibilityHint={accessibilityHint}
       accessibilityState={selected !== undefined ? { disabled: !!disabled, selected, checked: selected } : { disabled: !!disabled }}
       style={(pressed) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}
@@ -143,6 +160,8 @@ const makeStyles = (c: ThemeColors) =>
     text: { flex: 1 },
     check: { width: 20, height: 20 },
     title: { ...type.body, fontSize: type.size.lg },
+    titleLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+    titleShrink: { flexShrink: 1 },
     subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, maxWidth: '45%' },
   });

@@ -1,3 +1,21 @@
+import {
+  DEFAULT_SORT_BY_TYPE,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
+  type SortByTypeFolders,
+  type SortByTypeSettings,
+  type SortCategoryId,
+} from './sortFolders.ts';
+
+export {
+  DEFAULT_SORT_BY_TYPE,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
+  type SortByTypeFolders,
+  type SortByTypeSettings,
+  type SortCategoryId,
+};
+
 export type ThemeMode = 'TACTICAL_DARK' | 'PURE_OLED';
 export type TelemetryDensity = 'COMPACT' | 'VERBOSE';
 /** UI font style. Never sent to the engine. */
@@ -63,7 +81,7 @@ export interface BandwidthSettings {
   uploadPreset: SpeedPreset;
   maxActiveDownloads: number;
   maxActiveUploads: number;
-  maxConnectionsPerTorrent: number; // default 40
+  maxConnectionsPerTorrent: number; // default 60 (40 before schema 4)
   globalPeerCeiling: number;
   seedingRatioLimit: SeedingRatioLimit;
   seedingDurationLimitSeconds: SeedingDurationLimit;
@@ -98,6 +116,8 @@ export interface StorageSettings {
   addWithoutAsking: boolean;
   /** Write a `.nomedia` in the download folder and skip the media scan, so Photos and video apps do not list Maglev's files. Read in Kotlin. */
   hideFromGallery: boolean;
+  /** Sort new downloads into subfolders by file type, with customizable per-type folder names. Read in Rust & Kotlin. */
+  sortByType: SortByTypeSettings;
 }
 
 export interface AppearanceSettings {
@@ -132,6 +152,28 @@ export interface SubtitleSettings {
   autoNewVideos: boolean;
 }
 
+/** What Maglev does with a torrent the debrid service doesn't have yet. Sent to Rust as `debrid_not_cached`. */
+export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
+
+/** The "Default for new torrents" setting. `maglev` is the stored word for Direct: it is also what Kotlin and old backups hold. */
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+
+/** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
+export interface DebridSettings {
+  /**
+   * The "Use debrid" switch. Off hides every debrid choice (Add torrent, Quick Share, Search act as direct) while jobs
+   * already running stay visible. `null` means not decided yet: a build before the switch existed may already have an
+   * account connected, so the app sets it once it has read the accounts. Until then it counts as off.
+   */
+  enabled: boolean | null;
+  /** Where Add torrent starts: `maglev`, or a connected service. UI and Quick Share only. */
+  downloadWith: DebridDownloadWith;
+  /** `ask`: stop and ask. `fetch`: have the service fetch it. `maglev`: download it with Maglev instead. */
+  notCached: DebridNotCached;
+  /** Take the finished torrent off the service once its files are saved. Only for a copy Maglev added. */
+  removeDone: boolean;
+}
+
 export type DownloadFolderMode = 'direct' | 'staging';
 
 export interface DownloadFolder {
@@ -141,7 +183,7 @@ export interface DownloadFolder {
 }
 
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const SETTINGS_SCHEMA_VERSION = 4;
 
 export interface MaglevSettings {
   /** True once the first-run onboarding has been completed. */
@@ -155,6 +197,7 @@ export interface MaglevSettings {
   power: PowerSettings;
   /** UI only. */
   subtitles: SubtitleSettings;
+  debrid: DebridSettings;
 }
 
 export const SPEED_PRESET_MAP: Record<SpeedPreset, number> = {
@@ -187,6 +230,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     preAllocateDisk: true,
     addWithoutAsking: false,
     hideFromGallery: false,
+    sortByType: { enabled: DEFAULT_SORT_BY_TYPE.enabled, folders: { ...DEFAULT_SORT_FOLDERS } },
   },
   bandwidth: {
     downloadLimitBytesPerSec: 0,
@@ -195,7 +239,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     uploadPreset: 'UNLIMITED',
     maxActiveDownloads: 3,
     maxActiveUploads: 3,
-    maxConnectionsPerTorrent: 40,
+    maxConnectionsPerTorrent: 60,
     globalPeerCeiling: 200,
     seedingRatioLimit: 1.5,
     seedingDurationLimitSeconds: 21600, // 6 hours
@@ -247,6 +291,12 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     sourceEnabled: {},
     privacyAck: false,
     autoNewVideos: false,
+  },
+  debrid: {
+    enabled: null,
+    downloadWith: 'maglev',
+    notCached: 'ask',
+    removeDone: true,
   },
 };
 

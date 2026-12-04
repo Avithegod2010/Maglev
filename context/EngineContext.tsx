@@ -10,6 +10,7 @@ import {
   type AggregatedTelemetry,
   type DownloadOptions,
   type StreamProbe,
+  type DebridJob,
   type DownloadSnapshot,
   type EngineResult,
   type EngineStatus,
@@ -36,10 +37,10 @@ import {
   type PendingKind,
   type PendingMap,
 } from '../utils/optimistic';
-import { shareRows } from '../components/transfers/snapshots';
+import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { router } from 'expo-router';
 import { notices } from '../constants/copy';
-import { OPEN_TORRENT_LABEL, resumableIds, resumeFailureNotice } from '../components/transfers/resumeRules';
+import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
@@ -48,6 +49,7 @@ import { UNDO_BASE_MS, undoWindowMs } from '../utils/undoWindow';
 
 /** Bundle-load time, the zero point for the cold-start log (UI spec S10.3). */
 const JS_LOADED_AT = Date.now();
+const NO_JOBS: readonly DebridJob[] = [];
 
 /** A torrent row as every screen sees it: smoothed speeds, optimistic state, cached marker. */
 export type TransferTelemetry = TorrentTelemetry & {
@@ -72,6 +74,15 @@ export interface EngineNotice {
   onAction?: () => void;
 }
 
+type TapKind = Extract<PendingKind, 'pause' | 'resume'>;
+
+/** One torrent's pause/resume calls: `want` is the newest tap, `group` its pending entry. */
+interface TapQueue {
+  want: TapKind;
+  group: number;
+  waiters: Array<(r: { res: EngineResult; last: boolean }) => void>;
+}
+
 /** How long an optimistic pause, resume or remove holds the row before telemetry is trusted again. */
 const OVERRIDE_TIMEOUT_MS = 5000;
 /** How long "Removed X · Undo" stays before the engine delete runs. */
@@ -85,7 +96,8 @@ interface EngineContextType {
   checkClipboard: () => Promise<void>;
   clearClipboardMagnet: () => void;
   pauseTorrent: (id: string) => Promise<boolean>;
-  resumeTorrent: (id: string) => Promise<boolean>;
+  /** `onFilesHold` runs when the resume failed because files are gone or belong to an earlier install. */
+  resumeTorrent: (id: string, onFilesHold?: () => void) => Promise<boolean>;
   pauseAll: () => Promise<void>;
   resumeAll: () => Promise<void>;
   deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
@@ -151,10 +163,14 @@ interface EngineContextType {
   lastCompleted: TorrentCompletedEvent | null;
   /** Downloads from http(s) links, oldest first. */
   downloads: DownloadSnapshot[];
+  /** Torrents sent to a debrid service. Empty with no account. The link downloads they start are in `downloads` with `debridJobId`. */
+  debridJobs: readonly DebridJob[];
   /** Never throws: returns the Result envelope. Nothing is stored. */
   probeUrl: (url: string, options?: DownloadOptions) => Promise<EngineResult<UrlProbe>>;
   /** Qualities, audio tracks and size estimates of an HLS or DASH link. Nothing is stored. */
   probeStream: (url: string, options?: DownloadOptions) => Promise<EngineResult<StreamProbe>>;
+  /** Reads a found stream's player page once with one User-Agent and returns a fresh link to the same playlist. Never throws. */
+  resolveFreshStreamLink: (frameUrl: string, foundUrl: string, userAgent: string, options?: { cookie?: string | null; referer?: string | null }) => Promise<EngineResult<{ url: string; userAgent: string }>>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
   pauseDownload: (id: string) => Promise<boolean>;
   resumeDownload: (id: string) => Promise<boolean>;
@@ -171,7 +187,7 @@ type ActionKeys =
   | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
   | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
-  | 'startHttpStream' | 'refreshPermissions' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream'
+  | 'startHttpStream' | 'refreshPermissions' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
   | 'startDownload' | 'pauseDownload' | 'resumeDownload' | 'retryDownload' | 'setDownloadLimits'
   | 'removeDownload' | 'refreshDownloadUrl';
 
@@ -180,7 +196,7 @@ export type EngineActions = Pick<EngineContextType, ActionKeys>;
 /** Engine start state only. Changes at start, restart and failure, never on a telemetry tick. */
 export type EngineStatusValue = Pick<EngineContextType, 'engineStatus' | 'hasCachedList'>;
 /** Rows, link downloads and whether they came from the engine. Changes on a telemetry tick. */
-export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'listsLive'>;
+export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'debridJobs' | 'listsLive'>;
 /** Slow-moving state: network, storage, permissions, clipboard. */
 export type EngineStateValue = Pick<
   EngineContextType,
@@ -215,6 +231,53 @@ const detailStore = (() => {
 /** Re-renders the caller each time cached detail was refreshed. Detail screens use it; nothing else should. */
 export function useDetailVersion(): number {
   return useSyncExternalStore(detailStore.subscribe, detailStore.getSnapshot, detailStore.getSnapshot);
+}
+
+/** One torrent's row as the pause/resume button needs it: state with any pending tap applied. */
+export type TapView = Pick<TransferTelemetry, 'state' | 'pausedBy' | 'pendingAction'>;
+
+/**
+ * The button view of every engine row, outside React state, so a detail screen re-renders only when
+ * its own torrent's state or pending tap changes, not on every telemetry tick.
+ */
+const tapViewStore = (() => {
+  let views = new Map<string, TapView>();
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    get: (id: string): TapView | null => views.get(id) ?? null,
+    publish(rows: readonly TransferTelemetry[]) {
+      const next = new Map<string, TapView>();
+      let changed = false;
+      for (const r of rows) {
+        if (r.lastKnown) continue; // the saved list is not the engine's answer
+        const old = views.get(r.id);
+        if (old && old.state === r.state && old.pausedBy === r.pausedBy && old.pendingAction === r.pendingAction) {
+          next.set(r.id, old);
+        } else {
+          next.set(r.id, { state: r.state, pausedBy: r.pausedBy, pendingAction: r.pendingAction });
+          changed = true;
+        }
+      }
+      if (!changed && next.size === views.size) return;
+      views = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/**
+ * The list row for `id` as the pause/resume button should see it, or null before the engine lists it.
+ * It follows a tap at once; a detail screen's own poll can be a second behind.
+ */
+export function useTapView(id: string | undefined): TapView | null {
+  const get = useCallback(() => (id ? tapViewStore.get(id) : null), [id]);
+  return useSyncExternalStore(tapViewStore.subscribe, get, get);
 }
 
 const EMPTY_AGGREGATE: TransferAggregate = {
@@ -331,6 +394,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Link downloads hidden while their undo window runs (or after a confirmed removal).
   const [removingDl, setRemovingDl] = useState<readonly string[]>([]);
   const downloads = useMemo(() => (removingDl.length === 0 ? allDownloads : allDownloads.filter((d) => !removingDl.includes(d.id))), [allDownloads, removingDl]);
+  const [debridJobs, setDebridJobs] = useState<readonly DebridJob[]>(NO_JOBS);
 
   const detailCache = useRef<Map<string, TorrentDetailData>>(new Map());
   const watched = useRef<Map<string, number>>(new Map());
@@ -347,6 +411,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const heldWhileAway = useRef(false);
   if (!heldWhileAway.current) liveRef.current = liveTelemetry;
   const downloadsRef = useRef<DownloadSnapshot[]>([]);
+  const debridRef = useRef<readonly DebridJob[]>(NO_JOBS);
   // Smoothed total of running link downloads, added to the torrents' total in the header.
   const linkSmoothing = useRef(new Map<string, Smoothed>());
   const linkDownRef = useRef(0);
@@ -452,6 +517,16 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } else heldWhileAway.current = true;
   }, []);
 
+  /** Debrid jobs: same rule as link downloads. An engine that sends none leaves the list as it was. */
+  const ingestDebrid = useCallback((list: readonly DebridJob[] | undefined) => {
+    if (!list) return;
+    const shared = shareRows(debridRef.current, list, sameJob);
+    if (shared === debridRef.current) return;
+    debridRef.current = shared;
+    if (!isAway()) setDebridJobs(shared);
+    else heldWhileAway.current = true;
+  }, []);
+
   // Back in the foreground: hand React whatever arrived while away.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
@@ -459,6 +534,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       heldWhileAway.current = false;
       setLiveTelemetry(liveRef.current);
       setDownloads(downloadsRef.current);
+      setDebridJobs(debridRef.current);
       setLinkDown(linkDownRef.current);
     });
     return () => sub.remove();
@@ -512,13 +588,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (list.ok) {
           ingest(list.torrents);
           if (list.downloads) ingestDownloads(list.downloads);
+          ingestDebrid(list.debridJobs);
           void recordSnapshot(list.torrents, list.downloads);
         }
         setStorageStatus(storage);
       }
       void refreshPermissions();
     },
-    [refreshPermissions, ingest, ingestDownloads]
+    [refreshPermissions, ingest, ingestDownloads, ingestDebrid]
   );
 
   const retryEngine = useCallback(async () => {
@@ -550,6 +627,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const offTelemetry = maglevEngine.onTelemetry((event) => {
       ingest(event.torrents);
       if (event.downloads) ingestDownloads(event.downloads);
+      ingestDebrid(event.debridJobs);
       void recordSnapshot(event.torrents, event.downloads);
       // Detail screens are not on screen in the background; they refresh on the next tick back.
       if (isAway()) return;
@@ -573,6 +651,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (res.ok) {
         ingest(res.torrents);
         if (res.downloads) ingestDownloads(res.downloads);
+        ingestDebrid(res.debridJobs);
       }
     });
     const offStorage = maglevEngine.onStorageStatus((s) => setStorageStatus(s));
@@ -638,6 +717,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     () => (linkDown > 0 ? { ...torrentTelemetry, totalDownloadSpeedBytes: torrentTelemetry.totalDownloadSpeedBytes + linkDown } : torrentTelemetry),
     [torrentTelemetry, linkDown],
   );
+  useEffect(() => tapViewStore.publish(telemetry.torrents), [telemetry.torrents]);
 
   // A pending tap ends when engine telemetry agrees (settled in `ingest`), or when it is older than
   // OVERRIDE_TIMEOUT_MS: then telemetry is trusted again, silently. A failed engine call says so
@@ -690,27 +770,71 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [updatePending, showNotice]
   );
 
+  // Pause and resume taps per torrent: the call in flight, and the newest tap that came in meanwhile.
+  const tapQueues = useRef(new Map<string, TapQueue>());
+
+  /**
+   * Sends a pause or resume tap. The last tap wins: every tap shows at once (beginTap) and none is
+   * dropped. One engine call runs at a time per torrent; a tap that comes in meanwhile replaces any
+   * waiting one and is sent when the call returns, unless that call already did the same thing.
+   * Resolves with the result of the burst's last call, and `last` true only for the burst's last tap,
+   * so one failure shows one notice.
+   */
+  const sendTap = useCallback(
+    (id: string, kind: TapKind): Promise<{ res: EngineResult; last: boolean }> => {
+      const group = beginTap([id], kind);
+      return new Promise((resolve) => {
+        const busy = tapQueues.current.get(id);
+        if (busy) {
+          busy.want = kind;
+          busy.group = group;
+          busy.waiters.push(resolve);
+          return;
+        }
+        const q: TapQueue = { want: kind, group, waiters: [resolve] };
+        tapQueues.current.set(id, q);
+        void (async () => {
+          let sent: TapKind | null = null;
+          let res: EngineResult = { ok: true };
+          while (q.want !== sent) {
+            sent = q.want;
+            try {
+              res = sent === 'pause' ? await maglevEngine.pause(id) : await maglevEngine.resume(id);
+            } catch (e) {
+              res = { ok: false, code: 'INTERNAL', debugMessage: e instanceof Error ? e.message : 'Engine call failed' };
+            }
+          }
+          tapQueues.current.delete(id);
+          endTap(q.group, res.ok);
+          const lastWaiter = q.waiters[q.waiters.length - 1];
+          for (const w of q.waiters) w({ res, last: w === lastWaiter });
+        })();
+      });
+    },
+    [beginTap, endTap]
+  );
+
   const pauseTorrent = useCallback(
     async (id: string) => {
-      if (pendingRef.current[id]) return false; // a tap is already in flight
+      if (pendingRef.current[id]?.kind === 'remove') return false; // on its way out of the list
       const label = nameOf(id);
-      const group = beginTap([id], 'pause');
-      const ok = (await maglevEngine.pause(id)).ok;
-      endTap(group, ok, notices.engine.pauseFailed(label));
-      return ok;
+      const { res, last } = await sendTap(id, 'pause');
+      if (!last) return true; // a later tap took over; it reports for the burst
+      if (!res.ok) showNotice({ message: notices.engine.pauseFailed(label) });
+      return res.ok;
     },
-    [nameOf, beginTap, endTap]
+    [nameOf, sendTap, showNotice]
   );
   const resumeTorrent = useCallback(
-    async (id: string) => {
-      if (pendingRef.current[id]) return false;
+    async (id: string, onFilesHold?: () => void) => {
+      if (pendingRef.current[id]?.kind === 'remove') return false;
       const label = nameOf(id);
-      const group = beginTap([id], 'resume');
-      const res = await maglevEngine.resume(id);
-      endTap(group, res.ok);
+      const { res, last } = await sendTap(id, 'resume');
+      if (!last) return true;
       if (!res.ok) {
         // A file-health hold says why, and Open goes to the Recheck banner.
         const held = liveRef.current.torrents.find((t) => t.id === id);
+        if (onFilesHold && resumeFailedOnFiles(res, held)) onFilesHold();
         const failure = resumeFailureNotice(res, held, label);
         showNotice(
           failure.openTorrent
@@ -720,7 +844,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return res.ok;
     },
-    [nameOf, beginTap, endTap, showNotice]
+    [nameOf, sendTap, showNotice]
   );
   const pauseAll = useCallback(async () => {
     const ids = liveRef.current.torrents
@@ -886,7 +1010,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sequential,
         onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
       });
-      if (res.ok === false) throw engineError(res.code, res.message, res.id, (res as { engineStopped?: boolean }).engineStopped);
+      if (res.ok === false) throw engineError(res.code, res.debugMessage, res.id, (res as { engineStopped?: boolean }).engineStopped);
       return res.id;
     },
     []
@@ -1002,11 +1126,16 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ---- URL downloads. The engine pushes its list on the next telemetry event. ----
   const probeUrl = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.probeUrl(url, options, 15_000), []);
   const probeStream = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.probeStream(url, options, 15_000), []);
+  const resolveFreshStreamLink = useCallback(
+    (frameUrl: string, foundUrl: string, userAgent: string, options: { cookie?: string | null; referer?: string | null } = {}) =>
+      maglevEngine.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, 12_000),
+    [],
+  );
   const startDownload = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.addDownload(url, options), []);
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
       const res = await call();
-      if (!res.ok) showNotice({ message: res.message || notices.engine.downloadActionFailed(label) });
+      if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label) });
       return res.ok;
     },
     [showNotice]
@@ -1038,7 +1167,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const startHttpStream = useCallback(async (id: string, fileIndex: number) => {
     const res = await maglevEngine.streamUrl(id, fileIndex);
-    if (res.ok === false) throw engineError(res.code, res.message);
+    if (res.ok === false) throw engineError(res.code, res.debugMessage);
     return res.url;
   }, []);
 
@@ -1074,6 +1203,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       restartEngine,
       probeUrl,
       probeStream,
+      resolveFreshStreamLink,
       startDownload,
       pauseDownload,
       resumeDownload,
@@ -1087,12 +1217,12 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       removeTorrents, removeTransfers, undoRemove, dismissNotice, showNotice, startTorrent, addTorrent,
       resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
       getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, retryEngine,
-      restartEngine, probeUrl, probeStream, startDownload, pauseDownload, resumeDownload, retryDownload,
+      restartEngine, probeUrl, probeStream, resolveFreshStreamLink, startDownload, pauseDownload, resumeDownload, retryDownload,
       setDownloadLimits, removeDownload, refreshDownloadUrl,
     ]
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);
-  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, listsLive }), [telemetry, downloads, listsLive]);
+  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, debridJobs, listsLive }), [telemetry, downloads, debridJobs, listsLive]);
   const noticeValue = useMemo<EngineNoticeValue>(() => ({ notice }), [notice]);
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);
   const stateValue = useMemo<EngineStateValue>(

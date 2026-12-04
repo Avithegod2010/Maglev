@@ -30,7 +30,8 @@ const must = (cond, msg) => {
 
 const sig = stripKotlinComments(read(`${KT}/lists/ListSignature.kt`));
 const keys = stripKotlinComments(read(`${KT}/lists/ListKeys.kt`));
-const store = stripKotlinComments(read(`${KT}/browser/BlocklistStore.kt`));
+const store = stripKotlinComments(read(`${KT}/browser/filters/FilterStore.kt`));
+const fetcher = stripKotlinComments(read(`${KT}/browser/filters/FilterFetch.kt`));
 const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const pages = read('.github/workflows/pages.yml');
 
@@ -52,35 +53,35 @@ check('the embedded key is the SPKI base64 of a P-256 key', () => {
   must(der.length === 91 && der[0] === 0x30, 'not a 91-byte P-256 SPKI');
   must(!/PRIVATE/i.test(keys), 'looks like it holds a private key');
 });
-check('the module registers verifyListSignature and a conditional updateBlocklist', () => {
+check('the module registers verifyListSignature', () => {
   must(/AsyncFunction\("verifyListSignature"\)\s*\{\s*body: String, sigB64: String, promise: Promise/.test(mod), 'verifyListSignature');
   must(/ListSignature\.verify\(body, sigB64\)/.test(mod), 'does not call ListSignature.verify');
-  must(/AsyncFunction\("updateBlocklist"\)\s*\{\s*urls: List<String>, options: Map<String, Any\?>, promise: Promise/.test(mod), 'updateBlocklist options');
-  must(/options\["conditional"\] == true/.test(mod), 'conditional option not read');
-  must(/"changed" to changed/.test(mod), 'changed is not in the result');
 });
-check('the ad list stores ETag and Last-Modified per address and sends them back', () => {
-  must(/getHeaderField\("ETag"\)/.test(store) && /getHeaderField\("Last-Modified"\)/.test(store), 'validators not read from the response');
-  must(/"If-None-Match"/.test(store) && /"If-Modified-Since"/.test(store), 'conditional headers not sent');
-  must(/"validators"/.test(store) && /readValidators/.test(store), 'validators not stored per address');
+check('a filter list keeps ETag and Last-Modified and sends them back', () => {
+  must(/getHeaderField\("ETag"\)/.test(fetcher) && /getHeaderField\("Last-Modified"\)/.test(fetcher), 'validators not read from the response');
+  must(/"If-None-Match"/.test(fetcher) && /"If-Modified-Since"/.test(fetcher), 'conditional headers not sent');
+  must(/\.put\("etag"/.test(store) && /\.put\("lastModified"/.test(store), 'validators not stored per list');
 });
-check('304 for every address keeps the list and reports changed:false', () => {
-  must(/code == 304/.test(store), 'no 304 handling');
-  must(/all \{ it\.body == null \}/.test(store), 'no all-304 check');
-  must(/copy\(changed = false\)/.test(store), 'does not return changed:false');
-  const early = store.indexOf('copy(changed = false)');
-  must(early > 0 && early < store.indexOf('writeAtomic(File(d, FILE)'), 'the all-304 return must come before any write');
+check('a 304 keeps the list in use and writes nothing', () => {
+  must(/code == 304/.test(fetcher), 'no 304 handling');
+  must(/val text = f\.text \?: continue/.test(store), 'a 304 must skip the list before anything is staged');
 });
-check('a conditional request is skipped when the stored list is missing', () => {
-  must(/conditional && File\(dir\(context\), FILE\)\.isFile/.test(store), 'no check for the stored list');
+check('a list with includes is fetched whole: a 304 for it says nothing about the files it includes', () => {
+  must(/INCLUDE_MARK/.test(store) && /hasIncludes/.test(store), 'includes not detected');
 });
-check('an unchanged address is fetched in full when another changed', () => {
-  must(/fetch(OrMirror)?\(u, null\)/.test(store), 'no unconditional refetch');
+check('the jsDelivr fallback is pinned to a commit at least a day old', () => {
+  must(/DAY_MS = 24 \* 60 \* 60 \* 1000L/.test(fetcher), 'no one-day pin');
+  must(/api\.github\.com\/repos\/\$\{gh\.repo\}\/commits\?/.test(fetcher) && /until=/.test(fetcher), 'no commits lookup');
+  must(/cdn\.jsdelivr\.net\/gh\/\$\{gh\.repo\}@\$sha\//.test(fetcher), 'jsDelivr copy not pinned to the sha');
+  must(/USER_AGENT = "Maglev"/.test(fetcher) && /setRequestProperty\("User-Agent", USER_AGENT\)/.test(fetcher), 'no User-Agent: Maglev');
+  must(/MAX_INCLUDES = 20/.test(fetcher) && /byteCount\(/.test(fetcher), 'includes not capped');
+  must(/isPublicHttpsAddress\(url\)/.test(fetcher), 'redirect hops not checked for a public https address');
+  must(/pinnedFirst/.test(fetcher) && /haveCopy/.test(fetcher), 'catalog lists not taken pinned-first');
+  must(/if \(mirror && !list\.pinnedFirst\) return Checked\.Held/.test(store), 'a fallback copy over the change cap must be refused');
 });
-check('the TS binding passes the options and types the result', () => {
+check('the TS binding has the filter calls', () => {
   const b = read('modules/maglev-engine/src/MaglevBrowser.tsx');
-  must(/updateBlocklist = \(urls: string\[\], options: \{ conditional: boolean \}/.test(b), 'updateBlocklist options');
-  must(/changed\?: boolean/.test(b), 'changed type');
+  must(/filtersUpdateNow = \(\) =>/.test(b) && /filtersConfigure = \(config: FilterConfig\)/.test(b), 'filter calls');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   must(/'verifyListSignature'/.test(bridge), 'bridge call');
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');

@@ -13,8 +13,8 @@ import java.io.File
 class MuxJobsTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun dl(id: String, state: String = "verifying", mux: Boolean = true, folder: String = "/f", name: String = "a.mp4") =
-        mapOf<String, Any?>("id" to id, "state" to state, "mux_needed" to mux, "folder" to folder, "name" to name)
+    private fun dl(id: String, state: String = "verifying", mux: Boolean = true, folder: String = "/f", name: String = "a.mp4", extractAudio: Boolean = false) =
+        mapOf<String, Any?>("id" to id, "state" to state, "mux_needed" to mux, "extract_audio" to extractAudio, "folder" to folder, "name" to name)
 
     // ---- MuxTracker -----------------------------------------------------------------------------------------
 
@@ -150,11 +150,20 @@ class MuxJobsTest {
         assertFalse(j.output.exists())
     }
 
-    @Test fun anUnexpectedErrorIsReportedByClassNameWithoutDetails() {
+    @Test fun anUnexpectedErrorIsReportedInPlainWordsWithoutDetails() {
         val j = job()
         val told = Told()
         MuxRunner.run(j, { _, _, _ -> throw IllegalStateException("secret path /x/y") }, told::finish)
-        assertEquals(Triple("a", false, "IllegalStateException"), told.calls.single())
+        assertEquals(Triple("a", false, "Couldn't join the video and audio. Try again."), told.calls.single())
+    }
+
+    @Test fun anUnexpectedErrorWhileTakingTheSoundIsAlsoInPlainWords() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "clip.m4a", extractAudio = true)
+        j.source.writeText("mp4bytes")
+        val told = Told()
+        MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> throw java.io.IOException("/storage/x") })
+        assertEquals(Triple("e", false, "Couldn't take the sound from this video. Try again."), told.calls.single())
     }
 
     @Test fun aMissingPartFailsWithoutStartingTheMuxer() {
@@ -217,5 +226,55 @@ class MuxJobsTest {
         assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish))
         assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { _, _, _ -> throw AssertionError("muxed twice") }, told::finish))
         assertEquals(2, told.calls.size)
+    }
+
+    // ---- extractAudio jobs ----------------------------------------------------------------------------------
+
+    @Test fun extractAudioClaimSetsFlagAndSourcePart() {
+        val jobs = MuxTracker().claim(listOf(dl("e", folder = "/dl", name = "clip.m4a", extractAudio = true)))
+        assertEquals(1, jobs.size)
+        assertTrue(jobs[0].extractAudio)
+        assertEquals(File("/dl", "clip.m4a.part"), jobs[0].source)
+        assertEquals(File("/dl", "clip.m4a"), jobs[0].output)
+    }
+
+    @Test fun extractAudioWritesOutputAndReportsOk() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "clip.m4a", extractAudio = true)
+        j.source.writeText("mp4bytes")
+        val told = Told()
+        val r = MuxRunner.run(j, { _, _, _ -> throw AssertionError("mux must not run") }, told::finish, extract = { _, o -> o.writeText("m4abytes") })
+        assertEquals(MuxOutcome.JOINED, r)
+        assertEquals(listOf(Triple("e", true, "")), told.calls)
+        assertEquals("m4abytes", j.output.readText())
+    }
+
+    @Test fun extractAudioMissingPartFailsWithoutStartingExtractor() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "clip.m4a", extractAudio = true)
+        var ran = false
+        val told = Told()
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> ran = true })
+        assertEquals(MuxOutcome.FAILED_REPORTED, r)
+        assertFalse(ran)
+        assertEquals(Triple("e", false, "A downloaded part is missing"), told.calls.single())
+    }
+
+    @Test fun extractAudioFailureKeepsSourcePartForRetryAndRestartReusesFinishedOutput() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "clip.m4a", extractAudio = true)
+        j.source.writeText("mp4bytes")
+        val told = Told()
+        val failRes = MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> throw StreamMuxer.MuxException("This video has no sound track") })
+        assertEquals(MuxOutcome.FAILED_REPORTED, failRes)
+        assertTrue(j.source.isFile)
+        assertFalse(j.output.exists())
+
+        // Simulate restart after output was written before Rust heard about it.
+        j.output.writeText("extracted earlier")
+        var ran = false
+        val okRes = MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> ran = true })
+        assertEquals(MuxOutcome.JOINED, okRes)
+        assertFalse(ran)
     }
 }

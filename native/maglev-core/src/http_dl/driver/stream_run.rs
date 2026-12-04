@@ -20,7 +20,7 @@ use crate::http_dl::redirect::SendError;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
 use crate::http_dl::stream::{
-    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_IN_FLIGHT, MAX_SEGMENT_BYTES,
+    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_SEGMENT_BYTES,
 };
 
 const TS_PACKET_LEN: usize = 188;
@@ -104,7 +104,7 @@ fn end_of_fail(f: FetchFail) -> TrackEnd {
 }
 
 /// The segments being fetched. Dropping it cancels them.
-struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>);
+struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>, VecDeque<u64>);
 
 impl Drop for Window {
     fn drop(&mut self) {
@@ -147,8 +147,10 @@ impl Downloads {
     async fn resolve_stream(&self, id: &str, ctx: &ReqCtx, url: &str, spec: &StreamSpec) -> Result<Resolved, ResolveFail> {
         if spec.kind != StreamKind::Parts {
             let resolved = stream::resolve(ctx, url, spec).await?;
+            // An audio save (`.m4a`, or `.mp3` made from it) takes only the sound of the stream.
+            let audio = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
             // remux_to_mp4 changes only the local staging layout, never the requested media.
-            return Ok(resolved.with_mp4_output(spec));
+            return Ok(if audio { resolved.audio_only() } else { resolved.with_mp4_output(spec) });
         }
         match self.update(id, |_, l| l.two_files.clone()).flatten() {
             Some(p) => Ok(stream::parts_resolved(url, &p)),
@@ -169,9 +171,18 @@ impl Downloads {
         let host = host_of(&url);
         let resolved = self.resolve_stream(id, &ctx, &url, &st.spec()).await.map_err(|e| probe_fail_of(e, &host))?;
         let base = plan::base_name(requested.as_deref(), &url);
-        let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, resolved.extension()));
+        // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
+        // stream without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
+        let (extract, mp3) = self.update(id, |r, _| (r.extract_audio, r.audio_convert.is_some())).unwrap_or((false, false));
+        let ext = match (extract, mp3) {
+            (true, true) => "mp3",
+            (true, false) => "m4a",
+            _ => resolved.extension(),
+        };
+        let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
         let total_items = resolved.total_items();
         let est = resolved.est_bytes;
+        self.finalize_pending_sort(id, &wanted, None)?;
 
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -228,30 +239,38 @@ impl Downloads {
         stream::probe(&ctx, clean.as_str()).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
 
-    /// Kotlin finished (or failed) joining `<name>.video.part` and `<name>.audio.part` into `<name>`.
+    /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
     pub fn finish_mux(self: &Arc<Self>, id: &str, ok: bool, message: Option<&str>) -> Result<(), EngineError> {
-        let event = if ok { Event::HashOk } else { Event::MuxFailed };
-        let (state, effects) = self.dispatch_guarded(id, event, None, |r| r.state == State::Verifying && r.mux_needed);
-        if state == State::Gone {
-            return Err(EngineError::not_found());
-        }
-        let accepted = if ok {
-            state == State::Finished && effects.contains(&Effect::RenamePart)
-        } else {
-            state == State::Error(DlError::MuxFailed) && effects.contains(&Effect::KeepPart)
-        };
-        if !accepted {
+        let (state, needed, extract) = self
+            .update(id, |r, _| (r.state, r.mux_needed, r.extract_audio))
+            .ok_or_else(EngineError::not_found)?;
+        if state != State::Verifying || !needed {
             return Err(EngineError::new(
                 ErrorCode::InvalidState,
                 "This download isn't waiting for its video and audio to be joined",
             ));
         }
-        if !ok {
+        if ok {
+            self.dispatch(id, Event::HashOk);
+        } else {
             if let Some(m) = message {
-                warn!("joining video and audio failed: {}", m.chars().take(200).collect::<String>());
+                let kind = if extract { "extracting audio" } else { "joining video and audio" };
+                warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
             }
+            self.dispatch_inner(id, Event::MuxFailed, None, message);
         }
         Ok(())
+    }
+
+    /// Kotlin reports how far the sound conversion has come, in thousandths. Negative means unknown. Ignored when the
+    /// download is not waiting for its conversion, so a late report can never mark a finished download as busy.
+    pub fn set_mux_progress(self: &Arc<Self>, id: &str, permille: i32) -> Result<(), EngineError> {
+        self.update(id, |r, _| {
+            if r.state == State::Verifying && r.mux_needed {
+                r.mux_progress = u16::try_from(permille).ok().map(|p| p.min(1000));
+            }
+        })
+        .ok_or_else(EngineError::not_found)
     }
 
     /// A new playlist link for a download in `needs_link`. When the segment list has the same size the download
@@ -406,6 +425,10 @@ impl Downloads {
                         self.dispatch(&id, Event::LanAddress);
                         return;
                     }
+                    Err(ProbeFail::Enospc) => {
+                        self.dispatch(&id, Event::Enospc);
+                        return;
+                    }
                     Err(ProbeFail::Stream(e)) => {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
@@ -461,6 +484,10 @@ impl Downloads {
                     }
                     ProbeFail::LanAddress => {
                         self.dispatch(&id, Event::LanAddress);
+                        return;
+                    }
+                    ProbeFail::Enospc => {
+                        self.dispatch(&id, Event::Enospc);
                         return;
                     }
                     ProbeFail::Stream(e) => {
@@ -583,12 +610,15 @@ impl Downloads {
             }
         });
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
-        let mux = resolved.mux_needed();
+        // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
+        let extract = self.update(&id, |r, _| r.extract_audio).unwrap_or(false);
+        let mux = resolved.mux_needed() || extract;
         self.update(&id, |r, _| {
             r.held = held;
             r.size = Some(held);
             r.mux_needed = mux;
             r.mux_combined = resolved.mux_combined();
+            r.mux_progress = None;
             if let Some(s) = r.stream.as_mut() {
                 s.segments_done = s.segments_total;
             }
@@ -606,7 +636,7 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to `MAX_IN_FLIGHT` segments at once, written strictly in order.
+    /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
@@ -669,8 +699,12 @@ impl Downloads {
             };
         }
 
+        let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
         let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new());
+        let mut window = Window(VecDeque::new(), VecDeque::new());
+        let mut biggest_seen: u64 = 0;
+        // The estimates above only decide how many requests to open; this counts the real bytes of every body.
+        let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
         let started = Instant::now();
         let start_bytes = runs[ti].bytes;
@@ -684,12 +718,21 @@ impl Downloads {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
-            while window.0.len() < MAX_IN_FLIGHT && next < total {
+            while next < total {
+                let weight = stream::segment_weight(items[next].range, biggest_seen);
+                let flying: Vec<u64> = window.1.iter().copied().collect();
+                if !stream::may_start(&flying, weight, chunks) {
+                    break;
+                }
                 let seg = items[next].clone();
                 let cx = c.ctx.clone();
-                window.0.push_back(
-                    self.handle.spawn(async move { fetch::fetch_vec(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES).await }),
-                );
+                let b = budget.clone();
+                let seq = next;
+                b.open(seq, seg.range.map(|(_, len)| len));
+                window.1.push_back(weight);
+                window.0.push_back(self.handle.spawn(async move {
+                    fetch::fetch_segment(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES, &b, seq).await
+                }));
                 next += 1;
             }
             let Some(front) = window.0.front_mut() else { break };
@@ -697,6 +740,7 @@ impl Downloads {
             let joined = match waited {
                 Ok(j) => {
                     window.0.pop_front();
+                    window.1.pop_front();
                     j
                 }
                 Err(_) => {
@@ -713,6 +757,7 @@ impl Downloads {
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
+            biggest_seen = biggest_seen.max(bytes.len() as u64);
 
             // Decrypt (HLS AES-128). The key is fetched once per link and kept in memory only.
             let idx = runs[ti].done;
@@ -766,6 +811,9 @@ impl Downloads {
             }
             runs[ti].bytes += len;
             runs[ti].done += 1;
+            // Written: its memory goes back to the segments waiting behind it.
+            drop(data);
+            budget.release(idx);
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
@@ -883,6 +931,7 @@ mod tests {
                 remux_to_mp4: false,
                 segments_done: 9,
                 segments_total: 9,
+                chunks: 6,
             }),
             ..DlRecord::default()
         }

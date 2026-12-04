@@ -124,7 +124,8 @@ function plainEngineError(code: string): string {
     case 'LINK_EXPIRED': return 'The link has expired. Paste a fresh link.';
     case 'AUTH_REQUIRED': return 'The site wants you to sign in first.';
     case 'LINK_REFUSED': return 'The site refused this link. Open its page again, then retry.';
-    case 'FILE_CHANGED': return 'The file on the server changed, so it has to start over.';
+    case 'FILE_CHANGED': return 'That link points to a different file, so it has to start over.';
+    case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
     case 'NOT_A_FILE': return 'That link is a web page, not a file.';
     case 'CHECKSUM_MISMATCH': return "The file didn't match its checksum.";
@@ -204,7 +205,7 @@ async function callEngine<T>(fn: () => Promise<EngineResult<T>>): Promise<Engine
   try {
     return await fn();
   } catch {
-    return { ok: false, code: 'INTERNAL', message: '' };
+    return { ok: false, code: 'INTERNAL', debugMessage: '' };
   }
 }
 
@@ -1482,6 +1483,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'storage_unavailable': return { plain: "The SD card isn't there.", fixes: ['Put the SD card back', 'Move the download'] };
       case 'files_missing':
       case 'files_changed': return { plain: 'Files were deleted or changed outside Maglev.', fixes: ['Restore the files', 'Stop downloading the missing ones', 'Recheck'] };
+      case 'files_foreign': return { plain: 'Files from an earlier install of Maglev are in its folder.', fixes: ['Open the download and pick a folder'] };
       case 'no_peers': return { plain: 'No one is sharing this yet.', fixes: ['Keep trying', 'Remove it'] };
       default: return { plain: 'It is paused.', fixes: ['Resume'] };
     }

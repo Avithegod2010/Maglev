@@ -31,6 +31,18 @@ class DebugLogRedactorTest {
         assertTrue(r.redact("key sk-0123456789abcdefABCD end").contains("[removed]"))
     }
 
+    @Test fun debridKeyValuesAreRemovedOutsideUrls() {
+        assertEquals("body token=[key]&id=4", r.redact("body token=abc123&id=4"))
+        assertEquals("apikey=[key] check=[key]", r.redact("apikey=k1 check=c2"))
+    }
+
+    @Test fun savedKeysAreRemovedByTheirExactText() {
+        val key = "tb-0123456789abcdef"
+        assertEquals("seen [key] twice [key]", r.redact("seen $key twice $key", listOf(key)))
+        // A key too short to match safely is left alone.
+        assertEquals("seen abc", r.redact("seen abc", listOf("abc")))
+    }
+
     @Test fun shortSkWordsStay() = assertEquals("task-sk-1 sk-x", r.redact("task-sk-1 sk-x"))
 
     @Test fun configSecretsAreRemovedAndOthersKept() {

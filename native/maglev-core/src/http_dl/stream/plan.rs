@@ -261,7 +261,8 @@ pub fn base_name(requested: Option<&str>, url: &str) -> String {
     };
     let raw = requested.map(str::to_string).filter(|n| !n.trim().is_empty()).or_else(from_url).unwrap_or_else(|| "Video".to_string());
     let lower = raw.to_ascii_lowercase();
-    for ext in [".m3u8", ".mpd", ".mp4", ".m4v", ".ts", ".mkv", ".webm"] {
+    // `.m4a` and `.mp3` are the names an audio save is given; the extension is added once, from the saved format.
+    for ext in [".m3u8", ".mpd", ".mp4", ".m4v", ".ts", ".mkv", ".webm", ".m4a", ".mp3"] {
         if lower.ends_with(ext) && raw.len() > ext.len() {
             return raw[..raw.len() - ext.len()].trim().to_string();
         }
@@ -396,6 +397,10 @@ mod tests {
         assert_eq!(base_name(Some("My Show.mp4"), "https://a.test/x.m3u8"), "My Show");
         assert_eq!(base_name(Some("  "), "https://a.test/path/clip.m3u8"), "clip");
         assert_eq!(base_name(None, "https://a.test/"), "Video");
+        // An audio save is asked for by `Song.m4a` or `Song.mp3`; the extension is added once, from the saved format.
+        assert_eq!(base_name(Some("Song.m4a"), "https://a.test/x.m3u8"), "Song");
+        assert_eq!(base_name(Some("Song.mp3"), "https://a.test/x.m3u8"), "Song");
+        assert_eq!(output_name("Song", None, "m4a"), "Song.m4a");
         assert_eq!(output_name("Film", Some(1080), "mp4"), "Film 1080p.mp4");
         assert_eq!(output_name("Film", None, "ts"), "Film.ts");
         assert_eq!(part_file_name("Film 1080p.mp4", TrackRole::Main), "Film 1080p.mp4.part");

@@ -1,6 +1,9 @@
 /**
- * Update check. Pure: no React Native imports, so Node tests run it.
- * The request carries no token and nothing but the app version in its User-Agent.
+ * Update check helpers. Pure: no React Native imports, so Node tests run it.
+ *
+ * On a phone the check is the native picker (`checkUpdate`, UpdatePicker.kt), which reads each release's signed
+ * manifest. `checkForUpdate` below is 1.1.2's list reader by tag; the app runs it only where there is no native
+ * module (dev and web). The request carries no token and nothing but the app version in its User-Agent.
  */
 
 /**
@@ -28,6 +31,47 @@ export interface UpdateInfo {
   /** 64 lowercase hex characters. */
   sha256: string;
   size: number;
+  /** The APK's versionCode (base × 10 + ABI digit). Absent from 1.1.2's list reader and from finds saved by 1.1.2. */
+  versionCode?: number;
+  /** The release's minSdk from its signed manifest; absent when unknown. */
+  minSdk?: number;
+  /**
+   * How it was found: `signed` (a verified manifest), `backup` (1.1.2's list reader, because the signed check
+   * crashed) or `manual` (Check for updates another way). Absent means unsigned. Only a signed find may
+   * install on its own or be skipped.
+   */
+  mode?: 'signed' | 'backup' | 'manual';
+}
+
+/** True only for a find that came from a verified manifest. */
+export function isSigned(info: Pick<UpdateInfo, 'mode'>): boolean {
+  return info.mode === 'signed';
+}
+
+/** The base versionCode (major × 10,000 + minor × 100 + patch) of a find, or null when it can't be told. */
+export function baseCodeOf(info: Pick<UpdateInfo, 'versionCode' | 'tag'>): number | null {
+  if (typeof info.versionCode === 'number' && info.versionCode > 0) return Math.floor(info.versionCode / 10);
+  const t = parseTag(info.tag);
+  return t && t.minor < 100 && t.patch < 100 ? t.major * 10_000 + t.minor * 100 + t.patch : null;
+}
+
+/**
+ * What "Skip this version" stores and the checks compare: the base versionCode when the find knows it, else the
+ * version name. The background job's `skipKey` in UpdateCheckWorker.kt is the same rule.
+ */
+export function skipKey(info: Pick<UpdateInfo, 'versionCode' | 'version'>): string {
+  return typeof info.versionCode === 'number' && info.versionCode > 0 ? String(Math.floor(info.versionCode / 10)) : info.version;
+}
+
+/**
+ * True when a saved find is newer than the installed copy: by versionCode when both are known (the new updater never
+ * reads the tag, which may have any shape), else by tag as 1.1.2 did.
+ */
+export function isNewerFind(info: Pick<UpdateInfo, 'versionCode' | 'tag'>, installed: { version: string; versionCode: number | null }): boolean {
+  if (typeof info.versionCode === 'number' && info.versionCode > 0 && typeof installed.versionCode === 'number' && installed.versionCode > 0) {
+    return info.versionCode > installed.versionCode;
+  }
+  return isNewer(info.tag, installed.version);
 }
 
 export interface Installed {
@@ -50,6 +94,8 @@ export interface ParsedVersion {
   minor: number;
   /** 0 when the version has no third part: 1.1 and 1.1.0 are the same version. */
   patch: number;
+  /** True for a dev or pull request build of this version, which is older than the release. */
+  build?: boolean;
 }
 
 /** `^v(\d+)\.(\d+)(\.\d+)?$`. Anything else, such as `v0.21-beta`, is ignored. */
@@ -59,11 +105,17 @@ export function parseTag(tag: unknown): ParsedVersion | null {
   return m ? { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) } : null;
 }
 
-/** app.json versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. */
+/**
+ * app.json versions are `<major>.<minor>` or `<major>.<minor>.<patch>`. A dev or pull request build adds `-dev.<run>`
+ * or `-pr.<run>` (plugins/withAbiSplits.js); `build` is then true, and the build counts as older than its own release.
+ */
 export function parseVersion(version: unknown): ParsedVersion | null {
   if (typeof version !== 'string') return null;
-  const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(version);
-  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) } : null;
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?(-(?:dev|pr)\.\d+)?$/.exec(version);
+  if (!m) return null;
+  const parsed: ParsedVersion = { major: Number(m[1]), minor: Number(m[2]), patch: m[3] === undefined ? 0 : Number(m[3]) };
+  if (m[4] !== undefined) parsed.build = true;
+  return parsed;
 }
 
 /** True when the tag is greater than the installed version, comparing each part as a number (a missing part is 0). */
@@ -73,7 +125,9 @@ export function isNewer(tag: unknown, installedVersion: unknown): boolean {
   if (!t || !i) return false;
   if (t.major !== i.major) return t.major > i.major;
   if (t.minor !== i.minor) return t.minor > i.minor;
-  return t.patch > i.patch;
+  if (t.patch !== i.patch) return t.patch > i.patch;
+  // 1.4-dev.7 is older than 1.4: the release the build was cut for is the update.
+  return i.build === true;
 }
 
 export function abiForVersionCode(versionCode: unknown): Abi | null {
@@ -180,6 +234,14 @@ export async function checkForUpdate(
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Android's version number for an API level: 24 → "7", 27 → "8.1", 32 → "12L", 36 → "16". */
+export function androidName(api: number): string {
+  const names: Readonly<Record<number, string>> = {
+    21: '5', 22: '5.1', 23: '6', 24: '7', 25: '7.1', 26: '8', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16',
+  };
+  return names[api] ?? (api > 36 ? String(api - 20) : String(api));
 }
 
 /** Release notes as plain text: markdown marks removed, trimmed, at most [max] characters. */

@@ -79,7 +79,6 @@ TLC checks every state the model can reach. It doesn't check that your code matc
 ```bash
 npm run check                  # every check, one line each (or: npm run check -- --area browser)
 npx tsc --noEmit               # types
-npm run check:refs             # no new references to private notes
 npm run models                 # when you touched a model or a feature's states (needs Java 11+)
 ```
 

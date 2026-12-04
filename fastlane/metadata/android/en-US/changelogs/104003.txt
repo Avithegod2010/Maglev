@@ -1,0 +1,5 @@
+- An ad blocker in the browser, with seven filter lists. Turn it off per site.
+- Download torrents through your TorBox account, with the files saved to your phone.
+- A Browser tab, and your own search engine such as SearXNG or Kagi.
+- Faster video, browser and playlist downloads, in several parts at once.
+- Torrents reach more peers, and Maglev asks before it changes a torrent's folder.

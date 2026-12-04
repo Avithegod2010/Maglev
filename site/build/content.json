@@ -46,121 +46,123 @@
   ],
   "features": [
     {
-      "id": "transfers",
-      "title": "Every download in one list",
-      "text": "Torrents, files and videos sit in the same list, each with its size, progress, speed and time left, such as 412 MB of 1.2 GB. A queue decides how many run at once. Pause, resume and retry survive a restart, and downloads keep going with the screen off.",
+      "id": "video-sites",
+      "title": "Video links from YouTube, Instagram, X and more",
+      "text": "Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, MP3, the sound language and subtitles. A playlist link lets you tick the videos you want.",
       "specs": [
-        "One + button for a link you paste or type, a .torrent file, Search or the browser",
-        "Paste or share a YouTube, X, Instagram or other video link, then pick a quality (Video sites)",
-        "Share a magnet, a .torrent file or a file link to Maglev from any app, or open .torrent files from your file manager",
-        "Transfers says why a download is held (Wi-Fi only, battery, schedule, storage full and more), with a button to change that setting",
-        "Swipe a row right to pause or resume it, or left to remove it from the list (files are kept). You can turn this off",
-        "A file type icon on each card (a torrent's comes from its biggest file), which you can turn off",
-        "Play a video while it downloads, from its card or its screen",
-        "Open any download's folder in one tap, and share a finished file",
-        "On mobile data, the add screen shows the size before you start",
-        "Pause all, Resume all and Shut down from the notification",
-        "A live chip in the status bar on Android 16 and later",
+        "Pick a video quality up to 4K, or save Audio only in the sound's best quality, as Opus, M4A or MP3, picking the bitrate from a list with sizes",
+        "Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones",
+        "An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video",
+        "A link from any site yt-dlp can read is tried, not only the big ones",
+        "Pick the sound language when a video has dubs, in its original language or your phone's",
+        "Joins separate video and sound files automatically on your phone",
+        "Long-press a video in Maglev's browser and tap Download this video",
+        "Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails",
+        "Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list"
+      ]
+    },
+    {
+      "id": "transfers",
+      "title": "Files and torrents in one list",
+      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 32 connections, and pause, resume and auto-retry survive an app or phone restart.",
+      "specs": [
+        "One + button to paste a link, pick a .torrent file, search or open the browser",
+        "Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first",
+        "Multi-part link downloads (1 to 32 parts), stepping down automatically when a server limits connections",
+        "Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule",
+        "Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish",
+        "Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting",
+        "Checks free space the same way everywhere, and tells you if a file was deleted or changed outside Maglev",
+        "Swipe right to pause or resume, left to remove from the list with Undo; choose Compact or Detailed pages and 1 to 3 or Full name lines",
+        "Runs in the background with Pause all, Resume all and Shut down in the notification, plus a live chip on Android 16 and later",
         "Unknown times show as unknown, never guessed"
       ],
       "screen": "transfers"
     },
     {
       "id": "browser",
-      "title": "A browser that blocks ads and finds the files on a page",
-      "text": "Open any page inside Maglev. Ads and trackers are blocked before they load. Play a video and Maglev lists it, together with the page's other files, in a tray you can filter by type. Tap one to download it with the page's cookies, so files behind a sign-in still work.",
+      "title": "A browser that blocks ads and finds page files",
+      "text": "Open any page inside Maglev. Ads, trackers and crypto-mining scripts are blocked before they load. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.",
       "specs": [
-        "Over 42,000 blocked domains from [StevenBlack/hosts](https://github.com/StevenBlack/hosts), refreshed once a day on its own. Add your own lists and they refresh too",
-        "Tabs with a long-press menu on links and images: new tab, background tab, copy, share or download",
-        "Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site",
-        "Find in page and text size",
-        "A history you can search, with suggestions as you type and recent pages on every new tab. It can clear itself when you close Maglev",
-        "App installers come with a warning",
-        "Swipe the address bar left or right to switch tabs, or down to see all tabs",
-        "Downloads that start without a tap go to the found-files tray instead, pages can't fill your Back history to keep you on them, known crypto-mining scripts are blocked, and pages open over HTTPS when the site supports it"
+        "Over 42,000 blocked domains from [StevenBlack/hosts](https://github.com/StevenBlack/hosts), refreshed daily on Wi-Fi (with jsDelivr fallback), plus custom blocklists and per-site exceptions",
+        "Pop-ups and redirects you didn't tap for wait for Open, Block or Always allow, with a log of blocked pop-ups",
+        "Upgrades pages to HTTPS when supported, stops pages from filling your Back history, and warns on app installers",
+        "Bookmarks, recent pages and most-visited sites on every new tab, plus searchable history and Private browsing",
+        "Dark pages mode, text size control, Find in page, Desktop site, and per-site data clearing from the address bar padlock",
+        "Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, and choose DuckDuckGo, Google, Bing or Brave"
       ],
       "screen": "browser"
     },
     {
       "id": "streams",
       "title": "Streaming video, saved as one file",
-      "text": "Many sites play video as hundreds of small pieces listed in a playlist: [HLS](https://www.rfc-editor.org/rfc/rfc8216) (.m3u8) or DASH. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.",
+      "text": "Many sites play video as small pieces listed in an [HLS](https://www.rfc-editor.org/rfc/rfc8216) (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.",
       "specs": [
-        "On-demand HLS and DASH, including HLS with standard AES-128 encryption",
-        "DRM-protected video and live streams are refused, and Maglev says why",
-        "Separate video and audio are joined without re-encoding"
+        "Saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption",
+        "Captures videos inside third-party embedded players using the player's referrer, cookies and User-Agent",
+        "Unwraps stream segments disguised with image headers so they play normally",
+        "Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason"
       ],
       "screen": "stream-sheet"
     },
     {
       "id": "subtitles",
-      "title": "Subtitles for the videos you download",
-      "text": "Open a finished download, or a video inside a torrent, and tap Find subtitles. Maglev asks 21 free sources, with no account, and groups what it finds as Fits this file, Probably fits and May be out of sync. The subtitle is saved next to the video, so your player picks it up.",
+      "title": "Subtitles for single videos or whole seasons",
+      "text": "Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account and saves the subtitle next to the video so your player picks it up.",
       "specs": [
-        "Open a finished link download's menu in Transfers, a torrent's options, or the ⋯ next to a video in its Files tab",
-        "Saved as <video name>.<lang>.srt (or .ass or .vtt). If that name exists, you choose Replace or Keep both",
-        "Pick and order languages, set a hearing-impaired preference and turn each source on or off in Settings > Finding things > Subtitle sources",
-        "Two sources match by file fingerprint: Subtis for Spanish and Napisy24 for Polish. The rest match by name, so check the fit",
-        "The source list updates itself from Maglev's signed list",
-        "Nothing is looked up until you tap Find subtitles"
+        "Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings",
+        "Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching",
+        "Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback",
+        "For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap",
+        "Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name",
+        "Saved as <video name>.<lang>.srt (or .ass or .vtt), with Replace or Keep both if a file already exists"
       ]
     },
     {
       "id": "search",
-      "title": "One search, many sources, one list",
-      "text": "Type once and Maglev asks up to 40 built-in public torrent indexes at the same time, including ones you can switch off by category. Results that point to the same torrent are merged, so you see one row with every source that has it.",
+      "title": "One search across 40+ torrent sources",
+      "text": "Type once and Maglev asks over 40 built-in public torrent sources at the same time. Duplicate torrents are merged into one row showing every source that has it, sorted by Best match by default.",
       "specs": [
-        "Filter results by category, and sort by seeders, size or date",
-        "A size range slider hides results that are too small or too big",
-        "40 built-in sources; choose which answer each category",
-        "Source addresses update once a day from a signed list, so a source that moves keeps working without an app update",
-        "Add your own Jackett or Prowlarr indexer",
-        "Sources known for fake uploads carry a warning"
+        "Filter by category, sort by Best match, most shared, size or date, and filter by slider or exact KB, MB, GB or TB size range",
+        "Sources known for fake uploads carry a warning, and adult results stay out of All unless you opt in",
+        "Add your own Jackett or Prowlarr indexer (API key kept in Android secure storage)",
+        "Source addresses update once a day from a signed list, so moved sites keep working without an app update"
       ],
       "screen": "search"
     },
     {
       "id": "feeds",
-      "title": "Feeds that download new episodes for you",
-      "text": "Follow a show from Search, or add any RSS feed. When a new item matches your rule, Maglev adds it to your downloads. Items that don't match are left alone.",
+      "title": "Feeds and watched searches",
+      "text": "Subscribe to any RSS feed or watch a search query from Search. When a new item matches your rules, Maglev adds it to your downloads or notifies you automatically.",
       "specs": [
-        "Works with any RSS feed",
-        "Rules decide what gets added",
-        "Watch for a title: Maglev checks every 1, 6 or 24 hours (Wi-Fi only unless you allow mobile data) and tells you when something new turns up"
+        "Works with any RSS feed, with include/exclude rules and duplicate-episode protection",
+        "Watches check every 1, 6 or 24 hours (Wi-Fi by default, or mobile data per watch) and notify without downloading from risky sources unless allowed"
       ],
       "screen": "feeds"
     },
     {
       "id": "assistant",
-      "title": "An assistant that asks first (optional)",
-      "text": "Ask in plain words, like \"find the latest season of this show in 1080p\" or \"what's eating my storage?\". It searches, compares results, checks size and free space, and shows what it wants to add. Nothing is added or changed until you confirm.",
+      "title": "An optional assistant that asks first",
+      "text": "Ask in plain words, like \"find the latest season of this show in 1080p\" or \"what's eating my storage?\". It searches, compares results, checks size and free space, and waits until you tap Add or Confirm.",
       "specs": [
-        "Runs on your own [OpenRouter](https://openrouter.ai) key, kept in the phone's secure storage",
-        "Can use free models",
-        "Keeps working when you switch tabs or leave the app",
-        "Chats are saved and come back after a restart",
-        "Turn it off and its tab disappears"
+        "Works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server",
+        "Free models are available through OpenRouter, Groq and Gemini; keys stay in Android's encrypted storage",
+        "Keeps running when you switch tabs, saves chats across restarts, and disappears completely when turned off"
       ],
       "screen": "assistant"
     },
     {
       "id": "control",
-      "title": "You stay in control",
-      "text": "Rules for when and how Maglev downloads, so it fits your data plan, your battery and your storage.",
+      "title": "Control, appearance and verified updates",
+      "text": "Rules, backups, stats and themes built around your data plan, battery, storage and taste, with no ads and no analytics.",
       "specs": [
-        "Maglev updates itself: a daily check and Check for updates in About. It downloads on Wi-Fi and asks before installing, or installs on its own if you choose. F-Droid and Obtainium installs keep their own updates",
-        "The ad block list, search sources and default trackers refresh once a day without an app update, or when you tap Check now",
-        "Download only on Wi-Fi, only over a VPN, or only while charging",
-        "Pause when the battery runs low",
-        "Speed limits for everything or for one download",
-        "A schedule for when downloads run or slow down",
-        "Pick the files in a torrent and mark one to download first",
-        "Pause all, Resume all and Shut down from the notification, and a Quick Settings tile",
-        "Files land in Download/Maglev, where any file manager finds them, or in any folder you choose",
-        "Move a torrent's files mid-download, and stream video before it finishes",
-        "Pauses before the phone runs out of space, keeping 500 MB to 1 GB free, and resumes when space comes back",
-        "Backup and restore in Settings: your settings, search sources, torrents and downloads in one file, and your stats if you tick Include stats. API keys are never included",
-        "Search your settings from the top of Settings. After an update, a short sheet shows the main new feature, and you can turn it off in Settings > Updates",
+        "Wi-Fi only, allowed Wi-Fi network names, VPN only, charging only, low-battery pause, speed limits and schedules",
+        "Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback",
+        "Search sources, subtitle sources, trackers and the ad list update once a day on Wi-Fi without an app update",
+        "OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs",
+        "Local-only Stats with a Pixel City view by week, month or year, plus 55 built-in Tips in Settings",
+        "Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)",
+        "Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About",
         "No analytics or ads SDKs"
       ]
     }
@@ -172,7 +174,7 @@
     ],
     [
       "Does Maglev have ads?",
-      "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com, with no cookies and no identifiers. You can replace the list or turn the updates off in Settings."
+      "No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com (with jsDelivr fallback), with no cookies and no identifiers. You can replace the list or turn the updates off in Settings."
     ],
     [
       "Is Maglev safe to install?",
@@ -184,11 +186,11 @@
     ],
     [
       "Does Maglev collect my data or use analytics?",
-      "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and OpenRouter when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does."
+      "No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does."
     ],
     [
       "Why isn't Maglev on the Google Play Store?",
-      "Not yet. A Google Play build is planned. Until then, install the APK from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), or add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), which installs new versions from GitHub as they come out."
+      "Not yet. A Google Play build is planned. Until then, install the APK from [GitHub Releases](https://github.com/Kaos599/Maglev/releases/latest), add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium), or get it from the Orion Store."
     ],
     [
       "Is Maglev available for iPhone?",
@@ -200,7 +202,7 @@
     ],
     [
       "How do I download videos from websites on Android?",
-      "Paste or share the page's link to Maglev, pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download. Files that need the site's session still work, because Maglev uses the page's cookies for that download."
+      "Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download with the page's cookies and referrer."
     ],
     [
       "How do I save an HLS or m3u8 stream on Android?",
@@ -216,31 +218,31 @@
     ],
     [
       "Can Maglev download YouTube videos?",
-      "Yes. Paste or share the link, pick a quality, and Maglev saves the video. Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. It updates yt-dlp by itself once a day on Wi-Fi (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved. A video behind a sign-in may not download, and Maglev says so. See the [YouTube downloader guide](youtube-downloader-android)."
+      "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only (best quality, Opus, M4A or MP3). Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
       "Can Maglev download subtitles?",
-      "Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev searches 21 free sources with no account and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes."
+      "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name."
     ],
     [
       "Can Maglev download Instagram Reels?",
-      "Public Reels and posts, often yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. Instagram asks many posts for a sign-in, and those may not download. Maglev says \"needs sign-in\" when that happens. See the [Instagram Reels downloader guide](instagram-reels-downloader)."
+      "Yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. See the [Instagram Reels downloader guide](instagram-reels-downloader)."
     ],
     [
       "Can Maglev download X (Twitter) videos?",
-      "Public videos, often yes. Paste or share the post's link, pick a quality, and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so. See the [X (Twitter) video downloader guide](twitter-video-downloader)."
+      "Yes. Paste or share the post's link, pick a quality, and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again. See the [X (Twitter) video downloader guide](twitter-video-downloader)."
     ],
     [
       "Can Maglev download YouTube Shorts?",
       "Yes. Paste or share a Shorts link like any YouTube link and pick a quality. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
     [
-      "Can Maglev save Instagram or X videos?",
-      "Yes, for most public videos. Paste or share the link from Instagram, X or another video site and pick a quality. A video behind a sign-in may not download, and Maglev says so. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads. Protected video never saves, so results vary by site and by video."
+      "Can Maglev save Instagram, X, Reddit, Vimeo or TikTok videos?",
+      "Yes, for most videos. Paste or share the link and pick a quality. For a video that needs your account, sign in to the site in Maglev's browser and try again. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads."
     ],
     [
       "Is there an ad-free browser for Android that downloads videos?",
-      "Yes, Maglev's built-in browser is one. It blocks ads and trackers before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site."
+      "Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing."
     ],
     [
       "What is a torrent, in plain words?",
@@ -248,15 +250,15 @@
     ],
     [
       "Is Maglev a good LibreTorrent or Flud alternative?",
-      "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links and follows RSS feeds. It also downloads video links and files with resume, finds videos on web pages through an ad-free browser, and searches 40 built-in sources. The [comparison page](compare/) lists what each app's own page says."
+      "It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, and 40+ source torrent search. The [comparison page](compare/) lists what each app's own page says."
     ],
     [
       "Can Maglev open magnet links and .torrent files?",
-      "Yes. Open them from your browser, a chat app, the clipboard or a share. You see every file in the torrent before it starts, and you can pick only the ones you want."
+      "Yes. Open them from your browser, a chat app, the clipboard or a share (including multiple .torrent files at once). You see every file in the torrent before it starts, and you can pick only the ones you want."
     ],
     [
       "Where can I find torrents to download?",
-      "In Maglev's Search tab. One search asks up to 40 built-in public torrent indexes, and merges results that point to the same torrent. Results from sources known for fake uploads carry a warning. You can also add your own Jackett or Prowlarr indexer."
+      "In Maglev's Search tab. One search asks over 40 built-in public torrent indexes, merges duplicates into one row and sorts by Best match. Sources known for fake uploads carry a warning, and you can filter by category, slider or exact size range, or add your own Jackett or Prowlarr indexer."
     ],
     [
       "Which APK file should I download?",
@@ -272,19 +274,19 @@
     ],
     [
       "Can I back up Maglev and restore it on a new phone?",
-      "Yes. In Settings > Backup, export one file with your settings, search sources, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore."
+      "Yes. In Settings > Backup, export one file with your settings, search sources, feeds, bookmarks, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore."
     ],
     [
       "Where does Maglev save downloaded files?",
-      "In the Download/Maglev folder on your phone, where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list."
+      "In the Download/Maglev folder on your phone (sorted into folders like Videos and Music when Sort by type is on, which it is on new installs), where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list."
     ],
     [
       "Can I save downloads to a different folder?",
-      "Yes. You can choose any folder for your downloads. You can even move a torrent's files to another folder while it is still downloading."
+      "Yes. You can choose a default folder in Settings, override the folder for one download on the Add screen, or move a torrent's files to another folder while it is still downloading."
     ],
     [
       "Can I pause and resume downloads?",
-      "Yes. Pause, resume and retry work for torrents and for links, and they survive a restart. If a link has expired, Maglev asks for a fresh one and continues where it stopped."
+      "Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, open it and tap Update or Paste new link to continue where it stopped."
     ],
     [
       "Do downloads keep going in the background?",
@@ -292,7 +294,7 @@
     ],
     [
       "Can I download only on Wi-Fi?",
-      "Yes. You can set Maglev to download only on Wi-Fi, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down."
+      "Yes. You can set Maglev to download only on Wi-Fi, only on specific Wi-Fi network names, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down."
     ],
     [
       "Does Maglev drain the battery?",
@@ -300,15 +302,15 @@
     ],
     [
       "How do I get updates?",
-      "Add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium) and new versions install as they come out. Or download the new APK from GitHub Releases and install it over the old one; your downloads and settings stay."
+      "Maglev checks for updates itself once a day (with signed release info and file verification), downloads on Wi-Fi and waits for you to tap Install, or notifies you in Tell me mode. You can also add Maglev to [Obtainium](https://github.com/ImranR98/Obtainium) or install from GitHub Releases; your downloads and settings stay."
     ],
     [
       "Does Maglev check for updates, and what does that send?",
-      "Once a day, and when you tap Check for updates, Maglev asks api.github.com for the latest release. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → About stops the daily request. The update file downloads from GitHub's release file servers. By default Maglev downloads updates on Wi-Fi and asks before installing. Pick 'Tell me' to decide each time."
+      "Once a day, and when you tap Check now, Maglev asks api.github.com (or github.com if the API is rate-limited) for the latest signed release info. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → Updates stops the daily request. The update file downloads from GitHub's release file servers."
     ],
     [
       "What does the AI assistant do, and do I need it?",
-      "You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It runs on your own OpenRouter key, kept in secure storage, and can use free models. Turn it off and its tab disappears."
+      "You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server, with free models available. Keys stay in Android's encrypted storage. Turn it off and its tab disappears."
     ],
     [
       "Is Maglev open source?",
@@ -316,7 +318,7 @@
     ],
     [
       "Is Maglev finished?",
-      "Maglev is stable, and it keeps growing: new search sources and features arrive in regular updates. If something goes wrong, please report it on GitHub."
+      "Maglev is stable, and it keeps growing: new features and fixes arrive in regular updates. If something goes wrong, please report it on GitHub."
     ],
     [
       "Who makes Maglev?",
@@ -324,7 +326,7 @@
     ],
     [
       "How do I report a bug or ask for a feature?",
-      "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues). Say what you did, what you expected and what happened, and include your Android version and phone model."
+      "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues), or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
     ]
   ],
   "howItWorks": [
@@ -334,17 +336,17 @@
     },
     {
       "title": "Links and streams",
-      "text": "The same Rust engine downloads links and stream pieces, keeps resume data next to the file, and checks free space before it starts."
+      "text": "The same Rust engine runs multi-part HTTP downloads and stream pieces, keeps resume data next to the file, joins video and sound parts, and checks free space before it starts."
     },
     {
-      "title": "Browser",
-      "text": "Android's own WebView inside a native view that sees every request, so it can block ads and notice the video a player loads. No browser engine is bundled."
+      "title": "Browser and video sites",
+      "text": "Android's own WebView inside a native view that inspects requests to block ads and capture streams, paired with on-device yt-dlp for supported video pages."
     }
   ],
   "privacy": {
     "title": "Privacy policy",
     "description": "Maglev has no account, no ads and no analytics. This page lists every time the app talks to the internet and what it sends.",
-    "updated": "2026-11-18",
+    "updated": "2026-12-02",
     "contact": "yojzt6j3@anonaddy.me",
     "intro": "Maglev has no account, no ads, no analytics and no server of its own. This page lists every time the app talks to the internet, and what it sends.",
     "sections": [
@@ -357,44 +359,45 @@
       {
         "heading": "What stays on your phone",
         "body": [
-          "Your transfers, settings, feeds, watched searches, the assistant chat if you use it, and a crash log. They stay on the phone. Clearing Maglev's data or uninstalling it deletes them.",
-          "The crash log leaves the phone only if you copy it from About and send it somewhere yourself. A backup is a file you save where you choose."
+          "Your transfers, settings, feeds, watched searches, bookmarks, stats, the assistant chat if you use it, and a crash log. They stay on the phone. Clearing Maglev's data or uninstalling it deletes them.",
+          "The crash or debug log leaves the phone only if you export or copy it from About and send it somewhere yourself. A backup is a file you save where you choose."
         ]
       },
       {
         "heading": "Torrents",
         "body": [
           "BitTorrent connects your phone to other people sharing the same file. Those peers, the trackers and the DHT network can see your IP address and which torrent you are downloading or sharing. Every torrent app works this way.",
-          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected."
+          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected.",
+          "Debrid services are off until you turn one on in Settings → Debrid services. Then a torrent you send to your TorBox, AllDebrid, Real-Debrid or Offcloud account goes to that service, which downloads it and sees the torrent and your account. Maglev then saves the files from the service, so the peers see the service's address, not yours."
         ]
       },
       {
         "heading": "Search, feeds, links and the browser",
         "body": [
           "A search sends your search words to the sources you have turned on in Settings → Search sources. Feeds fetch the addresses you added. A link downloads from its own server, and the browser loads pages like any other browser. Each of those sites sees your IP address and follows its own privacy policy.",
-          "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles. Each source sees your IP address and follows its own privacy policy.",
-          "A video link (YouTube, X, Instagram and others) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Updates → Video sites, where you can turn it off). GitHub sees your IP address.",
+          "Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.",
+          "A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Video sites, where you can turn it off). GitHub sees your IP address.",
           "Ad blocking downloads a public blocklist from GitHub (raw.githubusercontent.com). GitHub sees an ordinary download request. If that download fails, Maglev tries once more through jsDelivr (cdn.jsdelivr.net), a public CDN that serves the same GitHub file. jsDelivr sees the same kind of request."
         ]
       },
       {
         "heading": "Lists that update themselves",
         "body": [
-          "Once a day, and when you tap Check now in Settings → About, Maglev fetches harshdayal.dev/maglev/lists/sources.json and the ad block list addresses (raw.githubusercontent.com by default). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.",
-          "These requests carry no cookies and no identifiers. The sites see your IP address, like any download. Turning off Update lists automatically in Settings → About stops the daily requests."
+          "Once a day, and when you tap Check now in Settings → Updates, Maglev fetches harshdayal.dev/maglev/lists/sources.json and the ad block list addresses (raw.githubusercontent.com by default). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.",
+          "These requests carry no cookies and no identifiers. The sites see your IP address, like any download. Turning off Update lists automatically in Settings → Updates stops the daily requests."
         ]
       },
       {
         "heading": "The assistant",
         "body": [
-          "The assistant is off until you set it up. If you turn it on, your messages go to the AI provider you pick: OpenRouter, OpenAI, Anthropic, Groq, or an address you enter. So do the results of actions it runs for you, such as search results or the names and sizes of your transfers.",
+          "The assistant is off until you set it up. If you turn it on, your messages go to the AI provider you pick: OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or an address you enter. So do the results of actions it runs for you, such as search results or the names and sizes of your transfers.",
           "You use your own key, kept in Android's encrypted storage on the phone. Maglev never receives the key or the chat. The provider's own privacy policy covers what it does with your messages."
         ]
       },
       {
         "heading": "Updates",
         "body": [
-          "Once a day, and when you tap Check for updates, Maglev asks api.github.com for the latest release. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → About stops the daily request.",
+          "Once a day, and when you tap Check now in Settings → Updates, Maglev asks api.github.com (or github.com if the API is rate-limited) for the latest signed release info. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → Updates stops the daily request.",
           "The update file downloads from GitHub's release file servers. By default Maglev downloads updates on Wi-Fi and asks before installing. Pick 'Tell me' to decide each time."
         ]
       },

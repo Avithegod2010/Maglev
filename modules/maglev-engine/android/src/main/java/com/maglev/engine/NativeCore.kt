@@ -33,6 +33,20 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
+    /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
+    @JvmStatic external fun nativeSetDebridToken(service: String, token: String): String
+    // Debrid jobs and sign-in. `nativeDebridSignInPoll` is the only answer that holds a key; Kotlin saves it and never forwards it.
+    @JvmStatic external fun nativeAddDebridTorrent(source: String, optionsJson: String): String
+    @JvmStatic external fun nativeDebridJobAction(id: String, action: String): String
+    @JvmStatic external fun nativeDebridChooseFiles(id: String, filesJson: String): String
+    @JvmStatic external fun nativeDebridToTorrent(id: String): String
+    @JvmStatic external fun nativeDebridRefreshLink(id: String): String
+    @JvmStatic external fun nativeDebridCheck(service: String, source: String): String
+    @JvmStatic external fun nativeDebridSignInStart(service: String): String
+    @JvmStatic external fun nativeDebridSignInPoll(service: String): String
+    @JvmStatic external fun nativeDebridSignInCancel(service: String): String
+    @JvmStatic external fun nativeDebridCheckKey(service: String, key: String): String
+    @JvmStatic external fun nativeDebridAccount(service: String): String
     @JvmStatic external fun nativeResolveMetadata(source: String, timeoutMs: Long): String
     @JvmStatic external fun nativeResolveActivity(infoHash: String): String
     @JvmStatic external fun nativeCancelResolve(infoHash: String): String
@@ -81,5 +95,36 @@ object NativeCore {
     // Stream downloads, HLS and DASH. `errorMessage` is "" when there is none.
     @JvmStatic external fun nativeProbeStream(url: String, optionsJson: String, timeoutMs: Long): String
     @JvmStatic external fun nativeFinishMux(id: String, ok: Boolean, errorMessage: String): String
+    /** Kotlin's progress of a sound conversion in thousandths, -1 unknown. The reply is ignored. */
+    @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
+    // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return
+    // 0 when done, 1 when the storage is full and 2 for any other failure. `title`, `artist` and `cover` may be empty.
+    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray): Long
+    @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
+    @JvmStatic external fun nativeMp3Finish(handle: Long): Int
+    @JvmStatic external fun nativeMp3Abort(handle: Long)
+    // Ogg Opus writer (not JSON). Open takes the OpusHead packet and writes the header pages; it returns a handle, 0 on
+    // failure and -1 when the storage is full. Write and Finish return 0 when done, 1 when the storage is full and 2 for
+    // any other failure. `title`, `artist` and `cover` may be empty.
+    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, cover: ByteArray, coverMime: String): Long
+    @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
+    @JvmStatic external fun nativeOpusFinish(handle: Long): Int
+    @JvmStatic external fun nativeOpusAbort(handle: Long)
+    @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
+    // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;
+    // nativeFiltersCheck is the only one request threads call, and it answers an Int (1 block, 0 allow,
+    // -1 no engine, -2 an address the engine can't read).
+    @JvmStatic external fun nativeFiltersCompile(epoch: Long, listsJson: String, outPath: String): String
+    @JvmStatic external fun nativeFiltersLoad(path: String, epoch: Long): String
+    @JvmStatic external fun nativeFiltersCheck(url: String, sourceUrl: String, type: String, method: String): Int
+    @JvmStatic external fun nativeFiltersInspect(path: String, format: String, oldPath: String): String
+    @JvmStatic external fun nativeFiltersDrop(epoch: Long): String
+    // Element hiding (phase 2). Pure reads of the engine in use, safe on any thread.
+    @JvmStatic external fun nativeFiltersCosmetic(url: String): String
+    @JvmStatic external fun nativeFiltersHiddenIds(classesJson: String, idsJson: String, exceptionsJson: String): String
+    // Scriptlets and redirects (phase 3).
+    @JvmStatic external fun nativeFiltersResources(path: String): String
+    @JvmStatic external fun nativeFiltersRedirect(url: String, sourceUrl: String, type: String, method: String): String
+    @JvmStatic external fun nativeFiltersRewrite(url: String, sourceUrl: String): String
 }

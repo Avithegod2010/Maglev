@@ -63,6 +63,8 @@ pub struct Snapshot {
     pub move_progress: Option<f64>,
     /// Health tag, or null.
     pub health: Option<String>,
+    /// The folder a "Pick a folder" answer left the old files in, while it still exists; otherwise null.
+    pub old_folder: Option<String>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
     /// File name (last path part) of the largest included, non-padding file, so the list can
@@ -85,6 +87,10 @@ pub struct Snapshot {
     pub bytes_wifi: u64,
     /// The same on a metered link.
     pub bytes_mobile: u64,
+    /// Type folder segment chosen for this torrent, or None when unsorted.
+    pub sorted_into: Option<String>,
+    /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
+    pub sort_fallback: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,6 +150,17 @@ pub struct AddOptions {
     /// Per-torrent speed limits in bytes per second. Missing or 0 = no limit.
     pub down_limit_bps: Option<u64>,
     pub up_limit_bps: Option<u64>,
+    /// Override sort-by-type for this add. Absent follows config (`sort_by_type.enabled`).
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name when already previewed.
+    pub category: Option<String>,
+    /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
+    #[serde(skip)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
+    /// `output_folder` is the torrent's own folder: no `<name>` subfolder is added. Never read from JSON;
+    /// set by the engine for a held torrent whose folder the user chose.
+    #[serde(skip)]
+    pub folder_exact: bool,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.
@@ -165,36 +182,30 @@ pub fn subfolder_for(name: &str, file_count: usize) -> Option<String> {
 
 /// True when a file of the torrent already sits under `dir` and this app cannot open it for writing.
 /// On Android 11+ a file left by an earlier install (or after "Clear data") belongs to another UID, so
-/// the open fails with EACCES even though the folder is visible and writable for new files.
-fn has_unwritable_file(dir: &std::path::Path, rel_files: &[String], can_write: &dyn Fn(&std::path::Path) -> bool) -> bool {
+/// the open fails with EACCES even though the folder is visible and writable for new files. Such a folder
+/// needs the user's choice; Maglev never writes around it into another folder on its own.
+pub fn foreign_file_in(dir: &std::path::Path, rel_files: &[String], can_write: &dyn Fn(&std::path::Path) -> bool) -> bool {
     rel_files.iter().any(|rel| {
         let p = dir.join(rel);
         p.symlink_metadata().is_ok() && !can_write(&p)
     })
 }
 
-/// Picks the folder a torrent downloads into. Returns `dir` unless one of its files already exists and
-/// cannot be opened for writing; then it returns the first free `parent/<name> (1)`, `parent/<name> (2)`, ...
-/// whose files are all absent or writable. For a multi-file torrent `dir` is `parent/<name>`; for a single
-/// file `dir` is `parent` itself and the numbered folder is a new subfolder of it. A file we own is kept, so a partial download still resumes.
-/// Gives up after 99 tries and returns `dir`, which then fails with the usual PERMISSION error.
-pub fn pick_writable_folder(
-    dir: &std::path::Path,
-    parent: &std::path::Path,
+/// The torrent's own folder for a folder the user picked. A torrent with several files gets
+/// `picked/<name>`, the way an add does, unless `picked` itself already holds some of its files (the user
+/// picked the folder the files were moved to): then the files are where they are. A single file goes
+/// straight into `picked`. `exists` is the disk lookup, passed in so the rule can be tested.
+pub fn choose_torrent_dir(
+    picked: &std::path::Path,
     name: &str,
+    file_count: usize,
     rel_files: &[String],
-    can_write: &dyn Fn(&std::path::Path) -> bool,
+    exists: &dyn Fn(&std::path::Path) -> bool,
 ) -> std::path::PathBuf {
-    if !has_unwritable_file(dir, rel_files, can_write) {
-        return dir.to_path_buf();
+    match subfolder_for(name, file_count) {
+        Some(sub) if !rel_files.iter().any(|rel| exists(&picked.join(rel))) => picked.join(sub),
+        _ => picked.to_path_buf(),
     }
-    for n in 1..=99 {
-        let cand = parent.join(format!("{name} ({n})"));
-        if !has_unwritable_file(&cand, rel_files, can_write) {
-            return cand;
-        }
-    }
-    dir.to_path_buf()
 }
 
 /// Real write probe: opens the file for writing without creating or truncating it.
@@ -240,37 +251,40 @@ mod tests {
         assert_eq!(subfolder_for("", 2), None);
     }
     #[test]
-    fn foreign_owned_file_moves_to_numbered_folder() {
+    fn foreign_files_are_found_and_never_numbered_around() {
         use std::path::{Path, PathBuf};
-        let root = std::env::temp_dir().join(format!("maglev-pick-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("maglev-foreign-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("Sintel");
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/a.srt"), b"x").unwrap();
-        std::fs::create_dir_all(root.join("Sintel (1)/sub")).unwrap();
-        std::fs::write(root.join("Sintel (1)/sub/a.srt"), b"x").unwrap();
         let files = vec!["sub/a.srt".to_string(), "b.mp4".to_string()];
-        // Everything writable: keep the folder (resume).
-        assert_eq!(pick_writable_folder(&dir, &root, "Sintel", &files, &|_| true), dir);
-        // Both Sintel and Sintel (1) hold a foreign file, so the answer is "Sintel (2)".
-        let deny_two = |p: &Path| {
-            let s = p.to_string_lossy();
-            !(s.contains("/Sintel/") || s.contains("/Sintel (1)/"))
-        };
-        assert_eq!(pick_writable_folder(&dir, &root, "Sintel", &files, &deny_two), root.join("Sintel (2)"));
-        // Only the original is foreign: "Sintel (1)" has an owned file, which is fine.
-        let deny_one = |p: &Path| !p.to_string_lossy().contains("/Sintel/");
-        assert_eq!(pick_writable_folder(&dir, &root, "Sintel", &files, &deny_one), root.join("Sintel (1)"));
-        // Single file: dir is the parent itself; a clash makes "parent/<name> (1)".
-        let one = vec!["movie.mkv".to_string()];
-        std::fs::write(root.join("movie.mkv"), b"x").unwrap();
-        assert_eq!(pick_writable_folder(&root, &root, "movie.mkv", &one, &|_| false), root.join("movie.mkv (1)"));
-        // A file that does not exist is never a conflict.
+        // Everything writable: no problem, the partial download resumes in place.
+        assert!(!foreign_file_in(&dir, &files, &|_| true));
+        // An existing file that can't be opened for writing is an earlier install's.
+        assert!(foreign_file_in(&dir, &files, &|p: &Path| !p.ends_with("sub/a.srt")));
+        // A file that does not exist is never a problem.
         let none: Vec<String> = vec!["missing.bin".into()];
-        assert_eq!(pick_writable_folder(&dir, &root, "Sintel", &none, &|_| false), dir);
+        assert!(!foreign_file_in(&dir, &none, &|_| false));
         // Real probe: an existing file we own is writable; a missing one is not.
         assert!(can_open_for_write(&dir.join("sub/a.srt")));
         assert!(!can_open_for_write(&PathBuf::from(dir.join("nope"))));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_picked_folder_becomes_the_torrent_folder() {
+        use std::path::{Path, PathBuf};
+        let picked = PathBuf::from("/x/Movies");
+        let files = vec!["sub/a.srt".to_string(), "b.mp4".to_string()];
+        // An empty folder gets the torrent's own subfolder, as an add does.
+        assert_eq!(choose_torrent_dir(&picked, "Sintel", 2, &files, &|_| false), picked.join("Sintel"));
+        // The folder the files were moved to is used as it is.
+        let moved = |p: &Path| p == Path::new("/x/Movies/b.mp4");
+        assert_eq!(choose_torrent_dir(&picked, "Sintel", 2, &files, &moved), picked);
+        // A single file lands straight in the picked folder.
+        assert_eq!(choose_torrent_dir(&picked, "movie.mkv", 1, &["movie.mkv".into()], &|_| false), picked);
+        // A name that can't be a folder name never becomes one.
+        assert_eq!(choose_torrent_dir(&picked, "../evil", 2, &files, &|_| false), picked);
     }
 }

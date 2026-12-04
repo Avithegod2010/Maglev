@@ -32,6 +32,12 @@ export type FoundItem = {
   referer?: string | null;
   /** User-Agent header of the intercepted network request (or the WebView's active UA), when captured. */
   userAgent?: string | null;
+  /**
+   * Every User-Agent worth trying for this item, best first, at most 3: the page's own, then the ones its requests
+   * carried, then the WebView setting. `userAgent` is the first. Some hosts accept a stream link only with the UA
+   * their player page was served to.
+   */
+  userAgents?: string[];
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
@@ -50,7 +56,17 @@ export type BrowserPageEvent = {
   secure: boolean;
   /** The user agent the page sees. Send it with a download of a found file. */
   userAgent: string;
+  /** "Reload without blocking" is on for this visit. Absent from builds before 1.4. */
+  visitExempt?: boolean;
+  /** The last main-frame load was refused for its certificate (the page shown is the one before it). */
+  sslRefused?: boolean;
 };
+
+/**
+ * A main-frame load the view didn't show. `list`: a filter list blocks the address as a page (`list` names it, or is
+ * null when Maglev can't tell which). `couldntStart`: the first filter engine didn't come within two compile budgets.
+ */
+export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntStart'; list: string | null };
 
 export type BrowserFoundEvent = { items: FoundItem[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
@@ -73,8 +89,12 @@ export type BrowserNoteEvent = { note: 'drm' | 'blob' };
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
 export type BrowserNewWindowEvent = { url: string; gesture: boolean };
-/** The policy is `ask` and something the user didn't tap for wants to run. Nothing has happened yet. */
-export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl: string };
+/**
+ * The policy is `ask` and something the user didn't tap for wants to run. Nothing has happened yet.
+ * A window also carries `gesture` (the page's own tap flag). `blocked` is true when the policy refused a tapped window:
+ * the screen opens it anyway for a sign-in tab and otherwise counts it as blocked, so nothing is asked.
+ */
+export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl: string; gesture?: boolean; blocked?: boolean };
 /**
  * Refused under `block`, by the block list, or by the always-refuse rules. Count it and log it; never show a notice here.
  * `sourceUrl` is the page that tried to open `url`. `url` is '' when the view could not learn it.
@@ -127,6 +147,8 @@ export type MaglevBrowserProps = {
   blockThirdPartyCookies?: boolean;
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   /** Spinner colours for pull to reload (hex). */
   refreshColor?: string;
   refreshBackground?: string;
@@ -150,6 +172,7 @@ export type MaglevBrowserProps = {
   onFindResult?: (e: BrowserFindResultEvent) => void;
   onMediaHit?: (e: BrowserMediaHitEvent) => void;
   onReloadState?: (e: BrowserReloadStateEvent) => void;
+  onBlockedPage?: (e: BrowserBlockedPageEvent) => void;
 };
 
 export type MaglevBrowserRef = {
@@ -178,6 +201,10 @@ export type MaglevBrowserRef = {
   clearFind(): Promise<void>;
   /** Clears this page's localStorage and sessionStorage (main frame only). Reload afterwards. Rejects with VIEW_GONE once the view is destroyed. */
   clearSiteStorage(): Promise<void>;
+  /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
+  setVisitExempt(on: boolean): void;
+  /** The blocked page's Open anyway: loads `url` once without the page check. */
+  openAnyway(url: string): void;
 };
 
 type NativeEvent<T> = { nativeEvent: T };
@@ -197,6 +224,8 @@ type NativeProps = {
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   refreshColor?: string;
   refreshBackground?: string;
   darkPages?: boolean;
@@ -217,6 +246,7 @@ type NativeProps = {
   onFindResult?: (e: NativeEvent<BrowserFindResultEvent>) => void;
   onMediaHit?: (e: NativeEvent<BrowserMediaHitEvent>) => void;
   onReloadState?: (e: NativeEvent<BrowserReloadStateEvent>) => void;
+  onBlockedPage?: (e: NativeEvent<BrowserBlockedPageEvent>) => void;
 };
 
 let Native: any = null;
@@ -235,7 +265,7 @@ const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<Magle
 const NOT_AVAILABLE = "The browser isn't available in this build.";
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, ...rest },
+  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
@@ -256,6 +286,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),
       clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
+      setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
+      openAnyway: (url: string) => nativeRef.current?.openAnyway(url),
       openApp: async (url: string): Promise<OpenAppResult> => {
         try {
           return (await nativeRef.current?.openApp(url)) ?? { opened: false, fallbackUrl: null };
@@ -293,6 +325,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       onFindResult={onFindResult ? (e) => onFindResult(e.nativeEvent) : undefined}
       onMediaHit={onMediaHit ? (e) => onMediaHit(e.nativeEvent) : undefined}
       onReloadState={onReloadState ? (e) => onReloadState(e.nativeEvent) : undefined}
+      onBlockedPage={onBlockedPage ? (e) => onBlockedPage(e.nativeEvent) : undefined}
     />
   );
 });
@@ -302,57 +335,94 @@ const styles = StyleSheet.create({
   fallbackText: { textAlign: 'center' },
 });
 
-// ---- block list calls (MaglevEngine module) ----
+// ---- filter list calls (MaglevEngine module; handbook/engine-boundary.md, "Browser filter lists") ----
 
-export type BlocklistErrorCode =
+export type FilterErrorCode =
   | 'NETWORK'
   | 'HTTP_STATUS'
   | 'LIST_TOO_LARGE'
   | 'LIST_INVALID'
+  | 'LIST_CHANGED_TOO_MUCH'
   | 'BLOCKED'
+  | 'INVALID_STATE'
   | 'INVALID_ARGUMENT'
   | 'ENGINE_UNAVAILABLE'
   | 'INTERNAL';
 
-export type BlocklistResult<T> =
-  | ({ ok: true } & T)
-  | { ok: false; code: BlocklistErrorCode; message: string };
+export type FilterResult<T> = ({ ok: true } & T) | { ok: false; code: FilterErrorCode; message: string };
 
-export type BlocklistInfo = {
-  domains: number;
-  /** Epoch milliseconds of the last update, or null for the built-in list. */
+export type FilterListState = {
+  id: string;
+  /** The address it updates from. */
+  url: string | null;
+  /** An address added before 1.4 (a hosts file), not one of Maglev's own lists. */
+  custom: boolean;
+  on: boolean;
+  /** Its text is on the phone (the APK's lists always are; StevenBlack and added addresses once downloaded). */
+  onPhone: boolean;
+  /** Epoch ms of the text in use; moves only when an engine built from a new text goes live. */
   updatedAt: number | null;
-  source: 'bundled' | 'downloaded';
-  urls: string[];
-  bytes: number;
-  /** False when a conditional update found every address unchanged. Absent from older builds. */
-  changed?: boolean;
+  /** How many rules the text in use holds, or null before it is on the phone. */
+  rules: number | null;
+  /** Switched on and being fetched for the first time. */
+  downloading: boolean;
+  /** `waiting`: switched on, held back by Wi-Fi only, VPN only or "Update lists automatically"; fetched later. */
+  failed: 'download' | 'refused' | 'update' | 'waiting' | null;
 };
 
-const unavailable = (): { ok: false; code: BlocklistErrorCode; message: string } => ({
+/** `upToDate`: every list answered 304. `stopped`: a switch gave the run up. */
+export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'stopped'; lists: string[]; hosts: string[] };
+
+export type FilterStatus = {
+  state: 'starting' | 'ready' | 'applying' | 'updating';
+  lists: FilterListState[];
+  /** A rebuild failed or ran out of time: these switches went back. `revertCount` tells one revert from the next. */
+  reverted: string[] | null;
+  revertCount: number;
+  lastUpdate: FilterUpdateResult | null;
+};
+
+export type FilterConfig = {
+  enabled: string[];
+  custom: { id: string; url: string }[];
+  /** The address and format of each switched-on list from uBlock Origin's catalog (`ubo:` ids). */
+  catalog: { id: string; url: string; format: 'standard' | 'hosts' }[];
+  /** Catalog lists Maglev switched on itself this session: a failed first download is retried, not switched back off. */
+  quiet: string[];
+};
+
+const unavailable = (): { ok: false; code: FilterErrorCode; message: string } => ({
   ok: false,
   code: 'ENGINE_UNAVAILABLE',
   message: NOT_AVAILABLE,
 });
 
-async function call<T>(name: string, ...args: unknown[]): Promise<BlocklistResult<T>> {
+async function call<T>(name: string, ...args: unknown[]): Promise<FilterResult<T>> {
   try {
     if (typeof Native?.[name] !== 'function') return unavailable();
-    return (await Native[name](...args)) as BlocklistResult<T>;
+    return (await Native[name](...args)) as FilterResult<T>;
   } catch (e: any) {
     return { ok: false, code: 'INTERNAL', message: String(e?.message ?? e) };
   }
 }
 
-/**
- * Fetches the lists (https only), merges them and replaces the active list. The old list stays on failure.
- * `conditional: true` sends If-None-Match and If-Modified-Since, and `changed: false` means every address answered 304.
- */
-export const updateBlocklist = (urls: string[], options: { conditional: boolean } = { conditional: false }) =>
-  call<BlocklistInfo>('updateBlocklist', urls, options);
-export const getBlocklistInfo = () => call<BlocklistInfo>('getBlocklistInfo');
-/** Back to the built-in list. */
-export const resetBlocklist = () => call<BlocklistInfo>('resetBlocklist');
+/** The lists switched on and the addresses added before 1.4. Native applies them 500 ms after the last call. */
+export const filtersConfigure = (config: FilterConfig) => call<FilterStatus>('filtersConfigure', config);
+export const filtersStatus = () => call<FilterStatus>('filtersStatus');
+/** Update now: every list that is on, the checks, one compile and the canaries. Resolves when it ends. */
+export const filtersUpdateNow = () => call<{ result: FilterUpdateResult }>('filtersUpdateNow');
+
+/** Every change of the filter engine's status. Returns the unsubscribe; a no-op without the native module. */
+export function addFilterStatusListener(listener: (s: FilterStatus) => void): () => void {
+  try {
+    if (typeof Native?.addListener !== 'function') return () => {};
+    const sub = Native.addListener('onFilterStatus', (p: FilterStatus) => listener(p));
+    return () => sub?.remove?.();
+  } catch {
+    return () => {};
+  }
+}
+
 /**
  * Clears the browser's cookies and web storage (`cookies`) and cache and form data (`cache`). History is cleared by
  * `clearHistoryRange('all')` in utils/history. Works without the browser screen open.

@@ -15,6 +15,17 @@ export interface SheetProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  /**
+   * Let the subtitle (a file name) break after . - _ [ ] ( ) + and fill each line, up to 3 lines. Without it, a long name
+   * with no spaces wraps at only about half the width. TalkBack still reads the plain text.
+   */
+  subtitleBreakAnywhere?: boolean;
+  /**
+   * Keep the sheet from getting shorter while it is open. A sheet is anchored to the bottom, so any change in its
+   * height moves its top, and with it every control: a tap aimed a moment before lands on the wrong place. With this
+   * on, the sheet's height only ratchets up for the session and resets when it closes.
+   */
+  stableHeight?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   children?: React.ReactNode;
@@ -34,6 +45,19 @@ export interface SheetProps {
   onOpened?: () => void;
 }
 
+const MAX_NAME = 120;
+
+/**
+ * A file name with a zero-width space after . - _ [ ] ( ) + so a line can end anywhere in it, and cut in the middle
+ * past about three lines (Android does not ellipsize the middle of a multi-line text). Letters stay joined, so scripts
+ * that connect letters still shape.
+ */
+export function breakable(name: string): string {
+  const chars = Array.from(name);
+  const cut = chars.length > MAX_NAME ? `${chars.slice(0, MAX_NAME / 2 - 1).join('')}…${chars.slice(chars.length - MAX_NAME / 2).join('')}` : name;
+  return cut.replace(/([.\-_\[\]()+])(?!\u200B)/g, '$1\u200B');
+}
+
 /**
  * Bottom sheet. Slides up and fades its backdrop in (220 ms ease-out), slides out the same way,
  * and can be dragged down by its handle and title: a fling or a drag past 30% of its height
@@ -44,7 +68,7 @@ export interface SheetProps {
  * A Modal is its own native window on Android, outside the app's root gesture view, so the sheet
  * brings its own GestureHandlerRootView.
  */
-export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
+export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere, stableHeight, hideTitle, children, testID, returnFocusRef, scroll = true, onOpened }: SheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
@@ -69,6 +93,10 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
   const offset = useSharedValue(height);
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
+  const [lockedH, setLockedH] = useState(0);
+  // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
+  const [viewH, setViewH] = useState(0);
+  const [contentH, setContentH] = useState(0);
   const titleRef = useRef<any>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapBackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,6 +155,7 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
   // The next mount measures again and slides in from there.
   const unmount = useCallback(() => {
     pendingOpen.current = true;
+    setLockedH(0);
     windowShown.current = false;
     slideDone.current = false;
     openedSent.current = false;
@@ -169,13 +198,14 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
     (e: LayoutChangeEvent) => {
       const h = e.nativeEvent.layout.height;
       sheetH.value = h;
+      if (stableHeight) setLockedH((p) => (h > p ? h : p));
       if (pendingOpen.current && visible) {
         pendingOpen.current = false;
         offset.value = h;
         open();
       }
     },
-    [open, offset, sheetH, visible],
+    [open, offset, sheetH, visible, stableHeight],
   );
 
   const reduce = m.disabled;
@@ -225,6 +255,7 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
 
   if (!mounted) return null;
 
+  const maxSheetH = Math.min(height * 0.85, height - kb - insets.top - spacing.lg);
   const contentStyle = hideTitle ? [styles.content, styles.contentNoTitle] : styles.content;
 
   return (
@@ -253,7 +284,7 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
             testID={testID}
             accessibilityViewIsModal
             onLayout={onSheetLayout}
-            style={[styles.sheet, { maxHeight: Math.min(height * 0.85, height - kb - insets.top - spacing.lg), paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, sheetStyle]}
+            style={[styles.sheet, { maxHeight: maxSheetH, ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null), paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg) }, sheetStyle]}
           >
             <GestureDetector gesture={pan}>
               <View style={styles.dragArea}>
@@ -267,7 +298,16 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
                     <Text ref={titleRef} style={styles.title} accessibilityRole="header">
                       {title}
                     </Text>
-                    {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+                    {subtitle ? (
+                      subtitleBreakAnywhere ? (
+                        // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
+                        <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
+                          {breakable(subtitle)}
+                        </Text>
+                      ) : (
+                        <Text style={styles.subtitle}>{subtitle}</Text>
+                      )
+                    ) : null}
                   </>
                 )}
               </View>
@@ -278,7 +318,9 @@ export function Sheet({ visible, onClose, title, subtitle, hideTitle, children, 
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
                 showsVerticalScrollIndicator
-                persistentScrollbar
+                persistentScrollbar={contentH > viewH + 1}
+                onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
+                onContentSizeChange={(_w, h) => setContentH(h)}
               >
                 {children}
               </ScrollView>

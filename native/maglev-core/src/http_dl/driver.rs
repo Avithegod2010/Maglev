@@ -25,7 +25,7 @@ use librqbit::Session;
 use parking_lot::Mutex;
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_TYPE, COOKIE, ETAG, IF_RANGE, LAST_MODIFIED, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT,
+    CONTENT_TYPE, COOKIE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, REFERER, RETRY_AFTER, USER_AGENT,
 };
 use reqwest::{redirect, Client};
 use serde::{Deserialize, Serialize};
@@ -37,11 +37,11 @@ use tracing::warn;
 use super::content_disposition::{choose_name, sanitize_filename, unique_name};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
-    is_lan_host, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, pace_delay,
+    is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     StallClock, SPEED_QUIET,
 };
-use super::sidecar::{final_path, part_path, safe_url, sidecar_path, Sidecar};
+use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
 use super::stream::fetch::{host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
@@ -95,6 +95,10 @@ pub struct HeaderOptions {
     /// The page's `Origin` (scheme and host). Streams send it on every request.
     #[serde(rename = "Origin", alias = "origin")]
     pub origin: Option<String>,
+    /// The page's `Origin`, handed over for a direct file only: it is never sent on the first request (a browser's
+    /// own file request carries none), and is added once when the server refuses with 400, 401 or 403.
+    #[serde(rename = "RetryOrigin", alias = "retryOrigin")]
+    pub retry_origin: Option<String>,
     /// Cookies the app read from the WebView jar, per host. Streams send each host its own.
     #[serde(rename = "Cookies", alias = "cookies")]
     pub cookies: Vec<HostCookie>,
@@ -143,6 +147,77 @@ pub struct DownloadOptions {
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
+    /// How many stream chunks (segments, or ranges of a joined pair) are fetched at once, 1 to 12. Left out: 6.
+    pub stream_chunks: Option<u32>,
+    /// `nativeRefreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted
+    /// and the download starts from 0 on the new link, whatever file it points at.
+    pub restart: bool,
+    /// Download a single file, or one HLS/DASH track, and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `parts`.
+    pub extract_audio: bool,
+    /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
+    /// only, never the path or query, and after a restart the download waits for a fresh link.
+    pub secret_link: bool,
+    /// The debrid job that started this download, and the file it is for.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
+    /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
+    /// implies). `"opus"`: rewrap the downloaded Opus sound into an Ogg Opus file, without re-encoding (the same kind of
+    /// post-step). `"m4a"` or none: keep the site's AAC sound as it is. Not with `parts`.
+    pub audio_format: Option<String>,
+    /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
+    /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
+    pub from_read: bool,
+    /// For MP3: 0 / none is Variable (about 190 kbps on music); 96, 128, 192, 256 or 320 is that constant bit rate.
+    pub mp3_bitrate: Option<u32>,
+    /// Written into the MP3 as its title and artist, when not empty.
+    pub audio_title: Option<String>,
+    pub audio_artist: Option<String>,
+    /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
+    pub audio_cover_path: Option<String>,
+    /// Override sort-by-type for this download. Absent follows `NativeConfig.sort_by_type.enabled`.
+    pub sort: Option<bool>,
+    /// Optional category id or cleaned folder name captured from the add preview.
+    pub category: Option<String>,
+}
+
+/// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioConvert {
+    pub format: String,
+    /// MP3 only: 0 is Variable, otherwise a constant bit rate in kbps. Always 0 for Opus, which is not re-encoded.
+    pub kbps: u32,
+    pub title: String,
+    pub artist: String,
+    pub cover_path: String,
+}
+
+fn clip_text(s: Option<&str>, max: usize) -> String {
+    s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+/// `name` with its extension replaced by `.<ext>` (added when there is none). The converted sound goes into `<name>`, and
+/// players and the media store pick the type from the extension, so a link ending in `.mp4` or an old `.m4a` default must
+/// not keep its own. Only a short letters-and-digits ending counts as an extension: `Live at 3.30pm` stays whole.
+fn with_extension(name: &str, ext: &str) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, e))
+            if !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    format!("{stem}.{ext}")
+}
+
+/// The file extension of an `audio_format` that converts the sound (`mp3`, `opus`); `None` for the formats that keep the
+/// site's sound as it is.
+fn convert_ext(format: Option<&str>) -> Option<&'static str> {
+    match format {
+        Some("mp3") => Some("mp3"),
+        Some("opus") => Some("opus"),
+        _ => None,
+    }
 }
 
 fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
@@ -150,18 +225,34 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     if t.is_empty() || t == "null" {
         return Ok(DownloadOptions::default());
     }
-    let o: DownloadOptions = serde_json::from_str(t)
+    let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=8).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 8 connections"));
+        if !(1..=segments::MAX_PARTS).contains(&s) {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
         }
     }
+    // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
+    // stale or hand-made value and is pulled into range.
+    o.stream_chunks = o.stream_chunks.map(|n| n.clamp(1, super::stream::MAX_IN_FLIGHT as u32));
     if o.expected_hash.is_some() {
         return Err(EngineError::new(
             ErrorCode::Unsupported,
             "Checking a checksum isn't available yet",
         ));
+    }
+    match o.audio_format.as_deref() {
+        None | Some("m4a") => {}
+        Some("mp3") => {
+            if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
+                return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+            }
+            // The conversion reads the one downloaded file, exactly like extracting audio does.
+            o.extract_audio = true;
+        }
+        // Opus has no bit rate to choose: the packets are kept as they are.
+        Some("opus") => o.extract_audio = true,
+        Some(_) => return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid")),
     }
     Ok(o)
 }
@@ -218,18 +309,52 @@ pub struct DlRecord {
     /// whole; on disk a secret-looking query is cut off (`persisted`). Records from before this field load as None.
     #[serde(default)]
     pub page_url: Option<String>,
+    /// Started from a video-site read, so the app may read `page_url` again for a fresh link on any site, not only a
+    /// listed one. Downloads the browser found, plain links and records from before this field are false.
+    #[serde(default)]
+    pub from_read: bool,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// The staged stream is complete and still needs MP4 finalization.
+    /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction) are in.
     pub mux_needed: bool,
     /// The mux job reads a single file containing the video and any audio.
     #[serde(default)]
     pub mux_combined: bool,
+    /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
+    pub extract_audio: bool,
+    /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
+    pub audio_convert: Option<AudioConvert>,
+    /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
+    #[serde(skip)]
+    pub mux_progress: Option<u16>,
     /// "Resume anyway": the exemptable rule tags do not pause this download.
     /// Cleared when it finishes or the user pauses it. Saved, so it survives a restart.
     pub allowed_anyway: bool,
     /// Active time, finish time, bytes by network. Records from before 0.26 load with zeros.
     pub timing: Timing,
+    /// The link came from a debrid service and is a secret: saved without its query, never logged.
+    pub secret_link: bool,
+    /// The debrid job that owns this download, and the file of the torrent it holds.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
+    /// The user had paused a secret-link download when the app stopped. It waits for a fresh link like any other, then
+    /// goes back to paused instead of starting by itself.
+    pub resume_paused: bool,
+    /// Unsorted root folder captured when sort-by-type is waiting on first probe (or sorted).
+    pub base_folder: Option<String>,
+    /// True while type-folder classification is deferred until the first server probe.
+    pub sort_pending: bool,
+    /// Chosen type folder name, or None when unsorted.
+    pub sorted_into: Option<String>,
+    /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
+    pub sort_fallback: bool,
+    /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
+    #[serde(default)]
+    pub sort_category: Option<String>,
+    /// Type folder names as they were at Add, used when the type is known later. Absent in older
+    /// records, which then read the current names.
+    #[serde(default)]
+    pub sort_folders: Option<crate::config::SortByTypeFolders>,
 }
 
 impl Default for DlRecord {
@@ -261,12 +386,26 @@ impl Default for DlRecord {
             allow_lan: false,
             lan_pinned: Vec::new(),
             page_url: None,
+            from_read: false,
             stream: None,
             mux_needed: false,
             mux_combined: false,
+            extract_audio: false,
+            audio_convert: None,
+            mux_progress: None,
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
+            secret_link: false,
+            debrid_job_id: None,
+            file_key: None,
+            resume_paused: false,
+            base_folder: None,
+            sort_pending: false,
+            sorted_into: None,
+            sort_fallback: false,
+            sort_category: None,
+            sort_folders: None,
         }
     }
 }
@@ -280,6 +419,8 @@ struct Live {
     user_agent: Option<String>,
     /// Stream downloads only: the page's `Origin` and the per-host cookies (memory only, like `cookie`).
     origin: Option<String>,
+    /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
+    retry_origin: Option<String>,
     host_cookies: Vec<(String, String)>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
@@ -533,7 +674,8 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
             None => "The server returned an error.".to_string(),
         },
         DlError::Network => "Couldn't reach the server. Check your connection, then retry.".to_string(),
-        DlError::FileChanged => "The file changed on the server.".to_string(),
+        DlError::FileChanged => FILE_CHANGED_MSG.to_string(),
+        DlError::ChangedWhileDownloading => "The file changed on the server while downloading.".to_string(),
         DlError::NotAFile => "This link opens a web page, not a file.".to_string(),
         DlError::ChecksumMismatch => "File doesn't match the checksum.".to_string(),
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
@@ -582,12 +724,44 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
     r.final_url = r.final_url.as_deref().map(safe_url);
-    if has_secret_query(&r.url) {
+    if r.secret_link {
+        // A debrid link can carry its secret in the path (AllDebrid), so only the host stays.
+        r.url = origin_only(&r.url);
+        r.final_url = r.final_url.as_deref().map(origin_only);
+        r.needs_login = true;
+    } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
+}
+
+/// The link a resume record may hold. A secret link (a debrid direct link, whose path is the secret) is cut to its
+/// host: a resume always asks the debrid job for a fresh link, so the record never needs the path.
+pub(super) fn sidecar_url(rec: &DlRecord) -> String {
+    let url = rec.final_url.as_deref().unwrap_or(&rec.url);
+    if rec.secret_link {
+        origin_only(url)
+    } else {
+        url.to_string()
+    }
+}
+
+/// `scheme://host[:port]/` of a link, for a link whose whole path is a secret.
+pub(super) fn origin_only(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => {
+            let mut o = u.clone();
+            o.set_path("/");
+            o.set_query(None);
+            o.set_fragment(None);
+            let _ = o.set_username("");
+            let _ = o.set_password(None);
+            o.to_string()
+        }
+        Err(_) => String::new(),
+    }
 }
 
 /// The page URL a download is added with: http(s) only, no blanks. `None` when there is nothing usable.
@@ -610,11 +784,11 @@ fn persisted_page_url(url: &str) -> Option<String> {
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
-    if !(rec.resumable && rec.validator.is_some() && !rec.name.is_empty()) {
+    if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
-    let mut sc = Sidecar::new(rec.final_url.as_deref().unwrap_or(&rec.url), &rec.name, rec.size, rec.validator.clone());
+    let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
     match &live.parts {
         Some(p) => sc.segments = p.snapshot(),
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
@@ -771,6 +945,332 @@ fn chunk_span(url: &str) -> Option<u64> {
     Some(PART_CHUNK)
 }
 
+const FILE_CHANGED_MSG: &str = "That link points to a different file";
+const CANT_CONTINUE_MSG: &str = "That link can't continue from where this download stopped";
+const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was checked";
+
+/// What a checked new link puts on a download: the link, the secrets that go with it (memory only), and the page.
+struct NewLinkBind<'a> {
+    clean: &'a reqwest::Url,
+    final_url: &'a str,
+    auth: Option<(String, String)>,
+    opts: &'a DownloadOptions,
+    /// The local-network permission the link goes on with: asked for now, or carried from the old link.
+    allow_lan: bool,
+    pinned: Vec<String>,
+}
+
+impl NewLinkBind<'_> {
+    fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
+        let h = self.opts.headers.clone().unwrap_or_default();
+        let host_cookies = h.host_cookies();
+        rec.url = self.clean.to_string();
+        rec.final_url = Some(self.final_url.to_string());
+        rec.status = None;
+        rec.needs_login = self.auth.is_some()
+            || h.cookie.is_some()
+            || !host_cookies.is_empty()
+            || has_secret_query(&rec.url)
+            || rec.secret_link;
+        rec.link_login = self.auth.is_some();
+        rec.allow_lan = self.allow_lan;
+        rec.lan_pinned = self.pinned.clone();
+        if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
+            rec.page_url = Some(p);
+        }
+        live.auth = self.auth.clone();
+        live.cookie = h.cookie;
+        live.referer = h.referer;
+        live.user_agent = h.user_agent;
+        live.origin = h.origin;
+        live.retry_origin = h.retry_origin;
+        live.host_cookies = host_cookies;
+        live.attempts = 0;
+        live.denied = 0;
+    }
+}
+
+/// How a paused download that holds bytes may take a link (`specs/link-downloads`). The size must be known on both
+/// sides and equal, and the server must be able to continue (a range answer and a validator of its own, or no
+/// validator but a 206 and a size, see `link_can_continue`). Then the
+/// bytes are kept when the ETag or date agree, or when slices of the new link equal the same bytes on disk
+/// (`overlap`, see `overlap_matches`): validators belong to one server, so a mirror on another host rarely repeats
+/// them, while the same bytes prove the same file. An unknown size can't be checked either way. With no bytes there
+/// is nothing to keep: an unknown record takes any link, a known one still wants the same file.
+fn paused_link_fit(
+    size: Option<u64>,
+    validator: Option<&str>,
+    held: u64,
+    info: &ProbeInfo,
+    overlap: Option<bool>,
+) -> Result<(), &'static str> {
+    if held == 0 {
+        let known = size.is_some() && validator.is_some();
+        return if !known || link_matches(size, validator, info) { Ok(()) } else { Err(FILE_CHANGED_MSG) };
+    }
+    let Some(total) = size else {
+        return Err(CANT_CONTINUE_MSG);
+    };
+    if info.size != Some(total) {
+        return Err(FILE_CHANGED_MSG);
+    }
+    if !link_can_continue(info) {
+        return Err(CANT_CONTINUE_MSG);
+    }
+    if validators_agree(validator, info) || overlap == Some(true) {
+        Ok(())
+    } else {
+        Err(FILE_CHANGED_MSG)
+    }
+}
+
+/// Can a download be continued from a position, with `Range`? Normally the probe says so (`resumable`: a range
+/// answer, a size and a validator for `If-Range`). A record that keeps bytes with no validator (a link that has no
+/// ETag or date, accepted only because slices of it equal the bytes on disk) has `resumable` with no validator: its
+/// size is then what it is checked against, see `bare_resume_holds` and `Downloads::recheck_bare`.
+fn can_resume(resumable: bool, validator: Option<&str>, size: Option<u64>) -> bool {
+    resumable && (validator.is_some() || size.is_some())
+}
+
+/// A new link that can serve a continuation: the probe says so, or it has no ETag or date but answered the range
+/// probe with a 206 and a size (the overlap slices then prove the ranges and the bytes).
+fn link_can_continue(info: &ProbeInfo) -> bool {
+    info.resumable || (info.validator.is_none() && info.probe_was_206 && info.size.is_some())
+}
+
+/// Both sides have a validator and it is the same one.
+fn validators_agree(stored: Option<&str>, info: &ProbeInfo) -> bool {
+    matches!((stored, info.validator.as_deref()), (Some(a), Some(b)) if a == b)
+}
+
+/// The most time the slices of one overlap check may take in all.
+const OVERLAP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What an overlap check reads and what it must still find when it decides: the part file's complete ranges as they
+/// were when the old link had stopped writing, and the record facts they belong to.
+struct OverlapPlan {
+    part: PathBuf,
+    slices: Vec<(u64, u64)>,
+    /// The resume record the new link takes over (split layouts survive), written with the new link's validator.
+    segments: Vec<Segment>,
+    name: String,
+    size: Option<u64>,
+    validator: Option<String>,
+    held: u64,
+    part_len: u64,
+}
+
+impl OverlapPlan {
+    /// A check is wanted when the paused download holds bytes, both sizes are known and equal, the new link can
+    /// continue, and the validators don't vouch for the file by themselves. Only bytes known to be written are
+    /// compared: the one run `[0, held)` of a single connection, or the finished stretch of each part of a split
+    /// download (its holes are not on disk yet).
+    fn take(rec: &DlRecord, live: &Live, info: &ProbeInfo) -> Option<Self> {
+        let total = rec.size?;
+        if rec.held == 0
+            || rec.name.is_empty()
+            || rec.stream.is_some()
+            || info.size != Some(total)
+            || !link_can_continue(info)
+            || validators_agree(rec.validator.as_deref(), info)
+        {
+            return None;
+        }
+        let folder = PathBuf::from(&rec.folder);
+        let segments = match &live.parts {
+            Some(p) => p.snapshot(),
+            None => match Sidecar::load(&sidecar_path(&folder, &rec.name)) {
+                Some(sc) if sc.is_split() => sc.segments,
+                _ => vec![Segment { start: 0, end: total.saturating_sub(1), pos: rec.held }],
+            },
+        };
+        let slices = overlap_slices(&complete_ranges(&segments));
+        if slices.is_empty() {
+            return None;
+        }
+        let part = part_path(&folder, &rec.name);
+        let part_len = std::fs::metadata(&part).map(|m| m.len()).ok()?;
+        Some(OverlapPlan {
+            part,
+            slices,
+            segments,
+            name: rec.name.clone(),
+            size: rec.size,
+            validator: rec.validator.clone(),
+            held: rec.held,
+            part_len,
+        })
+    }
+
+    /// Nothing the check relied on moved while it ran: the same file, the same bytes on disk.
+    fn still_holds(&self, rec: &DlRecord) -> bool {
+        rec.name == self.name
+            && rec.size == self.size
+            && rec.validator == self.validator
+            && rec.held == self.held
+            && std::fs::metadata(&self.part).map(|m| m.len()).ok() == Some(self.part_len)
+    }
+}
+
+/// Why a slice could not be read.
+enum SliceErr {
+    /// The request or the body failed on the way: the link may be fine, try again.
+    Net,
+    /// The server answered, but not with a 206 (a refusal, a redirect to a page, no ranges).
+    Status,
+    /// A 206 that is not the range asked for, or whose body is not that long.
+    Wrong,
+}
+
+/// Fetches `len` bytes at `off` of a link: one ranged GET with the link's own headers, cookies and sign-in,
+/// through the same client (proxy, address guard, timeouts). Gives the bytes and the file's total size from
+/// `Content-Range` (`None` for `*`).
+async fn fetch_slice_checked(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    off: u64,
+    len: u64,
+) -> Result<(Vec<u8>, Option<u64>), SliceErr> {
+    let last = off.checked_add(len).and_then(|e| e.checked_sub(1)).ok_or(SliceErr::Wrong)?;
+    let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, format!("bytes={off}-{last}")), url);
+    if let Some((u, p)) = auth {
+        b = b.basic_auth(u, Some(p));
+    }
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
+    if resp.status().as_u16() != 206 {
+        return Err(SliceErr::Status);
+    }
+    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
+    if cr.and_then(content_range_span) != Some((off, last)) {
+        return Err(SliceErr::Wrong);
+    }
+    let total = cr.and_then(parse_content_range).and_then(|(_, _, t)| t);
+    let mut got: Vec<u8> = Vec::with_capacity(len as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(|_| SliceErr::Net)? {
+        got.extend_from_slice(&chunk);
+        if got.len() as u64 > len {
+            return Err(SliceErr::Wrong);
+        }
+    }
+    if got.len() as u64 == len {
+        Ok((got, total))
+    } else {
+        Err(SliceErr::Wrong)
+    }
+}
+
+/// `fetch_slice_checked` for the overlap check: anything but the exact bytes is `None`.
+async fn fetch_slice(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    off: u64,
+    len: u64,
+) -> Option<Vec<u8>> {
+    fetch_slice_checked(client, url, auth, hdrs, off, len).await.ok().map(|x| x.0)
+}
+
+/// `bytes 10-19/100` gives `(10, 19)`.
+fn content_range_span(v: &str) -> Option<(u64, u64)> {
+    let rest = v.trim().strip_prefix("bytes ")?;
+    let (span, _total) = rest.split_once('/')?;
+    let (a, b) = span.split_once('-')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+fn read_local(part: &Path, off: u64, len: u64) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = File::open(part)?;
+    f.seek(SeekFrom::Start(off))?;
+    let mut buf = vec![0u8; len as usize];
+    f.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+/// Do the new link's bytes at each slice equal the bytes on disk? Any difference, short read, refusal or time-out
+/// is "no": the link is then treated as another file and the user chooses. Reads the network, never the record.
+async fn overlap_matches(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    plan: &OverlapPlan,
+) -> bool {
+    let all = async {
+        for &(off, len) in &plan.slices {
+            let Some(remote) = fetch_slice(client, url, auth, hdrs, off, len).await else {
+                return false;
+            };
+            match read_local(&plan.part, off, len) {
+                Ok(local) if local == remote => {}
+                _ => return false,
+            }
+        }
+        true
+    };
+    tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(false)
+}
+
+/// What asking the link of a validator-less record found.
+enum Recheck {
+    /// The same bytes sit before the resume offset and the size is the saved one.
+    Same,
+    /// Another file now: other bytes, another total, or nothing like the part file.
+    Differs,
+    /// Nothing to compare yet (the network failed): ask again after the usual back-off.
+    Unreachable,
+}
+
+impl Downloads {
+    /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
+    /// reconnect the link is asked itself: up to six 64 KiB slices spread over the bytes on disk (`ranges`, see
+    /// `overlap_slices`), whose 206 must carry the saved total and whose bytes must equal the part file's. A change
+    /// anywhere inside those slices is caught before a byte is written; a change between them is not, which is why
+    /// `check_finished_bare` looks again at the end. Any other answer (a refusal, no ranges) is left to the request
+    /// that follows, which judges it as it does for every download. Never writes.
+    async fn recheck_bare(&self, id: &str, client: &Client, ranges: &[(u64, u64)]) -> Recheck {
+        self.compare_slices(id, client, ranges, false).await
+    }
+
+    /// The same look once every byte is in: the whole file is compared at the same spread of slices. Unlike a
+    /// resume, a link that no longer answers with a 206 can't vouch for the file, so that counts as a difference.
+    async fn check_finished_bare(&self, id: &str, client: &Client, total: u64) -> Recheck {
+        self.compare_slices(id, client, &[(0, total)], true).await
+    }
+
+    async fn compare_slices(&self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool) -> Recheck {
+        let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
+            (r.url.clone(), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+        }) else {
+            return Recheck::Same;
+        };
+        let slices = overlap_slices(ranges);
+        let all = async {
+            for &(off, len) in &slices {
+                match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
+                    Err(SliceErr::Net) => return Recheck::Unreachable,
+                    Err(SliceErr::Status) => return if strict { Recheck::Differs } else { Recheck::Same },
+                    Err(SliceErr::Wrong) => return Recheck::Differs,
+                    Ok((remote, got_total)) => {
+                        if total.is_none() || got_total != total {
+                            return Recheck::Differs;
+                        }
+                        match tokio::task::block_in_place(|| read_local(&part, off, len)) {
+                            Ok(local) if local == remote => {}
+                            _ => return Recheck::Differs,
+                        }
+                    }
+                }
+            }
+            Recheck::Same
+        };
+        tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(Recheck::Unreachable)
+    }
+}
+
 /// Does a link to the same file match what was stored? Size must agree; validators must agree when both exist,
 /// and a stored validator that the new link cannot prove is a mismatch.
 pub fn link_matches(stored_size: Option<u64>, stored_validator: Option<&str>, probe: &ProbeInfo) -> bool {
@@ -849,8 +1349,10 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (8) buffers, 8 MiB in the worst case, 1 MiB for a single connection.
-pub(super) const WRITE_BUF_BYTES: usize = 1024 * 1024;
+/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
+/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
+/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.
 pub(super) const WRITE_BUF_MAX_AGE: Duration = Duration::from_millis(250);
@@ -1012,10 +1514,10 @@ mod write_buf_tests {
         };
         let mut b = WriteBuf::new(0);
         let now = Instant::now();
-        b.push(&vec![0u8; 500_000], now, &mut w).unwrap();
+        b.push(&vec![0u8; 200_000], now, &mut w).unwrap();
         assert!(b.written() <= disk_len.get() && b.written() == 0);
-        b.push(&vec![0u8; 500_000], now, &mut w).unwrap();
-        assert_eq!(b.written(), 0, "1_000_000 bytes is still below 1 MiB, so still buffered");
+        b.push(&vec![0u8; 200_000], now, &mut w).unwrap();
+        assert_eq!(b.written(), 0, "400_000 bytes is still below the buffer size, so still buffered");
         // Fill past the edge while the disk fails: the persisted position must not move.
         fail.set(true);
         let before = b.written();
@@ -1113,6 +1615,8 @@ enum ProbeFail {
     Status(u16, Option<Duration>),
     Html,
     LocalRedirect,
+    /// Not enough free storage space while preparing the type folder.
+    Enospc,
     /// The playlist can't be saved.
     Stream(StreamError),
 }
@@ -1123,6 +1627,7 @@ struct ProbeReply {
     ranges_ok: bool,
     name: String,
     final_url: String,
+    content_type: Option<String>,
 }
 
 enum Streamed {
@@ -1155,6 +1660,7 @@ pub struct Downloads {
     metered: AtomicBool,
     /// When the list was last written; the timing pass writes again once this is older than `TIMING_SAVE_EVERY`.
     last_save: Mutex<Instant>,
+    sort_config: Mutex<crate::config::SortByTypeConfig>,
 }
 
 impl Downloads {
@@ -1191,6 +1697,7 @@ impl Downloads {
             start_lock: Mutex::new(()),
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
+            sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
         });
         me.restore();
         me
@@ -1264,6 +1771,9 @@ impl Downloads {
             if rec.needs_login && !rec.mux_needed {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
+                    if rec.secret_link && rec.state == State::Paused(PauseReason::User) {
+                        rec.resume_paused = true;
+                    }
                     rec.state = st;
                     rec.paused_tag = None;
                     rec.status = None;
@@ -1287,6 +1797,10 @@ impl Downloads {
     }
 
     fn save(&self) {
+        // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
+        // one, and a removed download would come back after a restart.
+        static SAVE_LOCK: Mutex<()> = Mutex::new(());
+        let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
         let file = StoreFile {
             version: 1,
@@ -1322,6 +1836,98 @@ impl Downloads {
         *self.proxy.lock() = proxy;
     }
 
+    pub fn set_sort_config(&self, cfg: crate::config::SortByTypeConfig) {
+        *self.sort_config.lock() = cfg;
+    }
+
+    fn resolve_sort_folder_name(
+        &self,
+        frozen: Option<&crate::config::SortByTypeFolders>,
+        category: Option<&str>,
+        name: Option<&str>,
+        content_type: Option<&str>,
+        extract_audio: bool,
+        is_stream: bool,
+    ) -> Option<String> {
+        let cfg = match frozen {
+            Some(f) => crate::config::SortByTypeConfig { folders: f.clone(), ..self.sort_config.lock().clone() },
+            None => self.sort_config.lock().clone(),
+        };
+        if let Some(raw) = category.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(cat) = crate::sort::Category::from_id(raw) {
+                return Some(cfg.folders.folder_for(cat).to_string());
+            }
+            let c = crate::config::clean_folder_name(raw);
+            if !c.is_empty() {
+                return Some(c);
+            }
+        }
+        if extract_audio {
+            return Some(cfg.folders.folder_for(crate::sort::Category::Music).to_string());
+        }
+        if is_stream {
+            return Some(cfg.folders.folder_for(crate::sort::Category::Videos).to_string());
+        }
+        if name.is_some() || content_type.is_some() {
+            let cat = crate::sort::category(name.unwrap_or(""), content_type);
+            return Some(cfg.folders.folder_for(cat).to_string());
+        }
+        None
+    }
+
+    pub(super) fn finalize_pending_sort(
+        &self,
+        id: &str,
+        probed_name: &str,
+        content_type: Option<&str>,
+    ) -> Result<(), ProbeFail> {
+        let snap = self.inner.lock().records.get(id).and_then(|r| {
+            r.sort_pending.then(|| {
+                (
+                    r.base_folder.clone().unwrap_or_else(|| r.folder.clone()),
+                    r.requested_name.clone(),
+                    r.sort_category.clone(),
+                    r.extract_audio,
+                    r.stream.is_some(),
+                    r.sort_folders.clone(),
+                )
+            })
+        });
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
+            return Ok(());
+        };
+        let effective_name = req_name.as_deref().unwrap_or(probed_name);
+        let type_folder = self.resolve_sort_folder_name(
+            frozen.as_ref(),
+            sort_cat.as_deref(),
+            Some(effective_name),
+            content_type,
+            extract_audio,
+            is_stream,
+        );
+        if let Some(tf) = type_folder {
+            let (dir, sorted_into, sort_fallback) = tokio::task::block_in_place(|| {
+                crate::relocate::resolve_type_subfolder(Path::new(&base), &tf)
+            })
+            .map_err(|_| ProbeFail::Enospc)?;
+            let mut inner = self.inner.lock();
+            if let Some(rec) = inner.records.get_mut(id) {
+                if rec.sort_pending {
+                    rec.folder = dir.to_string_lossy().into_owned();
+                    rec.sorted_into = sorted_into;
+                    rec.sort_fallback = sort_fallback;
+                    rec.sort_pending = false;
+                }
+            }
+        } else {
+            let mut inner = self.inner.lock();
+            if let Some(rec) = inner.records.get_mut(id) {
+                rec.sort_pending = false;
+            }
+        }
+        Ok(())
+    }
+
     /// The client for a link: its scope comes from the typed host, `allow_lan` and the pinned addresses.
     fn client_for(&self, url: &str, allow_lan: bool, pinned: &[String]) -> Result<Client, EngineError> {
         let scope = LanScope::for_host(&host_of(url), allow_lan, pinned);
@@ -1349,6 +1955,24 @@ impl Downloads {
     }
 
     /// Is this download waiting for a new link? The engine uses it to turn a pasted duplicate into a refresh.
+    /// What a debrid job needs to know about the download it started: `None` when the user removed it.
+    pub fn child_state(&self, id: &str) -> Option<State> {
+        self.state_of(id)
+    }
+
+    /// A secret-link (debrid) download that ended on a bad status (404, 410, ...) waits for a fresh link instead of
+    /// staying failed. The part file, the size and the validator stay, so `refresh_url` resumes from the same byte.
+    /// Returns false for any other download or state.
+    pub fn expire_link(self: &Arc<Self>, id: &str) -> bool {
+        let ok = self
+            .update(id, |r, _| r.secret_link && r.state == State::Error(DlError::HttpStatus))
+            .unwrap_or(false);
+        if ok {
+            self.dispatch(id, Event::LinkDied);
+        }
+        ok
+    }
+
     pub fn is_needs_link(&self, id: &str) -> bool {
         self.state_of(id) == Some(State::NeedsLink)
     }
@@ -1423,7 +2047,45 @@ impl Downloads {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }
 
-    fn network_blocked(&self) -> bool {
+    /// The downloads that belong to one debrid job, as `(download id, file key)`, whatever their state. A debrid job
+    /// calls this at load to find a download that was started but never written into the job (the app was killed
+    /// between the two saves), so the file is not started a second time.
+    pub fn children_of_job(&self, job_id: &str) -> Vec<(String, String)> {
+        let inner = self.inner.lock();
+        let mut out: Vec<(String, String)> = inner
+            .records
+            .values()
+            .filter(|r| r.debrid_job_id.as_deref() == Some(job_id) && r.state != State::Gone)
+            .map(|r| (r.id.clone(), r.file_key.clone().unwrap_or_default()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Unties downloads from debrid jobs that no longer exist: every download whose job id `keep` rejects. Such a
+    /// download would otherwise wait for a fresh link that no job will ever fetch, with "Paste new link" hidden. Once
+    /// untied it is an ordinary link download; its link stays secret (never saved or logged in full). Returns how many
+    /// changed.
+    pub fn release_debrid_children(&self, keep: &dyn Fn(&str) -> bool) -> usize {
+        let n = {
+            let mut inner = self.inner.lock();
+            let mut n = 0;
+            for r in inner.records.values_mut() {
+                if r.debrid_job_id.as_deref().map(|j| !keep(j)).unwrap_or(false) {
+                    r.debrid_job_id = None;
+                    r.file_key = None;
+                    n += 1;
+                }
+            }
+            n
+        };
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    pub fn network_blocked(&self) -> bool {
         blocks_network(&self.blocked.lock())
     }
 
@@ -1433,28 +2095,43 @@ impl Downloads {
 
     /// Runs the machine for one download and executes the effects that need the whole list.
     fn dispatch(self: &Arc<Self>, id: &str, ev: Event) -> (State, Vec<Effect>) {
-        self.dispatch_tagged(id, ev, None)
+        self.dispatch_inner(id, ev, None, None)
     }
 
     fn dispatch_tagged(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>) -> (State, Vec<Effect>) {
-        self.dispatch_guarded(id, ev, tag, |_| true)
+        self.dispatch_inner(id, ev, tag, None)
     }
 
-    fn dispatch_guarded(
-        self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>, predicate: impl FnOnce(&DlRecord) -> bool,
-    ) -> (State, Vec<Effect>) {
+    fn dispatch_inner(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>, err_msg: Option<&str>) -> (State, Vec<Effect>) {
+        self.dispatch_if(id, tag, err_msg, |_, _| Some(ev)).unwrap_or((State::Gone, vec![]))
+    }
+
+    /// Runs `prepare` and the machine step it asks for under one lock, so nothing (a Resume, a pass of the queue) can
+    /// slip between a change to the record and its transition. `prepare` returns the event to step, or None to leave
+    /// the record as it found it; the result is None then, and when the record is gone.
+    fn dispatch_if(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
-        let Some(rec) = inner.records.get_mut(id) else {
-            return (State::Gone, vec![]);
-        };
-        if !predicate(rec) {
-            return (rec.state, vec![]);
-        }
+        let rec = inner.records.get_mut(id)?;
+        let live = inner.live.entry(id.to_string()).or_default();
+        let ev = prepare(rec, live)?;
         let before = rec.state;
         let (next, effects) = step(before, ev);
         rec.state = next;
-        let live = inner.live.entry(id.to_string()).or_default();
+        // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
+        if rec.extract_audio && next == State::Verifying {
+            rec.mux_needed = true;
+            // Only on the way in: an event that leaves a running conversion in `Verifying` must not wipe its percent.
+            if before != State::Verifying {
+                rec.mux_progress = None;
+            }
+        }
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
 
@@ -1475,9 +2152,18 @@ impl Downloads {
         }
         match next {
             State::Error(e) => {
+                let message = if e == DlError::MuxFailed && rec.extract_audio {
+                    err_msg
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| "Couldn't take the sound from this video. Try again.".to_string())
+                } else {
+                    error_message(e, rec.status)
+                };
                 rec.error = Some(DlErrInfo {
                     code: e.as_str().to_string(),
-                    message: error_message(e, rec.status),
+                    message,
                     http_status: if e == DlError::HttpStatus { rec.status } else { None },
                 });
             }
@@ -1558,7 +2244,7 @@ impl Downloads {
         if before != next || !effects.is_empty() {
             self.save();
         }
-        (final_state, effects)
+        Some((final_state, effects))
     }
 
     fn update<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {
@@ -1578,9 +2264,15 @@ impl Downloads {
     /// Starts a download. Returns at once; the probe runs on the runtime.
     pub fn add(self: &Arc<Self>, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         let mut opts = parse_options(options_json)?;
+        let convert_ext = convert_ext(opts.audio_format.as_deref());
         let (clean, auth) = parse_http_url(url)?;
         // Video and audio from a video site run as a stream of two plain files.
         let two_files = opts.parts.take();
+        // The sound of a stream is taken out of its one saved track, so a stream may extract. Two plain files may not:
+        // they are joined, which is a different post-step.
+        if opts.extract_audio && two_files.is_some() {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+        }
         if let Some(p) = two_files.as_ref() {
             if opts.stream.is_some() {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
@@ -1588,11 +2280,23 @@ impl Downloads {
             parse_http_url(&p.audio.url)?;
             opts.stream = Some(StreamSpec { kind: StreamKind::Parts, variant_id: "parts".to_string(), audio_id: None, remux_to_mp4: false });
         }
-        let folder = opts
+        let base_folder = opts
             .folder
             .clone()
             .filter(|f| !f.trim().is_empty())
             .unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned());
+        let requested_name = opts
+            .name
+            .as_deref()
+            .map(sanitize_filename)
+            .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
+        let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
+            (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
+        } else {
+            (base_folder.clone(), None, false, None, None, false)
+        };
+        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
         let url_str = clean.to_string();
         let block = self.first_block();
         let id = {
@@ -1601,7 +2305,15 @@ impl Downloads {
             let same_stream = |r: &DlRecord| {
                 r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
             };
-            if let Some(existing) = inner.records.values().find(|r| same_link(r, &url_str, &folder) && same_stream(r)) {
+            if let Some(existing) = inner.records.values().find(|r| {
+                (same_link(r, &url_str, &folder)
+                    || (sort_pending
+                        && r.base_folder.as_deref() == Some(base_folder.as_str())
+                        && same_link(r, &url_str, &r.folder)))
+                    && same_stream(r)
+                    && r.extract_audio == opts.extract_audio
+                    && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
+            }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
                 e.message = "This link is already in your downloads".to_string();
                 return Err(e);
@@ -1631,13 +2343,33 @@ impl Downloads {
                 url: url_str,
                 state,
                 folder,
-                requested_name: opts.name.as_deref().map(sanitize_filename),
+                requested_name,
+                base_folder: stored_base,
+                sort_pending,
+                sorted_into,
+                sort_fallback,
+                sort_category,
+                sort_folders,
                 added_at: now_secs(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && block.is_none(),
                 allow_lan: opts.allow_lan,
                 page_url: clean_page_url(opts.page_url.as_deref()),
+                // Only meaningful with a page to read again; without one there is nothing to mark.
+                from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                extract_audio: opts.extract_audio,
+                secret_link: opts.secret_link,
+                debrid_job_id: opts.debrid_job_id.clone(),
+                file_key: opts.file_key.clone(),
+                audio_convert: convert_ext.map(|ext| AudioConvert {
+                    format: ext.to_string(),
+                    // Opus keeps the site's packets, so there is no bit rate to record.
+                    kbps: if ext == "mp3" { opts.mp3_bitrate.unwrap_or(0) } else { 0 },
+                    title: clip_text(opts.audio_title.as_deref(), 200),
+                    artist: clip_text(opts.audio_artist.as_deref(), 200),
+                    cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                }),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {
                     kind: s.kind,
@@ -1646,6 +2378,7 @@ impl Downloads {
                     remux_to_mp4: s.remux_to_mp4,
                     segments_done: 0,
                     segments_total: 0,
+                    chunks: opts.stream_chunks.unwrap_or(super::stream::DEFAULT_IN_FLIGHT as u32),
                 }),
                 ..DlRecord::default()
             };
@@ -1653,7 +2386,11 @@ impl Downloads {
             let mut rec = rec;
             let host_cookies = h.host_cookies();
             // Sign-in details stay in memory. Only the fact that they are needed is saved.
-            rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+            rec.needs_login = auth.is_some()
+                || h.cookie.is_some()
+                || !host_cookies.is_empty()
+                || has_secret_query(&rec.url)
+                || rec.secret_link;
             rec.link_login = auth.is_some();
             inner.live.insert(
                 id.clone(),
@@ -1663,6 +2400,7 @@ impl Downloads {
                     referer: h.referer,
                     user_agent: h.user_agent,
                     origin: h.origin,
+                    retry_origin: h.retry_origin,
                     host_cookies,
                     two_files,
                     ..Live::default()
@@ -1740,8 +2478,8 @@ impl Downloads {
             self.dispatch(id, Event::RetryMux);
             return Ok(());
         }
-        if e == DlError::FileChanged || e == DlError::ChecksumMismatch {
-            let changed = e == DlError::FileChanged;
+        if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
+            let changed = e != DlError::ChecksumMismatch;
             self.update(id, |rec, live| {
                 delete_partial(rec);
                 rec.held = 0;
@@ -1787,6 +2525,7 @@ impl Downloads {
             rec.resumable = false;
             rec.split_off = false;
             rec.mux_needed = false;
+            rec.mux_progress = None;
             rec.notice = None;
             rec.status = None;
             if let Some(s) = rec.stream.as_mut() {
@@ -1836,7 +2575,10 @@ impl Downloads {
         let hdrs = LinkHeaders::from_options(&h);
         match probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
             Ok(r) => Ok(ProbeResult {
-                name: opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name),
+                name: {
+                    let n = opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name);
+                    match convert_ext(opts.audio_format.as_deref()) { Some(ext) => with_extension(&n, ext), None => n }
+                },
                 size: r.info.size,
                 resumable: r.info.resumable,
                 url_display: display_url(&r.final_url),
@@ -1845,56 +2587,163 @@ impl Downloads {
         }
     }
 
-    /// Replaces the link of a `NeedsLink` download when the new one points at the same file.
+    /// Gives a download a new link. A `NeedsLink` download takes a link to the same file and goes back in the queue;
+    /// another file is `FILE_CHANGED`, as it always was. A paused plain-file download takes a link to the same file
+    /// (`paused_link_fit`) and stays paused (the app resumes it when it was the one that paused it). Another file, a
+    /// server that can't continue, or a record that never knew its size and ETag changes nothing and answers
+    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`.
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
-        let (state, size, validator) = self
-            .update(id, |r, _| (r.state, r.size, r.validator.clone()))
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned) = self
+            .update(id, |r, _| {
+                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone())
+            })
             .ok_or_else(EngineError::not_found)?;
-        if state != State::NeedsLink {
-            return Err(EngineError::new(ErrorCode::InvalidState, "This download doesn't need a new link"));
+        let paused = matches!(state, State::Paused(_));
+        if state != State::NeedsLink && !paused {
+            let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
+                "Pause the download first, then give it a new link"
+            } else {
+                "This download doesn't need a new link"
+            };
+            return Err(EngineError::new(ErrorCode::InvalidState, msg));
+        }
+        if opts.restart && !paused {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Only a paused download can start over with a new link"));
         }
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
-        if self.update(id, |r, _| r.stream.is_some()).unwrap_or(false) {
+        if is_stream {
+            // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
+            if paused {
+                return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
+            }
             return self.refresh_stream_url(id, clean, auth, opts).await;
         }
-        let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
-        let h = opts.headers.unwrap_or_default();
-        let host_cookies = h.host_cookies();
-        let hdrs = LinkHeaders::from_options(&h);
-        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await.map_err(probe_error)?;
-        let matches = link_matches(size, validator.as_deref(), &reply.info);
-        if matches {
-            self.update(id, |rec, live| {
-                rec.url = clean.to_string();
-                rec.final_url = Some(reply.final_url.clone());
-                rec.status = None;
-                rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
-                rec.link_login = auth.is_some();
-                rec.allow_lan = opts.allow_lan;
-                rec.lan_pinned = pinned;
-                if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
-                    rec.page_url = Some(p);
-                }
-                live.auth = auth;
-                live.cookie = h.cookie;
-                live.referer = h.referer;
-                live.user_agent = h.user_agent;
-                live.origin = h.origin;
-                live.host_cookies = host_cookies;
-                live.attempts = 0;
-                live.denied = 0;
-            });
-        }
-        self.dispatch(id, Event::NewLink { matches });
-        if matches {
-            self.pump();
-            Ok(())
+        // A device on the user's network they allowed once stays allowed for a new link to the same host (or one of
+        // its pinned addresses), with the addresses it was pinned to; the app never sends the permission again.
+        let new_host = host_of(clean.as_str());
+        let same_host = old_lan && new_host == host_of(&old_url);
+        let carry = old_lan && (same_host || old_pinned.contains(&new_host));
+        let allow_lan = opts.allow_lan || carry;
+        let (client, pinned) = if same_host && !old_pinned.is_empty() {
+            (self.client_for(clean.as_str(), true, &old_pinned)?, old_pinned)
         } else {
-            Err(EngineError::new(ErrorCode::FileChanged, "That link points to a different file"))
+            self.scoped_client(clean.as_str(), allow_lan).await?
+        };
+        let h = opts.headers.clone().unwrap_or_default();
+        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
+            .await
+            .map_err(probe_error)?;
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
+
+        if state == State::NeedsLink {
+            // As it always was: the old comparison, the record's facts untouched.
+            let same = link_matches(size, validator.as_deref(), &reply.info);
+            if same {
+                self.update(id, |rec, live| bind.apply(rec, live));
+            }
+            self.apply_new_link(id, same);
+            if same {
+                self.pump();
+                return Ok(());
+            }
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
+
+        if opts.restart {
+            return self.start_over(id, &bind, &reply);
+        }
+        // Same size but no ETag or date to vouch for it (another host's mirror rarely repeats them): the paused
+        // download has stopped writing, so slices of the new link are compared with the bytes on disk, off the lock.
+        let plan = self.update(id, |rec, live| OverlapPlan::take(rec, live, &reply.info)).flatten();
+        let overlap = match &plan {
+            Some(p) => Some(overlap_matches(&client, clean.as_str(), bind.auth.as_ref(), &LinkHeaders::from_options(&h), p).await),
+            None => None,
+        };
+        // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
+        // bytes as the record holds now, then the link and the transition together.
+        let mut refusal: Option<EngineError> = None;
+        let stepped = self.dispatch_if(id, None, None, |rec, live| {
+            if !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
+                refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                return None;
+            }
+            if let Err(msg) = paused_link_fit(rec.size, rec.validator.as_deref(), rec.held, &reply.info, overlap) {
+                refusal = Some(EngineError::new(ErrorCode::FileChanged, msg));
+                return None;
+            }
+            bind.apply(rec, live);
+            // The file's facts as this link states them: the same size and ETag, and its own resume support.
+            rec.size = reply.info.size;
+            rec.validator = reply.info.validator.clone();
+            // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
+            rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
+            rec.parts_ok = reply.ranges_ok;
+            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
+                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
+                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
+                let folder = PathBuf::from(&rec.folder);
+                let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone());
+                sc.segments = p.segments.clone();
+                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+            }
+            Some(Event::NewLink { matches: true })
+        });
+        match (stepped, refusal) {
+            (_, Some(e)) => Err(e),
+            (Some(_), None) => Ok(()),
+            (None, None) => Err(EngineError::not_found()),
+        }
+    }
+
+    /// "Start over with this link": the bytes so far belong to the old file, so they go with its name, size and ETag
+    /// (a name the user typed stays). The link is bound and the download probes it, or stays paused for a rule that
+    /// holds it; a transfer that later finds no name probes before it writes. All of it, the transition included,
+    /// happens under one lock and only while the download is still paused, so no transfer is writing and a Resume
+    /// can't slip in between.
+    fn start_over(self: &Arc<Self>, id: &str, bind: &NewLinkBind<'_>, reply: &ProbeReply) -> Result<(), EngineError> {
+        // A user pause is lifted by Start over; a rule that holds the download still holds it.
+        let tag = top_block(&self.blocked_for(id)).cloned();
+        let ev = match tag.as_deref() {
+            Some(t) => Event::UserStartOverBlocked(reason_for_tag(t)),
+            None => Event::UserStartOver,
+        };
+        let mut moved_on = false;
+        let stepped = self.dispatch_if(id, tag.as_deref(), None, |rec, live| {
+            if !matches!(rec.state, State::Paused(_)) {
+                return None;
+            }
+            delete_partial(rec);
+            rec.held = 0;
+            rec.timing.reset();
+            live.acct = Some(0);
+            rec.split_off = false;
+            rec.notice = None;
+            rec.name = String::new();
+            bind.apply(rec, live);
+            rec.size = reply.info.size;
+            rec.validator = reply.info.validator.clone();
+            rec.resumable = reply.info.resumable;
+            rec.parts_ok = reply.ranges_ok;
+            moved_on = true;
+            Some(ev)
+        });
+        match stepped {
+            Some(_) if moved_on => Ok(()),
+            Some(_) | None if self.state_of(id).is_none() => Err(EngineError::not_found()),
+            _ => Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)),
+        }
+    }
+
+    /// Feeds the machine the answer to a fresh link. A secret-link download the user had paused before a restart
+    /// takes the link and stays paused.
+    fn apply_new_link(self: &Arc<Self>, id: &str, matches: bool) {
+        self.dispatch(id, Event::NewLink { matches });
+        if matches && self.update(id, |r, _| std::mem::take(&mut r.resume_paused)).unwrap_or(false) {
+            self.dispatch(id, Event::UserPause);
         }
     }
 
@@ -1974,12 +2823,13 @@ impl Downloads {
                 };
                 json!({
                     "id": r.id,
-                    "url_display": display_url(&r.url),
+                    "url_display": if r.secret_link { origin_only(&r.url).trim_end_matches('/').to_string() } else { display_url(&r.url) },
                     "name": name,
                     "state": state_name(r.state),
                     "paused_by": if matches!(r.state, State::Paused(_)) { r.paused_tag.clone() } else { None },
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
+                    "from_read": r.from_read,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -1999,7 +2849,15 @@ impl Downloads {
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
                     "mux_combined": r.mux_combined && r.mux_needed && r.state == State::Verifying,
+                    "extract_audio": r.extract_audio,
+                    "audio_convert": r.audio_convert,
+                    "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
+                    "debrid_job_id": r.debrid_job_id,
+                    "secret_link": r.secret_link,
+                    "file_key": r.file_key,
+                    "sorted_into": r.sorted_into,
+                    "sort_fallback": r.sort_fallback,
                     "added_at": r.added_at,
                     "error": r.error,
                     "notice": r.notice,
@@ -2195,6 +3053,9 @@ impl Downloads {
             Err(ProbeFail::LanAddress) => {
                 self.dispatch(&id, Event::LanAddress);
             }
+            Err(ProbeFail::Enospc) => {
+                self.dispatch(&id, Event::Enospc);
+            }
             Err(ProbeFail::Stream(e)) => {
                 self.dispatch(&id, Event::StreamRefused(stream_run::stream_dl_error(e)));
             }
@@ -2223,6 +3084,7 @@ impl Downloads {
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         let reply = probe_request(&client, &url, auth.as_ref(), &hdrs).await?;
+        self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
         // Pick a free name once, on the first probe. A resumed download keeps the name its part file has. The names
         // of the other downloads are read under the same lock that stores this one, so two downloads of the same
         // name can't both take it.
@@ -2241,7 +3103,10 @@ impl Downloads {
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
             if rec.name.is_empty() {
-                let wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                if let Some(c) = rec.audio_convert.as_ref() {
+                    wanted = with_extension(&wanted, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+                }
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
                 rec.name = unique_name(&wanted, |n| {
@@ -2286,6 +3151,10 @@ impl Downloads {
                     self.dispatch(&id, Event::LanAddress);
                     return;
                 }
+                Err(ProbeFail::Enospc) => {
+                    self.dispatch(&id, Event::Enospc);
+                    return;
+                }
                 Err(ProbeFail::Stream(_)) => return,
                 Err(ProbeFail::Net) => {
                     if !self.transient(&id, None).await {
@@ -2327,10 +3196,31 @@ impl Downloads {
             .unwrap_or_default();
         // One stall window for the whole transfer, across reconnects.
         let mut clock = StallClock::new(Instant::now());
+        // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
+        let mut skip_recheck = false;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
                 return;
             }
+            // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
+            let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
+            if bare && held > 0 && !skip_recheck {
+                match self.recheck_bare(&id, &client, &[(0, held)]).await {
+                    Recheck::Same => {}
+                    Recheck::Differs => {
+                        // The part file stays as it is (KeepPart); nothing of this link is written after it.
+                        self.dispatch(&id, Event::ValidatorChanged);
+                        return;
+                    }
+                    Recheck::Unreachable => {
+                        if !self.transient(&id, None).await {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            skip_recheck = false;
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
@@ -2355,7 +3245,14 @@ impl Downloads {
             }
             // A server that answers a chunk request with the whole file (200) is read like an unranged request.
             let judged_ranged = ranged && !(chunked && status == 200);
-            match judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged) {
+            // Resumed with a plain Range (no validator): the total in the 206 is the only proof of the same file.
+            let bare_changed = bare && judged_ranged && held > 0 && status == 206 && !bare_resume_holds(&headers, total);
+            let reply = if bare_changed {
+                Reply::Event(Event::ValidatorChanged)
+            } else {
+                judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
+            };
+            match reply {
                 Reply::Body { offset, total: learned } => {
                     if offset == 0 {
                         held = 0;
@@ -2398,13 +3295,14 @@ impl Downloads {
                                     rec.size = Some(size.unwrap_or(pos));
                                     rec.held = pos;
                                 });
-                                self.finish(&id, &file);
+                                self.finish_checked(&id, &client, &file).await;
                                 return;
                             }
                             if chunked && pos > offset {
                                 // One range arrived whole: ask for the next one on a fresh request.
                                 held = pos;
                                 self.update(&id, |rec, _| rec.held = pos);
+                                skip_recheck = true;
                                 continue;
                             }
                             // The server closed early: treat it as a broken connection.
@@ -2509,7 +3407,7 @@ impl Downloads {
     /// Where to ask the server to continue after a broken connection.
     fn resume_point(&self, id: &str, pos: u64) -> u64 {
         self.update(id, |rec, _| {
-            let at = if rec.resumable && rec.validator.is_some() { pos } else { 0 };
+            let at = if can_resume(rec.resumable, rec.validator.as_deref(), rec.size) { pos } else { 0 };
             rec.held = at;
             at
         })
@@ -2521,7 +3419,7 @@ impl Downloads {
     fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
         let (folder, name, total, validator, resumable, url) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, r.url.clone())
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
@@ -2530,8 +3428,7 @@ impl Downloads {
         let side = Sidecar::load(&side_path);
         let part_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let side_held = side.as_ref().map(|s| s.resume_offset()).unwrap_or(0);
-        let usable = resumable
-            && validator.is_some()
+        let usable = can_resume(resumable, validator.as_deref(), total)
             && side_held > 0
             && part_len >= side_held
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
@@ -2557,7 +3454,7 @@ impl Downloads {
                 file.set_len(t).map_err(|e| io_event(&e, 0))?;
             }
         }
-        if resumable && validator.is_some() {
+        if can_resume(resumable, validator.as_deref(), total) {
             let mut sc = Sidecar::new(&url, &name, total, validator);
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
@@ -2601,6 +3498,10 @@ impl Downloads {
                 _ if held > 0 => {
                     if let Some(v) = validator {
                         b = b.header(RANGE, format!("bytes={held}-")).header(IF_RANGE, v);
+                        ranged = true;
+                    } else if can_resume(rec.resumable, None, rec.size) {
+                        // No validator to put in If-Range: a plain Range, whose 206 `bare_resume_holds` then checks.
+                        b = b.header(RANGE, format!("bytes={held}-"));
                         ranged = true;
                     }
                 }
@@ -2646,7 +3547,7 @@ impl Downloads {
         let mut bps_smooth: f64 = 0.0;
         let mut limit = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
         let (name, folder, url, validator, resumable) = match self.update(id, |r, _| {
-            (r.name.clone(), PathBuf::from(&r.folder), r.final_url.clone().unwrap_or_else(|| r.url.clone()), r.validator.clone(), r.resumable)
+            (r.name.clone(), PathBuf::from(&r.folder), sidecar_url(r), r.validator.clone(), r.resumable)
         }) {
             Some(x) => x,
             None => return Streamed::Stopped,
@@ -2903,14 +3804,46 @@ impl Downloads {
         });
     }
 
+    /// `finish` after the last look at a link with no ETag or date. Resuming such a link was only ever vouched for by
+    /// slices of it, so once every byte is in the same spread of slices is read again and compared with the whole
+    /// file: a difference means the server's file changed while it downloaded, and the part is kept and reported as
+    /// such instead of being renamed to a finished file. A link that is unreachable is retried like any other request.
+    async fn finish_checked(self: &Arc<Self>, id: &str, client: &Client, file: &File) {
+        loop {
+            if self.state_of(id) != Some(State::Downloading) {
+                return;
+            }
+            let bare = self
+                .update(id, |r, _| (r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
+                .flatten();
+            let Some(total) = bare else { break };
+            let _ = tokio::task::block_in_place(|| file.sync_all());
+            match self.check_finished_bare(id, client, total).await {
+                Recheck::Same => break,
+                Recheck::Differs => {
+                    self.dispatch(id, Event::ChangedAtEnd);
+                    return;
+                }
+                Recheck::Unreachable => {
+                    if !self.transient(id, None).await {
+                        return;
+                    }
+                }
+            }
+        }
+        self.finish(id, file);
+    }
+
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
-    /// the machine goes `Verifying` to `Finished`, which renames the part file.
+    /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
+    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
     fn finish(self: &Arc<Self>, id: &str, file: &File) {
         let _ = tokio::task::block_in_place(|| file.sync_all());
         if self.state_of(id) == Some(State::Downloading) {
             self.dispatch(id, Event::AllBytes);
         }
-        if self.state_of(id) == Some(State::Verifying) {
+        let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
+        if !extract && self.state_of(id) == Some(State::Verifying) {
             self.dispatch(id, Event::HashOk);
         }
     }
@@ -2942,7 +3875,7 @@ async fn probe_request(
         ProbeVerdict::Ok(info) => {
             let name = choose_name(headers.content_disposition.as_deref(), &final_url);
             let ranges_ok = segments::parts_probe_ok(&info, &headers);
-            Ok(ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url) })
+            Ok(ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type })
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
@@ -2960,12 +3893,16 @@ fn with_link_login(f: ProbeFail, link_login: bool) -> ProbeFail {
 }
 
 /// The headers every request for a direct file carries (the probe and every GET, resumes included), like streams:
-/// user agent, referer and origin when given, and the cookie chosen by the request's own host.
+/// user agent and referer when given, and the cookie chosen by the request's own host. `Origin` is not among them: a
+/// browser's own file or media request carries none, and a CDN behind a redirect may refuse a request that has one.
+/// It is kept only as `retry_origin`, for the one retry a refusal gets. (Streams send it on every request: they are
+/// the player's script fetches, see `stream::fetch`.)
 #[derive(Debug, Clone, Default)]
 struct LinkHeaders {
     user_agent: Option<String>,
     referer: Option<String>,
-    origin: Option<String>,
+    /// Not sent on the first try; `redirect::send_following` adds it once when the server answers 400, 401 or 403.
+    retry_origin: Option<String>,
     /// The `Cookie` option: goes to the link's host only.
     cookie: Option<String>,
     /// The in-app browser jar: one cookie per host, the longest domain match wins.
@@ -2977,7 +3914,7 @@ impl LinkHeaders {
         Self {
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
-            origin: h.origin.clone(),
+            retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
             cookie: h.cookie.clone(),
             host_cookies: h.host_cookies(),
         }
@@ -2987,7 +3924,7 @@ impl LinkHeaders {
         Self {
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
-            origin: l.origin.clone(),
+            retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
         }
@@ -2996,7 +3933,7 @@ impl LinkHeaders {
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
     /// along, each hop gets the one picked for its own host (`redirect::send_following`).
     fn picker(&self, link_url: &str) -> CookiePicker {
-        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
+        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies).with_origin(self.retry_origin.as_deref())
     }
 
     /// The cookie for a request to `url` (the link itself).
@@ -3011,9 +3948,6 @@ impl LinkHeaders {
         }
         if let Some(r) = self.referer.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
             b = b.header(REFERER, r);
-        }
-        if let Some(o) = self.origin.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
-            b = b.header(ORIGIN, o);
         }
         if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(v).ok()) {
             b = b.header(COOKIE, c);
@@ -3054,6 +3988,7 @@ fn probe_error(f: ProbeFail) -> EngineError {
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),
         ProbeFail::LanAddress => EngineError::new(ErrorCode::LanAddress, LAN_ADDRESS_COPY),
+        ProbeFail::Enospc => EngineError::new(ErrorCode::DiskFull, "Not enough free storage space"),
         ProbeFail::Stream(e) => EngineError::new(e.code(), e.message()),
     }
 }
@@ -3064,12 +3999,14 @@ fn probe_error(f: ProbeFail) -> EngineError {
 fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     let folder = PathBuf::from(&rec.folder);
     if rec.mux_needed {
-        // Kotlin joined the parts into `<name>` already. The parts and the record go; the file stays.
+        // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
         remove_stream_parts(&folder, &rec.name);
+        let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
         rec.mux_combined = false;
+        rec.mux_progress = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
@@ -3307,7 +4244,14 @@ mod tests {
     #[test]
     fn options_reject_bad_segments_and_unsupported_hash() {
         assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-        assert_eq!(parse_options(r#"{"segments":9}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+        assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
+        // The stream chunk count is pulled into 1 to 12, never refused.
+        assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
+        assert_eq!(parse_options(r#"{"stream_chunks":9}"#).unwrap().stream_chunks, Some(9));
+        assert_eq!(parse_options(r#"{"stream_chunks":0}"#).unwrap().stream_chunks, Some(1));
+        assert_eq!(parse_options(r#"{"stream_chunks":40}"#).unwrap().stream_chunks, Some(12));
         assert_eq!(
             parse_options(r#"{"expected_hash":{"alg":"sha256","hex":"ab"}}"#).unwrap_err().code,
             ErrorCode::Unsupported
@@ -3401,7 +4345,7 @@ mod tests {
     #[test]
     fn error_copy_is_plain_english() {
         assert_eq!(error_message(DlError::NotAFile, None), "This link opens a web page, not a file.");
-        assert_eq!(error_message(DlError::FileChanged, None), "The file changed on the server.");
+        assert_eq!(error_message(DlError::FileChanged, None), "That link points to a different file");
         assert_eq!(error_message(DlError::HttpStatus, Some(404)), "The file isn't there anymore (404).");
         assert_eq!(error_message(DlError::HttpStatus, Some(500)), "The server returned an error (500).");
     }
@@ -3474,6 +4418,25 @@ mod tests {
         assert!(rec.url.contains("X-Amz-Signature"));
     }
 
+    // A debrid link is a secret even when its query looks harmless: the saved copy keeps only host and path.
+    #[test]
+    fn a_secret_link_is_saved_without_its_query_and_waits_for_a_fresh_one() {
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: "https://cdn.test/dl/abc123?id=1".into(),
+            secret_link: true,
+            debrid_job_id: Some("dj_1".into()),
+            file_key: Some("a.mkv".into()),
+            ..DlRecord::default()
+        };
+        let p = persisted(&rec);
+        assert_eq!(p.url, "https://cdn.test/");
+        assert!(p.needs_login && p.secret_link);
+        assert_eq!(p.debrid_job_id.as_deref(), Some("dj_1"));
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("id=1") && !text.contains("abc123"));
+    }
+
     #[test]
     fn a_plain_query_is_saved_as_it_is() {
         let rec = DlRecord {
@@ -3540,6 +4503,37 @@ mod tests {
         // A record saved before the field existed loads with none.
         let old = parse_store(json!({ "downloads": [ { "id": "dl_old" } ] }).to_string().as_bytes());
         assert_eq!(old.records[0].page_url, None);
+    }
+
+    #[test]
+    fn the_read_mark_survives_the_store_and_defaults_to_false() {
+        let rec = DlRecord { id: "dl_a".into(), page_url: Some("https://site.test/p".into()), from_read: true, ..DlRecord::default() };
+        let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
+        assert!(parse_store(file.to_string().as_bytes()).records[0].from_read);
+        // A record saved before the field existed loads as not marked.
+        let old = parse_store(json!({ "downloads": [ { "id": "dl_old", "page_url": "https://site.test/p" } ] }).to_string().as_bytes());
+        assert!(!old.records[0].from_read);
+        // A newer record read by an older build: the field is simply unknown there (no deny_unknown_fields).
+        assert!(!DlRecord::default().from_read);
+        assert!(!parse_options("{}").unwrap().from_read);
+        assert!(parse_options(r#"{"from_read":true}"#).unwrap().from_read);
+    }
+
+    #[tokio::test]
+    async fn the_mark_is_set_only_with_a_page_and_shows_in_the_download_json() {
+        let dir = std::env::temp_dir().join(format!("maglev-dl-fromread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"page_url":"https://site.test/p","from_read":true}"#).unwrap();
+        d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"from_read":true}"#).unwrap();
+        d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true,"page_url":"https://site.test/p"}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["url_display"].as_str().is_some_and(|u| u.ends_with(n))).unwrap().clone();
+        assert_eq!(by("a.bin")["from_read"], true);
+        assert_eq!(by("b.bin")["from_read"], false);
+        assert_eq!(by("c.bin")["from_read"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -3799,6 +4793,102 @@ mod tests {
         let snap = d2.snapshots();
         let b = snap.iter().find(|s| s["id"] == "dl_b").unwrap();
         assert_eq!(b["down_limit_bps"], 250_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A secret link must reach no file, snapshot or saved list: only its host does.
+    #[test]
+    fn a_secret_link_never_reaches_the_sidecar_the_saved_list_or_the_snapshot() {
+        let (rt, dir) = (rt(), tmp("secret_sinks"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_s", State::Paused(PauseReason::User), |r| {
+            r.url = "https://cdn.test/dl/PATHSECRET/f.bin?k=QUERYSECRET".into();
+            r.final_url = Some("https://edge.test/dl/PATHSECRET2/f.bin".into());
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.name = "f.bin".into();
+            r.resumable = true;
+            r.validator = Some("\"v\"".into());
+            r.size = Some(1000);
+            r.held = 100;
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("f.bin".into());
+        });
+        let (rec, live) = {
+            let inner = d.inner.lock();
+            (inner.records["dl_s"].clone(), Live::default())
+        };
+        write_record_sidecar(&rec, &live);
+        let side = std::fs::read_to_string(sidecar_path(&d.default_dir, "f.bin")).unwrap();
+        d.save();
+        let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+        let snap = d.snapshots()[0].to_string();
+        for (what, text) in [("sidecar", &side), ("saved list", &saved), ("snapshot", &snap)] {
+            assert!(!text.contains("PATHSECRET") && !text.contains("QUERYSECRET"), "{what}: {text}");
+        }
+        assert!(side.contains("https://cdn.test") || side.contains("https://edge.test"));
+        assert_eq!(d.snapshots()[0]["url_display"], "https://cdn.test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // After a restart a secret download waits for a fresh link, and one the user had paused stays paused.
+    #[test]
+    fn a_paused_secret_download_asks_for_a_fresh_link_and_stays_paused_after_a_restart() {
+        let (rt, dir) = (rt(), tmp("secret_pause"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_p", State::Paused(PauseReason::User), |r| {
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        put(&d, "dl_q", State::Queued, |r| {
+            r.secret_link = true;
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        d.save();
+        drop(d);
+        let d2 = manager(&rt, &dir, &[]);
+        assert_eq!(d2.state_of("dl_p"), Some(State::NeedsLink));
+        assert_eq!(d2.state_of("dl_q"), Some(State::NeedsLink));
+        d2.apply_new_link("dl_p", true);
+        d2.apply_new_link("dl_q", true);
+        assert_eq!(d2.state_of("dl_p"), Some(State::Paused(PauseReason::User)));
+        assert_eq!(d2.state_of("dl_q"), Some(State::Queued));
+        // The pause survives a second restart as well.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_is_found_by_its_debrid_job_id() {
+        let (rt, dir) = (rt(), tmp("child_lookup"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        put(&d, "dl_3", State::Queued, |_| {});
+        assert_eq!(d.children_of_job("dj_1"), vec![("dl_1".to_string(), "a.mkv".to_string())]);
+        assert!(d.children_of_job("dj_9").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_whose_job_is_gone_becomes_an_ordinary_download() {
+        let (rt, dir) = (rt(), tmp("child_release"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+            r.secret_link = true;
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        assert_eq!(d.release_debrid_children(&|j| j == "dj_2"), 1);
+        assert!(d.children_of_job("dj_1").is_empty());
+        assert_eq!(d.children_of_job("dj_2").len(), 1);
+        let rec = d.inner.lock().records.get("dl_1").cloned().unwrap();
+        assert!(rec.debrid_job_id.is_none() && rec.file_key.is_none());
+        assert!(rec.secret_link, "the link stays secret");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4243,7 +5333,7 @@ mod link_refused_tests {
         LinkHeaders {
             user_agent: Some("PageUA/1".into()),
             referer: Some("https://page.test/v".into()),
-            origin: Some("https://page.test".into()),
+            retry_origin: Some("https://page.test".into()),
             cookie: None,
             host_cookies: pairs(&[("page.test", "p=1"), ("cdn.test", "c=1")]),
         }
@@ -4258,11 +5348,11 @@ mod link_refused_tests {
     }
 
     #[test]
-    fn a_direct_file_request_carries_user_agent_referer_and_origin() {
+    fn a_direct_file_request_carries_user_agent_and_referer_but_no_origin() {
         let m = sent(&hdrs(), "https://page.test/a.bin");
         assert_eq!(val(&m, "user-agent"), Some("PageUA/1"));
         assert_eq!(val(&m, "referer"), Some("https://page.test/v"));
-        assert_eq!(val(&m, "origin"), Some("https://page.test"));
+        assert_eq!(val(&m, "origin"), None);
     }
 
     #[test]
@@ -4329,7 +5419,7 @@ mod link_refused_tests {
 
     const FILE_LEN: usize = 3000;
 
-    async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
+    async fn answer(mut sock: TcpStream, needs_origin: bool) -> std::io::Result<()> {
         let mut buf = Vec::new();
         let mut tmp = [0u8; 2048];
         loop {
@@ -4349,8 +5439,10 @@ mod link_refused_tests {
                 k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
             })
         };
+        // A browser's own file request carries no Origin, so this server refuses one that has it, unless it is the
+        // kind that insists on it.
         let ok = header("referer").as_deref() == Some("https://page.test/v")
-            && header("origin").as_deref() == Some("https://page.test")
+            && header("origin").is_some() == needs_origin
             && header("cookie").as_deref() == Some("sid=abc")
             && header("user-agent").as_deref() == Some("PageUA/1");
         if !ok {
@@ -4377,13 +5469,17 @@ mod link_refused_tests {
     }
 
     async fn serve() -> u16 {
+        serve_origin(false).await
+    }
+
+    async fn serve_origin(needs_origin: bool) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
             loop {
                 let Ok((sock, _)) = listener.accept().await else { return };
                 tokio::spawn(async move {
-                    let _ = answer(sock).await;
+                    let _ = answer(sock, needs_origin).await;
                 });
             }
         });
@@ -4423,6 +5519,58 @@ mod link_refused_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_insists_on_origin_still_works_through_the_retry() {
+        let dir = tmpdir("needs-origin");
+        let port = serve_origin(true).await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{port}/a.bin"), WITH_HEADERS).unwrap();
+        wait_state(&d, "finished").await;
+        assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_browser_found_download_whose_server_insists_on_origin_finishes() {
+        // The app hands a direct file's page origin over as `RetryOrigin` (no `Origin`), so the first request is
+        // Origin-free and only the retry after the refusal carries it.
+        let dir = tmpdir("retry-origin");
+        let port = serve_origin(true).await;
+        let opts = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","RetryOrigin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
+        wait_state(&d, "finished").await;
+        assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_that_moves_to_a_cdn_that_rejects_origin_downloads() {
+        let dir = tmpdir("cdn");
+        // The CDN is "localhost" (another host than 127.0.0.1) and answers 400 to a request that has an Origin.
+        let cdn = serve().await;
+        let front = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let fport = front.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = front.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut tmp = [0u8; 2048];
+                    let _ = sock.read(&mut tmp).await;
+                    let head = format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{cdn}/a.bin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        let opts = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"localhost","cookie":"sid=abc"}]}}"#;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{fport}/start"), opts).unwrap();
+        wait_state(&d, "finished").await;
+        assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_same_link_without_the_headers_ends_refused() {
         let dir = tmpdir("refused");
         let port = serve().await;
@@ -4443,6 +5591,1299 @@ mod link_refused_tests {
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- a link that dies in the middle of the file ----
+
+    /// What the flaky server does: the first full GET sends `CUT` bytes and drops the connection, and from then on
+    /// every request answers 404 until `alive` is set again. `ranges` logs the Range header of each GET.
+    struct Flaky {
+        dead: std::sync::atomic::AtomicBool,
+        cut_armed: std::sync::atomic::AtomicBool,
+        ranges: std::sync::Mutex<Vec<String>>,
+    }
+
+    const CUT: usize = 1000;
+
+    async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let range = text.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("range").then(|| v.trim().to_string())
+        });
+        if st.dead.load(SeqCst) {
+            sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let body: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        if range.as_deref() == Some("bytes=0-0") {
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(&body[..1]).await?;
+            return sock.shutdown().await;
+        }
+        st.ranges.lock().unwrap().push(range.clone().unwrap_or_default());
+        let start = range
+            .as_deref()
+            .and_then(|r| r.strip_prefix("bytes="))
+            .and_then(|r| r.strip_suffix('-'))
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        let head = if start == 0 {
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n")
+        } else {
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                FILE_LEN - start,
+                FILE_LEN - 1
+            )
+        };
+        sock.write_all(head.as_bytes()).await?;
+        if start == 0 && st.cut_armed.swap(false, SeqCst) {
+            sock.write_all(&body[..CUT]).await?;
+            sock.flush().await?;
+            st.dead.store(true, SeqCst);
+            return sock.shutdown().await;
+        }
+        sock.write_all(&body[start..]).await?;
+        sock.shutdown().await
+    }
+
+    async fn serve_flaky() -> (u16, Arc<Flaky>) {
+        let st = Arc::new(Flaky {
+            dead: std::sync::atomic::AtomicBool::new(false),
+            cut_armed: std::sync::atomic::AtomicBool::new(true),
+            ranges: std::sync::Mutex::new(Vec::new()),
+        });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let st3 = st2.clone();
+                tokio::spawn(async move {
+                    let _ = flaky_answer(sock, st3).await;
+                });
+            }
+        });
+        (port, st)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_secret_download_that_hits_a_404_mid_file_resumes_from_the_same_byte_on_a_fresh_link() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tmpdir("deadlink");
+        let (port, st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let url = format!("http://127.0.0.1:{port}/a.bin");
+        let id = d.add(&url, r#"{"segments":1,"secret_link":true}"#).unwrap().id;
+        let snap = wait_state(&d, "error").await;
+        assert_eq!(snap["error"]["code"], "HTTP_STATUS");
+        let held = snap["downloaded"].as_u64().unwrap();
+        assert!(held > 0 && (held as usize) < FILE_LEN, "held {held}");
+
+        // Only a secret-link download in that error can wait for a link.
+        assert!(d.expire_link(&id));
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+        assert!(!d.expire_link(&id));
+
+        st.dead.store(false, SeqCst);
+        d.refresh_url(&id, &format!("{url}?fresh=1"), "{}").await.unwrap();
+        wait_state(&d, "finished").await;
+        let got = std::fs::read(dir.join("a.bin")).unwrap();
+        let want: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        assert_eq!(got, want);
+        // The request after the dead link asked for the rest of the file, not the whole of it.
+        let last = st.ranges.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last, format!("bytes={held}-"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_download_that_is_not_a_secret_link_stays_failed_on_a_404() {
+        let dir = tmpdir("deadlink-plain");
+        let (port, _st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+        wait_state(&d, "error").await;
+        assert!(!d.expire_link(&id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn converted_name_ends_in_its_extension_whatever_the_link_or_caller_named_it() {
+        let mp3 = |n: &str| with_extension(n, "mp3");
+        assert_eq!(mp3("video.mp4"), "video.mp3");
+        assert_eq!(mp3("clip.m4a"), "clip.mp3");
+        assert_eq!(mp3("Song.MP3"), "Song.mp3");
+        assert_eq!(mp3("Song"), "Song.mp3");
+        assert_eq!(mp3("a.b.webm"), "a.b.mp3");
+        assert_eq!(mp3("Live at 3.30 pm"), "Live at 3.30 pm.mp3");
+        assert_eq!(mp3(".hidden"), ".hidden.mp3");
+        assert_eq!(with_extension("clip.webm", "opus"), "clip.opus");
+        assert_eq!(with_extension("Song.Opus", "opus"), "Song.opus");
+        assert_eq!(convert_ext(Some("opus")), Some("opus"));
+        assert_eq!(convert_ext(Some("mp3")), Some("mp3"));
+        assert_eq!(convert_ext(Some("m4a")), None);
+        assert_eq!(convert_ext(None), None);
+    }
+
+    #[test]
+    fn opus_is_an_accepted_audio_format_that_implies_extract_audio() {
+        let o = parse_options(r#"{"audio_format":"opus"}"#).unwrap();
+        assert!(o.extract_audio);
+        // A bit rate means nothing for Opus and is not an error.
+        assert!(parse_options(r#"{"audio_format":"opus","mp3_bitrate":0}"#).is_ok());
+        assert!(parse_options(r#"{"audio_format":"flac"}"#).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn opus_download_is_named_opus_and_recorded_as_a_conversion() {
+        let dir = tmpdir("opus_name");
+        let port = serve().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let opts = r#"{"segments":1,"audio_format":"opus","audio_title":"T","audio_artist":"A","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        d.add(&format!("http://127.0.0.1:{port}/a.webm"), opts).unwrap();
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["name"], "a.opus");
+        assert_eq!(snap["extract_audio"], true);
+        assert_eq!(snap["audio_convert"]["format"], "opus");
+        assert_eq!(snap["audio_convert"]["title"], "T");
+        assert!(dir.join("a.opus.part").is_file());
+        // The same link as MP3 or as plain extraction is another download; the same format again is a duplicate.
+        let url = format!("http://127.0.0.1:{port}/a.webm");
+        assert!(d.add(&url, r#"{"audio_format":"mp3","paused":true}"#).is_ok());
+        assert_eq!(d.add(&url, opts).unwrap_err().code, ErrorCode::Duplicate);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mp3_download_is_named_mp3_even_from_an_mp4_link() {
+        let dir = tmpdir("mp3_name");
+        let port = serve().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let opts = r#"{"segments":1,"audio_format":"mp3","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap();
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["name"], "a.mp3");
+        assert!(dir.join("a.mp3.part").is_file());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn extract_audio_rejects_parts_and_allows_a_stream_and_parallel_video_download() {
+        let dir = tmpdir("extract_opts");
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let bad_parts = r#"{"extract_audio":true,"parts":{"video":{"url":"https://v.test/v"},"audio":{"url":"https://a.test/a"}}}"#;
+        assert_eq!(d.add("https://v.test/v", bad_parts).unwrap_err().code, ErrorCode::InvalidArgument);
+        // Two plain files are joined, never mixed with a stream.
+        let bad_both = r#"{"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"},"parts":{"video":{"url":"https://v.test/v"},"audio":{"url":"https://a.test/a"}}}"#;
+        assert_eq!(d.add("https://v.test/v", bad_both).unwrap_err().code, ErrorCode::InvalidArgument);
+        // A stream may have its sound taken out (m4a) or converted (mp3); the two are different downloads of one link.
+        let m4a = r#"{"paused":true,"extract_audio":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
+        let mp3 = r#"{"paused":true,"audio_format":"mp3","name":"Song.mp3","stream":{"kind":"hls","variant_id":"v1"}}"#;
+        let plain = r#"{"paused":true,"stream":{"kind":"hls","variant_id":"v1"}}"#;
+        d.add("https://v.test/m.m3u8", m4a).unwrap();
+        d.add("https://v.test/m.m3u8", mp3).unwrap();
+        d.add("https://v.test/m.m3u8", plain).unwrap();
+        assert_eq!(d.add("https://v.test/m.m3u8", m4a).unwrap_err().code, ErrorCode::Duplicate);
+        let snaps = d.snapshots();
+        assert!(snaps.iter().any(|r| r["extract_audio"] == true && r["audio_convert"]["format"] == "mp3"));
+
+        // Saving the video and extracting audio from the same combined-file URL are distinct downloads.
+        d.add("https://x.test/video.mp4", r#"{"paused":true}"#).unwrap();
+        d.add("https://x.test/video.mp4", r#"{"paused":true,"extract_audio":true}"#).unwrap();
+        assert_eq!(
+            d.add("https://x.test/video.mp4", r#"{"paused":true,"extract_audio":true}"#).unwrap_err().code,
+            ErrorCode::Duplicate
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn extract_audio_waits_in_verifying_survives_retry_and_cleans_part_on_finish() {
+        let dir = tmpdir("extract_flow");
+        let port = serve().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let opts = r#"{"segments":1,"extract_audio":true,"name":"clip.m4a","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap().id;
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["mux_needed"], true);
+        assert_eq!(snap["extract_audio"], true);
+        assert_eq!(snap["name"], "clip.m4a");
+        assert!(dir.join("clip.m4a.part").is_file());
+        assert!(!dir.join("clip.m4a").exists());
+
+        // Failure keeps the downloaded .part, surfaces the extraction reason, and Retry brings it back to verifying.
+        d.finish_mux(&id, false, Some("This video has no sound track")).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Error(DlError::MuxFailed)));
+        let err_snap = d.snapshots();
+        assert_eq!(err_snap[0]["error"]["code"], "MUX_FAILED");
+        assert_eq!(err_snap[0]["error"]["message"], "This video has no sound track");
+        assert!(dir.join("clip.m4a.part").is_file());
+        d.retry(&id).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Verifying));
+        d.finish_mux(&id, false, None).unwrap();
+        assert_eq!(d.snapshots()[0]["error"]["message"], "Couldn't take the sound from this video. Try again.");
+        d.retry(&id).unwrap();
+        assert_eq!(d.state_of(&id), Some(State::Verifying));
+        let snap2 = d.snapshots();
+        assert_eq!(snap2[0]["mux_needed"], true);
+        assert_eq!(snap2[0]["extract_audio"], true);
+        d.shutdown();
+
+        // A new process keeps Verifying + mux_needed + extract_audio until Kotlin finishes.
+        let d2 = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        assert_eq!(d2.state_of(&id), Some(State::Verifying));
+        assert_eq!(d2.snapshots()[0]["mux_needed"], true);
+        assert_eq!(d2.snapshots()[0]["extract_audio"], true);
+
+        std::fs::write(dir.join("clip.m4a"), vec![7u8; 123]).unwrap();
+        d2.finish_mux(&id, true, None).unwrap();
+        assert_eq!(d2.state_of(&id), Some(State::Finished));
+        assert!(!dir.join("clip.m4a.part").exists());
+        assert_eq!(std::fs::metadata(dir.join("clip.m4a")).unwrap().len(), 123);
+        let done_snap = d2.snapshots();
+        assert_eq!(done_snap[0]["mux_needed"], false);
+        assert_eq!(done_snap[0]["size"], 123);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod relink_tests {
+    //! A new link for a paused download: the same file keeps its bytes and stays paused, another file or a server
+    //! that can't continue changes nothing, Start over drops the old bytes, and `needs_link` is as it was.
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const LEN: usize = 4000;
+
+    /// Every ranged request the server saw: (path, Range header). Tests filter by their own path.
+    static RANGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Paths that sent `If-Range` on a ranged request, so a test can see a plain `Range` was used.
+    static IF_RANGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    /// What `/bare-bytes.bin` is filled with and how long `/bare-total.bin` is now: a test changes them to play a
+    /// server whose file changes after the link was accepted.
+    static BARE_FILL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(7);
+    static BARE_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(LEN);
+
+    /// `/same.bin`: the stored file (ETag "v1"), resumable. `/other.bin`: another file (other size and ETag).
+    /// `/stuck.bin`: the stored file, but the server can't continue (no ranges). `/lm.bin`: a mirror that sends a
+    /// weak ETag and the stored Last-Modified. `/lm-other.bin`: the same size with another Last-Modified and other
+    /// bytes. `/mirror.bin`: another host's copy of the stored file (same bytes, another ETag); `/mirror-diff.bin`:
+    /// the same size and another ETag with other bytes; `/mirror-bare.bin`: the same bytes with no ETag or date;
+    /// `/mirror-stuck.bin`: another ETag and no ranges. `/split-mirror.bin` is `/mirror.bin` for the split test.
+    /// The stored bytes are all 7; a file of other bytes is all 9.
+    async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        let range = text
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+            .map(|l| l.split_once(':').map(|x| x.1.trim().to_string()).unwrap_or_default());
+        if let Some(r) = &range {
+            RANGES.lock().unwrap().push((path.clone(), r.clone()));
+            if text.lines().any(|l| l.to_ascii_lowercase().starts_with("if-range:")) {
+                IF_RANGES.lock().unwrap().push(path.clone());
+            }
+        }
+        let (len, tag, ranges, fill) = match path.as_str() {
+            "/other.bin" => (LEN + 7, "ETag: \"v2\"", true, 7u8),
+            "/stuck.bin" => (LEN, "ETag: \"v1\"", false, 7),
+            "/lm.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT", true, 7),
+            "/lm-other.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Thu, 02 Jan 2025 00:00:00 GMT", true, 9),
+            "/mirror.bin" | "/split-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
+            "/mirror-diff.bin" => (LEN, "ETag: \"m2\"", true, 9),
+            "/mirror-bare.bin" => (LEN, "", true, 7),
+            "/bare-bytes.bin" => (LEN, "", true, BARE_FILL.load(std::sync::atomic::Ordering::SeqCst)),
+            "/bare-total.bin" => (BARE_LEN.load(std::sync::atomic::Ordering::SeqCst), "", true, 7),
+            "/mirror-stuck.bin" => (LEN, "ETag: \"m3\"", false, 7),
+            _ => (LEN, "ETag: \"v1\"", true, 7),
+        };
+        let tag_line = if tag.is_empty() { String::new() } else { format!("{tag}\r\n") };
+        // `bytes=S-E` or `bytes=S-`, as asked; a transfer from 0 sends no Range and gets the whole file.
+        let asked = range.as_deref().and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
+            let (a, b) = r.split_once('-')?;
+            let start: usize = a.parse().ok()?;
+            let end: usize = if b.is_empty() { len - 1 } else { b.parse::<usize>().ok()?.min(len - 1) };
+            Some((start, end))
+        });
+        let (head, n) = match asked {
+            Some((a, b)) if ranges && a <= b => (
+                format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{len}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n{tag_line}Connection: close\r\n\r\n", b - a + 1),
+                b - a + 1,
+            ),
+            _ => (
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\n{tag_line}Connection: close\r\n\r\n"),
+                len,
+            ),
+        };
+        sock.write_all(head.as_bytes()).await?;
+        let _ = sock.write_all(&vec![fill; n]).await;
+        sock.shutdown().await
+    }
+
+    async fn serve() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let _ = answer(sock).await;
+                });
+            }
+        });
+        port
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-dl-relink-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A download of `/old.bin` with 1000 of its 4000 bytes on disk.
+    fn put(d: &Arc<Downloads>, dir: &Path, port: u16, state: State) {
+        std::fs::write(part_path(dir, "a.bin"), vec![7u8; 1000]).unwrap();
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: format!("http://127.0.0.1:{port}/old.bin"),
+            name: "a.bin".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            state,
+            paused_tag: matches!(state, State::Paused(_)).then(|| "user".to_string()),
+            size: Some(LEN as u64),
+            validator: Some("\"v1\"".into()),
+            resumable: true,
+            held: 1000,
+            ..DlRecord::default()
+        };
+        let mut inner = d.inner.lock();
+        inner.live.insert("dl_a".into(), Live::default());
+        inner.records.insert("dl_a".into(), rec);
+    }
+
+    fn rec(d: &Arc<Downloads>) -> DlRecord {
+        d.inner.lock().records.get("dl_a").cloned().unwrap()
+    }
+
+    fn build(dir: &Path, blocked: &[&str]) -> Arc<Downloads> {
+        let tags = blocked.iter().map(|t| t.to_string()).collect();
+        Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, tags)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paused_download_takes_a_link_to_the_same_file_and_stays_paused_with_its_bytes() {
+        let (dir, port) = (tmp("same"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let opts = r#"{"headers":{"Cookie":"sid=1","Referer":"https://page.test/p"},"page_url":"https://page.test/p"}"#;
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), opts).await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/same.bin"), "{}", r.url);
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator.as_deref(), Some("\"v1\""));
+        assert_eq!(r.page_url.as_deref(), Some("https://page.test/p"));
+        assert!(r.needs_login, "a cookie is only in memory, so a restart asks for a link again");
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        // The browser's headers go with the link.
+        let live_cookie = d.inner.lock().live.get("dl_a").and_then(|l| l.cookie.clone());
+        assert_eq!(live_cookie.as_deref(), Some("sid=1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn another_file_leaves_a_paused_download_as_it_was() {
+        let (dir, port) = (tmp("other"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        assert!(r.error.is_none());
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_cannot_continue_is_refused_like_another_file() {
+        let (dir, port) = (tmp("stuck"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/stuck.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, CANT_CONTINUE_MSG);
+        let r = rec(&d);
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn wait_for(d: &Arc<Downloads>, want: State) -> DlRecord {
+        let t0 = Instant::now();
+        loop {
+            let r = rec(d);
+            if r.state == want {
+                return r;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(30), "timed out in {:?}", r.state);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_under_a_rule_drops_the_old_file_and_probes_when_the_rule_clears() {
+        let (dir, port) = (tmp("restart"), serve().await);
+        // The battery rule holds it, so the start over ends paused for that rule and nothing is fetched yet.
+        let d = build(&dir, &["battery"]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::Battery));
+        assert_eq!(r.paused_tag.as_deref(), Some("battery"));
+        assert!(r.url.ends_with("/other.bin"));
+        assert_eq!(r.held, 0);
+        // The new file's facts, and no name: the transfer probes before it writes.
+        assert_eq!(r.size, Some((LEN + 7) as u64));
+        assert_eq!(r.validator.as_deref(), Some("\"v2\""));
+        assert!(r.resumable);
+        assert_eq!(r.name, "");
+        assert!(!part_path(&dir, "a.bin").exists());
+        // The rule clears: it probes, takes the new file's name, and downloads it whole.
+        d.set_blocked(&[]);
+        let r = wait_for(&d, State::Finished).await;
+        assert_eq!(r.name, "other.bin");
+        assert_eq!(std::fs::metadata(dir.join("other.bin")).unwrap().len(), (LEN + 7) as u64);
+        assert!(!dir.join("a.bin").exists(), "the new file must not take the old file's name");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_runs_the_new_file_under_its_own_name() {
+        let (dir, port) = (tmp("restart-run"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+        let r = wait_for(&d, State::Finished).await;
+        assert_eq!(r.name, "other.bin");
+        assert_eq!(std::fs::metadata(dir.join("other.bin")).unwrap().len(), (LEN + 7) as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_keeps_a_name_the_user_typed() {
+        let (dir, port) = (tmp("restart-typed"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.inner.lock().records.get_mut("dl_a").unwrap().requested_name = Some("mine.bin".into());
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+        let r = wait_for(&d, State::Finished).await;
+        assert_eq!(r.name, "mine.bin");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The race the one-lock commit closes: the download left its pause after the link was checked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_on_a_download_resumed_meanwhile_changes_nothing() {
+        let (dir, port) = (tmp("restart-race"), serve().await);
+        let d = build(&dir, &["battery"]);
+        put(&d, &dir, port, State::Queued);
+        let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/other.bin")).unwrap();
+        let opts = DownloadOptions::default();
+        let bind = NewLinkBind { clean: &url, final_url: url.as_str(), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
+        let info = ProbeInfo { size: Some((LEN + 7) as u64), validator: Some("\"v2\"".into()), resumable: true, probe_was_206: true };
+        let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), content_type: None };
+        let e = d.start_over("dl_a", &bind, &reply).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Queued);
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.name, "a.bin");
+        assert!(part_path(&dir, "a.bin").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_record_that_never_knew_its_size_or_etag_does_not_keep_its_bytes_on_a_new_link() {
+        let (dir, port) = (tmp("unknown"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.update("dl_a", |r, _| {
+            r.size = None;
+            r.validator = None;
+        });
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, CANT_CONTINUE_MSG);
+        assert!(rec(&d).url.ends_with("/old.bin"));
+        // A size alone is no proof by itself: another file of that size is a different file.
+        d.update("dl_a", |r, _| r.size = Some(LEN as u64));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-diff.bin"), "").await.unwrap_err();
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        assert!(rec(&d).url.ends_with("/old.bin"));
+        // With no bytes there is nothing to keep: it takes the link and the file's facts from it.
+        d.update("dl_a", |r, _| {
+            r.held = 0;
+            r.size = None;
+        });
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(r.url.ends_with("/other.bin"));
+        assert_eq!(r.size, Some((LEN + 7) as u64));
+        assert_eq!(r.validator.as_deref(), Some("\"v2\""));
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mirror_with_a_weak_etag_matches_on_last_modified() {
+        let (dir, port) = (tmp("lm"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.update("dl_a", |r, _| r.validator = Some("Wed, 01 Jan 2025 00:00:00 GMT".into()));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm-other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(r.url.ends_with("/lm.bin"));
+        assert_eq!(r.held, 1000);
+        assert!(r.resumable);
+        assert!(r.parts_ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Range headers the server saw for one path.
+    fn ranges_of(path: &str) -> Vec<String> {
+        RANGES.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, r)| r.clone()).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mirror_with_another_etag_and_the_same_bytes_keeps_its_progress() {
+        let (dir, port) = (tmp("mirror"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/mirror.bin"), "{}", r.url);
+        assert_eq!(r.held, 1000, "the bytes so far stay");
+        assert_eq!(r.validator.as_deref(), Some("\"m1\""));
+        assert!(r.resumable);
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        // The resume record carries the new validator, so the transfer continues from the held bytes.
+        let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+        assert_eq!(sc.validator.as_deref(), Some("\"m1\""));
+        assert_eq!(sc.resume_offset(), 1000);
+        // 1000 bytes on disk: one slice of the 1000 bytes (plus the probe's own 0-0).
+        let asked = ranges_of("/mirror.bin");
+        assert!(asked.contains(&"bytes=0-999".to_string()), "{asked:?}");
+        assert!(asked.iter().all(|r| r == "bytes=0-0" || r == "bytes=0-999"), "{asked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_same_size_with_other_bytes_is_a_different_file_and_asks() {
+        let (dir, port) = (tmp("mirror-diff"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-diff.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator.as_deref(), Some("\"v1\""));
+        assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+        assert!(!sidecar_path(&dir, "a.bin").exists(), "nothing is recorded for a link that was refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_record_with_no_etag_keeps_its_bytes_when_the_new_link_has_the_same_ones() {
+        let (dir, port) = (tmp("bare-record"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.update("dl_a", |r, _| r.validator = None);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(r.url.ends_with("/mirror.bin"));
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator.as_deref(), Some("\"m1\""));
+        assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().resume_offset(), 1000);
+        // The same record against other bytes still asks.
+        let (dir2, port2) = (tmp("bare-record-diff"), serve().await);
+        let d2 = build(&dir2, &[]);
+        put(&d2, &dir2, port2, State::Paused(PauseReason::User));
+        d2.update("dl_a", |r, _| r.validator = None);
+        let e = d2.refresh_url("dl_a", &format!("http://127.0.0.1:{port2}/mirror-diff.bin"), "").await.unwrap_err();
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_with_no_etag_or_date_keeps_its_progress_when_the_bytes_match_and_resumes_with_a_plain_range() {
+        let (dir, port) = (tmp("bare"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-bare.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.state, State::Paused(PauseReason::User));
+        assert!(r.url.ends_with("/mirror-bare.bin"));
+        assert_eq!(r.held, 1000);
+        assert_eq!(r.validator, None);
+        assert!(r.resumable, "the bytes vouch for the link, so it continues from them");
+        // The record on disk has no validator either, which is what lets a resume trust it.
+        let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+        assert_eq!(sc.validator, None);
+        assert_eq!(sc.resume_offset(), 1000);
+        // Resume: the transfer continues from byte 1000 and finishes the same file.
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Finished).await;
+        let bytes = std::fs::read(final_path(&dir, "a.bin")).unwrap();
+        assert_eq!(bytes.len(), LEN);
+        assert!(bytes.iter().all(|b| *b == 7));
+        let asked = ranges_of("/mirror-bare.bin");
+        assert!(asked.contains(&"bytes=1000-".to_string()), "{asked:?}");
+        assert!(!IF_RANGES.lock().unwrap().iter().any(|p| p == "/mirror-bare.bin"), "no validator, no If-Range");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_with_no_etag_whose_bytes_change_before_a_later_resume_asks_and_writes_nothing() {
+        let (dir, port) = (tmp("bare-bytes"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-bytes.bin"), "").await.unwrap();
+        assert_eq!(rec(&d).held, 1000);
+        // The server's file changes (same size) after the link was accepted.
+        BARE_FILL.store(9, std::sync::atomic::Ordering::SeqCst);
+        d.resume("dl_a").unwrap();
+        let r = wait_for(&d, State::Error(DlError::FileChanged)).await;
+        assert_eq!(r.held, 1000);
+        // The old bytes are as they were and nothing of the changed file is after them.
+        let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+        assert_eq!(part.len(), 1000);
+        assert!(part.iter().all(|b| *b == 7), "no mixed bytes");
+        assert!(!ranges_of("/bare-bytes.bin").contains(&"bytes=1000-".to_string()), "the file was never asked to continue");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_with_no_etag_whose_total_size_changes_before_a_later_resume_asks() {
+        let (dir, port) = (tmp("bare-total"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-total.bin"), "").await.unwrap();
+        assert_eq!(rec(&d).held, 1000);
+        // The same first bytes, but the file is longer now.
+        BARE_LEN.store(LEN + 500, std::sync::atomic::Ordering::SeqCst);
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Error(DlError::FileChanged)).await;
+        let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+        assert_eq!(part.len(), 1000);
+        assert!(!ranges_of("/bare-total.bin").contains(&"bytes=1000-".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_that_cannot_serve_ranges_cannot_continue_and_is_not_compared() {
+        let (dir, port) = (tmp("mirror-stuck"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-stuck.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        assert_eq!(e.message, CANT_CONTINUE_MSG);
+        let r = rec(&d);
+        assert!(r.url.ends_with("/old.bin"));
+        assert_eq!(r.held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_different_size_is_a_different_file_and_nothing_is_compared() {
+        let (dir, port) = (tmp("size"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.message, FILE_CHANGED_MSG);
+        assert!(ranges_of("/other.bin").iter().all(|r| r == "bytes=0-0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_split_download_compares_only_the_bytes_that_are_written() {
+        let (dir, port) = (tmp("split"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        // Four parts of 1000 bytes: part 0 is done, part 1 has written nothing, part 2 has 500 bytes, part 3
+        // nothing. The unwritten stretches hold junk, which must never be compared.
+        let mut file = vec![1u8; LEN];
+        file[..1000].fill(7);
+        file[2000..2500].fill(7);
+        std::fs::write(part_path(&dir, "a.bin"), &file).unwrap();
+        let segs = vec![
+            Segment { start: 0, end: 999, pos: 1000 },
+            Segment { start: 1000, end: 1999, pos: 1000 },
+            Segment { start: 2000, end: 2999, pos: 2500 },
+            Segment { start: 3000, end: 3999, pos: 3000 },
+        ];
+        let mut sc = Sidecar::new("http://127.0.0.1/old.bin", "a.bin", Some(LEN as u64), Some("\"v1\"".into()));
+        sc.segments = segs.clone();
+        sc.save(&sidecar_path(&dir, "a.bin")).unwrap();
+        d.update("dl_a", |r, _| r.held = 1500);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/split-mirror.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(r.url.ends_with("/split-mirror.bin"));
+        assert_eq!(r.held, 1500);
+        let asked = ranges_of("/split-mirror.bin");
+        let fetched: Vec<(u64, u64)> = asked
+            .iter()
+            .filter(|r| r.as_str() != "bytes=0-0")
+            .map(|r| {
+                let (a, b) = r.strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+                (a.parse().unwrap(), b.parse::<u64>().unwrap() + 1)
+            })
+            .collect();
+        assert!(!fetched.is_empty());
+        for f in &fetched {
+            assert!(
+                f.1 <= 1000 || (f.0 >= 2000 && f.1 <= 2500),
+                "asked for {f:?}, which holds bytes that are not written yet"
+            );
+        }
+        // The split layout and the new validator are what a resume finds.
+        let side = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+        assert_eq!(side.validator.as_deref(), Some("\"m1\""));
+        assert_eq!(side.segments, segs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bytes_that_changed_while_the_link_was_compared_refuse_the_swap() {
+        let (dir, port) = (tmp("moved"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        let info = ProbeInfo { size: Some(LEN as u64), validator: Some("\"m1\"".into()), resumable: true, probe_was_206: true };
+        let plan = {
+            let g = d.inner.lock();
+            let (rec, live) = (g.records.get("dl_a").unwrap(), g.live.get("dl_a").unwrap());
+            OverlapPlan::take(rec, live, &info).unwrap()
+        };
+        assert!(plan.still_holds(&rec(&d)));
+        d.update("dl_a", |r, _| r.held = 1200);
+        assert!(!plan.still_holds(&rec(&d)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_the_user_allowed_stays_allowed_for_a_new_link_to_it() {
+        let (dir, port) = (tmp("lan"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.update("dl_a", |r, _| r.allow_lan = true);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+        assert!(rec(&d).allow_lan, "the same host keeps the permission");
+        // Another host was never allowed: the permission does not travel there.
+        d.refresh_url("dl_a", &format!("http://localhost:{port}/same.bin"), "").await.unwrap();
+        assert!(!rec(&d).allow_lan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn start_over_is_only_for_a_paused_download() {
+        let (dir, port) = (tmp("restart-nl"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::NeedsLink);
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
+        assert_eq!(rec(&d).state, State::NeedsLink);
+        assert_eq!(rec(&d).held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn needs_link_works_as_before() {
+        // Another file: FILE_CHANGED, the bytes kept for Restart.
+        let (dir, port) = (tmp("nl-other"), serve().await);
+        let d = build(&dir, &["battery"]);
+        put(&d, &dir, port, State::NeedsLink);
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::FileChanged);
+        let r = rec(&d);
+        assert_eq!(r.state, State::Error(DlError::FileChanged));
+        assert_eq!(r.held, 1000);
+        // The same file: back in the queue (the battery rule then holds it).
+        put(&d, &dir, port, State::NeedsLink);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert!(matches!(r.state, State::Queued | State::Paused(_)), "{:?}", r.state);
+        assert!(r.url.ends_with("/same.bin"));
+        assert_eq!(r.held, 1000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_running_download_is_refused_untouched() {
+        let (dir, port) = (tmp("running"), serve().await);
+        let d = build(&dir, &[]);
+        for s in [State::Queued, State::Downloading, State::Finished, State::Error(DlError::Network)] {
+            put(&d, &dir, port, s);
+            let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::InvalidState);
+            assert!(rec(&d).url.ends_with("/old.bin"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paused_stream_does_not_take_a_new_link() {
+        let (dir, port) = (tmp("stream"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Paused(PauseReason::User));
+        d.inner.lock().records.get_mut("dl_a").unwrap().stream = Some(StreamRec {
+            kind: StreamKind::Hls,
+            variant_id: "v".into(),
+            audio_id: None,
+            remux_to_mp4: false,
+            segments_done: 1,
+            segments_total: 4,
+            chunks: 6,
+        });
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod spread_tests {
+    //! A link with no ETag or date vouches for its bytes only through slices of itself. These tests use a file big
+    //! enough for the slices to be spread out, and a server that changes one spot of it on demand: a change in the
+    //! middle is caught when the download resumes, a change after the last resume is caught when it finishes, and
+    //! a split layout survives a link with no ETag.
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const NONE: usize = usize::MAX;
+
+    /// The server's file: `total` bytes of a pattern, 100 of them flipped from `change_at` on. When a request asks
+    /// for a range that starts at `flip_on_start`, the change is switched on for the requests after it.
+    struct Server {
+        total: usize,
+        change_at: AtomicUsize,
+        flip_on_start: AtomicUsize,
+        flip_to: usize,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    fn byte(pos: usize) -> u8 {
+        ((pos * 31 + pos / 251) % 253) as u8
+    }
+
+    fn content(from: usize, to: usize, change_at: usize) -> Vec<u8> {
+        (from..to).map(|p| if p >= change_at && p < change_at + 100 { !byte(p) } else { byte(p) }).collect()
+    }
+
+    async fn answer(mut sock: TcpStream, srv: Arc<Server>) -> std::io::Result<()> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let range = text
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+            .and_then(|l| l.split_once(':').map(|x| x.1.trim().to_string()));
+        let total = srv.total;
+        let asked = range.as_deref().and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
+            let (a, b) = r.split_once('-')?;
+            let start: usize = a.parse().ok()?;
+            let end: usize = if b.is_empty() { total - 1 } else { b.parse::<usize>().ok()?.min(total - 1) };
+            Some((start, end))
+        });
+        if let Some(r) = &range {
+            srv.asked.lock().unwrap().push(r.clone());
+        }
+        // This answer is made from the file as it is now; the change shows from the next request on.
+        let change_at = srv.change_at.load(SeqCst);
+        if let Some((a, _)) = asked {
+            if a == srv.flip_on_start.load(SeqCst) {
+                srv.change_at.store(srv.flip_to, SeqCst);
+            }
+        }
+        let (head, from, to) = match asked {
+            Some((a, b)) if a <= b => (
+                format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{total}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n", b - a + 1),
+                a,
+                b + 1,
+            ),
+            _ => (
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"),
+                0,
+                total,
+            ),
+        };
+        sock.write_all(head.as_bytes()).await?;
+        let mut at = from;
+        while at < to {
+            let next = (at + 64 * 1024).min(to);
+            if sock.write_all(&content(at, next, change_at)).await.is_err() {
+                break;
+            }
+            at = next;
+        }
+        sock.shutdown().await
+    }
+
+    async fn serve(total: usize, flip_on_start: usize, flip_to: usize) -> (u16, Arc<Server>) {
+        let srv = Arc::new(Server {
+            total,
+            change_at: AtomicUsize::new(NONE),
+            flip_on_start: AtomicUsize::new(flip_on_start),
+            flip_to,
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let s = srv.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let s = s.clone();
+                tokio::spawn(async move {
+                    let _ = answer(sock, s).await;
+                });
+            }
+        });
+        (port, srv)
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-dl-spread-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn build(dir: &Path) -> Arc<Downloads> {
+        Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, Vec::new())
+    }
+
+    fn rec(d: &Arc<Downloads>) -> DlRecord {
+        d.inner.lock().records.get("dl_a").cloned().unwrap()
+    }
+
+    async fn wait_for(d: &Arc<Downloads>, want: State) -> DlRecord {
+        let t0 = Instant::now();
+        loop {
+            let r = rec(d);
+            if r.state == want {
+                return r;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(30), "timed out in {:?}", r.state);
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// A paused download of the first `layout` ranges of a `total` byte file, written as the real file reads,
+    /// under an ETag the server below does not send (a mirror on another host).
+    fn put(d: &Arc<Downloads>, dir: &Path, total: usize, layout: &[Segment], segments: u32) {
+        let f = File::create(part_path(dir, "a.bin")).unwrap();
+        f.set_len(total as u64).unwrap();
+        for s in layout {
+            let hi = (s.pos.min(s.end + 1)) as usize;
+            if hi > s.start as usize {
+                write_all_at(&f, &content(s.start as usize, hi, NONE), s.start).unwrap();
+            }
+        }
+        let mut sc = Sidecar::new("http://127.0.0.1/old.bin", "a.bin", Some(total as u64), Some("\"old\"".into()));
+        sc.segments = layout.to_vec();
+        sc.save(&sidecar_path(dir, "a.bin")).unwrap();
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: "http://127.0.0.1:9/old.bin".into(),
+            name: "a.bin".into(),
+            folder: dir.to_string_lossy().into_owned(),
+            state: State::Paused(PauseReason::User),
+            paused_tag: Some("user".to_string()),
+            size: Some(total as u64),
+            validator: Some("\"old\"".into()),
+            resumable: true,
+            parts_ok: true,
+            segments,
+            held: crate::http_dl::sidecar::held_of(layout),
+            ..DlRecord::default()
+        };
+        let mut inner = d.inner.lock();
+        inner.live.insert("dl_a".into(), Live::default());
+        inner.records.insert("dl_a".into(), rec);
+    }
+
+    fn one(total: usize, pos: u64) -> Vec<Segment> {
+        vec![Segment { start: 0, end: total as u64 - 1, pos }]
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_change_in_the_middle_of_the_held_bytes_is_caught_when_the_download_resumes() {
+        let total = 1_000_000;
+        let (dir, (port, srv)) = (tmp("middle"), serve(total, NONE, NONE).await);
+        let d = build(&dir);
+        put(&d, &dir, total, &one(total, 500_000), 1);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.validator, None);
+        assert_eq!(r.held, 500_000);
+        // The file changes in the middle of what is held, far from the last 64 KiB the old check read.
+        srv.change_at.store(270_000, SeqCst);
+        d.resume("dl_a").unwrap();
+        let r = wait_for(&d, State::Error(DlError::FileChanged)).await;
+        assert_eq!(r.held, 500_000);
+        let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+        assert_eq!(&part[..500_000], &content(0, 500_000, NONE)[..], "the held bytes are untouched");
+        assert!(
+            !srv.asked.lock().unwrap().contains(&"bytes=500000-".to_string()),
+            "nothing of the changed file was asked for"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_change_after_the_last_resume_is_caught_when_the_download_finishes() {
+        let total = 1_000_000;
+        // The change switches on when the continuing request arrives, so the resume check saw the old file.
+        let (dir, (port, srv)) = (tmp("finish"), serve(total, 500_000, 233_700).await);
+        let d = build(&dir);
+        put(&d, &dir, total, &one(total, 500_000), 1);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare.bin"), "").await.unwrap();
+        d.resume("dl_a").unwrap();
+        let r = wait_for(&d, State::Error(DlError::ChangedWhileDownloading)).await;
+        assert_eq!(r.error.as_ref().map(|e| e.code.as_str()), Some("CHANGED_WHILE_DOWNLOADING"));
+        assert!(!final_path(&dir, "a.bin").exists(), "a file that changed meanwhile is never reported as done");
+        assert!(part_path(&dir, "a.bin").exists(), "the file is kept until the user downloads again");
+        assert!(srv.asked.lock().unwrap().contains(&"bytes=500000-".to_string()));
+        // Download again starts from zero.
+        d.retry("dl_a").unwrap();
+        assert_eq!(rec(&d).held, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unchanged_link_with_no_etag_still_finishes() {
+        let total = 1_000_000;
+        let (dir, (port, _srv)) = (tmp("same"), serve(total, NONE, NONE).await);
+        let d = build(&dir);
+        put(&d, &dir, total, &one(total, 500_000), 1);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare.bin"), "").await.unwrap();
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Finished).await;
+        assert_eq!(std::fs::read(final_path(&dir, "a.bin")).unwrap(), content(0, total, NONE));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_split_download_keeps_every_complete_segment_on_a_link_with_no_etag() {
+        let total = 9 * 1024 * 1024;
+        let (dir, (port, _srv)) = (tmp("split"), serve(total, NONE, NONE).await);
+        let d = build(&dir);
+        let q = total as u64 / 4;
+        // Four parts: the first complete, the second half done, the third untouched, the fourth a quarter done.
+        let layout = vec![
+            Segment { start: 0, end: q - 1, pos: q },
+            Segment { start: q, end: 2 * q - 1, pos: q + q / 2 },
+            Segment { start: 2 * q, end: 3 * q - 1, pos: 2 * q },
+            Segment { start: 3 * q, end: total as u64 - 1, pos: 3 * q + q / 4 },
+        ];
+        put(&d, &dir, total, &layout, 4);
+        d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare.bin"), "").await.unwrap();
+        let r = rec(&d);
+        assert_eq!(r.validator, None);
+        let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+        assert_eq!(sc.segments, layout, "the saved record holds every segment, not only the first run");
+        // The parts run goes on from the same offsets: nothing that was complete is cut back to the prefix.
+        match d.choose_parts("dl_a") {
+            Parts::Split { segs, fresh } => {
+                assert!(!fresh);
+                assert_eq!(segs, layout);
+            }
+            Parts::Single => panic!("the split layout was thrown away"),
+        }
+        assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().segments, layout);
+        // And it finishes the real file, every byte in place.
+        d.resume("dl_a").unwrap();
+        wait_for(&d, State::Finished).await;
+        assert_eq!(std::fs::read(final_path(&dir, "a.bin")).unwrap(), content(0, total, NONE));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("maglev-dl-sort-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    async fn serve_bytes(
+        body: &'static [u8],
+        content_disposition: Option<&'static str>,
+        content_type: &'static str,
+    ) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = sock.read(&mut buf).await;
+                    let cd_hdr = content_disposition
+                        .map(|v| format!("Content-Disposition: {v}\r\n"))
+                        .unwrap_or_default();
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {content_type}\r\n{cd_hdr}Connection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    if !String::from_utf8_lossy(&buf).starts_with("HEAD ") {
+                        let _ = sock.write_all(body).await;
+                    }
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sort_by_type_applies_custom_names_defers_probe_and_falls_back() {
+        let dir = tmp_dir("all");
+        let dl = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+
+        let mut cfg = crate::config::SortByTypeConfig::default();
+        cfg.enabled = true;
+        cfg.folders.videos = "Films".into();
+        cfg.folders.music = "Tunes".into();
+        dl.set_sort_config(cfg);
+
+        // 1. Sort decision and folder creation wait until probe/first byte (paused add creates no folder yet).
+        let a1 = dl
+            .add("http://127.0.0.1:9/x", r#"{"paused":true,"name":"clip.mp4"}"#)
+            .unwrap();
+        let r1 = dl.inner.lock().records.get(&a1.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&r1.folder), dir);
+        assert!(r1.sort_pending);
+        assert_eq!(r1.sorted_into, None);
+        assert!(!r1.sort_fallback);
+        assert!(!dir.join("Films").exists());
+        dl.finalize_pending_sort(&a1.id, "clip.mp4", None).unwrap();
+        let r1_done = dl.inner.lock().records.get(&a1.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&r1_done.folder), dir.join("Films"));
+        assert_eq!(r1_done.sorted_into.as_deref(), Some("Films"));
+        assert!(!r1_done.sort_fallback);
+        assert!(!r1_done.sort_pending);
+
+        // 2. Explicit sort=false keeps the root folder.
+        let a2 = dl
+            .add("http://127.0.0.1:9/y", r#"{"paused":true,"name":"clip2.mp4","sort":false}"#)
+            .unwrap();
+        let r2 = dl.inner.lock().records.get(&a2.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&r2.folder), dir);
+        assert_eq!(r2.sorted_into, None);
+        assert!(!r2.sort_fallback);
+
+        // 3. Deferred probe classifies from Content-Type / Content-Disposition before writing bytes.
+        let port = serve_bytes(b"hello-audio", Some("attachment; filename=\"track.mp3\""), "audio/mpeg").await;
+        let a3 = dl
+            .add(&format!("http://127.0.0.1:{port}/download?id=7"), "{}")
+            .unwrap();
+        let mut finished = None;
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            if let Some(rec) = dl.inner.lock().records.get(&a3.id).cloned() {
+                if rec.state == State::Finished {
+                    finished = Some(rec);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let r3 = finished.expect("deferred sort download finished");
+        assert_eq!(PathBuf::from(&r3.folder), dir.join("Tunes"));
+        assert_eq!(r3.sorted_into.as_deref(), Some("Tunes"));
+        assert!(!r3.sort_fallback);
+        assert!(final_path(&dir.join("Tunes"), "track.mp3").is_file());
+
+        // 4. Unwritable type folder falls back cleanly when probe/first-byte resolves it (never at Add).
+        std::fs::write(dir.join("Documents"), b"blocker").unwrap();
+        let a4 = dl
+            .add("http://127.0.0.1:9/z", r#"{"paused":true,"name":"book.pdf"}"#)
+            .unwrap();
+        let r4_pre = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
+        assert!(r4_pre.sort_pending);
+        assert!(!r4_pre.sort_fallback);
+        dl.finalize_pending_sort(&a4.id, "book.pdf", None).unwrap();
+        let r4 = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
+        assert_eq!(PathBuf::from(&r4.folder), dir);
+        assert_eq!(r4.sorted_into.as_deref(), Some("Documents"));
+        assert!(r4.sort_fallback);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -6,10 +6,17 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import com.maglev.engine.EngineHost
+import com.maglev.engine.videosites.signin.SignInStore
+import kotlinx.coroutines.launch
 
 /**
  * Clears what the browser keeps.
  * History is not cleared here: the JS store owns it, and the screen's back/forward list is cleared by the view.
+ *
+ * Every cookie clear also drops every "signed in here" record of the sign-in feature (`SignInStore.dropAllHere`): the
+ * jar those records vouched for is empty. The private-browsing cleanup on phones without profiles runs through here
+ * (`PrivateMarker.runCleanup` passes [clear] as its removal), so its callback is where the marker is cleared.
  */
 object BrowserData {
     /**
@@ -45,8 +52,22 @@ object BrowserData {
                     }
                 }
                 if (cookies) {
+                    // Private profiles nothing uses any more (a delete that failed earlier) go with the rest.
+                    PrivateProfiles.deleteUnused()
                     val cm = CookieManager.getInstance()
-                    cm.removeAllCookies { cm.flush(); finish() }
+                    cm.removeAllCookies {
+                        cm.flush()
+                        // The records are a file write under the sign-in lock: off the main thread, and before [done], so a
+                        // screen that asks for the status right after sees them gone.
+                        EngineHost.ioScope.launch {
+                            try {
+                                SignInStore.dropAllHere(context.applicationContext)
+                            } catch (_: Throwable) {
+                                // A record that stays is dropped by the next refused read; the clear itself worked.
+                            }
+                            finish()
+                        }
+                    }
                 } else {
                     finish()
                 }

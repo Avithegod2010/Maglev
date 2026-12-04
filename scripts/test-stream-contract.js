@@ -26,8 +26,6 @@ function check(name, fn) {
 }
 
 const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine';
-const contract = require('./lib/privateDocs').readPrivateDoc('NATIVE_CONTRACT.md');
-const sec = contract === null ? null : contract.slice(contract.indexOf('### 24.8'));
 const jni = read('native/maglev-core/src/jni.rs');
 const errorRs = read('native/maglev-core/src/error.rs');
 const machine = read('native/maglev-core/src/http_dl/machine.rs');
@@ -45,6 +43,11 @@ const pkg = JSON.parse(read('package.json'));
 const CALLS = [
   { jni: 'nativeProbeStream', kotlin: /external fun nativeProbeStream\(url: String, optionsJson: String, timeoutMs: Long\): String/ },
   { jni: 'nativeFinishMux', kotlin: /external fun nativeFinishMux\(id: String, ok: Boolean, errorMessage: String\): String/ },
+  { jni: 'nativeMuxProgress', kotlin: /external fun nativeMuxProgress\(id: String, permille: Int\): String/ },
+  { jni: 'nativeMp3Open', kotlin: /external fun nativeMp3Open\(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray\): Long/ },
+  { jni: 'nativeMp3Encode', kotlin: /external fun nativeMp3Encode\(handle: Long, pcm: ShortArray, count: Int\): Int/ },
+  { jni: 'nativeMp3Finish', kotlin: /external fun nativeMp3Finish\(handle: Long\): Int/ },
+  { jni: 'nativeMp3Abort', kotlin: /external fun nativeMp3Abort\(handle: Long\)/ },
 ];
 
 check('JNI names match between jni.rs, NativeCore.kt and the module', () => {
@@ -58,12 +61,6 @@ check('JNI names match between jni.rs, NativeCore.kt and the module', () => {
   assert(/EngineHost\.probeStream\(/.test(mod), 'probeStream must go to EngineHost');
 });
 
-check('the contract names the same two calls', () => {
-  if (sec === null) return;
-  assert(/nativeProbeStream\(url, optionsJson, timeoutMs\)/.test(sec));
-  assert(/nativeFinishMux\(id, ok, errorMessage\|null\)/.test(sec));
-});
-
 const CODES = [
   ['STREAM_PROTECTED', 'STREAM_PROTECTED_MSG', "This stream is protected. Maglev can't save it."],
   ['STREAM_LIVE', 'STREAM_LIVE_MSG', 'This is a live stream. Maglev can only save videos that have an end.'],
@@ -71,13 +68,12 @@ const CODES = [
   ['MUX_FAILED', 'MUX_FAILED_MSG', "Couldn't join the video and audio. Try again."],
 ];
 
-check('error codes and messages in error.rs match the contract', () => {
+check('error codes and messages in error.rs are the expected ones', () => {
   for (const [code, constName, message] of CODES) {
-    if (sec !== null) assert(sec.includes(`\`${code}\``) && sec.includes(message), `${code} or its message is missing from the contract`);
     assert(errorRs.includes(`"${code}"`), `${code} missing in error.rs as_str`);
     const m = errorRs.match(new RegExp(`pub const ${constName}: &str = "((?:[^"\\\\]|\\\\.)*)";`));
     assert(m, `${constName} missing in error.rs`);
-    assert.strictEqual(m[1].replace(/\\"/g, '"'), message, `${constName} text differs from the contract`);
+    assert.strictEqual(m[1].replace(/\\"/g, '"'), message, `${constName} text differs from the expected text`);
     assert(machine.includes(`"${code}"`), `${code} missing in machine.rs (DlError::as_str)`);
   }
 });
@@ -127,13 +123,14 @@ check('the join waits in verifying, once per wait, on an IO thread, then tells R
 });
 
 check('the muxer remuxes without re-encoding and writes through a temp file', () => {
-  assert(/MediaExtractor/.test(muxer) && /MediaMuxer/.test(muxer), 'MediaExtractor and MediaMuxer');
+  assert(/MediaExtractorCompat/.test(muxer) && /Mp4Muxer/.test(muxer), 'Media3 extractor and Mp4Muxer');
+  assert(!/android\.media\.MediaMuxer/.test(muxer), 'the platform MediaMuxer is not used');
   assert(!/MediaCodec\.(createEncoderByType|createDecoderByType|createByCodecName)/.test(muxer), 'no encoder or decoder');
   assert(/\.mux\.tmp/.test(muxer) && /renameTo\(output\)/.test(muxer), 'temp file then rename');
   assert(/tmp\.delete\(\)/.test(muxer), 'temp file removed on failure');
-  const hint = muxer.indexOf('setOrientationHint');
-  assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation hint only when the format has one');
-  assert(hint < muxer.indexOf('m.start()'), 'orientation hint must come before start()');
+  const hint = muxer.indexOf('Mp4OrientationData(rotation)');
+  assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation only when the format has one');
+  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be added before the first track');
 });
 
 check('the part and temp names agree between Rust and Kotlin', () => {
@@ -156,7 +153,9 @@ check('Rust refuses what the contract refuses and never fetches a key by itself'
   assert(/StreamError::Live/.test(hls), 'no ENDLIST is live');
   assert(/MAX_PLAYLIST_BYTES: u64 = 2 \* 1024 \* 1024/.test(read('native/maglev-core/src/http_dl/stream/mod.rs')), 'playlist limit 2 MB');
   assert(/MAX_SEGMENTS: usize = 20_000/.test(read('native/maglev-core/src/http_dl/stream/mod.rs')), '20,000 segments');
-  assert(/MAX_IN_FLIGHT: usize = 3/.test(read('native/maglev-core/src/http_dl/stream/mod.rs')), '3 in flight');
+  const streamMod = read('native/maglev-core/src/http_dl/stream/mod.rs');
+  assert(/DEFAULT_IN_FLIGHT: usize = 6/.test(streamMod), '6 in flight by default');
+  assert(/MAX_IN_FLIGHT_BYTES: u64 = 192 \* 1024 \* 1024/.test(streamMod), 'in-flight bytes hard-capped at 192 MiB');
 });
 
 check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', () => {
@@ -171,7 +170,6 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
   assert(/Pkcs7/.test(fetch) && /Aes128CbcDec/.test(fetch), 'PKCS#7 CBC decryption');
   const sidecar = read('native/maglev-core/src/http_dl/sidecar.rs');
   assert(!/key|iv\b/i.test(sidecar.slice(sidecar.indexOf('pub struct TrackSide'), sidecar.indexOf('pub struct Sidecar'))), 'no key material in the sidecar');
-  if (sec !== null) assert(/AES-128 \(HLS\)/.test(sec), 'contract documents AES-128');
 });
 
 check('segments go through the shared download rules', () => {
@@ -187,7 +185,18 @@ check('the snapshot carries stream and the mux layout', () => {
   assert(/"stream": r\.stream/.test(driver) && /"segments_done"/.test(driver) && /"segments_total"/.test(driver), 'stream object');
   assert(/"mux_needed":/.test(driver), 'mux_needed');
   assert(/"mux_combined":/.test(driver) && /d\["mux_combined"\]/.test(muxJobs), 'the mux job receives the combined input flag');
+  assert(/"extract_audio": r\.extract_audio/.test(driver), 'extract_audio');
   assert(/E::Verifying|S::Verifying, E::MuxFailed/.test(machine) || /\(S::Verifying, E::MuxFailed\)/.test(machine), 'MuxFailed row');
+});
+
+check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
+  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
+  assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
+  assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');
+  assert(/StreamMuxer\.extractAudio\(/.test(host), 'EngineHost calls StreamMuxer.extractAudio');
+  assert(/fun extractAudio\(/.test(muxer) && /firstTrack\(ex, "audio\/"\)/.test(muxer), 'StreamMuxer extracts audio track cleanly');
+  assert(types.includes('extractAudio?: boolean'), 'TS types expose extractAudio');
 });
 
 check('the contract test runs with npm test', () => {

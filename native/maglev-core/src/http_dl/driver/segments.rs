@@ -33,8 +33,12 @@ use crate::http_dl::sidecar::{contiguous_prefix, held_of, Segment};
 
 /// Below this size a download is never split.
 pub(super) const MIN_SPLIT_BYTES: u64 = 8 * 1024 * 1024;
-/// The most connections one download may use (the options accept 1 to 8).
-pub(super) const MAX_PARTS: u32 = 8;
+/// A part is never smaller than this, so a file just over `MIN_SPLIT_BYTES` is not cut into slivers whose
+/// request overhead outweighs the gain.
+pub(super) const MIN_PART_BYTES: u64 = 1024 * 1024;
+/// The most connections one download may use (the options accept 1 to 32). `MIN_PART_BYTES` still applies, so a
+/// small file never gets 32 slivers.
+pub(super) const MAX_PARTS: u32 = 32;
 
 // ---- pure decisions ---------------------------------------------------------------------------------------------
 
@@ -59,7 +63,8 @@ pub(super) fn split_count(f: &SplitFacts) -> Option<u32> {
     }
     // Only a validator we can put in `If-Range` proves that every segment is the same file.
     f.validator.filter(|v| !v.trim().is_empty())?;
-    Some(f.requested.min(MAX_PARTS))
+    let by_size = u32::try_from(size / MIN_PART_BYTES).unwrap_or(u32::MAX);
+    Some(f.requested.min(MAX_PARTS).min(by_size).max(2))
 }
 
 /// The probe allows segments: it got a 206 and either the server says it counts in bytes, or the 206 itself
@@ -126,7 +131,7 @@ pub(super) enum PartReply {
     Fallback,
 }
 
-/// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>`.
+/// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>` (no `If-Range` when the validator is empty).
 pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: u64, validator: &str) -> PartReply {
     match status {
         206 => {
@@ -136,7 +141,10 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
             if a != start || b != end || got_total.map(|t| t != total).unwrap_or(false) {
                 return PartReply::Fallback;
             }
-            if pick_validator(h.etag.as_deref(), h.last_modified.as_deref()).is_some_and(|v| v != validator) {
+            // An empty validator is a link with no ETag or date: the total in the 206 is all there is to compare.
+            if !validator.is_empty()
+                && pick_validator(h.etag.as_deref(), h.last_modified.as_deref()).is_some_and(|v| v != validator)
+            {
                 return PartReply::Fallback;
             }
             let html = h.content_type.as_deref().map(|c| c.trim().to_ascii_lowercase().starts_with("text/html"));
@@ -299,6 +307,19 @@ impl Downloads {
             probe_ok: parts_ok,
             split_off,
         });
+        // A record with no ETag or date (a new link taken on the strength of equal bytes) never starts a split, but a
+        // split layout it already holds is kept: every segment that is complete stays, and the rest is fetched with a
+        // plain `Range`, each 206 held to the saved total, and the whole is looked at again when it is finished.
+        let keeps_layout = validator.is_none()
+            && split_count(&SplitFacts {
+                requested,
+                size: total,
+                validator: Some("-"),
+                resumable,
+                probe_ok: parts_ok,
+                split_off,
+            })
+            .is_some();
         let side_path = sidecar_path(&folder, &name);
         let part_len = std::fs::metadata(part_path(&folder, &name)).map(|m| m.len()).unwrap_or(0);
         let side = Sidecar::load(&side_path);
@@ -306,7 +327,8 @@ impl Downloads {
 
         if let (Some(mut s), true) = (side.clone(), side_matches) {
             if s.is_split() {
-                let reuse = matches!((want, total), (Some(_), Some(t)) if part_len == t && valid_layout(&s.segments, t));
+                let reuse = (want.is_some() || keeps_layout)
+                    && matches!(total, Some(t) if part_len == t && valid_layout(&s.segments, t));
                 if reuse {
                     return Parts::Split { segs: s.segments, fresh: false };
                 }
@@ -344,15 +366,39 @@ impl Downloads {
                 r.name.clone(),
                 r.size,
                 r.validator.clone(),
-                r.final_url.clone().unwrap_or_else(|| r.url.clone()),
+                sidecar_url(r),
                 r.down_limit_bps,
             )
         }) else {
             return PartsEnd::Stop;
         };
-        let (Some(total), Some(validator)) = (total, validator) else {
+        // No validator is only for a layout that is already on disk (`choose_parts`); a fresh split needs one.
+        let Some(total) = total else {
             return PartsEnd::Fallback;
         };
+        if validator.is_none() {
+            if fresh {
+                return PartsEnd::Fallback;
+            }
+            // Nothing vouches for the file but the link itself: look at it first, at slices spread over every
+            // range that is on disk, exactly as a single connection does before it resumes.
+            let ranges = complete_ranges(&segs);
+            loop {
+                match self.recheck_bare(id, client, &ranges).await {
+                    Recheck::Same => break,
+                    Recheck::Differs => {
+                        self.dispatch(id, Event::ValidatorChanged);
+                        return PartsEnd::Stop;
+                    }
+                    Recheck::Unreachable => {
+                        if !self.transient(id, None).await {
+                            return PartsEnd::Stop;
+                        }
+                    }
+                }
+            }
+        }
+        let validator_key = validator.clone().unwrap_or_default();
         let file = match tokio::task::block_in_place(|| open_parts_file(&folder, &name, total, held_of(&segs), fresh)) {
             Ok(f) => f,
             Err(ev) => {
@@ -361,9 +407,9 @@ impl Downloads {
             }
         };
         let side_path = sidecar_path(&folder, &name);
-        let mut side = Sidecar::new(&url, &name, Some(total), Some(validator.clone()));
+        let mut side = Sidecar::new(&url, &name, Some(total), validator);
         let n = segs.len();
-        let shared = Arc::new(PartsShared::new(file, segs, total, validator, limit));
+        let shared = Arc::new(PartsShared::new(file, segs, total, validator_key, limit));
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
             r.held = held_of(&shared.snapshot());
@@ -505,7 +551,7 @@ impl Downloads {
                         rec.size = Some(total);
                         rec.held = total;
                     });
-                    self.finish(id, &shared.file);
+                    self.finish_checked(id, client, &shared.file).await;
                     return PartsEnd::Done;
                 }
                 Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
@@ -583,6 +629,7 @@ impl Downloads {
                 b = b.basic_auth(u, Some(p));
             }
             let b = match HeaderValue::from_str(validator) {
+                Ok(_) if validator.is_empty() => b.header(RANGE, format!("bytes={start}-{end}")),
                 Ok(v) => b.header(RANGE, format!("bytes={start}-{end}")).header(IF_RANGE, v),
                 // Cannot happen (it came from a header), and without a range the answer is a 200: a fallback.
                 Err(_) => b,
@@ -838,7 +885,7 @@ mod tests {
         let even = plan_split(80, 8);
         assert!(even.iter().all(|s| s.end - s.start + 1 == 10));
         // More parts than the cap are cut to the cap; more parts than bytes to one byte each.
-        assert_eq!(plan_split(1000, 20).len(), 8);
+        assert_eq!(plan_split(1000, 40).len(), 32);
         assert_eq!(plan_split(3, 8).len(), 3);
     }
 
@@ -874,10 +921,37 @@ mod tests {
         let mut f = facts(Some("\"v\""));
         f.split_off = true;
         assert_eq!(split_count(&f), None);
-        // Eight is the most.
+        // Thirty-two is the most.
         let mut f = facts(Some("\"v\""));
         f.requested = 8;
         assert_eq!(split_count(&f), Some(8));
+        f.size = Some(100 * 1024 * 1024);
+        f.requested = 16;
+        assert_eq!(split_count(&f), Some(16));
+        f.requested = 32;
+        assert_eq!(split_count(&f), Some(32));
+        f.requested = 33;
+        assert_eq!(split_count(&f), Some(32));
+    }
+
+    #[test]
+    fn thirty_two_parts_tile_a_big_file_and_a_small_one_gets_parts_no_smaller_than_a_mebibyte() {
+        let big = 128 * 1024 * 1024;
+        let plan = plan_split(big, 32);
+        assert_eq!(plan.len(), 32);
+        assert!(plan.iter().all(|s| s.end - s.start + 1 == big / 32));
+        assert!(valid_layout(&plan, big));
+        assert_eq!(plan_split(big, 33).len(), 32, "33 is clamped to 32");
+
+        let small = 9 * 1024 * 1024;
+        let mut f = facts(Some("\"v\""));
+        f.requested = 32;
+        f.size = Some(small);
+        let n = split_count(&f).unwrap();
+        assert_eq!(n, 9, "nine mebibytes make nine parts, not thirty-two slivers");
+        let plan = plan_split(small, n);
+        assert!(plan.iter().all(|s| s.end - s.start + 1 >= MIN_PART_BYTES));
+        assert!(valid_layout(&plan, small));
     }
 
     #[test]

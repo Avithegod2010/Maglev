@@ -62,6 +62,53 @@ async function main() {
   const prefs = read(ENGINE_KT + 'share/QuickSharePrefs.kt');
   check('Kotlin reads add_without_asking, default false', /add_without_asking/.test(prefs) && /getBoolean\(KEY_ADD_WITHOUT_ASKING, false\)/.test(prefs));
   check('prefs read the keys JS sends', /"quickAdd"/.test(prefs) && /"appearanceMode"/.test(prefs));
+  // --- debrid: where a shared magnet goes (no peers before the user chose) ---
+  console.log('debrid default');
+  const { startingChoice, peerReadAllowed, debridOn, effectiveDefault } = await import('../utils/debridAdd.ts');
+  check('default setting is Maglev', DEFAULT_SETTINGS.debrid.downloadWith === 'maglev');
+  check('migrate keeps a stored choice and drops a wrong one', migrateSettings({ settings: { debrid: { downloadWith: 'torbox' } } }).debrid.downloadWith === 'torbox' && migrateSettings({ settings: { debrid: { downloadWith: 'x' } } }).debrid.downloadWith === 'maglev');
+  check('governance carries it to Kotlin', toGovernance(DEFAULT_SETTINGS).debridDefault === 'maglev');
+  check('Use debrid starts undecided, which counts as off', DEFAULT_SETTINGS.debrid.enabled === null && !debridOn(DEFAULT_SETTINGS.debrid));
+  check('migrate keeps a stored switch and reads anything else as undecided', migrateSettings({ settings: { debrid: { enabled: true } } }).debrid.enabled === true && migrateSettings({ settings: { debrid: { enabled: 'yes' } } }).debrid.enabled === null);
+  const switchedOn = { ...DEFAULT_SETTINGS, debrid: { ...DEFAULT_SETTINGS.debrid, enabled: true, downloadWith: 'torbox' } };
+  check('with the switch on the default reaches Kotlin; off it is direct', toGovernance(switchedOn).debridDefault === 'torbox' && toGovernance({ ...switchedOn, debrid: { ...switchedOn.debrid, enabled: false } }).debridDefault === 'maglev');
+  check('with the switch off nothing starts on a service and Search reads peers at once', effectiveDefault({ enabled: false, downloadWith: 'torbox' }) === 'maglev' && peerReadAllowed('maglev', [], null, true) && effectiveDefault({ enabled: true, downloadWith: 'torbox' }) === 'torbox');
+  check('Kotlin saves and reads the key', /"debridDefault"/.test(prefs) && /debrid_default/.test(prefs));
+  check('no service: Maglev, whatever the setting says', startingChoice('torbox', []) === 'maglev');
+  check('an old saved Ask reads as Maglev', migrateSettings({ settings: { debrid: { downloadWith: 'ask' } } }).debrid.downloadWith === 'maglev');
+  check('a service starts on it only while usable', startingChoice('torbox', ['torbox']) === 'torbox' && startingChoice('torbox', []) === 'maglev');
+  check('peers are read first only for Maglev', peerReadAllowed('maglev', ['torbox']) && !peerReadAllowed('torbox', ['torbox']) && peerReadAllowed('torbox', []));
+  const { unusableDefault } = await import('../utils/debridAdd.ts');
+  const signedOut = [{ service: 'torbox', connected: true, state: 'sign_in' }];
+  check('a signed-out or unreadable default never falls back to peers', unusableDefault('torbox', signedOut, false, ['torbox']) === 'torbox' && unusableDefault('torbox', [], true, ['torbox']) === 'torbox' && !peerReadAllowed('torbox', [], 'torbox'));
+  check('a disconnected default is direct; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
+  // A service picked on Add torrent whose account then can't be used (signed out, or a Free TorBox plan) is kept: a
+  // magnet waits on it instead of going to peers, even though the pick skips the default's question.
+  const { magnetWaitsOn } = await import('../utils/debridAdd.ts');
+  check('a picked service that is no longer usable asks, picked or not', magnetWaitsOn('torbox', [], true, true, null) === 'torbox' && magnetWaitsOn('alldebrid', ['torbox'], true, false, null) === 'alldebrid');
+  check('a usable picked service and a picked Direct ask nothing', magnetWaitsOn('torbox', ['torbox'], true, true, null) === null && magnetWaitsOn('maglev', [], true, true, 'torbox') === null);
+  check('an unusable default asks until the user picks', magnetWaitsOn('maglev', [], true, false, 'torbox') === 'torbox');
+  check('with Use debrid off nothing asks', magnetWaitsOn('torbox', [], false, true, null) === null);
+  const addTorrent = read('app/add-torrent.tsx');
+  check('Add torrent keeps the raw choice and asks through magnetWaitsOn', /as: DownloadChoice = choice\)/.test(addTorrent) && /magnetWaitsOn\(as, usable, debridEnabled, pickedRef\.current, blocked\)/.test(addTorrent));
+  check('a new shared magnet asks the default question again', /lastIncoming\.current = incoming;[\s\S]{0,400}pickedRef\.current = false;/.test(addTorrent));
+  check('a waiting magnet goes to the service it waited on once usable', /const service = debridView\.service;\s*if \(!usable\.includes\(service\)\) return;/.test(addTorrent));
+  check('a Free TorBox wait says the plan, not sign in', /isFreeTorBox\(waitingAccount\) \? debridErrorCopy\('DEBRID_PLAN_NO_APPS'/.test(addTorrent));
+  const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
+  const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+  check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
+  const tokenStore = read(ENGINE_KT + 'debrid/DebridTokenStore.kt');
+  // utils/debridAccounts.ts imports React, so its list is read as text.
+  const DEBRID_SERVICES = [...(/DEBRID_SERVICES[^=]*=\s*\[([^\]]*)\]/.exec(read('utils/debridAccounts.ts'))?.[1] ?? '').matchAll(/'(\w+)'/g)].map((x) => x[1]);
+  check(
+    'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
+    DEBRID_SERVICES.length === 4 && DEBRID_SERVICES.every((s) => tokenStore.includes(`("${s}",`)) && !/ALLDEBRID_SHOWN/.test(share),
+  );
+  // A Free TorBox account is never offered: Add torrent, Search, the card and Settings' default all skip it.
+  const accountsSrc = read('utils/debridAccounts.ts');
+  check('usableServices skips a Free TorBox account', /function usableServices[\s\S]*?!isFreeTorBox\(a\)/.test(accountsSrc) && /service === 'torbox' && a\.connected && a\.plan === 'free'/.test(accountsSrc));
+  check('the card never sends to a Free TorBox account', /"torbox" && it\["plan"\] == "free"/.test(share));
+  check('Settings default cannot pick a Free TorBox account', /!isFreeTorBox\(a\)/.test(read('app/settings/debrid.tsx')));
   const storage = read('app/settings/downloads.tsx');
   check('Downloads screen has the toggle (moved from Storage in 0.25)', /addWithoutAsking/.test(storage) && /<Toggle/.test(storage));
   const copy = read('constants/copy.ts');
@@ -186,6 +233,22 @@ async function main() {
   check('#309 a no-action hand-off with data is read as a VIEW',
     /if \(original\.action == null && original\.data != null\) original\.action = Intent\.ACTION_VIEW/.test(act));
   check('no system monospace', !/Typeface\.MONOSPACE|"monospace"/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')));
+
+  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Download anyway reaches the job.
+  const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
+  const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
+  const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
+  check('video card: a read with no picture row switches to audio, one with no audio row to video',
+    /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+  check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
+  check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
+  check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
+    /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
+      && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+  check('a job joins the live read its holder already has instead of starting a second one',
+    /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
+  check('a cookies file domain with a leading dot or #HttpOnly_ is a site',
+    /removePrefix\("#httponly_"\)\.trimStart\('\.'\)/.test(read(ENGINE_KT + 'videosites/signin/SignInSites.kt')));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

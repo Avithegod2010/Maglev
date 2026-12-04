@@ -21,6 +21,11 @@ const MAP = {
   'tab-search': 'search',
   'tab-feeds': 'rss',
   'tab-settings': 'settings-cog',
+  // support and about
+  heart: 'heart',
+  coffee: 'coffee',
+  upi: 'qr-code',
+  code: 'code',
   // actions
   plus: 'plus',
   minus: 'minus',
@@ -72,10 +77,12 @@ const MAP = {
   // settings and status
   interface: 'layout',
   network: 'globe',
+  browser: 'compass',
   wifi: 'wifi',
   power: 'battery-full',
   schedule: 'calendar',
   about: 'circle-info',
+  cloud: 'cloud',
   github: 'github',
   assistant: 'robot-face',
   'tab-assistant': 'robot-face',
