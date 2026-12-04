@@ -208,6 +208,43 @@ object CosmeticScripts {
 """
 
     /**
+     * Scriptlets run first thing, in the page's world, before the page's own scripts. `eval` goes through the page's
+     * Content-Security-Policy: a page that forbids it (and inline scripts) runs without scriptlets.
+     */
+    private const val SCRIPTLETS = """
+    if (r.script) {
+      try { (0, eval)(r.script); } catch (e) {
+        try {
+          var sc = document.createElement('script');
+          sc.textContent = r.script;
+          (document.head || document.documentElement).appendChild(sc);
+          sc.remove();
+        } catch (e2) {}
+      }
+    }
+"""
+
+    /**
+     * `$websocket` rules: a WebView never shows sockets to `shouldInterceptRequest`, so the page's own `WebSocket` is wrapped
+     * and each new socket asks Maglev. A blocked one throws before any connection is made.
+     */
+    private const val SOCKETS = """
+    try {
+      var NativeSocket = window.WebSocket;
+      if (NativeSocket && typeof b.blockSocket === 'function') {
+        window.WebSocket = new Proxy(NativeSocket, {
+          construct: function (target, args, newTarget) {
+            var blocked = false;
+            try { blocked = b.blockSocket(String(new URL(String(args[0]), location.href)), location.href); } catch (e) {}
+            if (blocked) throw new DOMException('The connection was blocked.', 'SecurityError');
+            return Reflect.construct(target, args, newTarget);
+          }
+        });
+      }
+    } catch (e) {}
+"""
+
+    /**
      * The start script, registered with `addDocumentStartJavaScript` (or run by `evaluateJavascript` on a WebView without
      * it). [withHider] puts the hider in the page's world; it is false when an isolated world carries it instead.
      * [once] guards against running twice in one document, which only the `evaluateJavascript` route can do.
@@ -219,15 +256,18 @@ object CosmeticScripts {
         append("    if (!b || typeof b.forUrl !== 'function') return;\n")
         append("    var top = false; try { top = window.top === window; } catch (e) {}\n")
         append("    var r = JSON.parse(b.forUrl(location.href, top));\n")
-        append("    if (!r || (!(r.css && r.css.length) && !(r.procedural && r.procedural.length) && r.generichide !== false)) return;\n")
+        // An empty answer ({}: blocking is off for the page, or nothing is ready) carries no `generichide`.
+        append("    if (!r || typeof r.generichide !== 'boolean') return;\n")
         append("  ")
         append(SHEET)
         append("    if (r.css && r.css.length) addSheet(rulesOf(r.css));\n")
+        append(SCRIPTLETS)
+        append(SOCKETS)
         if (withHider) {
             append(HIDER_BODY)
             append(
                 """
-    Hider({
+    if ((r.procedural && r.procedural.length) || !r.generichide) Hider({
       sheet: addSheet,
       ask: function (kind, payload, cb) {
         try { var a = JSON.parse(b.hiddenIds(JSON.stringify(payload.classes), JSON.stringify(payload.ids), JSON.stringify(payload.exceptions))); cb(a.selectors || []); } catch (e) {}

@@ -7,9 +7,9 @@
 //!
 //! Network and cosmetic rules are parsed (`RuleTypes::All`), so the engine can answer `cosmetic` (the CSS selectors,
 //! procedural filters and `$generichide` state for one address) and `hidden_selectors` (the generic selectors for
-//! the classes and ids a page has). Scriptlet rules are parsed too, but no resources are loaded yet, so the engine
-//! returns no script. A `$redirect` or `$redirect-rule` match is a plain block: no redirect resources are loaded,
-//! so the engine blocks the request and has no body to put in its place.
+//! the classes and ids a page has). Scriptlet rules come back as one script built from the resources Kotlin loads
+//! (`load_resources`: uBO's scriptlets and redirect files, Brave's scriptlets). A `$redirect` or `$redirect-rule` match
+//! answers with the named resource; without resources loaded it is a plain block.
 //!
 //! Pure apart from file I/O: no JVM, so it is unit tested on any host. The JNI exports are in `jni.rs`.
 
@@ -29,6 +29,7 @@ use adblock::lists::{
     parse_filter, FilterFormat, FilterParseError, FilterSet, ParseOptions, RuleTypes,
 };
 use adblock::request::Request;
+use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use arc_swap::ArcSwapOption;
 use parking_lot::Mutex;
@@ -38,6 +39,12 @@ use serde_json::json;
 /// The adblock crate version pinned in Cargo.toml. Written into every engine file: adblock-rust promises no
 /// file format across versions, so a file from another version is never loaded, only compiled again.
 pub const ADBLOCK_VERSION: &str = "0.13.6";
+
+/// What else shapes an engine file besides the adblock version: the crate features that change how rules parse
+/// (`css-validation` turns procedural cosmetic rules into ones the engine keeps). Written next to the version, so a file
+/// compiled by a build with other features is compiled again rather than loaded. Bump the number whenever such a
+/// feature or parse option changes.
+pub const ENGINE_BUILD: &str = "b1 css-validation";
 
 /// The first bytes of Maglev's engine file, before the version line and adblock-rust's own bytes.
 /// Version 2: the engine holds cosmetic rules. A version 1 file (network rules only) is refused and the engine
@@ -80,7 +87,14 @@ pub struct ListSpec {
     pub path: String,
     #[serde(default)]
     pub format: String,
+    /// A list Maglev ships itself (uBO's own lists). Only these may use scriptlets that need the "trusted" permission.
+    #[serde(default)]
+    pub trusted: bool,
 }
+
+/// The one permission bit Maglev uses: a scriptlet marked `requiresTrust` in uBO's resources carries it, and only a
+/// list parsed with it may inject that scriptlet. A custom list the user added is never given it.
+pub const TRUSTED: PermissionMask = PermissionMask::from_bits(1);
 
 fn format_of(name: &str) -> FilterFormat {
     if name.eq_ignore_ascii_case("hosts") {
@@ -90,12 +104,15 @@ fn format_of(name: &str) -> FilterFormat {
     }
 }
 
-fn parse_options(format: FilterFormat) -> ParseOptions {
-    // Permissions stay at the default (none): no list is trusted with a privileged scriptlet before phase 3.
+fn parse_options(format: FilterFormat, trusted: bool) -> ParseOptions {
     ParseOptions {
         format,
         rule_types: RuleTypes::All,
-        ..ParseOptions::default()
+        permissions: if trusted {
+            TRUSTED
+        } else {
+            PermissionMask::default()
+        },
     }
 }
 
@@ -112,27 +129,64 @@ fn read_text(path: &str) -> Result<String, FilterError> {
 
 /// Builds an engine from list texts that are already in memory: `(id, text, format)`.
 pub fn compile_texts(lists: &[(&str, &str, &str)]) -> Engine {
-    let mut set = FilterSet::new(false);
-    for (_, text, format) in lists {
-        let f = format_of(format);
-        set.add_filter_list(preprocess::preprocess(text), parse_options(f));
-    }
-    Engine::new_with_filter_set(set)
+    compile_texts_trusted(lists, &[])
 }
 
-/// Maglev's engine file: magic, the adblock version line, then adblock-rust's own bytes (which carry their
+/// Same, with the lists named in `trusted` parsed with the trusted permission.
+pub fn compile_texts_trusted(lists: &[(&str, &str, &str)], trusted: &[&str]) -> Engine {
+    let mut set = FilterSet::new(false);
+    for (id, text, format) in lists {
+        let f = format_of(format);
+        set.add_filter_list(preprocess::preprocess(text), parse_options(f, trusted.contains(id)));
+    }
+    let mut engine = Engine::new_with_filter_set(set);
+    use_loaded_resources(&mut engine);
+    engine
+}
+
+/// The scriptlet and redirect resources Kotlin loaded from the APK (`load_resources`). An engine doesn't keep them in
+/// its file, so each engine, compiled or read back, gets them again.
+static RESOURCES: Mutex<Option<Arc<Vec<Resource>>>> = Mutex::new(None);
+
+fn use_loaded_resources(engine: &mut Engine) {
+    let loaded = RESOURCES.lock().clone();
+    if let Some(r) = loaded {
+        engine.use_resources(r.iter().cloned());
+    }
+}
+
+/// Reads `[Resource]` JSON (adblock-rust's own shape: `name`, `aliases`, `kind`, base64 `content`, `dependencies`,
+/// `permission`) and keeps it for every engine built or loaded from now on. Returns how many it holds.
+pub fn load_resources(path: &str) -> Result<usize, FilterError> {
+    let bytes = fs::read(path).map_err(|_| {
+        FilterError::new("FILTERS_UNREADABLE", "The filter resources couldn't be read.")
+    })?;
+    let list: Vec<Resource> = serde_json::from_slice(&bytes).map_err(|_| {
+        FilterError::new("FILTERS_UNREADABLE", "The filter resources couldn't be read.")
+    })?;
+    let n = list.len();
+    *RESOURCES.lock() = Some(Arc::new(list));
+    Ok(n)
+}
+
+/// The line after the magic: the adblock version and [ENGINE_BUILD].
+fn header_line() -> String {
+    format!("{ADBLOCK_VERSION} {ENGINE_BUILD}")
+}
+
+/// Maglev's engine file: magic, the version line ([header_line]), then adblock-rust's own bytes (which carry their
 /// own format version and checksum).
 pub fn encode(engine: &Engine) -> Vec<u8> {
     let body = engine.serialize();
     let mut out = Vec::with_capacity(MAGIC.len() + 16 + body.len());
     out.extend_from_slice(MAGIC);
-    out.extend_from_slice(ADBLOCK_VERSION.as_bytes());
+    out.extend_from_slice(header_line().as_bytes());
     out.push(b'\n');
     out.extend_from_slice(&body);
     out
 }
 
-/// Reads an engine file back. Refuses another file, another adblock version, or a damaged body.
+/// Reads an engine file back. Refuses another file, another adblock version or build, or a damaged body.
 pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     let format = || {
         FilterError::new(
@@ -142,11 +196,12 @@ pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     };
     let rest = bytes.strip_prefix(MAGIC.as_slice()).ok_or_else(format)?;
     let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(format)?;
-    if &rest[..nl] != ADBLOCK_VERSION.as_bytes() {
+    if rest[..nl] != *header_line().as_bytes() {
         return Err(format());
     }
     let mut engine = Engine::default();
     engine.deserialize(&rest[nl + 1..]).map_err(|_| format())?;
+    use_loaded_resources(&mut engine);
     Ok(engine)
 }
 
@@ -206,7 +261,12 @@ pub fn compile_to_file(
             .zip(texts.iter())
             .map(|(s, t)| (s.id.as_str(), t.as_str(), s.format.as_str()))
             .collect();
-        compile_texts(&lists)
+        let trusted: Vec<&str> = specs
+            .iter()
+            .filter(|s| s.trusted)
+            .map(|s| s.id.as_str())
+            .collect();
+        compile_texts_trusted(&lists, &trusted)
     };
     // The texts can be large; free them before the engine is written and read back.
     drop(texts);
@@ -294,6 +354,49 @@ pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
     }
 }
 
+/// The body to serve in place of a blocked request, as a `data:` URL, when the matching rule is a `$redirect` or
+/// `$redirect-rule` whose resource is loaded. `None` for a plain block, an allowed request, or a missing resource.
+pub fn redirect_with(engine: &Engine, url: &str, source: &str, kind: &str, method: &str) -> Option<String> {
+    let req = Request::new(url, source, kind, if method.is_empty() { "GET" } else { method }).ok()?;
+    let r = engine.check_network_request(&req);
+    if r.should_block() {
+        r.redirect.map(|u| as_javascript(&u))
+    } else {
+        None
+    }
+}
+
+/// uBO's `.js` redirect files are built with a mime type adblock-rust doesn't know, so a `+js(...)` rule can't run one
+/// as a scriptlet (scripts/build-filter-resources.js, `REDIRECT_JS_MIME`). adblock-rust hands such a body back as
+/// `application/octet-stream`; nothing else in the resources has that type, so it is served as the script it is.
+fn as_javascript(data_url: &str) -> String {
+    match data_url.strip_prefix("data:application/octet-stream;") {
+        Some(rest) => format!("data:application/javascript;{rest}"),
+        None => data_url.to_string(),
+    }
+}
+
+pub fn redirect(url: &str, source: &str, kind: &str, method: &str) -> Option<String> {
+    ACTIVE
+        .load_full()
+        .and_then(|e| redirect_with(&e, url, source, kind, method))
+}
+
+/// The address a main-frame navigation should go to instead, when a `$removeparam` rule strips something. `None` when
+/// the address stays as it is (or the request is blocked, which is judged elsewhere).
+pub fn rewrite_with(engine: &Engine, url: &str, source: &str) -> Option<String> {
+    let req = Request::new(url, source, "document", "GET").ok()?;
+    let r = engine.check_network_request(&req);
+    if r.should_block() {
+        return None;
+    }
+    r.rewritten_url.filter(|u| u != url)
+}
+
+pub fn rewrite(url: &str, source: &str) -> Option<String> {
+    ACTIVE.load_full().and_then(|e| rewrite_with(&e, url, source))
+}
+
 /// What a frame needs to hide things: the answer to `nativeFiltersCosmetic`.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Cosmetic {
@@ -307,6 +410,9 @@ pub struct Cosmetic {
     pub exceptions: Vec<String>,
     /// A `$generichide` exception matches: the page asks for no generic selectors.
     pub generichide: bool,
+    /// The scriptlets to run in the page's world before its own scripts, as one piece of JavaScript. Empty when none
+    /// match or when the resources they need aren't loaded.
+    pub script: String,
 }
 
 fn sorted(set: HashSet<String>) -> Vec<String> {
@@ -315,8 +421,7 @@ fn sorted(set: HashSet<String>) -> Vec<String> {
     v
 }
 
-/// The cosmetic resources of one address against an engine. Scriptlets (`injected_script`) are left out until the
-/// resources that make them work are shipped.
+/// The cosmetic resources of one address against an engine.
 pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
     let r = engine.url_cosmetic_resources(url);
     Cosmetic {
@@ -325,7 +430,50 @@ pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
         procedural: sorted(r.procedural_actions),
         exceptions: sorted(r.exceptions),
         generichide: r.generichide,
+        script: wrap_scriptlets(&r.injected_script),
     }
+}
+
+/// The notice every injected script starts with. uBO's scriptlets are GPL-3.0 and their files carry this header; the
+/// script a page gets is built from them, so it carries the header too, once per script rather than once per
+/// scriptlet (a page can get dozens). Brave's resources, the other source, are MPL-2.0.
+pub const SCRIPTLET_NOTICE: &str = "/*******************************************************************************
+
+    uBlock Origin - a comprehensive, efficient content blocker
+    Copyright (C) 2019-present Raymond Hill
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see {http://www.gnu.org/licenses/}.
+
+    Home: https://github.com/gorhill/uBlock
+
+    Also contains resources from https://github.com/brave/adblock-resources
+    under the Mozilla Public License 2.0.
+
+*/
+";
+
+/// adblock-rust's script is the scriptlets' helper functions, then each `+js(...)` call in its own try/catch, so one
+/// that throws doesn't stop the rest. It goes in one function: the helpers' names (`safeSelf`, `setConstant`, ...)
+/// stay off the page's `window`, where the page could find or replace them. Strict mode, as uBO's scriptlets are
+/// ES module code there: an assignment to an undeclared name throws instead of making a page global. uBO's
+/// scriptlets read a `scriptletGlobals` object that uBO's extension normally declares around them (logging and its own
+/// file origin); an empty one means "no logger, no extension files", which every scriptlet handles.
+fn wrap_scriptlets(script: &str) -> String {
+    if script.trim().is_empty() {
+        return String::new();
+    }
+    format!("{SCRIPTLET_NOTICE}(function(){{\n'use strict';\nconst scriptletGlobals = {{}};\n{script}\n}})();\n")
 }
 
 /// The cosmetic resources of one address against the engine in use.

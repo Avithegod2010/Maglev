@@ -54,6 +54,7 @@ object FilterStore {
     private const val AGE_CAP_PER_DAY = 0.01
     private const val TAG = "MaglevFilters"
     private const val PREFS = "maglev_filters"
+    private const val RESOURCES_ASSET = "filter-resources.json"
     private const val ASSETS = "filters"
 
     /** One list's text in a generation. */
@@ -167,6 +168,7 @@ object FilterStore {
         root.mkdirs()
         // Staging left by a process Android closed: the generation in use is whole without it.
         root.listFiles()?.forEach { if (it.name.startsWith("staging-")) it.deleteRecursively() }
+        loadResources(c)
         val gen = readCurrent(root)
         root.listFiles()?.forEach { if (it.isDirectory && it.name.startsWith("gen-") && it != gen?.dir) it.deleteRecursively() }
         if (gen != null) {
@@ -314,6 +316,46 @@ object FilterStore {
             NativeCore.nativeFiltersCheck(url, sourceUrl, type, method)
         } catch (_: Throwable) {
             -1
+        }
+    }
+
+    /**
+     * Gives the engine the scriptlet and redirect resources the APK carries (`assets/filter-resources.json`, built in CI), so
+     * every engine compiled or loaded afterwards has them. Missing is fine: scriptlets then inject nothing and a
+     * `$redirect` is a plain block. Runs before the first engine load.
+     */
+    private fun loadResources(c: Context) {
+        try {
+            val dest = File(root(c), "filter-resources.json")
+            c.assets.open(RESOURCES_ASSET).use { input -> dest.outputStream().use { input.copyTo(it) } }
+            val r = JSONObject(NativeCore.nativeFiltersResources(dest.path))
+            if (r.optBoolean("ok")) Log.i(TAG, "filter resources: ${r.optInt("count")}") else Log.w(TAG, "filter resources not usable: ${r.optString("code")}")
+        } catch (_: java.io.FileNotFoundException) {
+            Log.i(TAG, "no filter resources in this build")
+        } catch (t: Throwable) {
+            Log.w(TAG, "filter resources not loaded: ${t.message}")
+        }
+    }
+
+    /** The body to answer a blocked request with when its rule is a `$redirect` whose resource is loaded: a `data:` URL, or null. */
+    fun redirectFor(url: String, sourceUrl: String, type: String, method: String): String? {
+        if (!NativeCore.loaded) return null
+        return try {
+            val r = JSONObject(NativeCore.nativeFiltersRedirect(url, sourceUrl, type, method))
+            if (r.optBoolean("ok") && !r.isNull("redirect")) r.optString("redirect").takeIf { it.startsWith("data:") } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** The address a main-frame GET should go to instead, when a `$removeparam` rule strips something, or null. */
+    fun rewriteUrl(url: String, sourceUrl: String): String? {
+        if (!NativeCore.loaded) return null
+        return try {
+            val r = JSONObject(NativeCore.nativeFiltersRewrite(url, sourceUrl))
+            if (r.optBoolean("ok") && !r.isNull("url")) r.optString("url").takeIf { it.isNotEmpty() && it != url } else null
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -516,7 +558,7 @@ object FilterStore {
         val specs = JSONArray()
         for (id in wantIds) {
             if (id !in metas) continue
-            specs.put(JSONObject().put("id", id).put("path", File(lists, "$id.txt").path).put("format", formatOf(id)))
+            specs.put(JSONObject().put("id", id).put("path", File(lists, "$id.txt").path).put("format", formatOf(id)).put("trusted", id in FilterCatalog.trustedIds))
         }
         val out = File(staging, "engine.bin")
         val future = pool.submit<String> { NativeCore.nativeFiltersCompile(e, specs.toString(), out.path) }
