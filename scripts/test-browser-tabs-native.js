@@ -34,7 +34,9 @@ check('the capture handler calls handleNewWindow', /handleNewWindow\(url, isUser
 
 console.log('redirects');
 const sou = fn(view, /override fun shouldOverrideUrlLoading[\s\S]*?\n        \}\n/);
-check('held redirect: a tap only frees it when trusted for that host', /!trustTap\(request\.hasGesture\(\), uri\.host, jump = true\)/.test(sou));
+check('held redirect: a tap only frees it when trusted for that host',
+  /val trustedTap by lazy[^\n]*trustTap\(request\.hasGesture\(\), uri\.host, jump = true\)/.test(sou) &&
+  /val held = [\s\S]*?&& !trustedTap/.test(sou));
 check('held redirect: !request.isRedirect', /!request\.isRedirect/.test(sou));
 check('held redirect: loadedOnce', /&&\s*loadedOnce/.test(sou));
 check('held redirect: registrable part differs', /!RegistrableHost\.same\(uri\.host, currentHost\(\)\)/.test(sou));
@@ -62,7 +64,10 @@ check('FLAG_ACTIVITY_NEW_TASK', /FLAG_ACTIVITY_NEW_TASK/.test(start));
 check('file, content, javascript, data are never started', /NEVER_START_SCHEMES = DANGEROUS_SCHEMES/.test(view) && /if \(scheme in NEVER_START_SCHEMES\) return Pair\(false, null\)/.test(start));
 check('browser_fallback_url only when http(s)', /browser_fallback_url/.test(start) && /isWebUrl\(it\)/.test(start));
 check('ActivityNotFoundException returns opened false', /catch \(_: ActivityNotFoundException\)/.test(start) && /catch \(_: Throwable\)/.test(start));
-check('openApp resolves {opened, fallbackUrl} and rejects VIEW_GONE', /"opened" to result\.first, "fallbackUrl" to result\.second/.test(view) && /fun openApp[\s\S]*?VIEW_GONE/.test(view));
+const open = body('openApp');
+check('openApp reports the app result and withholds a blocked web fallback',
+  /"opened" to opened/.test(open) && /"fallbackUrl" to fallback\.takeUnless \{ fallbackBlocked \}/.test(open) &&
+  /"fallbackBlocked" to fallbackBlocked/.test(open) && /VIEW_GONE/.test(open));
 
 console.log('long press');
 check('setOnLongClickListener', /setOnLongClickListener/.test(view));
