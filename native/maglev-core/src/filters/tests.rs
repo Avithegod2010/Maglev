@@ -411,10 +411,11 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
 
 /// The eight lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
 /// this adblock-rust and pass the canaries. CI sets `MAGLEV_FILTER_LISTS` to that folder; without it the test
-/// has nothing to read and passes.
+/// has nothing to read, says so and passes.
 #[test]
 fn bundled_lists_compile_and_pass_the_canaries() {
     let Ok(dir) = std::env::var("MAGLEV_FILTER_LISTS") else {
+        eprintln!("skipped: MAGLEV_FILTER_LISTS is not set, so there are no bundled lists to compile");
         return;
     };
     let ids = [
@@ -477,7 +478,12 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         ("https://adblockertest.pages.dev/assets/bait/pagead.js", "script"),
         ("https://adblockertest.pages.dev/assets/bait/advertisement.js", "script"),
     ] {
-        println!("{url} as {kind}: {}", check_with(&back, url, page, kind, "GET"));
+        let verdict = check_with(&back, url, page, kind, "GET");
+        println!("{url} as {kind}: {verdict}");
+        // The three ad networks the test page loads must be blocked; its own bait files are only reported.
+        if !url.starts_with("https://adblockertest.pages.dev/") {
+            assert_eq!(verdict, BLOCK, "{url} as {kind} must be blocked from {page}");
+        }
     }
     let classes: Vec<String> = "ad adsbox ad-banner advertisement banner-ads adsbygoogle ad-slot sponsor sponsored-links native-ad promoted-content ad-container textads banner_ads adbox ADBox AdBox adbox-wrapper adSocial dynamic-ad-host ads"
         .split(' ')

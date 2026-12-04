@@ -5,6 +5,7 @@
  *   node scripts/test-browser-contract.js
  */
 const assert = require('assert');
+const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -129,7 +130,12 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(/override fun available\(\): Int = throw IOException\(/.test(stream[0]), 'available() throws');
   assert(/override fun read\(\): Int = -1/.test(stream[0]), 'read() is end of stream');
   // Frames fail too; the page's start script collapses the refused <iframe src> so no error page shows.
-  assert(!/fun failedLoad[\s\S]*?"iframe"[\s\S]*?noContent\(\)/.test(view), 'frames are no longer answered with an empty 204');
+  const failed = /private fun failedLoad[\s\S]*?\n        \}/.exec(view);
+  assert(failed, 'failedLoad missing');
+  assert(/isFrameRequest\(headers\)/.test(failed[0]) && /"text\/html", "utf-8"/.test(failed[0]), 'a blocked frame gets an HTML page, not the failure');
+  assert(!/noContent\(\)/.test(failed[0]), 'frames are not answered with an empty 204');
+  assert(/"Sec-Fetch-Dest"[\s\S]*?"iframe"[\s\S]*?"frame"/.test(view), 'frames are told apart by Sec-Fetch-Dest');
+  assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
   assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
@@ -359,6 +365,137 @@ check('Kotlin unit tests exist for the pure files', () => {
   for (const t of ['BlocklistTest', 'FoundClassifierTest', 'LocalHostTest']) {
     assert(fs.existsSync(path.join(ROOT, `${ENGINE}/android/src/test/java/com/maglev/engine/browser/${t}.kt`)), t);
   }
+});
+
+// The injected scripts run for real, in a fake page: the strings are cut out of the Kotlin source.
+function injected(name) {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const m = new RegExp(`private const val ${name} = """([\\s\\S]*?)"""`).exec(src);
+  assert(m, `${name} missing in CosmeticScripts.kt`);
+  assert(!m[1].includes('$'), `${name} has a $ that Kotlin would read as a template`);
+  return m[1];
+}
+
+function fakePage({ blockSocket = () => false, blockBeacon = () => false, blockFrame = () => false, frames = [], bridgeless = false } = {}) {
+  const log = { sockets: [], beacons: [], asked: [], observers: [], pending: [] };
+  class FakeSocket {
+    constructor(url, protocols) {
+      this._url = String(url);
+      this._l = {};
+      this.protocol = protocols ? [].concat(protocols)[0] : '';
+      this.readyState = 0;
+      this.bufferedAmount = 0;
+      this.binaryType = 'blob';
+      log.sockets.push(this._url);
+      // A refused socket ends the way a failed connection does: error, then close, on a later turn.
+      if (this._url.startsWith('ws://127.0.0.1:1/')) log.pending.push(() => { this._fire('error'); this._fire('close'); });
+    }
+    get url() { return this._url; }
+    addEventListener(t, f) { (this._l[t] = this._l[t] || []).push(f); }
+    _fire(t) { (this._l[t] || []).forEach((f) => f({ type: t })); }
+  }
+  FakeSocket.CONNECTING = 0; FakeSocket.OPEN = 1; FakeSocket.CLOSING = 2; FakeSocket.CLOSED = 3;
+  class FakeNavigator { sendBeacon(url) { log.beacons.push(String(url)); return true; } }
+  const element = (tag, attrs) => {
+    const style = {};
+    return {
+      nodeType: 1, localName: tag, style: { setProperty: (k, v, p) => { style[k] = `${v}${p ? ' !' + p : ''}`; }, got: style },
+      getAttribute: (k) => (k in attrs ? attrs[k] : null), querySelectorAll: () => [],
+    };
+  };
+  const made = frames.map((f) => element(f.tag || 'iframe', { src: f.src }));
+  const root = { nodeType: 1, localName: 'html', querySelectorAll: () => made };
+  const window = { WebSocket: FakeSocket, Navigator: FakeNavigator };
+  const bridge = bridgeless ? {} : {
+    blockSocket: (...a) => { log.asked.push(['socket', ...a]); return blockSocket(...a); },
+    blockBeacon: (...a) => { log.asked.push(['beacon', ...a]); return blockBeacon(...a); },
+    blockFrame: (...a) => { log.asked.push(['frame', ...a]); return blockFrame(...a); },
+  };
+  const ctx = vm.createContext({
+    window, Navigator: FakeNavigator, URL, Proxy, Reflect, WeakMap, bridge,
+    location: { href: 'https://page.test/dir/index.html' },
+    document: { baseURI: 'https://page.test/base/', documentElement: root },
+    MutationObserver: class { constructor(cb) { this.cb = cb; log.observers.push(this); } observe() {} },
+  });
+  const run = (...names) => vm.runInContext(`(function(){ var b = bridge;\n${names.map(injected).join('\n')}\n})()`, ctx);
+  return { window, log, run, FakeNavigator, made, element, ctx };
+}
+
+check('injected WebSocket wrapper: a blocked socket looks like a failed real one', () => {
+  const p = fakePage({ blockSocket: (u) => u === 'wss://ads.test/feed' });
+  p.run('SOCKETS');
+  const W = p.window.WebSocket;
+  const s = new W('wss://ads.test/feed');
+  const events = [];
+  s.addEventListener('error', () => events.push('error'));
+  s.addEventListener('close', () => events.push('close'));
+  p.log.pending.forEach((f) => f());
+  assert.deepStrictEqual(events, ['error', 'close']);
+  assert.strictEqual(s.url, 'wss://ads.test/feed');
+  assert.deepStrictEqual(p.log.sockets, ['ws://127.0.0.1:1/'], 'nothing is aimed at the blocked address');
+  assert(s instanceof W, 'instanceof WebSocket');
+  assert.strictEqual(W.OPEN, 1);
+  for (const k of ['binaryType', 'protocol', 'readyState', 'bufferedAmount']) assert(k in s, `${k} exists`);
+  // The bridge is asked with the address only: the page's own idea of "who is asking" is not passed.
+  assert.deepStrictEqual(p.log.asked[0], ['socket', 'wss://ads.test/feed']);
+});
+
+check('injected WebSocket wrapper: an allowed socket is the real constructor\'s result; other schemes are not asked about', () => {
+  const p = fakePage({ blockSocket: () => false });
+  p.run('SOCKETS');
+  const s = new p.window.WebSocket('wss://ok.test/live');
+  assert.strictEqual(s.url, 'wss://ok.test/live');
+  assert.deepStrictEqual(p.log.sockets, ['wss://ok.test/live']);
+  const t = new p.window.WebSocket('/rel');
+  assert.strictEqual(p.log.asked.length, 1, 'only wss: addresses are asked about');
+  assert.strictEqual(t.url, '/rel', 'passed through untouched');
+});
+
+check('injected sendBeacon wrapper: blocked returns false, allowed goes through', () => {
+  const p = fakePage({ blockBeacon: (u) => u.includes('track') });
+  p.run('SOCKETS');
+  const nav = new p.FakeNavigator();
+  assert.strictEqual(nav.sendBeacon('https://track.test/b'), false);
+  assert.strictEqual(nav.sendBeacon('/ok'), true);
+  assert.deepStrictEqual(p.log.beacons, ['/ok']);
+  assert.deepStrictEqual(p.log.asked.map((a) => a[1]), ['https://track.test/b', 'https://page.test/ok']);
+  assert(p.log.asked.every((a) => a.length === 2), 'the address is the only argument');
+});
+
+check('injected frame script: blocked iframes are hidden, existing ones swept, base URL used', () => {
+  const p = fakePage({
+    blockFrame: (u) => u === 'https://ads.test/frame' || u === 'https://page.test/base/ad.html',
+    frames: [{ src: 'https://ads.test/frame' }, { src: 'ad.html' }, { src: 'https://fine.test/' }, { src: 'javascript:void(0)' }],
+  });
+  p.run('FRAMES');
+  const hidden = p.made.map((f) => f.style.got.display);
+  assert.deepStrictEqual(hidden, ['none !important', 'none !important', undefined, undefined]);
+  assert(!p.log.asked.some((a) => a[1].startsWith('javascript:')), 'only http(s) is asked about');
+  assert(p.log.asked.every((a) => a.length === 2), 'the address is the only argument');
+  // A frame added or re-pointed later goes through the observer.
+  const late = p.element('iframe', { src: 'https://ads.test/frame' });
+  p.log.observers[0].cb([{ type: 'childList', addedNodes: [late], target: null }]);
+  assert.strictEqual(late.style.got.display, 'none !important');
+  const moved = p.element('iframe', { src: 'https://fine.test/' });
+  p.log.observers[0].cb([{ type: 'attributes', addedNodes: [], target: moved }]);
+  assert.strictEqual(moved.style.got.display, undefined);
+});
+
+check('injected scripts do nothing without the bridge methods', () => {
+  const p = fakePage({ bridgeless: true, frames: [{ src: 'https://ads.test/frame' }] });
+  p.run('SOCKETS', 'FRAMES');
+  assert.strictEqual(p.log.observers.length, 0);
+  assert.strictEqual(new p.window.WebSocket('wss://x.test/').url, 'wss://x.test/');
+});
+
+check('bridge methods are capped per host and ignore a caller-supplied page', () => {
+  const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
+  for (const m of ['blockSocket', 'blockBeacon', 'blockFrame']) {
+    assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
+  }
+  assert(/takeLookup\(uri\.host\.orEmpty\(\)\)\) return whenSpent/.test(bridge), 'the per-host budget applies');
+  assert(/blockSocket[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*whenSpent = true/.test(bridge), 'spent budget blocks sockets and beacons');
+  assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
 });
 
 if (failed) {

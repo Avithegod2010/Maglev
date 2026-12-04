@@ -29,8 +29,8 @@ import org.json.JSONObject
  * Answers carry only public list data. Pages can call [forUrl] with any address, so caps keep one page from
  * making this expensive: sizes, the cache's total size, and engine lookups per window. Only a lookup costs: an answer
  * from the cache is free. Lookups are counted per host the address names, so a page that floods one host's budget
- * starves only that host, never the frames of other hosts. [blockSocket] has no cap: running out of budget must never
- * let a blocked socket through, and its check costs what a request check costs.
+ * starves only that host, never the frames of other hosts. [blockSocket], [blockBeacon] and [blockFrame] draw on the same
+ * budget; when it is spent a socket or beacon is blocked and a frame is left alone, so spamming never gets past the lists.
  */
 class CosmeticBridge(
     private val blockingFor: (host: String?) -> Boolean,
@@ -88,37 +88,32 @@ class CosmeticBridge(
 
     /**
      * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
-     * page's switch like everything else here; false when blocking is off or no engine is in use. There is no call cap:
-     * a cap that answered "allow" once spent would let a page open a blocked socket after 100 cheap calls.
+     * view's own page, never by anything the caller says: any frame can call this, so a caller-supplied page would let it
+     * probe the lists as another site. Each call is charged to the host [url] names, like [forUrl]. A spent budget
+     * answers true (blocked): a page must not get a socket past the blocker by spamming this call.
      */
     @JavascriptInterface
-    fun blockSocket(url: String?, pageUrl: String?): Boolean {
-        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
-        val host = pageHost()
-        if (host == null || !blockingFor(host)) return false
-        return FilterStore.check(url, pageUrl, "websocket", "GET") == 1
-    }
+    fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", whenSpent = true)
 
     /** The same yes/no for `navigator.sendBeacon`, judged as a `ping`. Nothing else about the lists leaves this call. */
     @JavascriptInterface
-    fun blockBeacon(url: String?, pageUrl: String?): Boolean {
-        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
-        val scheme = Uri.parse(url).scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return false
-        val host = pageHost()
-        if (host == null || !blockingFor(host)) return false
-        return FilterStore.check(url, pageUrl, "ping", "POST") == 1
-    }
+    fun blockBeacon(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "ping", "POST", whenSpent = true)
 
-    /** Whether the network check would refuse [url] as a frame, so the page's script can collapse that `<iframe>`. */
+    /**
+     * Whether the network check would refuse [url] as a frame, so the page's script can collapse that `<iframe>`. A spent
+     * budget answers false: the frame is left alone, which is safe because a blocked frame loads as an empty page anyway.
+     */
     @JavascriptInterface
-    fun blockFrame(url: String?, pageUrl: String?): Boolean {
-        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
-        val scheme = Uri.parse(url).scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return false
-        val host = pageHost()
-        if (host == null || !blockingFor(host)) return false
-        return FilterStore.check(url, pageUrl, "subdocument", "GET") == 1
+    fun blockFrame(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "subdocument", "GET", whenSpent = false)
+
+    private fun askNetwork(url: String?, schemes: Set<String>, type: String, method: String, whenSpent: Boolean): Boolean {
+        if (url == null || url.length > MAX_URL_CHARS) return false
+        val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
+        if (uri.scheme?.lowercase() !in schemes) return false
+        val page = pageHost()
+        if (page == null || !blockingFor(page)) return false
+        if (!takeLookup(uri.host.orEmpty())) return whenSpent
+        return FilterStore.check(url, "https://$page/", type, method) == 1
     }
 
     internal fun answerUrl(url: String?, top: Boolean): String {

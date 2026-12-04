@@ -241,9 +241,9 @@ object CosmeticScripts {
         window.WebSocket = new Proxy(NativeSocket, {
           construct: function (target, args, newTarget) {
             var asked = null, blocked = false;
-            try { asked = String(new URL(String(args[0]), location.href)); } catch (e) {}
+            try { asked = String(new URL(String(args[0]), document.baseURI)); } catch (e) {}
             if (asked !== null && /^wss?:/i.test(asked)) {
-              try { blocked = b.blockSocket(asked, location.href); } catch (e) {}
+              try { blocked = b.blockSocket(asked); } catch (e) {}
             }
             if (!blocked) return Reflect.construct(target, args, newTarget);
             var dead = Reflect.construct(target, ['ws://127.0.0.1:1/'].concat(args.slice(1)), newTarget);
@@ -259,7 +259,7 @@ object CosmeticScripts {
         Navigator.prototype.sendBeacon = new Proxy(nativeBeacon, {
           apply: function (target, self, args) {
             var blocked = false;
-            try { blocked = b.blockBeacon(String(new URL(String(args[0]), location.href)), location.href); } catch (e) {}
+            try { blocked = b.blockBeacon(String(new URL(String(args[0]), document.baseURI))); } catch (e) {}
             return blocked ? false : Reflect.apply(target, self, args);
           }
         });
@@ -268,10 +268,10 @@ object CosmeticScripts {
 """
 
     /**
-     * A blocked frame fails like any blocked load, which WebView would show as "Webpage not available" inside the page.
-     * Only the parent can hide that box, and only by knowing which `<iframe src>` was refused, so each iframe the page
-     * has or adds is checked with the same yes/no as the network check and collapsed when blocked. Collapsing after the
-     * request failed (not answering it with an empty page) keeps the load a failure for pages that test for one.
+     * A blocked frame is answered with an empty transparent page, so no error box can show. Where the page can tell which
+     * `<iframe src>` was refused, it also collapses that frame: each iframe the page has (swept once at start) or adds is
+     * checked with the same yes/no as the network check. Addresses resolve against the document's base URL, as the
+     * browser does.
      */
     private const val FRAMES = """
     try {
@@ -282,8 +282,8 @@ object CosmeticScripts {
           if (!s || checkedFrames.get(f) === s) return;
           checkedFrames.set(f, s);
           try {
-            var u = String(new URL(s, location.href));
-            if (/^https?:/i.test(u) && b.blockFrame(u, location.href)) f.style.setProperty('display', 'none', 'important');
+            var u = String(new URL(s, document.baseURI));
+            if (/^https?:/i.test(u) && b.blockFrame(u)) f.style.setProperty('display', 'none', 'important');
           } catch (e) {}
         };
         var sweepFrames = function (root) {
@@ -299,6 +299,8 @@ object CosmeticScripts {
             else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
           }
         }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+        // Frames parsed before this script's observer existed are checked once now.
+        if (document.documentElement) sweepFrames(document.documentElement);
       }
     } catch (e) {}
 """

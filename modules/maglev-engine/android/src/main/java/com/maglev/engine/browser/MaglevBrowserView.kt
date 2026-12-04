@@ -2120,15 +2120,27 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         /**
-         * A blocked load that must look blocked, frames included: a frame that got an empty 204 counted as loaded, so pages
-         * that test for blocking saw it succeed. A failed frame shows WebView's "Webpage not available" inside the site,
-         * so the page's start script collapses every `<iframe src>` the lists refuse (CosmeticScripts.FRAMES). A frame
-         * that is not collapsed (reached by a redirect, or by navigating an existing frame) can still show that box.
+         * A blocked load that must look blocked. A frame is the exception: it gets an empty, transparent 200 page, not the
+         * network error. A failed frame shows WebView's grey "Webpage not available" box inside the site, and the page's
+         * start script (CosmeticScripts.FRAMES) cannot collapse every frame the network check refuses: ones with no `src`
+         * that script navigates, ones that reach a blocked address by redirect, and ones the script judges differently.
+         * The trade-off is that a test site may count a few frames as loaded; a broken-looking page is worse. Frames the
+         * script does recognise are still hidden.
          */
-        @Suppress("UNUSED_PARAMETER")
         private fun failedLoad(headers: Map<String, String>?): WebResourceResponse {
+            if (isFrameRequest(headers)) {
+                return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(EMPTY_FRAME.toByteArray(Charsets.UTF_8)))
+            }
             return if (BLOCK_AS_NETWORK_ERROR) WebResourceResponse(null, null, FailingStream()) else WebResourceResponse("text/plain", "utf-8", null)
         }
+
+        private fun isFrameRequest(headers: Map<String, String>?): Boolean {
+            val dest = headerValue(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
+            return dest == "iframe" || dest == "frame"
+        }
+
+        private const val EMPTY_FRAME =
+            "<!doctype html><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{margin:0;background:transparent}</style>"
 
         /** An empty 204: the load succeeds with nothing in it. */
         private fun noContent() =

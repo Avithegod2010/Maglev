@@ -24,6 +24,11 @@ export interface BrowserPrefs {
   allowAdsHosts: string[];
   /** The filter lists switched on: ids from utils/filters/catalog.ts, and `custom-…` for an address in customLists. */
   filterLists: string[];
+  /**
+   * Built-in lists that are on by default and have already been switched on once for this install. A default list not
+   * in here is turned on the next time the prefs are read, then recorded, so a user who turns it off keeps it off.
+   */
+  builtInApplied: string[];
   /** https addresses of hosts files added before 1.4. Each is a list under Hosts, on while its id is in filterLists. */
   customLists: string[];
   desktopMode: boolean;
@@ -123,6 +128,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     adBlock: true,
     allowAdsHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
+    builtInApplied: [...DEFAULT_FILTER_LISTS],
     customLists: [],
     desktopMode: false,
     hideSmallFiles: true,
@@ -160,6 +166,12 @@ function normalizeSiteList(v: unknown): string[] {
   return [...new Set(strings(v).map(normalizeSiteHost).filter((h) => h !== ''))];
 }
 
+/**
+ * Default lists that earlier 1.4 builds shipped without. Prefs saved by those builds have no `builtInApplied`; they get
+ * these switched on once, and every other default is taken as already seen, so a list the user turned off stays off.
+ */
+const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro'];
+
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
@@ -168,6 +180,18 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const lists = Array.isArray(o.filterLists)
     ? { filterLists: [...new Set(strings(o.filterLists))], customLists: [...new Set(strings(o.customLists).filter((u) => /^https:\/\/\S+$/i.test(u)))] }
     : migrateBlocklistUrls(strings(o.blocklistUrls));
+  // A default list the install has not seen yet is switched on once. Fresh installs and 1.3 migrations already hold
+  // every default; prefs saved by an earlier 1.4 build hold all but the ones added since.
+  let builtInApplied = Array.isArray(o.builtInApplied)
+    ? strings(o.builtInApplied)
+    : Array.isArray(o.filterLists)
+      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id))
+      : [...DEFAULT_FILTER_LISTS];
+  for (const id of DEFAULT_FILTER_LISTS) {
+    if (builtInApplied.includes(id)) continue;
+    builtInApplied = [...builtInApplied, id];
+    if (!lists.filterLists.includes(id)) lists.filterLists = [...lists.filterLists, id];
+  }
   // Saved by 1.3 or older: a plain preset id with no list. That value stays valid as it is.
   const customEngines = normalizeCustomEngines(o.customEngines);
   return {
@@ -175,6 +199,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     // Sites allowed to show ads before 1.4 are Allowed sites now: the same list, the same matching.
     allowAdsHosts: [...new Set(strings(o.allowAdsHosts).map((h) => h.toLowerCase()))],
     filterLists: lists.filterLists,
+    builtInApplied: [...new Set(builtInApplied)],
     customLists: lists.customLists,
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
