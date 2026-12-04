@@ -153,7 +153,7 @@ export function VideoWorkBanners() {
             ? C.summary.full(added, q.total)
             : q.state === 'stopped'
               ? C.summary.stopped(added, q.total)
-              : C.summary.done(added, q.total, retryableEntries(q.entries).length);
+              : C.summary.done(added, q.total, retryableEntries(q.entries, q.state).length);
         const need = needAccountCount(q);
         const lines = [
           q.title,

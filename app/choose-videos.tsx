@@ -484,7 +484,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
   const retry = async () => {
     if (!queue || busy) return;
-    const again = retryableEntries(queue.entries).map((e) => ({ id: e.id, title: e.title, url: e.url }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
@@ -528,7 +528,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const added = addedCount(queue.entries);
   const needAccount = needAccountCount(queue);
   const stoppedLine = listStoppedLine(queue);
-  const retryable = retryableEntries(queue.entries).length;
+  const retryable = retryableEntries(queue.entries, queue.state).length;
   const headline = running
     ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
     : queue.state === 'full'
