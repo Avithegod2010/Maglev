@@ -64,10 +64,15 @@ async function main() {
   check('prefs read the keys JS sends', /"quickAdd"/.test(prefs) && /"appearanceMode"/.test(prefs));
   // --- debrid: where a shared magnet goes (no peers before the user chose) ---
   console.log('debrid default');
-  const { startingChoice, peerReadAllowed } = await import('../utils/debridAdd.ts');
+  const { startingChoice, peerReadAllowed, debridOn, effectiveDefault } = await import('../utils/debridAdd.ts');
   check('default setting is Maglev', DEFAULT_SETTINGS.debrid.downloadWith === 'maglev');
   check('migrate keeps a stored choice and drops a wrong one', migrateSettings({ settings: { debrid: { downloadWith: 'torbox' } } }).debrid.downloadWith === 'torbox' && migrateSettings({ settings: { debrid: { downloadWith: 'x' } } }).debrid.downloadWith === 'maglev');
   check('governance carries it to Kotlin', toGovernance(DEFAULT_SETTINGS).debridDefault === 'maglev');
+  check('Use debrid starts undecided, which counts as off', DEFAULT_SETTINGS.debrid.enabled === null && !debridOn(DEFAULT_SETTINGS.debrid));
+  check('migrate keeps a stored switch and reads anything else as undecided', migrateSettings({ settings: { debrid: { enabled: true } } }).debrid.enabled === true && migrateSettings({ settings: { debrid: { enabled: 'yes' } } }).debrid.enabled === null);
+  const switchedOn = { ...DEFAULT_SETTINGS, debrid: { ...DEFAULT_SETTINGS.debrid, enabled: true, downloadWith: 'torbox' } };
+  check('with the switch on the default reaches Kotlin; off it is direct', toGovernance(switchedOn).debridDefault === 'torbox' && toGovernance({ ...switchedOn, debrid: { ...switchedOn.debrid, enabled: false } }).debridDefault === 'maglev');
+  check('with the switch off nothing starts on a service and Search reads peers at once', effectiveDefault({ enabled: false, downloadWith: 'torbox' }) === 'maglev' && peerReadAllowed('maglev', [], null, true) && effectiveDefault({ enabled: true, downloadWith: 'torbox' }) === 'torbox');
   check('Kotlin saves and reads the key', /"debridDefault"/.test(prefs) && /debrid_default/.test(prefs));
   check('no service: Maglev, whatever the setting says', startingChoice('torbox', []) === 'maglev');
   check('an old saved Ask reads as Maglev', migrateSettings({ settings: { debrid: { downloadWith: 'ask' } } }).debrid.downloadWith === 'maglev');
@@ -76,7 +81,7 @@ async function main() {
   const { unusableDefault } = await import('../utils/debridAdd.ts');
   const signedOut = [{ service: 'torbox', connected: true, state: 'sign_in' }];
   check('a signed-out or unreadable default never falls back to peers', unusableDefault('torbox', signedOut, false, ['torbox']) === 'torbox' && unusableDefault('torbox', [], true, ['torbox']) === 'torbox' && !peerReadAllowed('torbox', [], 'torbox'));
-  check('a disconnected default is this phone; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
+  check('a disconnected default is direct; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));

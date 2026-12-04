@@ -22,6 +22,7 @@ const ALLOW = {
   "updates: Updates": "info line shown when another app manages updates",
   "about: Release notes": "link to the What's new page, which is indexed there",
   "debrid: DEBRID_NAMES.alldebrid": "hidden until AllDebrid is checked against a real account (constants/debridFlags.ts); its search entry is hidden with it",
+  "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
   // Per-item or computed titles (no fixed text to look up).
   "about: updateCopy.available(version)": "status row built from the new version number",
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",

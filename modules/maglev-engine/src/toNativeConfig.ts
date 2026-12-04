@@ -78,7 +78,8 @@ export function toGovernance(settings: MaglevSettings): GovernanceConfig & Kotli
     vpnOnly: network.vpnOnly,
     seedOnMobileData: network.seedOnMobileData,
     quickAdd: storage.addWithoutAsking,
-    debridDefault: debrid.downloadWith,
+    // With the switch off Quick Share must act as direct, whatever default was saved.
+    debridDefault: debrid.enabled === true ? debrid.downloadWith : 'maglev',
     appearanceMode: appearance.mode,
     hideFromGallery: storage.hideFromGallery,
     autoRetry: bandwidth.autoRetry,

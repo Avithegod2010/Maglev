@@ -95,6 +95,7 @@ export function useDebridActions(): DebridActions {
         case 'resume':
           return setPaused(row, false);
         case 'open':
+        case 'openFolder':
           return openFiles(row, false);
         case 'share':
           return openFiles(row, true);

@@ -37,7 +37,7 @@ Two things make it useful:
 
 The cost: you pay the service, the service sees what you download, and each service has its own limits on how many torrents it fetches at once and how big they can be.
 
-In Maglev, debrid is a second way to download a torrent. On Add torrent you pick **Maglev** (as today) or a service you connected, such as **TorBox**. If the service has the torrent, Maglev gets links and the files arrive through Maglev's existing link downloader: parts, pause, resume, the Wi-Fi and VPN rules, all of it. If the service doesn't have it yet, Maglev asks whether to let the service fetch it (which takes one of your account's active slots) or download it with Maglev from peers instead.
+In Maglev, debrid is a second way to download a torrent. On Add torrent you pick **Direct** (as today) or a service you connected, such as **TorBox**. If the service has the torrent, Maglev gets links and the files arrive through Maglev's existing link downloader: parts, pause, resume, the Wi-Fi and VPN rules, all of it. If the service doesn't have it yet, Maglev asks whether to let the service fetch it (which takes one of your account's active slots) or download it with Maglev from peers instead.
 
 ## What users asked for
 
@@ -53,7 +53,7 @@ Issue #286 asks for "your own debrid account" for magnets, torrents and file-hos
 | "Ready on TorBox" before you add (TorBox only, which can check without adding) | "Ready on TorBox" marks in Search results |
 | Choosing files in a torrent with several files | Watches and Auto-download sending to a service |
 | Files arrive as link downloads: parts, pause, resume, fresh links fetched by themselves | Playing a file while it downloads |
-| Plain-English errors with a way out, always including "Download with Maglev" | Usenet |
+| Plain-English errors with a way out, always including "Download directly" | Usenet |
 | Jobs survive Android closing Maglev, and a waiting job is checked while Maglev is closed | |
 
 What we can honestly say in release notes: "Connect your TorBox or AllDebrid account and send a torrent to it from Add torrent. Maglev downloads the files from the service with pause and resume." Nothing more until it is proven on a phone.
@@ -111,7 +111,7 @@ Device sign-in for open-source apps with the shared client id `X245A4XAIBGVM`, a
 flowchart TD
   A[Add torrent: Download with TorBox] --> B{TorBox has it?}
   B -- yes --> C[Add to TorBox only if cached]
-  B -- no --> D[Ask: Fetch it on TorBox / Download with Maglev]
+  B -- no --> D[Ask: Fetch it on TorBox / Download directly]
   D -- Fetch --> E[Add to TorBox] --> F[TorBox fetching · 42%] --> G
   C --> G[Ready on TorBox]
   G --> H{More than one file and none chosen?}
@@ -129,7 +129,7 @@ AllDebrid has no "do you have it" call, so its first box is "Add to AllDebrid an
 
 | Layer | Owns | Why here |
 |---|---|---|
-| Rust `native/maglev-core/src/debrid/` | Every call to a service (sign-in included), the job store, its state machine, polling, rate limits, and starting the link downloads | The job feeds `http_dl` and must survive a headless start, which runs Rust without JS. One HTTP client (`reqwest`, already used) means one place for timeouts, rate limits and log redaction. The torrent engine and the job live in one process under one lock, so "Download with Maglev" can cancel one and start the other in one call. |
+| Rust `native/maglev-core/src/debrid/` | Every call to a service (sign-in included), the job store, its state machine, polling, rate limits, and starting the link downloads | The job feeds `http_dl` and must survive a headless start, which runs Rust without JS. One HTTP client (`reqwest`, already used) means one place for timeouts, rate limits and log redaction. The torrent engine and the job live in one process under one lock, so "Download directly" can cancel one and start the other in one call. |
 | Kotlin `modules/maglev-engine/android/.../debrid/` | Token storage (Android Keystore), handing tokens to Rust at every start, sign-in sessions called from the screen, the wait worker, notifications | The Keystore is a Kotlin API. `EngineHost.headlessStart` already lives here. |
 | TS | Settings page, account sheet, the choice on Add torrent, the Transfers row, the detail screen, copy | Same as every feature. JS never holds a token, except a pasted key on its way to Kotlin once. |
 
@@ -195,12 +195,14 @@ It opens `app/settings/debrid.tsx`.
 
 Tapping opens the account sheet (below).
 
-**Adding torrents** (`SectionHeader` "Adding torrents"), shown only while at least one service is connected:
+The page opens with a **Use debrid** switch (`ListRow` + `Toggle`, off by default). While it is off the page shows only the intro and the switch, and nothing debrid shows anywhere else (Add torrent, Quick Share and Search act as direct, no default row); jobs already running stay in Transfers. A build from before the switch turns it on for anyone who already had a service connected.
+
+**Adding torrents** (`SectionHeader` "Adding torrents"), shown only while the switch is on and at least one service is connected:
 
 | Row | Control | Values | Reaches |
 |---|---|---|---|
-| Download torrents with | `ChipGroup` | Maglev (default), then each connected service | The Add torrent screen (UI only) |
-| If the service doesn't have it | `ChipGroup` | Ask (default), Fetch it there, Use Maglev. Caption: "Fetching uses one of your account's active downloads." | Rust, `toNativeConfig` → `debrid_not_cached: ask, fetch, maglev`, proved by `nativeGetEffectiveConfig` |
+| Default for new torrents | `ChipGroup` holding the one-line Direct / Debrid · service control (the same control as Add torrent; the chevron opens a sheet of connected services) | Direct (default), or a connected service. Caption: "Add torrent starts on this choice. You can change it each time." | The Add torrent screen (UI only); Kotlin as `debridDefault` |
+| If the service doesn't have it | `ChipGroup` | Ask (default), Fetch it there, Download directly. Caption: "Fetching uses one of your account's active downloads." | Rust, `toNativeConfig` → `debrid_not_cached: ask, fetch, maglev`, proved by `nativeGetEffectiveConfig` |
 | Remove from the service after download | `ListRow` + `Toggle`, on by default. Subtitle: "Frees your account's space once the files are on your phone." | | Rust, `debrid_remove_done` |
 
 **What the service sees** (body text):
@@ -263,7 +265,8 @@ Account details (`debridRefreshAccount`) refresh when the page opens, at most on
 | `debrid-services` | Debrid services | (hub row, page `debrid`) | debrid, torbox, alldebrid, all debrid, real-debrid, realdebrid, premium, cloud, cached, cache, debrid account |
 | `debrid-torbox` | TorBox | Services | torbox, connect, sign in, api key, account, disconnect, code |
 | `debrid-alldebrid` | AllDebrid | Services | alldebrid, all debrid, pin, connect, sign in, api key, account, disconnect |
-| `debrid-default` | Download torrents with | Adding torrents | default, debrid, torbox, alldebrid, maglev, service |
+| `debrid-use` | Use debrid | (page top) | use debrid, debrid, turn on, turn off |
+| `debrid-default` | Default for new torrents | Adding torrents | default, debrid, torbox, alldebrid, maglev, service |
 | `debrid-not-cached` | If the service doesn't have it | Adding torrents | not cached, uncached, cache, fetch, slot, wait, fallback |
 | `debrid-remove-done` | Remove from the service after download | Adding torrents | delete, clean up, remove, space, slot, cloud |
 
@@ -273,7 +276,7 @@ Rows hidden until a service is connected still need entries (`scripts/test-setti
 
 ### Where the choice appears
 
-`app/add-torrent.tsx` gets a "Download with" `ChipGroup` (Maglev, then each connected service) when at least one service is connected and not marked bad. It sits above the file list on the preview, and on the input step above **Get info**. It starts on the "Download torrents with" setting.
+`app/add-torrent.tsx` gets one 44 dp line, a `SegmentedControl` of **Direct** and **Debrid · TorBox** (a cloud on the Debrid segment only), when "Use debrid" is on and at least one service is connected and not marked bad. Tapping a segment picks it; the 44 dp chevron inside the Debrid segment opens a sheet of connected services (the assistant model picker's pattern) with a check on the chosen one. One muted caption under it follows the choice: "From people sharing it" or "Fetched by TorBox, then saved to your phone". It sits above the file list on the preview, and on the input step above **Get info**. It starts on "Default for new torrents". With the switch off, Add torrent has no choice at all.
 
 **The choice comes before Maglev asks peers for anything.** Today a magnet is resolved through peers (`resolveMetadata`) before the preview. With a service chosen, a magnet is never resolved through peers: the file list comes from the service. Share hand-offs and `takePrefetchedMetadata` must not prefetch a magnet from peers while the default is a service. A .torrent file is read locally and needs no peers either way.
 
@@ -284,17 +287,17 @@ Rows hidden until a service is connected still need entries (`scripts/test-setti
 | Any, Maglev | As today. | Add |
 | Magnet or .torrent, TorBox | `debridCheck` calls `checkcached` with `list_files`. Status line under the chips while it runs: "Checking TorBox". | |
 | … TorBox has it | Status line "Ready on TorBox" (`accent`, `check` icon). The preview shows TorBox's file list (names and sizes), folder row, space strip. | Download |
-| … TorBox doesn't | Card: "TorBox doesn't have this yet" / "TorBox can fetch it for you, which uses one of your active downloads there. Or Maglev can download it from peers." | Fetch it on TorBox, Download with Maglev |
+| … TorBox doesn't | Card: "TorBox doesn't have this yet" / "TorBox can fetch it for you, which uses one of your active downloads there. Or download it directly from people sharing it." | Fetch it on TorBox, Download directly |
 | … check failed | Status line "Couldn't check TorBox". The add goes ahead as "doesn't have it" with the user's setting deciding. | Send to TorBox |
 | Magnet or .torrent, AllDebrid | No check is possible before adding. Status line: "AllDebrid will check whether it has this." A magnet shows its name (from `dn`) and no file list; a .torrent shows its files. | Send to AllDebrid |
 
-"Download with Maglev" on the card switches the chip to Maglev and runs today's flow. "Fetch it on TorBox" adds with `approved` set. The setting "Fetch it there" skips the card; "Use Maglev" switches to Maglev with the notice "TorBox doesn't have this. Downloading with Maglev."
+"Download directly" on the card switches the choice to Direct and runs today's flow. "Fetch it on TorBox" adds with `approved` set. The setting "Fetch it there" skips the card; "Download directly" switches to Maglev with the notice "TorBox doesn't have this. Downloading directly."
 
 The space strip uses the service's sizes when known and is hidden when they aren't ("Size unknown until TorBox has it"). The subtitles row is hidden for a service download in the first release.
 
 After the tap, Add torrent closes like today with the notice "Sent to TorBox." and the row appears in Transfers.
 
-Quick Share (`QuickShareAdd.kt`, "add without asking") sends to the default from "Download torrents with". If that service is marked bad it falls back to opening Add torrent.
+Quick Share (`QuickShareAdd.kt`, "add without asking") sends to the default from "Default for new torrents" (Direct while "Use debrid" is off). If that service is marked bad it falls back to opening Add torrent.
 
 ### Choosing files
 
@@ -307,18 +310,20 @@ Quick Share (`QuickShareAdd.kt`, "add without asking") sends to the default from
 ### One row per torrent
 
 `components/transfers/model.ts` gets a third `TransferItem` kind, `{kind: 'debrid'}` with key `b:<jobId>`, merged by `mergeTransfers`. The link downloads a job starts carry `debridJobId` and are **not** shown as their own rows; the job's row sums their progress. A new `components/transfers/DebridCard.tsx` reuses `TransferCard`'s layout: name, status line, progress bar (`ProgressBar` with `resetKey`), and a source line "via TorBox" where torrents show peers. The row never offers seeding.
+A debrid row keeps its file-type icon and starts its status line with a 16 dp cloud ("[cloud] 3 min left · via TorBox"); the detail screen puts the cloud before "via TorBox" in its subtitle. The one button at the right of a row is Pause (Resume when paused) while downloading, Choose files when a choice is due, and Open folder (Open for a single file) when done; a stopped row has none, and its actions live in the long-press menu and on its page. A job paused for lack of internet reads "Waiting for a connection". While the service fetches, the bar uses the normal download colour. The Remove sheet says "It stays on TorBox, because it was there before you sent it." for a torrent Maglev did not add.
+
 
 | Phase | Status line | Bar | Row actions (swipe and long-press) |
 |---|---|---|---|
 | `checking`, `adding`, `removing` before a question | Checking TorBox / Sending to TorBox | indeterminate | Remove |
-| `ask` | TorBox doesn't have this yet | none | Fetch it on TorBox, Download with Maglev, Remove |
-| `limit` | Your TorBox account is full | none | Try again, Download with Maglev |
-| `cloud` | TorBox is fetching it · 42% (`accent2` while it moves). "TorBox can't find anyone sharing this yet" when TorBox reports no seeds | service progress | Download with Maglev, Remove |
+| `ask` | TorBox doesn't have this yet | none | Fetch it on TorBox, Download directly, Remove |
+| `limit` | Your TorBox account is full | none | Try again, Download directly |
+| `cloud` | TorBox is fetching it · 42% (`accent2` while it moves). "TorBox can't find anyone sharing this yet" when TorBox reports no seeds | service progress | Download directly, Remove |
 | `choose` | Ready on TorBox · Choose files | none | Choose files, Download all |
 | `ready` | Getting a link from TorBox | indeterminate | Remove |
 | `downloading` | Same telemetry as a link download, e.g. "12.3 MB/s · 3 min left" | summed bytes | Pause, Remove |
-| `sign_in` | Sign in to TorBox again | none | Sign in again, Download with Maglev |
-| `failed` | TorBox couldn't fetch this | none | Download with Maglev, Remove |
+| `sign_in` | Sign in to TorBox again | none | Sign in again, Download directly |
+| `failed` | TorBox couldn't fetch this | none | Download directly, Remove |
 | `removing` after a cancel or after the files | Removing from TorBox | none | none |
 | `done` | Downloaded | full | Open, Share, Remove |
 
@@ -405,36 +410,36 @@ The job store is written before each locked function returns. On start (app or h
 
 ## Errors and edge cases
 
-Rust picks a code and an English message; TS shows the words below (`utils/debridCopy.ts`, `components/detail/errorActions.ts`). Every case has a way out, and every stopped job offers **Download with Maglev** unless the torrent is already downloaded.
+Rust picks a code and an English message; TS shows the words below (`utils/debridCopy.ts`, `components/detail/errorActions.ts`). Every case has a way out, and every stopped job offers **Download directly** unless the torrent is already downloaded.
 
 | Case | Service answer | Code | Message (title / body) | Actions |
 |---|---|---|---|---|
-| Key revoked, reset or expired | TorBox `BAD_TOKEN`, `NO_AUTH`; AllDebrid `AUTH_BAD_APIKEY`; RD error 8 after one refused refresh | `DEBRID_SIGN_IN` | TorBox signed you out / Sign in again to keep going. | Sign in again, Download with Maglev |
-| AllDebrid wants to confirm a new place | `AUTH_BLOCKED` (first time) | `DEBRID_CONFIRM` | AllDebrid wants to confirm this sign-in / Open the email AllDebrid sent you, then try again. | Try again, Download with Maglev |
-| Account closed | `AUTH_USER_BANNED` | `DEBRID_ACCOUNT_CLOSED` | AllDebrid has closed this account. | Disconnect, Download with Maglev |
-| Plan doesn't allow it, premium ended | `PLAN_RESTRICTED_FEATURE`, `MAGNET_MUST_BE_PREMIUM`, `FREE_TRIAL_LIMIT_REACHED` | `DEBRID_PLAN` | Your AllDebrid plan doesn't allow this. | Download with Maglev, Remove |
-| Too big for the plan | `DOWNLOAD_TOO_LARGE`, `MAGNET_TOO_LARGE`, AllDebrid status 8 | `DEBRID_PLAN` | This torrent is too big for your TorBox plan. | Download with Maglev, Remove |
-| Active slots full | `ACTIVE_LIMIT`, `MAGNET_TOO_MANY_ACTIVE` | `DEBRID_LIMIT` | Your TorBox account is full / All its active downloads are in use. Try again when one finishes. | Try again, Download with Maglev |
-| Daily or monthly adds used | `COOLDOWN_LIMIT`, `MONTHLY_LIMIT` | `DEBRID_LIMIT` | You've used your TorBox adds for now. | Try again, Download with Maglev |
-| Download allowance used | `DAILY_BANDWIDTH_LIMIT_EXCEEDED`, `DOWNLOAD_LIMIT_REACHED`; RD 23, 36 | `DEBRID_QUOTA` | You've used today's TorBox download allowance. | Try again, Download with Maglev |
-| Service down or busy | 5xx, 503, 429, `MAINTENANCE`, `AUTH_UNAVAILABLE`, `DOWNLOAD_SERVER_OFFLINE` | `DEBRID_UNAVAILABLE` | Status line: TorBox isn't answering. Trying again in 2 min. | (automatic) Download with Maglev in the detail screen |
+| Key revoked, reset or expired | TorBox `BAD_TOKEN`, `NO_AUTH`; AllDebrid `AUTH_BAD_APIKEY`; RD error 8 after one refused refresh | `DEBRID_SIGN_IN` | TorBox signed you out / Sign in again to keep going. | Sign in again, Download directly |
+| AllDebrid wants to confirm a new place | `AUTH_BLOCKED` (first time) | `DEBRID_CONFIRM` | AllDebrid wants to confirm this sign-in / Open the email AllDebrid sent you, then try again. | Try again, Download directly |
+| Account closed | `AUTH_USER_BANNED` | `DEBRID_ACCOUNT_CLOSED` | AllDebrid has closed this account. | Disconnect, Download directly |
+| Plan doesn't allow it, premium ended | `PLAN_RESTRICTED_FEATURE`, `MAGNET_MUST_BE_PREMIUM`, `FREE_TRIAL_LIMIT_REACHED` | `DEBRID_PLAN` | Your AllDebrid plan doesn't allow this. | Download directly, Remove |
+| Too big for the plan | `DOWNLOAD_TOO_LARGE`, `MAGNET_TOO_LARGE`, AllDebrid status 8 | `DEBRID_PLAN` | This torrent is too big for your TorBox plan. | Download directly, Remove |
+| Active slots full | `ACTIVE_LIMIT`, `MAGNET_TOO_MANY_ACTIVE` | `DEBRID_LIMIT` | Your TorBox account is full / All its active downloads are in use. Try again when one finishes. | Try again, Download directly |
+| Daily or monthly adds used | `COOLDOWN_LIMIT`, `MONTHLY_LIMIT` | `DEBRID_LIMIT` | You've used your TorBox adds for now. | Try again, Download directly |
+| Download allowance used | `DAILY_BANDWIDTH_LIMIT_EXCEEDED`, `DOWNLOAD_LIMIT_REACHED`; RD 23, 36 | `DEBRID_QUOTA` | You've used today's TorBox download allowance. | Try again, Download directly |
+| Service down or busy | 5xx, 503, 429, `MAINTENANCE`, `AUTH_UNAVAILABLE`, `DOWNLOAD_SERVER_OFFLINE` | `DEBRID_UNAVAILABLE` | Status line: TorBox isn't answering. Trying again in 2 min. | (automatic) Download directly in the detail screen |
 | Magnet rejected | `MAGNET_INVALID_URI`, `BOZO_TORRENT`, RD 30 | `INVALID_SOURCE` (existing) | This magnet link isn't valid. | Remove |
-| Uncached and slow | TorBox `stalled (no seeds)`, AllDebrid status 0 or 1 for hours | (none, still `cloud`) | Status line: TorBox can't find anyone sharing this yet. | Download with Maglev, Remove |
-| Service gave up | AllDebrid status 5 to 15 (7: nothing in 20 min, 10: over 72 h, 15: no peers); TorBox error state | `DEBRID_FAILED` | TorBox couldn't fetch this torrent / It may have no one sharing it. | Download with Maglev, Remove |
-| Refused by name | RD 35 or HTTP 451 (later); any service's "not allowed" | `DEBRID_REFUSED` | AllDebrid refused this torrent. | Download with Maglev, Remove |
-| VPN, server or region refused | `NO_SERVER`, `MAGNET_NO_SERVER`, repeat `AUTH_BLOCKED`; RD 22 | `DEBRID_NETWORK_REFUSED` | AllDebrid doesn't allow this network / Turn off your VPN or try another network. | Retry, Download with Maglev. With "VPN only" on, the body says: "Maglev's VPN only setting keeps you on a VPN. Download with Maglev instead." |
+| Uncached and slow | TorBox `stalled (no seeds)`, AllDebrid status 0 or 1 for hours | (none, still `cloud`) | Status line: TorBox can't find anyone sharing this yet. | Download directly, Remove |
+| Service gave up | AllDebrid status 5 to 15 (7: nothing in 20 min, 10: over 72 h, 15: no peers); TorBox error state | `DEBRID_FAILED` | TorBox couldn't fetch this torrent / It may have no one sharing it. | Download directly, Remove |
+| Refused by name | RD 35 or HTTP 451 (later); any service's "not allowed" | `DEBRID_REFUSED` | AllDebrid refused this torrent. | Download directly, Remove |
+| VPN, server or region refused | `NO_SERVER`, `MAGNET_NO_SERVER`, repeat `AUTH_BLOCKED`; RD 22 | `DEBRID_NETWORK_REFUSED` | AllDebrid doesn't allow this network / Turn off your VPN or try another network. | Retry, Download directly. With "VPN only" on, the body says: "Maglev's VPN only setting keeps you on a VPN. Download directly instead." |
 | Partial files | Some files flagged (`infected`) or missing links | (per file) | Detail line: TorBox held back 1 file. | (the rest download) |
 | Archives | Files are .rar or .zip | (none) | Detail line on finish: Saved as they came: 3 .rar files. | Open folder |
 | Link expired mid-download | file server 403, 404, 410; `LINK_EXPIRED` | (automatic) | Status line: Getting a fresh link from TorBox. | none |
 | Fresh link is a different file | `refresh_url` answers `FILE_CHANGED` | `FILE_CHANGED` (existing) | TorBox's copy of this file changed. | Start over, Remove |
-| Removed on the website | `ITEM_NOT_FOUND`, `MAGNET_INVALID_ID` | `DEBRID_GONE` | This torrent is no longer on TorBox. | Send again, Download with Maglev, Remove |
+| Removed on the website | `ITEM_NOT_FOUND`, `MAGNET_INVALID_ID` | `DEBRID_GONE` | This torrent is no longer on TorBox. | Send again, Download directly, Remove |
 | Duplicate add in Maglev | same hash already a torrent or a job | `DUPLICATE` (existing) | Already in Transfers. | Open it |
 | Already on the service | found by hash before the add | (none) | Uses that copy; never removes it afterwards. | none |
 | Removed in Maglev | | | (removes the service copy only if Maglev added it) | |
 | Account switched mid-job | `accountId` differs after a new sign-in | `DEBRID_OTHER_ACCOUNT` | This was sent with another TorBox account. | Send again, Remove |
 | Disconnected mid-job | | (job cancelled) | Notice: Stopped 2 transfers on TorBox. | (Undo is not offered; the token is gone) |
 | Couldn't remove from the service | bad token or network while removing | (none) | Detail line: It's still on TorBox. | Open TorBox |
-| Unknown answer or new error code | parse failure, unknown code | `DEBRID_UNKNOWN` | TorBox answered in a way Maglev doesn't understand / Update Maglev, or download with Maglev for now. | Download with Maglev, Copy details |
+| Unknown answer or new error code | parse failure, unknown code | `DEBRID_UNKNOWN` | TorBox answered in a way Maglev doesn't understand / Update Maglev, or download with Maglev for now. | Download directly, Copy details |
 | File-host link pasted | | | Not in the first release: it stays an ordinary link download. | |
 
 `Copy details` copies the code, the service, the HTTP status and Maglev's version. Never the token, the link or the hash.
@@ -551,7 +556,7 @@ Needs a TorBox account (free covers 1 to 6) and an AllDebrid account (paid or tr
 |---|---|---|
 | 1 | Settings → Debrid services → TorBox → Sign in with TorBox. Open TorBox, enter the code. | Row says "Connected as `<name>` · Free plan". Debug log has no key. |
 | 2 | Add a popular magnet (e.g. a current Ubuntu ISO). Choose TorBox. | "Ready on TorBox" before the tap; after Download, the row goes from "Getting a link" to downloading at full speed. torbox.app shows the torrent. When done, it's gone from torbox.app ("Remove after download" on). |
-| 3 | Add a rare magnet with "Ask". | Card "TorBox doesn't have this yet". torbox.app list stays empty. Tap Download with Maglev: torrent engine starts. |
+| 3 | Add a rare magnet with "Ask". | Card "TorBox doesn't have this yet". torbox.app list stays empty. Tap Download directly: torrent engine starts. |
 | 4 | Same rare magnet, tap Fetch it on TorBox. | Row "TorBox is fetching it · %"; Maglev closed with `adb shell am kill com.maglev`; within ~15 minutes after TorBox finishes, the download starts by itself. |
 | 5 | During a TorBox download: airplane mode 2 min, then off. Then pause 3 hours, resume. | Continues from its bytes both times; no new row; status shows "Getting a fresh link from TorBox" briefly. |
 | 6 | Reset the TorBox key on torbox.app while a file downloads. Add another torrent. Restart Maglev twice. | The running file finishes. The new one stops at "Sign in to TorBox again". The debug log shows one "bad token" answer. |
@@ -630,7 +635,7 @@ Prerequisites:
 | Bad-token mark in memory | Saved with the token | Without it a restart calls again with a dead token. |
 | `DEBRID_*` codes | Same idea, extended (confirm by email, quota, gone, other account, unknown) | AllDebrid's `AUTH_BLOCKED`, TorBox's bandwidth allowance, account switches, API changes. |
 | Magnet resolved through peers before choosing | The choice comes first; a service download never asks peers | Otherwise peers see you anyway, which defeats one reason to use a service. |
-| "Download with Maglev instead" from a cancelled job | Rows removed on Disconnect with a notice | The token is gone, so the job can't do anything else. |
+| "Download directly instead" from a cancelled job | Rows removed on Disconnect with a notice | The token is gone, so the job can't do anything else. |
 
 ## What other clients taught us
 

@@ -98,11 +98,12 @@ function sanitizeSubtitles(v: unknown): MaglevSettings['subtitles'] {
   };
 }
 
-/** Debrid settings: tolerant read; a value of the wrong type falls back to its default (this phone, ask, remove after download). */
+/** Debrid settings: tolerant read; a value of the wrong type falls back to its default (direct, ask, remove after download). */
 function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
   const d = DEFAULT_SETTINGS.debrid;
   const o = isPlainObject(v) ? v : {};
   return {
+    enabled: typeof o.enabled === 'boolean' ? o.enabled : d.enabled,
     downloadWith:
       o.downloadWith === 'maglev' || o.downloadWith === 'torbox' || o.downloadWith === 'alldebrid'
         ? o.downloadWith

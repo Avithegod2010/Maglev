@@ -101,16 +101,19 @@ const sectionStyle: StyleProp<ViewStyle> = { gap: spacing.sm };
 export function ChipGroup<T extends string | number>({
   label,
   caption,
-  options,
-  value,
+  options = [],
+  value = null,
   onChange,
   minChipWidth,
+  control,
 }: {
   label: string;
   caption?: string;
-  options: readonly { value: T; label: string }[];
-  value: T | null;
-  onChange: (v: T) => void;
+  options?: readonly { value: T; label: string }[];
+  value?: T | null;
+  onChange?: (v: T) => void;
+  /** Replaces the chips with another control under the same label (the one-line Direct / Debrid choice). */
+  control?: React.ReactNode;
   /** A floor for each chip's width. A one-character label ("1") leaves a chip narrower than the 44 dp touch target. */
   minChipWidth?: number;
 }) {
@@ -118,11 +121,12 @@ export function ChipGroup<T extends string | number>({
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
-      <View style={s.group} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      <View style={s.group} accessibilityRole={control ? undefined : "radiogroup"} accessibilityLabel={control ? undefined : label}>
         <Text style={s.groupLabel}>{label}</Text>
-        <View style={s.chips}>
+        {control ?? (
+          <View style={s.chips}>
           {options.map((o) => {
-            const chip = <Chip key={String(o.value)} label={o.label} selected={o.value === value} onPress={() => onChange(o.value)} />;
+            const chip = <Chip key={String(o.value)} label={o.label} selected={o.value === value} onPress={() => onChange?.(o.value)} />;
             // The wrapper sets the floor and the chip stretches to it.
             return minChipWidth ? (
               <View key={String(o.value)} style={{ minWidth: minChipWidth }}>
@@ -132,7 +136,8 @@ export function ChipGroup<T extends string | number>({
               chip
             );
           })}
-        </View>
+          </View>
+        )}
         {caption ? <Caption>{caption}</Caption> : null}
       </View>
     </FocusAnchor>

@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DebridJob, type DebridJobFile, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { PixelIcon } from '../../components/PixelIcon';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
@@ -22,6 +23,7 @@ import {
   debridDetailCopy as copy,
   debridErrorCopy,
   debridFailText,
+  debridRemoveNote,
   debridRowCopy,
   type DebridRowActionKind,
 } from '../../utils/debridCopy';
@@ -163,7 +165,7 @@ export default function DebridScreen() {
   const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && a.kind !== 'pause' && a.kind !== 'resume');
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const archiveLine = job.phase === 'done' ? debridArchiveLine(job) : null;
-  const removeNote = job.addedByMaglev && job.phase !== 'done' ? copy.removeAlso(svc) : null;
+  const removeNote = debridRemoveNote(job);
   const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
   const sized = row.children.reduce((n, d) => n + d.downloaded, 0);
   const pickedBytes = job.files.reduce((n, f) => (picked.has(f.key) ? n + (f.size ?? 0) : n), 0);
@@ -212,7 +214,10 @@ export default function DebridScreen() {
           <View>
             <View style={styles.nameRow}>
               <LongName name={job.name || 'Torrent'} heading accessibilityLabel={`${job.name}, ${status.text}`} />
-              <Text style={styles.via}>{debridRowCopy.via(svc)}</Text>
+              <View style={styles.viaRow}>
+                <PixelIcon name="cloud" size={16} color={colors.textMuted} />
+                <Text style={styles.via}>{debridRowCopy.via(svc)}</Text>
+              </View>
             </View>
 
             <ProgressCard
@@ -323,6 +328,7 @@ const makeStyles = (c: ThemeColors) =>
     content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
     block: { marginBottom: spacing.md },
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md, gap: spacing.xs },
+    viaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     via: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     stack: { gap: spacing.sm },
     fileGap: { marginBottom: spacing.sm },

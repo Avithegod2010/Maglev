@@ -38,8 +38,8 @@ import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
-import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../utils/debridAccounts';
-import { checkOutcome, magnetName, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
+import { DEBRID_SERVICES, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
+import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
 
 const fileFilterCopy = addTorrentFilterCopy;
 
@@ -113,12 +113,20 @@ export default function AddTorrentScreen() {
 
   // "Download with": the services that can be chosen, what was chosen, and what the service said about this magnet.
   const { accounts, loaded: accountsLoaded, failed: accountsFailed, reload: reloadAccounts } = useDebridAccounts();
-  const usable = useMemo(() => usableServices(accounts), [accounts]);
+  // With "Use debrid" off nothing is offered and the default reads as direct, so this screen is the one it always was.
+  const debridEnabled = debridSwitchOn(settings.debrid);
+  const defaultWith = effectiveDefault(settings.debrid);
+  const usable = useMemo(() => (debridEnabled ? usableServices(accounts) : []), [accounts, debridEnabled]);
+  const sheetSubs = useMemo(() => {
+    const out: Partial<Record<DebridService, string>> = {};
+    for (const a of accounts) out[a.service] = sheetSubtitle(a);
+    return out;
+  }, [accounts]);
   /**
    * The saved default names a service that can't be used now (signed out, or the accounts could not be read). A magnet is
    * then never read from peers on the user's behalf: the screen says why and waits for "Sign in" or "Download directly".
    */
-  const blocked = accountsLoaded ? unusableDefault(settings.debrid.downloadWith, accounts, accountsFailed, DEBRID_SERVICES) : null;
+  const blocked = accountsLoaded ? unusableDefault(defaultWith, accounts, accountsFailed, DEBRID_SERVICES) : null;
   /** The user picked where this downloads (a chip, or "Download directly"): from then on their pick stands. */
   const pickedRef = useRef(false);
   /** A submit made before the accounts were known, run once they are. */
@@ -141,9 +149,9 @@ export default function AddTorrentScreen() {
   );
   useEffect(() => {
     if (!accountsLoaded || choiceReady) return;
-    setChoice(startingChoice(settings.debrid.downloadWith, usable));
+    setChoice(startingChoice(defaultWith, usable));
     setChoiceReady(true);
-  }, [accountsLoaded, choiceReady, settings.debrid.downloadWith, usable]);
+  }, [accountsLoaded, choiceReady, defaultWith, usable]);
 
   /** The string handed to the engine: a magnet, a URL, or a cached .torrent path. */
   const sourceRef = useRef<string>('');
@@ -341,14 +349,14 @@ export default function AddTorrentScreen() {
       const input = raw.trim();
       const service = as && as !== 'maglev' ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
-      if (!choiceReady && settings.debrid.downloadWith !== 'maglev') {
+      if (!choiceReady && defaultWith !== 'maglev') {
         pendingRef.current = { raw, fromFile };
         return;
       }
       setDebridView(null);
       setSending(false);
       setPhase('validating');
-      // A .torrent file is read on this phone, but the engine only sends magnets to a service for now: the chip stays,
+      // A .torrent file is read on this phone, but the engine only sends magnets to a service for now: the choice stays,
       // a line says why, Send is off, and Maglev can download the file instead.
       const fileOnly = (source: string) => {
         if (!service) return false;
@@ -406,7 +414,7 @@ export default function AddTorrentScreen() {
       }
       void resolve(source);
     },
-    [effChoice, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, settings.debrid.downloadWith, blocked],
+    [effChoice, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked],
   );
 
   // A submit held while the accounts loaded runs now.
@@ -420,11 +428,11 @@ export default function AddTorrentScreen() {
   // Signed in again while the magnet waited: it goes to the service, as the setting says.
   useEffect(() => {
     if (blocked || debridView?.state !== 'blocked' || pickedRef.current) return;
-    const setting = settings.debrid.downloadWith;
+    const setting = defaultWith;
     if (setting === 'maglev' || !usable.includes(setting)) return;
     setChoice(setting);
     submit(sourceRef.current, false, setting);
-  }, [blocked, debridView, usable, settings.debrid.downloadWith, submit]);
+  }, [blocked, debridView, usable, defaultWith, submit]);
 
   // The `source` param prefills the input and resolves. A new value (a second intent while this
   // screen is open) discards the old state and starts over.
@@ -478,7 +486,7 @@ export default function AddTorrentScreen() {
     setPhase('input');
   };
 
-  /** The chips. Picking again on a screen that already has an answer starts over for the new choice. */
+  /** The one-line choice. Picking again on a screen that already has an answer starts over for the new choice. */
   const pickChoice = (next: DownloadChoice) => {
     haptic('select');
     pickedRef.current = true;
@@ -771,7 +779,7 @@ export default function AddTorrentScreen() {
     largestFileName: largestFile,
   });
 
-  // The "Download with" chips and the line under them, for every screen that shows them.
+  // The one-line choice and the line under it, for every screen that shows them.
   const debridStatus: DebridStatus = debridView
     ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly', blocked: null }[debridView.state] as DebridStatus
     : null;
@@ -781,6 +789,7 @@ export default function AddTorrentScreen() {
         services={usable}
         value={effChoice}
         onChange={pickChoice}
+        subtitles={sheetSubs}
         status={debridStatus}
         service={debridView?.service ?? chosenService}
       />
@@ -792,7 +801,7 @@ export default function AddTorrentScreen() {
   const sendError = addError && debridView ? (
     <>
       <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
-      <Button label={debridCopy.downloadWithMaglev} variant="secondary" onPress={() => pickChoice('maglev')} />
+      <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
     </>
   ) : null;
 
@@ -953,7 +962,7 @@ export default function AddTorrentScreen() {
                 ? 'Select a file to start'
                 : debridOn
                   ? sizesKnown
-                    ? `${debridCopy.download} · ${formatBytes(selectedBytes)}`
+                    ? debridCopy.startDownload(formatBytes(selectedBytes))
                     : debridCopy.download
                   : doesntFit
                     ? 'Add paused'
@@ -998,7 +1007,7 @@ export default function AddTorrentScreen() {
         {view.state === 'fileOnly' ? (
           <>
             <Button label={debridCopy.sendTo(name)} size="lg" fullWidth disabled />
-            <Button label={debridCopy.downloadWithMaglev} variant="secondary" onPress={() => pickChoice('maglev')} />
+            <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
           </>
         ) : null}
         {view.state === 'blocked' ? (
@@ -1025,7 +1034,7 @@ export default function AddTorrentScreen() {
                   disabled={sending}
                   onPress={() => void sendDebrid(sourceRef.current, view.service, true)}
                 />
-                <Button label={debridCopy.downloadWithMaglev} variant="secondary" disabled={sending} onPress={() => pickChoice('maglev')} />
+                <Button label={debridCopy.downloadDirectly} variant="secondary" disabled={sending} onPress={() => pickChoice('maglev')} />
               </View>
             </View>
           </Card>

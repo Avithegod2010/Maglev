@@ -625,7 +625,7 @@ class QuickShareActivity : Activity() {
                 when {
                     out.ok -> { toast(ShareDebrid.sendingText(service)); finish() }
                     out.duplicate -> { toast(QuickShareText.ALREADY_IN); finish() }
-                    // The service said no (signed out, plan, network): Add torrent explains it and offers this phone.
+                    // The service said no (signed out, plan, network): Add torrent explains it and offers Download directly.
                     else -> openMaglev(null)
                 }
             }

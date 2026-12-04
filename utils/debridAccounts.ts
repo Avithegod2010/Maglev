@@ -33,6 +33,11 @@ export function planText(a: Pick<DebridAccount, 'plan' | 'premiumUntil' | 'isTri
   return null;
 }
 
+/** A service's line in the picker sheet: "Connected · Free plan". */
+export function sheetSubtitle(a: DebridAccount): string {
+  return ['Connected', planText(a)].filter(Boolean).join(' · ');
+}
+
 /** The subtitle of a service's row. */
 export function serviceSubtitle(a: DebridAccount): { text: string; danger: boolean } {
   if (!a.connected) return { text: copy.notConnected, danger: false };
@@ -40,8 +45,9 @@ export function serviceSubtitle(a: DebridAccount): { text: string; danger: boole
   return { text: copy.connectedAs(a.name, planText(a)), danger: false };
 }
 
-/** The value on the Settings row: "Off", "TorBox", "TorBox, AllDebrid", or "Sign in again" when an account is marked bad. */
-export function hubValue(accounts: readonly DebridAccount[]): string {
+/** The value on the Settings row: "Off" (switch off or nothing connected), "TorBox", "TorBox, AllDebrid", or "Sign in again" when an account is marked bad. */
+export function hubValue(accounts: readonly DebridAccount[], enabled = true): string {
+  if (!enabled) return copy.hubOff;
   const on = accounts.filter((a) => a.connected);
   if (on.some((a) => a.state === 'sign_in')) return copy.hubSignIn;
   return on.length ? on.map((a) => DEBRID_NAMES[a.service]).join(', ') : copy.hubOff;
