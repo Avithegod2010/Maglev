@@ -4,10 +4,13 @@ import com.maglev.engine.storage.StreamMuxer
 import java.io.File
 
 /**
- * How the extracted sound is converted (`audio_convert` in the download's snapshot). Only MP3 exists. [kbps] 0 means
- * variable bit rate at about 190 kbps; [coverPath] is a picture file in app storage, empty for none.
+ * How the extracted sound is converted (`audio_convert` in the download's snapshot). [format] is `mp3` (decoded and
+ * encoded again) or `opus` (the Opus packets rewrapped into an Ogg Opus file as they are). [kbps] is for MP3 only: 0
+ * means variable bit rate, otherwise a constant one; it is 0 for Opus. [coverPath] is a picture file in app storage,
+ * empty for none.
  */
 internal data class AudioConvert(
+    val format: String,
     val kbps: Int,
     val title: String,
     val artist: String,
@@ -17,8 +20,10 @@ internal data class AudioConvert(
         /** Reads the snapshot's `audio_convert` map. Null when the download keeps the site's sound as it is. */
         fun from(raw: Any?): AudioConvert? {
             val m = raw as? Map<*, *> ?: return null
-            if (m["format"] != "mp3") return null
+            val format = m["format"] as? String
+            if (format != "mp3" && format != "opus") return null
             return AudioConvert(
+                format = format,
                 kbps = (m["kbps"] as? Number)?.toInt() ?: 0,
                 title = m["title"] as? String ?: "",
                 artist = m["artist"] as? String ?: "",
@@ -144,7 +149,11 @@ internal object MuxRunner {
             message = e.message
         } catch (_: Throwable) {
             // Anything the platform threw: plain words for the person, the detail was logged where it happened.
-            message = if (job.convert != null) com.maglev.engine.storage.Mp3Route.FAILED else StreamMuxer.failedMessage(job.extractAudio)
+            message = when (job.convert?.format) {
+                "mp3" -> com.maglev.engine.storage.Mp3Route.FAILED
+                "opus" -> com.maglev.engine.storage.OpusRoute.FAILED
+                else -> StreamMuxer.failedMessage(job.extractAudio)
+            }
         }
         val told = finish(job.id, ok, message ?: "")
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED

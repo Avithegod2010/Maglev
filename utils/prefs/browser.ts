@@ -7,9 +7,13 @@ import { kvGet, kvSet } from './kv.ts';
 import { SEARCH_ENGINES, type SearchEngine } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
+import {
+  AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
+} from '../audioLadder.ts';
 
 export { toBrowserUrl, SEARCH_ENGINES } from '../browserUrl.ts';
 export type { SearchEngine, BrowserTarget } from '../browserUrl.ts';
+export type { AudioFormatPref, AudioQualityPref, Mp3BitratePref } from '../audioLadder.ts';
 
 /** The address of the one list Maglev used before 1.4 (StevenBlack). Read only to move old settings over. */
 export const DEFAULT_BLOCKLIST_URL = STEVENBLACK_URL;
@@ -68,6 +72,12 @@ export interface BrowserPrefs {
   videoType: VideoType;
   /** The sound track for video links: the original, or the phone's language when the video has it. */
   soundLanguage: SoundLanguage;
+  /** Audio downloads: the highest sound rate taken, or the best or the smallest. Read like the video quality. */
+  audioQuality: AudioQualityPref;
+  /** The file an Audio download makes. Best quality takes the best sound the site has; a missing or unknown value reads as it. */
+  audioFormat: AudioFormatPref;
+  /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
+  mp3Bitrate: Mp3BitratePref;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -129,6 +139,9 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     streamQuality: '1080',
     videoType: 'video',
     soundLanguage: 'original',
+    audioQuality: 'best',
+    audioFormat: 'best',
+    mp3Bitrate: 'variable',
     blockThirdPartyCookies: true,
     httpsFirst: true,
   };
@@ -176,6 +189,9 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     streamQuality: (STREAM_QUALITIES as readonly unknown[]).includes(o.streamQuality) ? (o.streamQuality as StreamQuality) : d.streamQuality,
     videoType: (VIDEO_TYPES as readonly unknown[]).includes(o.videoType) ? (o.videoType as VideoType) : d.videoType,
     soundLanguage: (SOUND_LANGUAGES as readonly unknown[]).includes(o.soundLanguage) ? (o.soundLanguage as SoundLanguage) : d.soundLanguage,
+    audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
+    audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
+    mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
   };

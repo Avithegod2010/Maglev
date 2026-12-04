@@ -40,8 +40,12 @@ internal object Mp3Converter {
     /** A decoder that hands out nothing for this long has stalled; the conversion fails instead of hanging for ever. */
     private const val STALL_MS = 30_000L
 
-    /** Decode progress stops here; 1000 is reported by the caller once the file is durably in place and renamed. */
-    private const val DECODE_PERMILLE_CAP = 990
+    /**
+     * Decode and encode progress stops here. The rest of the bar belongs to the steps after it (copying the file out of
+     * app storage and flushing it, which [Mp3Route] reports), so the percent keeps rising until the file is in place;
+     * 1000 is reported by the caller once it is renamed.
+     */
+    const val DECODE_PERMILLE_CAP = 900
 
     /** The replies of `nativeMp3Open` (negative) and of `nativeMp3Encode` / `nativeMp3Finish` (not 0). */
     private const val NATIVE_NO_SPACE = 1
@@ -55,7 +59,7 @@ internal object Mp3Converter {
     class Cancelled : RuntimeException("conversion cancelled")
 
     /**
-     * What to make: [kbps] 0 is variable bit rate (about 190 kbps, "Normal"), otherwise constant ("Small" is 128). [cover]
+     * What to make: [kbps] 0 is variable bit rate (about 190 kbps on music), otherwise a constant rate of that many kbps (96, 128, 192, 256, 320). [cover]
      * is the picture as a JPEG already sized for a tag (see [prepareCover]), empty for none.
      */
     class Spec(val kbps: Int, val title: String, val artist: String, val cover: ByteArray)
@@ -180,11 +184,12 @@ internal object Mp3Converter {
                             if (r == NATIVE_NO_SPACE) throw StreamMuxer.MuxException(STORAGE_FULL)
                             if (r != 0) throw StreamMuxer.MuxException(FAILED)
                         }
-                        val p = when {
+                        val share = when {
                             durationUs > 0 && info.presentationTimeUs >= 0 -> (info.presentationTimeUs * 1000 / durationUs).toInt()
                             sourceBytes > 0 -> (bytesRead * 1000 / sourceBytes).toInt()
                             else -> -1
-                        }.coerceIn(-1, DECODE_PERMILLE_CAP)
+                        }
+                        val p = (if (share < 0) -1 else share * DECODE_PERMILLE_CAP / 1000).coerceIn(-1, DECODE_PERMILLE_CAP)
                         if (p >= 0 && p != lastPermille) {
                             lastPermille = p
                             onProgress(p)

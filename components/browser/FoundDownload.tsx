@@ -189,6 +189,9 @@ export function FoundDownloadSheet({
     };
   }, [target, sortEnabled, sortFolders, sub, effectiveName]);
 
+  // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
+  // file was tapped changed the hook count between renders, which React treats as a crash.
+  const root = useSaveRoot();
   if (!t) return null;
   const offerRelink = relink != null && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
 
@@ -229,7 +232,6 @@ export function FoundDownloadSheet({
 
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size) : null;
   const adding = phase === 'adding';
-  const root = useSaveRoot();
   const folder = sub != null && root ? saveFolder(root, sub) : null;
   const folderMissing = sub != null && folder == null;
 

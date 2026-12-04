@@ -1,19 +1,12 @@
 import { sizeLabel } from '../constants/format.ts';
+import type { AudioFormatPref } from './audioLadder.ts';
 import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
 /** What one download is: the picture and sound, or the sound alone. */
 export type DownloadMode = 'video' | 'audio';
 
-/** The file an Audio download makes: the site's own sound as M4A, or an MP3 made from it. */
-export type AudioFormat = 'm4a' | 'mp3';
-
-/** MP3 quality. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
+/** The old two-tier MP3 quality, kept only for the estimate and the line below when no fixed bitrate is given. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
 export type Mp3Quality = 'normal' | 'small';
-
-/** The `mp3Bitrate` the engine takes for a quality: 0 is Normal (variable, V2), 128 is Small (variable, V5; a tier name, not a constant rate). */
-export function mp3Bitrate(q: Mp3Quality): number {
-  return q === 'small' ? 128 : 0;
-}
 
 /** About how big the MP3 comes out, from the length of the video. Null when the length is unknown. */
 export function mp3EstBytes(q: Mp3Quality, durationSec: number | null): number | null {
@@ -70,9 +63,18 @@ export function youllGet(p: {
   subtitleCount: number;
   /** Audio only: MP3 and its quality, when the sound is saved as MP3. */
   mp3?: Mp3Quality | null;
+  /**
+   * Audio only, from the sound ladder: the format, the rate text ("160 kbps", "Variable", "Lossless", or null when
+   * unknown) and, for Original, the file's container ("WebM"). Replaces the M4A/MP3 wording above.
+   */
+  audio?: { format: AudioFormatPref; rate: string | null; container?: string | null };
 }): string {
   const parts: string[] = [];
-  if (p.mode === 'audio' && p.mp3) {
+  if (p.mode === 'audio' && p.audio) {
+    const { format, rate, container } = p.audio;
+    parts.push(format === 'original' ? `Original audio${container ? ` (${container})` : ''}` : `${AUDIO_FORMAT_NAME[format]} audio`);
+    if (rate) parts.push(rate);
+  } else if (p.mode === 'audio' && p.mp3) {
     parts.push('MP3 audio', `${p.mp3 === 'small' ? 'Small' : 'Normal'} quality`);
   } else if (p.mode === 'audio') {
     parts.push('M4A audio');
@@ -84,9 +86,19 @@ export function youllGet(p: {
   }
   const est = p.picked.estBytes;
   // M4A taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
-  const takenOut = p.mode === 'audio' && !p.mp3 && p.picked.extractAudio === true;
+  const converted = p.audio ? p.audio.format === 'mp3' || p.audio.format === 'opus' : !!p.mp3;
+  const takenOut = p.mode === 'audio' && !converted && p.picked.extractAudio === true;
   const size = !est ? 'size unknown' : takenOut ? `downloads ${sizeLabel(est, false)}` : sizeLabel(est, p.picked.sizeExact);
   return `${parts.join(', ')} · ${size}`;
+}
+
+const AUDIO_FORMAT_NAME: Record<AudioFormatPref, string> = { best: 'Best', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
+
+const CONTAINER_NAME: Record<string, string> = { webm: 'WebM', m4a: 'M4A', mp4: 'M4A', mp3: 'MP3', opus: 'Opus', ogg: 'Ogg', flac: 'FLAC', wav: 'WAV' };
+
+/** The name of a file extension for the "Original audio (WebM)" line; the extension in capitals when unknown. */
+export function containerName(ext: string): string {
+  return CONTAINER_NAME[ext.toLowerCase()] ?? ext.toUpperCase();
 }
 
 /** The Audio card's title when the sound is saved as MP3: the MP3's estimate with "~", or "—" when the length is unknown. */
@@ -130,11 +142,6 @@ export const OPTIONS_COPY = {
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',
   audioFormat: 'Format',
-  audioFormatBody: 'MP3 plays everywhere. It takes a little longer and loses a little quality.',
-  mp3Quality: 'MP3 quality',
-  mp3QualityBody: 'Normal adapts to the sound, up to about 190 kbps. Small adapts too, at about 130 kbps, so it\'s always the smaller file.',
-  mp3Normal: 'Normal',
-  mp3Small: 'Small',
   subtitles: 'Subtitles',
   saveSubtitles: 'Save subtitles',
   saveSubtitlesBody: 'Saved as a separate file next to the video.',

@@ -32,6 +32,10 @@ object VideoSiteInfo {
     data class Info(val title: String, val id: String, val site: String, val thumbnail: String?, val durationSec: Double?, val options: List<Option>,
         /** "German" when the video has more than one sound track and this one is the track the rows use; else null. As the Download options "You'll get" line names it. */
         val soundName: String? = null,
+        /** The channel or uploader, written into an Opus or MP3 as its artist. Null when the site gave none. */
+        val uploader: String? = null,
+        /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
+        val audioSources: List<AudioLadder.Source> = emptyList(),
     )
 
     const val MAX_QUALITIES = 8
@@ -207,6 +211,64 @@ object VideoSiteInfo {
         return page.isNullOrEmpty() || isListed(page)
     }
 
+    /** The codec of a sound-only format as the ladder names it; null for one Maglev doesn't save. As `audioCodecOf` in utils/videoSites.ts. */
+    private fun audioCodecOf(f: JSONObject): String? {
+        val ac = (str(f, "acodec") ?: "").trim().lowercase()
+        val ext = (str(f, "ext") ?: "").lowercase()
+        return when {
+            ac == "opus" -> "opus"
+            ac.startsWith("mp4a") || ac.startsWith("aac") -> "aac"
+            ac == "mp3" -> "mp3"
+            ac == "flac" -> "flac"
+            ac.startsWith("pcm") || ext == "wav" -> "wav"
+            ac.isEmpty() && ext == "m4a" -> "aac"
+            else -> null
+        }
+    }
+
+    private fun kbpsOf(f: JSONObject): Int? = (num(f, "abr") ?: num(f, "tbr"))?.let { Math.round(it).toInt() }
+
+    private val SOURCE_EXT = mapOf("opus" to "opus", "aac" to "m4a", "mp3" to "mp3", "flac" to "flac", "wav" to "wav")
+
+    private fun audioSource(c: Cand, codec: String, duration: Double?): AudioLadder.Source {
+        val kbps = kbpsOf(c.f)
+        val listed = sizeOf(c.f)
+        val est = listed ?: if (kbps != null && duration != null) Math.round(kbps * 1000 * duration / 8) else null
+        return AudioLadder.Source(
+            str(c.f, "format_id") ?: "audio-${c.index}", codec, kbps, str(c.f, "ext")?.ifEmpty { null } ?: SOURCE_EXT.getValue(codec), est,
+            listed != null && isExactSize(c.f), part(c.f), null,
+        )
+    }
+
+    /**
+     * The sound ladder's sources, as `audioSourcesOf` in utils/videoSites.ts: every sound-only plain file of the track the
+     * rows use ([trackKey]; the original when that track has none here), any saved codec, no `-drc` copies, no locked file,
+     * stereo when the track has any. With no plain file, a site that only streams gives its AAC playlists.
+     */
+    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, trackKey: String?, duration: Double?, description: (Cand) -> Boolean, keyOf: (Cand) -> String): List<AudioLadder.Source> {
+        val plain = all.filter {
+            kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) != null
+        }
+        if (plain.isEmpty()) {
+            return streams.filter { kindOf(it.f) == Kind.AUDIO && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }.map { c ->
+                AudioLadder.Source(
+                    str(c.f, "format_id") ?: "audio-${c.index}", "aac", kbpsOf(c.f), "m4a", streamSizeOf(c.f, duration), false, streamPart(c.f), streamKindOf(c.f),
+                )
+            }
+        }
+        val ranked = plain.any { rankOf(it) != null }
+        val groupOf = { c: Cand -> if (ranked) keyOf(c) else "default" }
+        var key = trackKey
+        if (key == null || plain.none { groupOf(it) == key }) {
+            val top = plain.mapNotNull { rankOf(it) }.maxOrNull()
+            val lead = plain.filter { top == null || rankOf(it) == top }
+            key = groupOf(lead.firstOrNull { !description(it) } ?: lead.first())
+        }
+        val track = plain.filter { groupOf(it) == key }
+        val stereo = track.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
+        return (if (stereo.isNotEmpty()) stereo else track).map { audioSource(it, audioCodecOf(it.f)!!, duration) }
+    }
+
     /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
      * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
@@ -345,8 +407,11 @@ object VideoSiteInfo {
         } else {
             null
         }
+        val chosenKey = chosenLead?.let { if (ranked) trackKey(it) else "default" }
         return Info(
             (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
+            str(r, "uploader")?.trim()?.ifEmpty { null },
+            audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
         )
     }
 

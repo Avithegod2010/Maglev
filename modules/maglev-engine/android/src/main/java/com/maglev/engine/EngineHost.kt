@@ -38,6 +38,7 @@ import com.maglev.engine.storage.MediaScanPaths
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.storage.Mp3Converter
 import com.maglev.engine.storage.Mp3Route
+import com.maglev.engine.storage.OpusRoute
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -1086,7 +1087,8 @@ object EngineHost {
                 null
             }
         }
-        val tree = StorageManager.customUri(c) ?: return null
+        // A copy is looked up in the folder it was saved in, which may not be the folder picked now.
+        val tree = (if (key != null) StorageManager.copiedFilesTree(c, key) else null) ?: StorageManager.customUri(c) ?: return null
         val parsed = Uri.parse(tree)
         val candidates = if (key != null) safRelCandidates(c, key, rel, sortedInto) else listOf(rel)
         for (cand in candidates) {
@@ -1426,15 +1428,15 @@ object EngineHost {
         // one that stays, so the staged copy goes. The paths must be read before the torrent is gone.
         val staged = if (!deleteFiles) stagedFilesOf(id) else null
         // Delete with files removes the copies Maglev recorded in the user's folder, and nothing else there.
-        val copies = if (deleteFiles) ctx?.let { StorageManager.copiedFiles(it, id)?.values?.toList() } else null
+        // They are removed from the folder the record names, while access to it is still held; with no known folder nothing is.
+        val copies = if (deleteFiles) ctx?.let { StorageManager.copiesToDelete(it, id) } else null
         val res = call { NativeCore.nativeDelete(id, deleteFiles) }
         if (isOk(res)) {
             val c = ctx
-            val treeStr = c?.let { StorageManager.customUri(it) }
-            if (copies != null && c != null && treeStr != null) {
-                val tree = android.net.Uri.parse(treeStr)
+            if (copies != null && c != null) {
+                val (tree, rels) = copies
                 ioScope.launch {
-                    for (rel in copies) {
+                    for (rel in rels) {
                         try { SafStorageManager.deleteFromTree(c, tree, rel) } catch (t: Throwable) { Log.w(TAG, "could not delete the copy", t) }
                     }
                 }
@@ -1548,11 +1550,12 @@ object EngineHost {
             val treeStr = StorageManager.customUri(c)
             if (treeStr != null) {
                 val tree = android.net.Uri.parse(treeStr)
-                val recorded = StorageManager.copiedFiles(c, id)
-                // Never copied: nothing of Maglev's is in the tree, and a file there with the same name is the user's.
-                val copied = recorded != null || StorageManager.wasCopied(c, id)
+                // Only a record of this folder counts (an empty one when it is for another folder).
+                val recorded = StorageManager.copiedFilesIn(c, id, treeStr)
+                // Never copied into this folder: nothing of Maglev's is in it, and a file there with the same name is the user's.
+                val copied = recorded != null || StorageManager.wasCopiedIn(c, id, treeStr)
                 for (rel in if (copied) rels else emptyList()) {
-                    val candidates = safRelCandidates(c, id, rel, sortedInto)
+                    val candidates = if (recorded != null) listOfNotNull(recorded[rel]) else safRelCandidates(c, id, rel, sortedInto)
                     val target = candidates.firstOrNull { SafStorageManager.findInTree(c, tree, it) != null }
                         ?: if (recorded != null) continue else rel
                     if (!SafStorageManager.deleteFromTree(c, tree, target)) {
@@ -2296,7 +2299,8 @@ object EngineHost {
                         }
                     },
                     convert = { src, o, spec ->
-                        if (c == null) throw StreamMuxer.MuxException(Mp3Route.FAILED)
+                        val opus = spec.format == "opus"
+                        if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
                         // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
                         // hardware decoders. The others wait here, and drop out when their download is removed.
@@ -2308,13 +2312,23 @@ object EngineHost {
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
                             )
-                            val r = Mp3Route.convert(
-                                c, job.id, src, o,
-                                Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
-                                isCancelled = { !stillWanted() },
-                                onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
-                            )
-                            Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            if (opus) {
+                                val r = OpusRoute.convert(
+                                    c, job.id, src, o,
+                                    OpusRoute.Spec(spec.title, spec.artist, cover),
+                                    isCancelled = { !stillWanted() },
+                                    onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                                )
+                                Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            } else {
+                                val r = Mp3Route.convert(
+                                    c, job.id, src, o,
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                    isCancelled = { !stillWanted() },
+                                    onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
+                                )
+                                Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                            }
                         } finally {
                             mp3Slot.release()
                         }
@@ -2342,10 +2356,10 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
-        // An MP3's cover is copied to a file of this download's own: the caller may hand over the shared thumbnail, which
-        // the list still shows after the download is gone and which another download may use too.
+        // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
+        // thumbnail, which the list still shows after the download is gone and which another download may use too.
         var ownCover: String? = null
-        if (c != null && opts["audio_format"] == "mp3") {
+        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
@@ -2696,7 +2710,8 @@ object EngineHost {
         var error: String? = null
         val copiedRels = ArrayList<String>()
         // Where an earlier run of this copy saved each file. Only those files may be skipped or replaced.
-        val earlier = StorageManager.copiedFiles(c, id) ?: emptyMap()
+        // A record made for another folder is not used here: a same-named file in this folder is the user's.
+        val earlier = StorageManager.copiedFilesIn(c, id, tree.toString()) ?: emptyMap()
         for (f in Json.list(detail["files"])) {
             val rel = f["path"] as? String ?: continue
             if (f["included"] == false) continue
@@ -2704,11 +2719,11 @@ object EngineHost {
             val destRel = if (prefix.isNotEmpty()) "$prefix/$rel" else rel
             // A file of the user's in the way gets a free name; the path written is recorded for every later reader.
             val r = SafStorageManager.copyTorrentFileIntoTree(c, tree, destRel, File(folder, rel), earlier[rel]) {
-                StorageManager.recordCopiedFile(c, id, rel, it)
+                StorageManager.recordCopiedFile(c, id, rel, it, tree.toString())
             }
             if (r.error != null) { error = r.error; break }
             val written = r.writtenRel ?: destRel
-            StorageManager.recordCopiedFile(c, id, rel, written)
+            StorageManager.recordCopiedFile(c, id, rel, written, tree.toString())
             copiedRels.add(written)
         }
         if (cancelledCopies.remove(id)) return // deleted while copying
@@ -2829,19 +2844,20 @@ object EngineHost {
         return Triple(folder, rel, sortedInto)
     }
 
-    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String, String?, Boolean) -> String?): Map<String, Any?> {
+    private fun fileAction(id: String, fileIndex: Int, act: (Context, String, String, String?, Boolean, String?) -> String?): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val loc = fileLocation(id, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
         // With a record the tree path is exactly where the copy saved it; without one, the older name guesses apply.
         val recorded = StorageManager.copiedFiles(c, id)
         val sortedRel = if (recorded != null) recorded[loc.second]
             else safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
-        val err = act(c, loc.first, loc.second, sortedRel, recorded != null)
+        // Open and Share only read, so a record without a folder is still used (in the current one); a record with one is read there.
+        val err = act(c, loc.first, loc.second, sortedRel, recorded != null, StorageManager.copiedFilesTree(c, id))
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
-    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact -> FileActions.openFile(c, f, r, alt, exact) }
-    fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact -> FileActions.shareFile(c, f, r, alt, exact) }
+    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.openFile(c, f, r, alt, exact, tree) }
+    fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as
