@@ -624,6 +624,32 @@ fn a_trusted_scriptlet_runs_only_from_a_trusted_list() {
 }
 
 #[test]
+fn a_catalog_list_is_never_trusted_even_when_marked() {
+    let spec = |id: &str, trusted: bool| ListSpec {
+        id: id.into(),
+        path: String::new(),
+        format: "standard".into(),
+        trusted,
+    };
+    let specs = [
+        spec("ubo-filters", true),
+        spec("ubo:ublock-experimental", true),
+        spec("ubo:urlhaus-1", false),
+        spec("custom-1234abcd", false),
+    ];
+    assert_eq!(trusted_ids(&specs), vec!["ubo-filters"]);
+
+    // And the scriptlet itself: a catalog list that claimed trust still doesn't get the privileged one.
+    let text = "example.com##+js(trusted-thing)\n";
+    let mut privileged = js("trusted-thing.js", "window.__t = 1;");
+    privileged.permission = TRUSTED;
+    let ids = trusted_ids(&specs[1..2]);
+    let mut e = compile_texts_trusted(&[("ubo:ublock-experimental", text, "standard")], &ids);
+    e.use_resources([privileged]);
+    assert!(cosmetic_with(&e, "https://example.com/").script.is_empty());
+}
+
+#[test]
 fn an_unprivileged_scriptlet_runs_from_any_list() {
     let mut e = compile_texts(&[("mine", "example.com##+js(plain)\n", "standard")]);
     e.use_resources([js("plain.js", "window.__p = 1;")]);

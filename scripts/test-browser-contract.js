@@ -244,6 +244,13 @@ check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s 
   const ids = [...trusted[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort().join(',');
   assert(ids === ['ubo-badware', 'ubo-filters', 'ubo-privacy', 'ubo-quick-fixes', 'ubo-unbreak'].join(','), `only the five uBO lists are trusted, got ${ids}`);
   assert(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`).includes('"trusted", id in FilterCatalog.trustedIds'), 'compile marks them');
+  // A list from uBlock Origin's catalog (a `ubo:` id) is downloaded on the phone and is never trusted.
+  assert(!ids.includes('ubo:'), 'no catalog id is trusted');
+  assert(/fun isTrusted\(id: String\): Boolean = id in trustedIds/.test(catalog), 'trust is only the fixed set');
+  assert(/CATALOG_ID = Regex\("\^ubo:\[a-z0-9_-\]\{1,64\}\$"\)/.test(catalog), 'a catalog id has the ubo: prefix and a fixed shape');
+  const rust = read('native/maglev-core/src/filters/mod.rs');
+  assert(/filter\(\|s\| s\.trusted && !s\.id\.starts_with\("ubo:"\)\)/.test(rust), 'Rust refuses trust to a ubo: id even when marked');
+  assert(read('native/maglev-core/src/filters/tests.rs').includes('a_catalog_list_is_never_trusted_even_when_marked'), 'and a Rust test holds it');
 });
 
 check("uBO's scriptlets become adblock-rust resources, pinned file by file", () => {

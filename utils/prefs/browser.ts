@@ -31,6 +31,11 @@ export interface BrowserPrefs {
   builtInApplied: string[];
   /** https addresses of hosts files added before 1.4. Each is a list under Hosts, on while its id is in filterLists. */
   customLists: string[];
+  /**
+   * Catalog lists Maglev has switched on by its own rule (the defaults, the phone's region), once each. A list here that is
+   * off in filterLists was turned off by the user and stays off: nothing switches it on again.
+   */
+  filterAutoApplied: string[];
   desktopMode: boolean;
   /** Hide video and audio under 1 MB and images under 50 KB in the found-files list. */
   hideSmallFiles: boolean;
@@ -130,6 +135,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     filterLists: [...DEFAULT_FILTER_LISTS],
     builtInApplied: [...DEFAULT_FILTER_LISTS],
     customLists: [],
+    filterAutoApplied: [],
     desktopMode: false,
     hideSmallFiles: true,
     searchEngine: 'duckduckgo',
@@ -201,6 +207,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     filterLists: lists.filterLists,
     builtInApplied: [...new Set(builtInApplied)],
     customLists: lists.customLists,
+    filterAutoApplied: [...new Set(strings(o.filterAutoApplied))],
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
     // A selection that names a removed or broken custom engine falls back to DuckDuckGo.
