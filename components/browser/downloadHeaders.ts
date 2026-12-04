@@ -16,6 +16,8 @@ export interface HeaderMap {
   Cookies?: { host: string; cookie: string }[];
   Referer?: string;
   Origin?: string;
+  /** The page's origin for a direct file: never sent first, only on the engine's one retry after a refusal. */
+  RetryOrigin?: string;
   'User-Agent'?: string;
 }
 
@@ -32,7 +34,9 @@ export function originOf(url: string): string {
  *
  * `Origin` is left out unless `stream` is set. A browser does not send it on a plain media or file request, and a
  * server that sees it there may refuse the request as a cross-site fetch. A stream's playlist, key and segment
- * requests are script fetches in the page's own player, which always send it, and some hosts check it.
+ * requests are script fetches in the page's own player, which always send it, and some hosts check it. A direct file
+ * hands the same value over as `RetryOrigin` instead: the engine keeps it off the first request and sends it once
+ * when the server refuses with 400, 401 or 403, so a host that insists on Origin still serves the file.
  */
 export async function buildDownloadHeaders(
   t: HeaderTarget,
@@ -58,9 +62,10 @@ export async function buildDownloadHeaders(
   const referer = t.referer || t.pageUrl;
   if (referer) {
     headers.Referer = referer;
-    if (opts.stream) {
-      const origin = originOf(referer);
-      if (origin) headers.Origin = origin;
+    const origin = originOf(referer);
+    if (origin) {
+      if (opts.stream) headers.Origin = origin;
+      else headers.RetryOrigin = origin;
     }
   }
   if (t.userAgent) headers['User-Agent'] = t.userAgent;
