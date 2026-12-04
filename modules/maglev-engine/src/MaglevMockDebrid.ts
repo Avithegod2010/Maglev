@@ -233,7 +233,7 @@ export class MockDebrid {
     return { ok: true, jobId: id };
   }
 
-  action(jobId: string, action: DebridJobAction): EngineResult {
+  action(jobId: string, action: DebridJobAction): EngineResult<{ magnet?: string }> {
     const j = this.jobs.get(jobId);
     if (!j) return fail('NOT_FOUND', "That transfer isn't in your list");
     const stuck = () => fail('INVALID_STATE', "This transfer can't do that right now");
@@ -258,6 +258,12 @@ export class MockDebrid {
         j.error = null;
         j.phase = 'checking';
         break;
+      case 'forget':
+        if (!this.isOver(j.phase)) return stuck();
+        this.jobs.delete(jobId);
+        break;
+      case 'magnet':
+        return { ok: true, magnet: j.source };
       default:
         return fail('INVALID_ARGUMENT', 'Unknown action');
     }
@@ -342,6 +348,7 @@ export class MockDebrid {
         error: j.error,
         retryAtMs: null,
         stillOnService: false,
+        addedByMaglev: true,
         addedAt: j.addedAt,
       }));
   }

@@ -823,12 +823,17 @@ export interface DebridJob {
   retryAtMs: number | null;
   /** A copy Maglev could not remove from the service. */
   stillOnService: boolean;
+  /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
+  addedByMaglev?: boolean;
   /** Unix seconds. */
   addedAt: number;
 }
 
-/** `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone. */
-export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend';
+/**
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
+ */
+export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';
 
 export interface AddDebridOptions {
   service: DebridService;
@@ -1383,7 +1388,7 @@ export interface MaglevEngineApi {
   debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
   /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
   addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;
-  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult>;
+  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>>;
   /** `'all'` or the keys of the files to take. */
   debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult>;
   /** Gives up on the service for this job and starts the torrent engine on the same source. */

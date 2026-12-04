@@ -162,14 +162,18 @@ impl MaglevEngine {
         Ok(json!({ "job_id": id }))
     }
 
-    pub fn debrid_job_action(&self, id: &str, action: &str) -> Result<(), EngineError> {
+    /// `magnet` answers `{ magnet }`, which is the only place a hash leaves Rust for the screen; the others answer `{}`.
+    pub fn debrid_job_action(&self, id: &str, action: &str) -> Result<Value, EngineError> {
         match action {
-            "fetch" => self.debrid.approve(id),
-            "retry" => self.debrid.retry(id),
-            "cancel" => self.debrid.cancel(id),
-            "resend" => self.debrid.resend(id),
-            _ => Err(EngineError::new(ErrorCode::InvalidArgument, "Unknown action")),
+            "fetch" => self.debrid.approve(id)?,
+            "retry" => self.debrid.retry(id)?,
+            "cancel" => self.debrid.cancel(id)?,
+            "resend" => self.debrid.resend(id)?,
+            "forget" => self.debrid.forget(id)?,
+            "magnet" => return Ok(json!({ "magnet": self.debrid.magnet(id)? })),
+            _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "Unknown action")),
         }
+        Ok(json!({}))
     }
 
     /// `files_json` is `"all"` or a list of file keys.

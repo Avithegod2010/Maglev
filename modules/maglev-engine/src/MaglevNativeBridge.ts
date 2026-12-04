@@ -925,7 +925,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     const wire = this.usingNative ? snakeizeKeys(options) : options;
     return this.route('addDebridTorrent', source, wire);
   }
-  public debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult> {
+  public debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>> {
     return this.route('debridJobAction', jobId, action);
   }
   public debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult> {

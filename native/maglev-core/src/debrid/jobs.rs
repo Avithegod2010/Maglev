@@ -214,6 +214,29 @@ fn safe_segments(path: &str) -> Vec<String> {
     path.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..").map(clean_segment).collect()
 }
 
+/// Turns the paths the user picked on the add screen (the service's `checkcached` list, or a .torrent's own list) into
+/// the file keys of the service's own list. A pick matches a file by its exact path. Assumption, not yet seen on a real
+/// account: the two lists may differ only by the torrent's folder in front, so a pick with no exact match takes the one
+/// file whose path ends with it (or that it ends with) after a "/". A pick that fits two files is left out.
+pub(crate) fn keys_for_picks(files: &[JobFile], picks: &[String]) -> Vec<String> {
+    let tail = |long: &str, short: &str| long.strip_suffix(short).map_or(false, |head| head.ends_with('/'));
+    let mut keys: Vec<String> = Vec::new();
+    for pick in picks {
+        let exact: Vec<&JobFile> = files.iter().filter(|f| &f.path == pick).collect();
+        let found = if exact.is_empty() {
+            files.iter().filter(|f| tail(&f.path, pick) || tail(pick, &f.path)).collect::<Vec<_>>()
+        } else {
+            exact
+        };
+        if let [one] = found.as_slice() {
+            if !keys.contains(&one.key) {
+                keys.push(one.key.clone());
+            }
+        }
+    }
+    keys
+}
+
 impl DebridJobs {
     pub fn load(
         dir: &Path,
@@ -469,6 +492,31 @@ impl DebridJobs {
         Ok(())
     }
 
+    /// "Remove" on a job that is over: the row leaves the list and nothing else changes (the files are the app's to
+    /// keep or delete). Housekeeping like `prune`, so it is not an action of the model.
+    pub fn forget(&self, id: &str) -> Result<(), EngineError> {
+        let mut inner = self.inner.lock();
+        match inner.jobs.get(id) {
+            None => Err(EngineError::not_found()),
+            Some(j) if !j.phase.is_over() => Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now")),
+            Some(_) => {
+                inner.jobs.remove(id);
+                self.save_locked(&inner);
+                Ok(())
+            }
+        }
+    }
+
+    /// The magnet link of a job, for "Copy magnet link".
+    pub fn magnet(&self, id: &str) -> Result<String, EngineError> {
+        let j = self.get(id).ok_or_else(EngineError::not_found)?;
+        if j.source.trim_start().to_ascii_lowercase().starts_with("magnet:") {
+            Ok(j.source)
+        } else {
+            Err(EngineError::new(ErrorCode::Unsupported, "This transfer has no magnet link"))
+        }
+    }
+
     /// "Send again" on a job whose copy is gone from the service: the same as adding the torrent anew.
     pub fn resend(&self, id: &str) -> Result<(), EngineError> {
         let ok = self
@@ -589,7 +637,7 @@ impl DebridJobs {
             .map(|f| JobFile { key: f.path.clone(), path: f.path, size: f.size, service_id: f.id })
             .collect();
         if let Some(only) = &j.only_files {
-            let keys: Vec<String> = j.files.iter().filter(|f| only.contains(&f.path)).map(|f| f.key.clone()).collect();
+            let keys = keys_for_picks(&j.files, only);
             if !keys.is_empty() {
                 j.chosen = Some(keys);
             }
@@ -1282,6 +1330,7 @@ impl DebridJobs {
                     "error": j.error.as_ref().map(|e| json!({ "code": e.code, "message": e.message })),
                     "retry_at_ms": j.retry_at_ms,
                     "still_on_service": j.still_on_service,
+                    "added_by_maglev": j.added_by_maglev,
                     "added_at": j.added_at,
                 })
             })
@@ -2061,6 +2110,37 @@ mod tests {
         r.jobs.set_token(Service::TorBox, KEY);
         r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
         assert!(std::fs::read_to_string(store::path_in(&r.dir)).unwrap().contains("dj_new"));
+    }
+
+    fn file(path: &str) -> JobFile {
+        JobFile { key: path.into(), path: path.into(), size: 1, service_id: "0".into() }
+    }
+
+    #[test]
+    fn picks_map_to_the_service_keys_by_path() {
+        let files = [file("movie/a.mkv"), file("movie/b.srt"), file("movie/extras/a.mkv")];
+        let picks = |p: &[&str]| keys_for_picks(&files, &p.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(picks(&["movie/b.srt", "movie/a.mkv"]), ["movie/b.srt", "movie/a.mkv"]);
+        // The other list had no folder in front: one file ends with it, so that is the one.
+        assert_eq!(picks(&["b.srt"]), ["movie/b.srt"]);
+        // Two files end with it: no guess.
+        assert!(picks(&["a.mkv"]).is_empty());
+        // An exact path wins over a longer one that merely ends with it.
+        assert_eq!(picks(&["movie/a.mkv"]), ["movie/a.mkv"]);
+        assert!(picks(&["nothing.txt"]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn forget_removes_only_a_job_that_is_over_and_magnet_reads_the_source() {
+        let r = rig("forget");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        assert_eq!(r.jobs.magnet(&id).unwrap(), MAGNET);
+        assert_eq!(r.jobs.forget(&id).unwrap_err().code, ErrorCode::InvalidState);
+        r.jobs.with(&id, |j, _| j.phase = Phase::Done);
+        r.jobs.forget(&id).unwrap();
+        assert!(r.jobs.snapshots(1).is_empty());
+        assert_eq!(r.jobs.forget(&id).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]
