@@ -8,6 +8,14 @@
 //! The poller (`tick`) is the only caller of the service. It never holds the lock across a call, never calls with a
 //! key Rust does not hold, and stops calling a service for good after one "bad token" answer (the key is forgotten
 //! and the job waits for "Sign in again").
+//!
+//! Lock order. `inner` is taken after any engine lock is released and before the small leaf locks of this file
+//! (`settings`, `bad`, `confirmed`, `accounts`, `service_until`, `busy`, `next_poll`, `last_refresh`, `delayed`) and
+//! the key registry; a leaf lock is never held while `inner` is taken. While `inner` is held nothing calls the `Host`
+//! (the link downloads or the torrent engine): what a host call needs is copied out, the lock is dropped, the call is
+//! made, and the lock is taken again with the job's phase checked anew. The engine, for its part, never calls into
+//! this store while it holds `meta` or any other engine lock (`list` builds the debrid part of the snapshot first).
+//! Engine → `Host` → engine locks and engine → `inner` therefore never nest the other way round.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +67,9 @@ pub trait Host: Send + Sync {
     /// before the job saved it is found this way.
     fn children_of(&self, job_id: &str) -> Vec<(String, String)>;
     fn remove_child(&self, download_id: &str, delete_files: bool);
+    /// Unties every download whose job id `keep` rejects, so it is an ordinary link download again ("Paste new link"
+    /// works) instead of waiting for a link from a job that no longer exists.
+    fn release_children(&self, keep: &dyn Fn(&str) -> bool);
     /// Start the torrent engine on the same source. Returns the torrent's id.
     fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError>;
 }
@@ -217,8 +228,11 @@ fn safe_segments(path: &str) -> Vec<String> {
 /// Turns the paths the user picked on the add screen (the service's `checkcached` list, or a .torrent's own list) into
 /// the file keys of the service's own list. A pick matches a file by its exact path. Assumption, not yet seen on a real
 /// account: the two lists may differ only by the torrent's folder in front, so a pick with no exact match takes the one
-/// file whose path ends with it (or that it ends with) after a "/". A pick that fits two files is left out.
-pub(crate) fn keys_for_picks(files: &[JobFile], picks: &[String]) -> Vec<String> {
+/// file whose path ends with it (or that it ends with) after a "/".
+///
+/// `None` when any pick fits no file or more than one (`a.mkv` against `a.mkv` and `extras/a.mkv`): the job then asks
+/// the user to choose, because downloading only the picks that matched would silently leave files out.
+pub(crate) fn keys_for_picks(files: &[JobFile], picks: &[String]) -> Option<Vec<String>> {
     let tail = |long: &str, short: &str| long.strip_suffix(short).map_or(false, |head| head.ends_with('/'));
     let mut keys: Vec<String> = Vec::new();
     for pick in picks {
@@ -228,13 +242,12 @@ pub(crate) fn keys_for_picks(files: &[JobFile], picks: &[String]) -> Vec<String>
         } else {
             exact
         };
-        if let [one] = found.as_slice() {
-            if !keys.contains(&one.key) {
-                keys.push(one.key.clone());
-            }
+        let [one] = found.as_slice() else { return None };
+        if !keys.contains(&one.key) {
+            keys.push(one.key.clone());
         }
     }
-    keys
+    (!keys.is_empty()).then_some(keys)
 }
 
 impl DebridJobs {
@@ -268,6 +281,12 @@ impl DebridJobs {
                 j.apply(Event::Connected, &pol);
             }
             jobs.insert(j.id.clone(), j);
+        }
+        // A job removed with its downloads still in the list (the app died between the two steps, or an older version
+        // forgot the job first) leaves them waiting on nothing: they become ordinary link downloads.
+        {
+            let ids: HashSet<String> = jobs.keys().cloned().collect();
+            host.release_children(&|j| ids.contains(j));
         }
         let me = Arc::new(DebridJobs {
             dir: dir.to_path_buf(),
@@ -449,29 +468,47 @@ impl DebridJobs {
     pub fn cancel(&self, id: &str) -> Result<(), EngineError> {
         let before = self.get(id).ok_or_else(EngineError::not_found)?;
         self.user_event(id, Event::Cancel)?;
+        let mut finished: HashSet<String> = HashSet::new();
         for c in &before.children {
-            if self.host.child_state(&c.download_id) != ChildState::Finished {
+            if self.host.child_state(&c.download_id) == ChildState::Finished {
+                finished.insert(c.download_id.clone());
+            } else {
                 self.host.remove_child(&c.download_id, true);
             }
         }
-        self.with(id, |j, _| j.children.retain(|c| self.host.child_state(&c.download_id) == ChildState::Finished));
+        // The states were read above, outside the lock: no host call is made while `inner` is held.
+        self.with(id, |j, _| j.children.retain(|c| finished.contains(&c.download_id)));
         Ok(())
     }
 
-    /// YouUseMaglevInstead: in one locked call the job goes to `cancelling` and the torrent engine starts on the same
-    /// source. If the engine refuses, nothing changes.
+    /// YouUseMaglevInstead: the job goes to `cancelling` and the torrent engine starts on the same source. If the
+    /// engine refuses, nothing changes.
+    ///
+    /// The engine takes its own locks to add the torrent, so the add runs with `inner` released (see the lock order
+    /// above). The phase is checked again afterwards: if the job moved on meanwhile (the service finished, say), it is
+    /// cancelled instead, because the torrent now downloads the same files and the job must not download them twice.
     pub fn hand_to_torrent(&self, id: &str) -> Result<String, EngineError> {
+        let (source, folder) = {
+            let inner = self.inner.lock();
+            let job = inner.jobs.get(id).ok_or_else(EngineError::not_found)?;
+            if !(job.phase.is_stopped() || job.phase == Phase::Cloud) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
+            }
+            (job.source.clone(), job.folder.clone())
+        };
+        let torrent = self.host.add_torrent(&source, &folder)?;
         let pol = self.policy();
-        let mut inner = self.inner.lock();
-        let job = inner.jobs.get_mut(id).ok_or_else(EngineError::not_found)?;
-        if !(job.phase.is_stopped() || job.phase == Phase::Cloud) {
-            return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
-        }
-        let torrent = self.host.add_torrent(&job.source, &job.folder)?;
-        job.apply(Event::UseMaglev, &pol);
-        let children: Vec<Child> = std::mem::take(&mut job.children);
-        self.save_locked(&inner);
-        drop(inner);
+        let children: Vec<Child> = {
+            let mut inner = self.inner.lock();
+            let mut taken = Vec::new();
+            if let Some(job) = inner.jobs.get_mut(id) {
+                if job.apply(Event::UseMaglev, &pol) || job.apply(Event::Cancel, &pol) {
+                    taken = std::mem::take(&mut job.children);
+                }
+            }
+            self.save_locked(&inner);
+            taken
+        };
         for c in children {
             self.host.remove_child(&c.download_id, true);
         }
@@ -494,17 +531,25 @@ impl DebridJobs {
 
     /// "Remove" on a job that is over: the row leaves the list and nothing else changes (the files are the app's to
     /// keep or delete). Housekeeping like `prune`, so it is not an action of the model.
+    ///
+    /// The job's downloads are untied from it right after (outside the lock), so none is left waiting for a link from a
+    /// job that is gone. If the app dies in between, `load` unties them at the next start.
     pub fn forget(&self, id: &str) -> Result<(), EngineError> {
-        let mut inner = self.inner.lock();
-        match inner.jobs.get(id) {
-            None => Err(EngineError::not_found()),
-            Some(j) if !j.phase.is_over() => Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now")),
-            Some(_) => {
-                inner.jobs.remove(id);
-                self.save_locked(&inner);
-                Ok(())
+        {
+            let mut inner = self.inner.lock();
+            match inner.jobs.get(id) {
+                None => return Err(EngineError::not_found()),
+                Some(j) if !j.phase.is_over() => {
+                    return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
+                }
+                Some(_) => {
+                    inner.jobs.remove(id);
+                    self.save_locked(&inner);
+                }
             }
         }
+        self.host.release_children(&|j| j != id);
+        Ok(())
     }
 
     /// The magnet link of a job, for "Copy magnet link".
@@ -637,10 +682,7 @@ impl DebridJobs {
             .map(|f| JobFile { key: f.path.clone(), path: f.path, size: f.size, service_id: f.id })
             .collect();
         if let Some(only) = &j.only_files {
-            let keys = keys_for_picks(&j.files, only);
-            if !keys.is_empty() {
-                j.chosen = Some(keys);
-            }
+            j.chosen = keys_for_picks(&j.files, only);
         }
     }
 
@@ -779,14 +821,22 @@ impl DebridJobs {
     /// An ended job stays a week from the moment it ended. One that still has an unfinished file, or a copy left on
     /// the service, stays until that is dealt with.
     fn prune(&self, now_secs: i64) {
+        // The children of ended jobs, read first: their states come from the host, which is never called under `inner`.
+        let ended_children: Vec<String> = {
+            let inner = self.inner.lock();
+            inner.jobs.values().filter(|j| j.phase.is_over()).flat_map(|j| j.children.iter().map(|c| c.download_id.clone())).collect()
+        };
+        let open: HashSet<String> = ended_children
+            .into_iter()
+            .filter(|d| !matches!(self.host.child_state(d), ChildState::Finished | ChildState::Gone))
+            .collect();
         let mut inner = self.inner.lock();
         let before = inner.jobs.len();
-        let host = &self.host;
         inner.jobs.retain(|_, j| {
             if !j.phase.is_over() || j.still_on_service {
                 return true;
             }
-            let open_file = j.children.iter().any(|c| !matches!(host.child_state(&c.download_id), ChildState::Finished | ChildState::Gone));
+            let open_file = j.children.iter().any(|c| open.contains(&c.download_id));
             let ended = if j.finished_at > 0 { j.finished_at } else { j.added_at.max(now_secs) };
             open_file || now_secs - ended <= 7 * 86_400
         });
@@ -798,6 +848,9 @@ impl DebridJobs {
         }
         if changed {
             self.save_locked(&inner);
+            let ids: HashSet<String> = inner.jobs.keys().cloned().collect();
+            drop(inner);
+            self.host.release_children(&|j| ids.contains(j));
         }
     }
 
@@ -1341,22 +1394,31 @@ impl DebridJobs {
     /// service's files still coming down, so the Disconnect question can say how many stay; `still_on_service` counts
     /// the copies left on the account.
     pub fn account_states(&self) -> Vec<Value> {
-        let bad = self.bad.lock();
-        let inner = self.inner.lock();
-        [Service::TorBox, Service::AllDebrid]
+        // Copied out first: `bad` is a leaf lock (never held while `inner` is taken), and the children's states come
+        // from the host, which is never called under `inner`.
+        let bad: HashSet<Service> = self.bad.lock().keys().copied().collect();
+        let per_service: Vec<(Service, Vec<String>, usize)> = {
+            let inner = self.inner.lock();
+            [Service::TorBox, Service::AllDebrid]
+                .into_iter()
+                .map(|s| {
+                    let jobs: Vec<&Job> = inner.jobs.values().filter(|j| j.service == s).collect();
+                    let kids = jobs.iter().flat_map(|j| j.children.iter().map(|c| c.download_id.clone())).collect();
+                    (s, kids, jobs.iter().filter(|j| j.still_on_service).count())
+                })
+                .collect()
+        };
+        per_service
             .into_iter()
-            .filter_map(|s| {
-                let jobs: Vec<&Job> = inner.jobs.values().filter(|j| j.service == s).collect();
-                let unfinished = jobs
+            .filter_map(|(s, kids, left)| {
+                let unfinished = kids
                     .iter()
-                    .flat_map(|j| j.children.iter())
-                    .filter(|c| !matches!(self.host.child_state(&c.download_id), ChildState::Finished | ChildState::Gone))
+                    .filter(|d| !matches!(self.host.child_state(d), ChildState::Finished | ChildState::Gone))
                     .count();
-                let left = jobs.iter().filter(|j| j.still_on_service).count();
-                if !(self.tokens.has(s) || bad.contains_key(&s) || unfinished > 0 || left > 0) {
+                if !(self.tokens.has(s) || bad.contains(&s) || unfinished > 0 || left > 0) {
                     return None;
                 }
-                let state = if bad.contains_key(&s) {
+                let state = if bad.contains(&s) {
                     "sign_in"
                 } else if self.tokens.has(s) {
                     "ok"
@@ -1370,6 +1432,14 @@ impl DebridJobs {
 
     pub fn client(&self) -> &Arc<Client> {
         &self.client
+    }
+
+    /// Puts a job in the store as it is, for the engine's tests.
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(&self, job: Job) {
+        let mut inner = self.inner.lock();
+        inner.jobs.insert(job.id.clone(), job);
+        self.save_locked(&inner);
     }
 
     pub fn retry_wait(attempt: u32) -> Duration {
@@ -1398,6 +1468,10 @@ mod tests {
         expired: Mutex<Vec<String>>,
         orphans: Mutex<Vec<(String, String, String)>>,
         refresh_error: Mutex<Option<ErrorCode>>,
+        /// Job ids of downloads, as the downloads list holds them: `release_children` clears the ones it rejects.
+        owners: Mutex<HashMap<String, String>>,
+        /// Called inside `add_torrent`, standing in for the engine's own locks.
+        on_add_torrent: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     }
 
     impl Host for FakeHost {
@@ -1428,8 +1502,14 @@ mod tests {
             self.removed.lock().push(id.to_string());
         }
         fn add_torrent(&self, source: &str, _folder: &str) -> Result<String, EngineError> {
+            if let Some(f) = self.on_add_torrent.lock().as_ref() {
+                f();
+            }
             self.torrents.lock().push(source.to_string());
             Ok("t1".into())
+        }
+        fn release_children(&self, keep: &dyn Fn(&str) -> bool) {
+            self.owners.lock().retain(|_, job| keep(job));
         }
         fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
             self.orphans.lock().iter().filter(|o| o.0 == job_id).map(|o| (o.1.clone(), o.2.clone())).collect()
@@ -2120,14 +2200,93 @@ mod tests {
     fn picks_map_to_the_service_keys_by_path() {
         let files = [file("movie/a.mkv"), file("movie/b.srt"), file("movie/extras/a.mkv")];
         let picks = |p: &[&str]| keys_for_picks(&files, &p.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(picks(&["movie/b.srt", "movie/a.mkv"]), ["movie/b.srt", "movie/a.mkv"]);
+        assert_eq!(picks(&["movie/b.srt", "movie/a.mkv"]).unwrap(), ["movie/b.srt", "movie/a.mkv"]);
         // The other list had no folder in front: one file ends with it, so that is the one.
-        assert_eq!(picks(&["b.srt"]), ["movie/b.srt"]);
+        assert_eq!(picks(&["b.srt"]).unwrap(), ["movie/b.srt"]);
         // Two files end with it: no guess.
-        assert!(picks(&["a.mkv"]).is_empty());
+        assert_eq!(picks(&["a.mkv"]), None);
         // An exact path wins over a longer one that merely ends with it.
-        assert_eq!(picks(&["movie/a.mkv"]), ["movie/a.mkv"]);
-        assert!(picks(&["nothing.txt"]).is_empty());
+        assert_eq!(picks(&["movie/a.mkv"]).unwrap(), ["movie/a.mkv"]);
+        assert_eq!(picks(&["nothing.txt"]), None);
+    }
+
+    // One pick that fits two files, or none, sends the whole choice back to the user: never a silent subset.
+    #[test]
+    fn one_unclear_pick_drops_the_whole_choice() {
+        let files = [file("movie/a.mkv"), file("movie/b.srt"), file("movie/extras/a.mkv")];
+        let picks = |p: &[&str]| keys_for_picks(&files, &p.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(picks(&["b.srt", "a.mkv"]), None);
+        assert_eq!(picks(&["movie/b.srt", "gone.nfo"]), None);
+        assert_eq!(picks(&[]), None);
+
+        let mut j = Job::new("dj_1".into(), Service::TorBox, MAGNET.into(), HASH.into(), 100);
+        j.only_files = Some(vec!["b.srt".into(), "a.mkv".into()]);
+        let sf = |p: &str| ServiceFile { id: "0".into(), path: p.into(), size: 1 };
+        DebridJobs::set_files(&mut j, vec![sf("movie/a.mkv"), sf("movie/b.srt"), sf("movie/extras/a.mkv")], "movie", 3);
+        assert_eq!(j.chosen, None);
+        assert!(j.needs_choice(), "the job stops at Choose files");
+        j.only_files = Some(vec!["b.srt".into()]);
+        DebridJobs::set_files(&mut j, vec![sf("movie/a.mkv"), sf("movie/b.srt"), sf("movie/extras/a.mkv")], "movie", 3);
+        assert_eq!(j.chosen, Some(vec!["movie/b.srt".to_string()]));
+    }
+
+    // A job that is forgotten unties its downloads at once; one forgotten by a run that died before that is untied at
+    // the next start.
+    #[tokio::test]
+    async fn forgetting_a_job_unties_its_downloads() {
+        let d = tmp("forget_children");
+        let r = rig_in(d.clone(), Settings::default());
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.host.owners.lock().insert("dl_1".into(), id.clone());
+        r.host.owners.lock().insert("dl_9".into(), "dj_other".into());
+        r.jobs.with(&id, |j, _| j.phase = Phase::Done);
+        r.jobs.forget(&id).unwrap();
+        assert!(!r.host.owners.lock().contains_key("dl_1"));
+
+        // At load: "dj_other" is not in the store, so its download is untied too.
+        let host = Arc::new(FakeHost::default());
+        host.owners.lock().insert("dl_9".into(), "dj_other".into());
+        let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
+        let net = Arc::new(Fake::default());
+        let _jobs = DebridJobs::load(&d, &d.join("dl"), host.clone(), Arc::new(Client::new(net)), tokens, Settings::default(), 100);
+        assert!(host.owners.lock().is_empty());
+    }
+
+    // The torrent engine's add takes the engine's locks, and the engine's snapshot reads the jobs: the add must run
+    // with the job store unlocked, or the two deadlock. A snapshot taken from inside the add proves it.
+    #[tokio::test]
+    async fn handing_to_the_torrent_engine_holds_no_job_lock() {
+        let r = rig("hand_unlocked");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Ask);
+        let jobs = Arc::downgrade(&r.jobs);
+        *r.host.on_add_torrent.lock() = Some(Box::new(move || {
+            let j = jobs.upgrade().unwrap();
+            assert!(j.inner.try_lock().is_some(), "add_torrent ran with the job store locked");
+            let _ = j.snapshots(1);
+            let _ = j.account_states();
+        }));
+        r.jobs.hand_to_torrent(&id).unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Cancelling);
+    }
+
+    // The job moved on while the torrent engine added the torrent: the job is cancelled, so the files never come down
+    // twice.
+    #[tokio::test]
+    async fn a_job_that_moved_on_during_the_hand_over_is_cancelled() {
+        let r = rig("hand_moved");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| j.phase = Phase::Cloud);
+        let jobs = Arc::downgrade(&r.jobs);
+        let jid = id.clone();
+        *r.host.on_add_torrent.lock() = Some(Box::new(move || {
+            jobs.upgrade().unwrap().with(&jid, |j, _| j.phase = Phase::Ready);
+        }));
+        r.jobs.hand_to_torrent(&id).unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Cancelling);
     }
 
     #[tokio::test]

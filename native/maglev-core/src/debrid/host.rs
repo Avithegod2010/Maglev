@@ -84,6 +84,10 @@ impl Host for EngineHost {
         let _ = self.downloads.remove(download_id, delete_files);
     }
 
+    fn release_children(&self, keep: &dyn Fn(&str) -> bool) {
+        self.downloads.release_debrid_children(keep);
+    }
+
     fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError> {
         let engine = self.engine.get().and_then(Weak::upgrade).ok_or_else(EngineError::not_initialized)?;
         let opts = json!({ "output_folder": folder }).to_string();

@@ -2044,6 +2044,29 @@ impl Downloads {
         out
     }
 
+    /// Unties downloads from debrid jobs that no longer exist: every download whose job id `keep` rejects. Such a
+    /// download would otherwise wait for a fresh link that no job will ever fetch, with "Paste new link" hidden. Once
+    /// untied it is an ordinary link download; its link stays secret (never saved or logged in full). Returns how many
+    /// changed.
+    pub fn release_debrid_children(&self, keep: &dyn Fn(&str) -> bool) -> usize {
+        let n = {
+            let mut inner = self.inner.lock();
+            let mut n = 0;
+            for r in inner.records.values_mut() {
+                if r.debrid_job_id.as_deref().map(|j| !keep(j)).unwrap_or(false) {
+                    r.debrid_job_id = None;
+                    r.file_key = None;
+                    n += 1;
+                }
+            }
+            n
+        };
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
     pub fn network_blocked(&self) -> bool {
         blocks_network(&self.blocked.lock())
     }
@@ -4816,6 +4839,25 @@ mod tests {
         put(&d, "dl_3", State::Queued, |_| {});
         assert_eq!(d.children_of_job("dj_1"), vec![("dl_1".to_string(), "a.mkv".to_string())]);
         assert!(d.children_of_job("dj_9").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_whose_job_is_gone_becomes_an_ordinary_download() {
+        let (rt, dir) = (rt(), tmp("child_release"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+            r.secret_link = true;
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        assert_eq!(d.release_debrid_children(&|j| j == "dj_2"), 1);
+        assert!(d.children_of_job("dj_1").is_empty());
+        assert_eq!(d.children_of_job("dj_2").len(), 1);
+        let rec = d.inner.lock().records.get("dl_1").cloned().unwrap();
+        assert!(rec.debrid_job_id.is_none() && rec.file_key.is_none());
+        assert!(rec.secret_link, "the link stays secret");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
