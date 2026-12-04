@@ -2,7 +2,7 @@
  * Pure rules for the "Download with" choice on Add torrent: which choice a screen starts on, what a service's answer
  * means, and how its file list becomes the screen's own. No React and no engine calls, so the rules read in one place.
  */
-import type { DebridCheck, DebridDownloadWith, DebridService, Metadata } from 'maglev-engine';
+import type { DebridAccount, DebridCheck, DebridDownloadWith, DebridService, Metadata } from 'maglev-engine';
 import { DEBRID_NAMES } from './debridCopy.ts';
 
 /** What the user picked: Maglev or a service. */
@@ -17,11 +17,36 @@ export function startingChoice(setting: DebridDownloadWith, usable: readonly Deb
 }
 
 /**
- * True when the app may ask peers about a magnet before the user picked a service. False while the setting names a
- * connected service: Search's background read and a shared magnet must wait for Add torrent.
+ * The service the saved default names when it can't be used right now: its account is connected but signed out, or the
+ * accounts could not be read at all. Then nothing may quietly fall back to peers: Add torrent says why and waits for a
+ * tap. A service the user disconnected is not one of these: the setting is left over, and this phone is the choice (as
+ * on the Quick Share card). `shown` is the services the app offers.
  */
-export function peerReadAllowed(setting: DebridDownloadWith, usable: readonly DebridService[]): boolean {
-  return startingChoice(setting, usable) === 'maglev';
+export function unusableDefault(
+  setting: DebridDownloadWith,
+  accounts: readonly Pick<DebridAccount, 'service' | 'connected' | 'state'>[],
+  readFailed: boolean,
+  shown: readonly DebridService[],
+): DebridService | null {
+  if (setting === 'maglev' || !shown.includes(setting)) return null;
+  if (readFailed) return setting;
+  const a = accounts.find((x) => x.service === setting);
+  if (!a || !a.connected) return null;
+  return a.state === 'ok' ? null : setting;
+}
+
+/**
+ * True when the app may ask peers about a magnet before the user picked a service. False until the accounts are known
+ * (`loaded`), while the setting names a usable service, and while it names one that can't be used now (`blocked`, see
+ * `unusableDefault`): Search's background read and a shared magnet wait for Add torrent.
+ */
+export function peerReadAllowed(
+  setting: DebridDownloadWith,
+  usable: readonly DebridService[],
+  blocked: DebridService | null = null,
+  loaded = true,
+): boolean {
+  return loaded && blocked === null && startingChoice(setting, usable) === 'maglev';
 }
 
 /** What a `debridCheck` answer means for the screen. */

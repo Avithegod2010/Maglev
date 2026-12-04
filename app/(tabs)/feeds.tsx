@@ -29,6 +29,8 @@ import {
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty } from '../../constants/copy';
+import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
+import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
 interface FeedState {
   status: 'loading' | 'ok' | 'error';
@@ -46,6 +48,19 @@ export default function FeedsScreen() {
   const router = useRouter();
   const { startTorrent, restartEngine, telemetry, onMeteredNetwork } = useMaglevEngine();
   const { settings } = useSettings();
+  // A one-tap add reaches peers at once. With a debrid default it goes through Add torrent, where the choice is made.
+  const { accounts: debridAccounts, loaded: debridLoaded, failed: debridFailed, reload: reloadDebrid } = useDebridAccounts();
+  useFocusEffect(
+    useCallback(() => {
+      void reloadDebrid();
+    }, [reloadDebrid]),
+  );
+  const peersFirst = peerReadAllowed(
+    settings.debrid.downloadWith,
+    usableServices(debridAccounts),
+    unusableDefault(settings.debrid.downloadWith, debridAccounts, debridFailed, DEBRID_SERVICES),
+    debridLoaded,
+  );
 
   const [feeds, setFeeds] = useState<Feed[]>(() => loadFeeds());
   const [states, setStates] = useState<Record<string, FeedState>>({});
@@ -233,6 +248,10 @@ export default function FeedsScreen() {
   const handleAdd = useCallback(
     async (item: FeedItem, skipMobileAsk = false) => {
       if (!item.source) return;
+      if (!peersFirst) {
+        router.push({ pathname: '/add-torrent', params: { source: item.source } });
+        return;
+      }
       const note = oneTapAddNote({ sizeBytes: item.sizeBytes, onMetered: onMeteredNetwork, wifiOnly: settings.network.wifiOnly });
       if (note && !settings.network.wifiOnly && !skipMobileAsk) {
         setMobileAsk({ item, note });
@@ -257,7 +276,7 @@ export default function FeedsScreen() {
         setBusyId(null);
       }
     },
-    [show, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router],
+    [show, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
   );
 
   const renderItem = useCallback(

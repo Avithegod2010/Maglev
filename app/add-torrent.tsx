@@ -1,6 +1,6 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
@@ -37,8 +37,8 @@ import { buildAsk } from '../utils/addedTray';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
-import { useDebridAccounts, usableServices } from '../utils/debridAccounts';
-import { checkOutcome, magnetName, metadataFromCheck, onlyFilesFor, startingChoice, type DownloadChoice } from '../utils/debridAdd';
+import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../utils/debridAccounts';
+import { checkOutcome, magnetName, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
 
 const fileFilterCopy = addTorrentFilterCopy;
 
@@ -48,7 +48,8 @@ type Phase = 'input' | 'validating' | 'invalid' | 'resolving' | 'timeout' | 'err
 /** What a debrid service said about the magnet on this screen. `ready` with a file list shows the usual preview. */
 interface DebridView {
   service: DebridService;
-  state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck' | 'fileOnly';
+  /** `blocked`: the saved default service can't be used now, and the magnet waits for the user's pick. */
+  state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck' | 'fileOnly' | 'blocked';
 }
 
 const RESOLVE_TIMEOUT_MS = 60_000;
@@ -108,8 +109,17 @@ export default function AddTorrentScreen() {
   const subs = useSubtitlesAuto(videoFiles.length > 0);
 
   // "Download with": the services that can be chosen, what was chosen, and what the service said about this magnet.
-  const { accounts, loaded: accountsLoaded, reload: reloadAccounts } = useDebridAccounts();
+  const { accounts, loaded: accountsLoaded, failed: accountsFailed, reload: reloadAccounts } = useDebridAccounts();
   const usable = useMemo(() => usableServices(accounts), [accounts]);
+  /**
+   * The saved default names a service that can't be used now (signed out, or the accounts could not be read). A magnet is
+   * then never read from peers on the user's behalf: the screen says why and waits for "Sign in" or "Download directly".
+   */
+  const blocked = accountsLoaded ? unusableDefault(settings.debrid.downloadWith, accounts, accountsFailed, DEBRID_SERVICES) : null;
+  /** The user picked where this downloads (a chip, or "Download directly"): from then on their pick stands. */
+  const pickedRef = useRef(false);
+  /** A submit made before the accounts were known, run once they are. */
+  const pendingRef = useRef<{ raw: string; fromFile: boolean } | null>(null);
   const [choice, setChoice] = useState<DownloadChoice>('maglev');
   /** The setting is applied once, when the accounts are known; after that only the user changes the choice. */
   const [choiceReady, setChoiceReady] = useState(false);
@@ -120,9 +130,12 @@ export default function AddTorrentScreen() {
   // A choice that is no longer possible (signed out, disconnected) reads as Maglev.
   const effChoice: DownloadChoice = choice !== 'maglev' && !usable.includes(choice) ? 'maglev' : choice;
   const chosenService: DebridService | null = effChoice && effChoice !== 'maglev' ? effChoice : null;
-  useEffect(() => {
-    void reloadAccounts();
-  }, [reloadAccounts]);
+  // Read again whenever the screen is in front: coming back from signing in must see the new state.
+  useFocusEffect(
+    useCallback(() => {
+      void reloadAccounts();
+    }, [reloadAccounts]),
+  );
   useEffect(() => {
     if (!accountsLoaded || choiceReady) return;
     setChoice(startingChoice(settings.debrid.downloadWith, usable));
@@ -324,6 +337,11 @@ export default function AddTorrentScreen() {
     (raw: string, fromFile = false, as: DownloadChoice = effChoice) => {
       const input = raw.trim();
       const service = as && as !== 'maglev' ? as : null;
+      // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
+      if (!choiceReady && settings.debrid.downloadWith !== 'maglev') {
+        pendingRef.current = { raw, fromFile };
+        return;
+      }
       setDebridView(null);
       setSending(false);
       setPhase('validating');
@@ -376,10 +394,34 @@ export default function AddTorrentScreen() {
         void runDebrid(source, service);
         return;
       }
+      if (parsed.kind === 'magnet' && blocked && !pickedRef.current) {
+        sourceRef.current = source;
+        setMessage(null);
+        setDebridView({ service: blocked, state: 'blocked' });
+        setPhase('debrid');
+        return;
+      }
       void resolve(source);
     },
-    [effChoice, resolve, runDebrid, router, showDuplicate, telemetry.torrents],
+    [effChoice, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, settings.debrid.downloadWith, blocked],
   );
+
+  // A submit held while the accounts loaded runs now.
+  useEffect(() => {
+    if (!choiceReady || !pendingRef.current) return;
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    submit(p.raw, p.fromFile);
+  }, [choiceReady, submit]);
+
+  // Signed in again while the magnet waited: it goes to the service, as the setting says.
+  useEffect(() => {
+    if (blocked || debridView?.state !== 'blocked' || pickedRef.current) return;
+    const setting = settings.debrid.downloadWith;
+    if (setting === 'maglev' || !usable.includes(setting)) return;
+    setChoice(setting);
+    submit(sourceRef.current, false, setting);
+  }, [blocked, debridView, usable, settings.debrid.downloadWith, submit]);
 
   // The `source` param prefills the input and resolves. A new value (a second intent while this
   // screen is open) discards the old state and starts over.
@@ -436,6 +478,7 @@ export default function AddTorrentScreen() {
   /** The chips. Picking again on a screen that already has an answer starts over for the new choice. */
   const pickChoice = (next: DownloadChoice) => {
     haptic('select');
+    pickedRef.current = true;
     setChoice(next);
     setAddError(null);
     const again = phase === 'preview' || phase === 'debrid' || phase === 'timeout' || phase === 'error';
@@ -727,7 +770,7 @@ export default function AddTorrentScreen() {
 
   // The "Download with" chips and the line under them, for every screen that shows them.
   const debridStatus: DebridStatus = debridView
-    ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly' }[debridView.state] as DebridStatus
+    ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly', blocked: null }[debridView.state] as DebridStatus
     : null;
   const choiceNode =
     usable.length > 0 ? (
@@ -963,6 +1006,18 @@ export default function AddTorrentScreen() {
             <Button label={debridCopy.sendTo(name)} size="lg" fullWidth disabled />
             <Button label={debridCopy.downloadWithMaglev} variant="secondary" onPress={() => pickChoice('maglev')} />
           </>
+        ) : null}
+        {view.state === 'blocked' ? (
+          <Card>
+            <View style={styles.askCard}>
+              <Text style={styles.askTitle}>{accountsFailed ? debridCopy.unreadableTitle(name) : debridCopy.signInAgainTitle(name)}</Text>
+              <Text style={styles.meta}>{debridCopy.blockedBody(name)}</Text>
+              <View style={styles.actions}>
+                <Button label={debridCopy.signIn} onPress={() => router.push('/settings/debrid')} />
+                <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
+              </View>
+            </View>
+          </Card>
         ) : null}
         {view.state === 'notThere' ? (
           <Card>

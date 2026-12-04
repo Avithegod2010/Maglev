@@ -64,9 +64,17 @@ const lastRefresh = new Map<DebridService, number>();
  * The accounts as Kotlin saved them (no network). `refresh` asks each connected service for fresh details, at most once
  * every 10 minutes, and reloads. Nothing here calls a service while no account is connected.
  */
-export function useDebridAccounts(): { accounts: DebridAccount[]; loaded: boolean; reload: () => Promise<void>; refresh: () => Promise<void> } {
+export function useDebridAccounts(): {
+  accounts: DebridAccount[];
+  loaded: boolean;
+  /** The last read failed: `accounts` is empty because nothing is known, not because nothing is connected. */
+  failed: boolean;
+  reload: () => Promise<void>;
+  refresh: () => Promise<void>;
+} {
   const [accounts, setAccounts] = useState<DebridAccount[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -78,6 +86,7 @@ export function useDebridAccounts(): { accounts: DebridAccount[]; loaded: boolea
     const res = await maglevEngine.debridAccounts();
     if (!alive.current) return;
     setAccounts(res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : []);
+    setFailed(!res.ok);
     setLoaded(true);
   }, []);
   const refresh = useCallback(async () => {
@@ -94,5 +103,5 @@ export function useDebridAccounts(): { accounts: DebridAccount[]; loaded: boolea
     );
     await reload();
   }, [reload]);
-  return { accounts, loaded, reload, refresh };
+  return { accounts, loaded, failed, reload, refresh };
 }

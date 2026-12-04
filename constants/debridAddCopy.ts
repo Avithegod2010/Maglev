@@ -24,4 +24,11 @@ export const debridAddCopy = {
   fileOnly: (service: string) => `${service} can't take a .torrent file yet. Maglev can download it.`,
   sendFailed: (service: string) => `Couldn't send this to ${service}.`,
   alreadyThere: 'This torrent is already in Transfers.',
+  /** The saved default service is signed out: Add torrent waits instead of reading the magnet from peers. */
+  signInAgainTitle: (service: string) => `${service} needs you to sign in again`,
+  /** The accounts could not be read, so Maglev can't tell whether the default service works. */
+  unreadableTitle: (service: string) => `Couldn't load your ${service} account`,
+  blockedBody: (service: string) => `Torrents are set to download with ${service}. Sign in to keep using it, or download this one directly from peers.`,
+  signIn: 'Sign in',
+  downloadDirectly: 'Download directly',
 } as const;

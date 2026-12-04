@@ -73,6 +73,10 @@ async function main() {
   check('an old saved Ask reads as Maglev', migrateSettings({ settings: { debrid: { downloadWith: 'ask' } } }).debrid.downloadWith === 'maglev');
   check('a service starts on it only while usable', startingChoice('torbox', ['torbox']) === 'torbox' && startingChoice('torbox', []) === 'maglev');
   check('peers are read first only for Maglev', peerReadAllowed('maglev', ['torbox']) && !peerReadAllowed('torbox', ['torbox']) && peerReadAllowed('torbox', []));
+  const { unusableDefault } = await import('../utils/debridAdd.ts');
+  const signedOut = [{ service: 'torbox', connected: true, state: 'sign_in' }];
+  check('a signed-out or unreadable default never falls back to peers', unusableDefault('torbox', signedOut, false, ['torbox']) === 'torbox' && unusableDefault('torbox', [], true, ['torbox']) === 'torbox' && !peerReadAllowed('torbox', [], 'torbox'));
+  check('a disconnected default is this phone; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
