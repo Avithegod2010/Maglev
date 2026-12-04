@@ -63,12 +63,37 @@ object FilterCatalog {
     /**
      * A list from uBlock Origin's catalog, which the user switched on: downloaded on the phone, never shipped. Never
      * trusted ([trustedIds] holds five fixed ids and none starts with `ubo:`), so its rules can't inject a privileged
-     * scriptlet. Null when the id isn't of the catalog's shape, or the address isn't https, or the format is unknown.
+     * scriptlet. Null when the id isn't of the catalog's shape, or the address isn't https on a public host, or the format is unknown.
      */
     fun catalog(id: String, url: String, format: String): FilterList? {
-        if (!CATALOG_ID.matches(id) || !url.startsWith("https://", ignoreCase = true)) return null
+        if (!CATALOG_ID.matches(id) || !isPublicHttpsAddress(url)) return null
         if (format != "standard" && format != "hosts") return null
         return FilterList(id, url, format, false, githubOf(url), CATALOG_FLOOR, pinnedFirst = true)
+    }
+
+    private val PUBLIC_AUTHORITY = Regex("^https://([^/?#]*)(?:[/?#].*)?$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val HOST_SHAPE = Regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
+
+    /**
+     * Whether [url] may be downloaded from: https on a public host name. The catalog and every redirect hop are
+     * third-party input, so none may point the phone at its own network or another app: no IP address in any spelling,
+     * no `localhost`, `.local` or `.internal` name, no `user@` part, no port but 443, and no host without a dot.
+     * Mirrors `isPublicHttpsAddress` in utils/filters/uboCatalog.ts.
+     */
+    fun isPublicHttpsAddress(url: String): Boolean {
+        if (url.length > 2048 || url.any { it.isWhitespace() || it == '\\' }) return false
+        val authority = PUBLIC_AUTHORITY.find(url)?.groupValues?.get(1) ?: return false
+        if (authority.contains('@') || authority.contains('[')) return false
+        val colon = authority.indexOf(':')
+        val port = if (colon == -1) "" else authority.substring(colon + 1)
+        if (port.isNotEmpty() && port != "443") return false
+        val host = (if (colon == -1) authority else authority.substring(0, colon)).lowercase().removeSuffix(".")
+        if (!HOST_SHAPE.matches(host) || !host.contains('.') || host.contains("..")) return false
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return false
+        // An address in any spelling (1.2.3.4, 2130706433, 0x7f.1) ends in a number; no real top-level domain does.
+        val tld = host.substring(host.lastIndexOf('.') + 1)
+        if (tld.all { it in '0'..'9' } || (tld.startsWith("0x") && tld.drop(2).all { it in '0'..'9' || it in 'a'..'f' })) return false
+        return true
     }
 
     /** Whether a list's rules may inject a scriptlet that needs the trusted permission. */

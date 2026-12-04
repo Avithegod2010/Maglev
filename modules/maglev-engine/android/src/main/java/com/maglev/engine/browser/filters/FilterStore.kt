@@ -878,7 +878,7 @@ object FilterStore {
             try {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
-                val f = FilterFetch.fetch(list, v)
+                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user)
                 val text = f.text ?: continue // 304: nothing changes
                 val sha = sha256(text)
                 if (old != null && sha == old.sha) continue
@@ -1006,7 +1006,9 @@ object FilterStore {
         if (old != null && !old.apk && old.rules > 0 && (added + removed).toDouble() / old.rules > cap) {
             Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(cap * 100)}%")
             logDiffSample(list.id, file, oldFile)
-            if (mirror) return Checked.Held
+            // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
+            // alone; for a catalog list it IS the route (pinnedFirst), and waits out the same three days as any other.
+            if (mirror && !list.pinnedFirst) return Checked.Held
             val since = prefs.getLong("capSince.${list.id}", 0L)
             if (since == 0L) {
                 prefs.edit().putLong("capSince.${list.id}", now).apply()

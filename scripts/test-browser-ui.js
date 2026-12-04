@@ -152,9 +152,22 @@ async function main() {
     const start = { filterLists: [...d.filterLists], filterAutoApplied: [] };
     const first = ubo.autoSwitchOn(start, snap, ubo.parseLocale('hi-IN'));
     check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 5);
-    const off = { filterLists: first.filterLists.filter((id) => id !== 'ubo:plowe-0' && id !== 'ubo:ind-0'), filterAutoApplied: first.filterAutoApplied };
-    check('auto: a list the user turned off stays off', ubo.autoSwitchOn(off, snap, ubo.parseLocale('hi-IN')) === null);
-    const moved = ubo.autoSwitchOn(off, snap, ubo.parseLocale('de-DE'));
+    check('auto: switching on records nothing as applied (that waits for the phone to have the list)', first.filterAutoApplied === undefined);
+    // A first download that fails goes back off in the prefs; with nothing recorded, the next session offers it again.
+    const reverted = { filterLists: [...d.filterLists], filterAutoApplied: [] };
+    check('auto: a switch that went back is offered again next session', ubo.autoSwitchOn(reverted, snap, ubo.parseLocale('hi-IN')).added.length === 5);
+    check('auto: but not again in the same session (skip set)', ubo.autoSwitchOn(reverted, snap, ubo.parseLocale('hi-IN'), new Set(first.added)) === null);
+    check('auto: markApplied adds each id once', ubo.markApplied(['a'], ['a', 'b', 'b']).join() === 'a,b');
+    const landed = { filterLists: first.filterLists, filterAutoApplied: ubo.markApplied([], first.added) };
+    check('auto: a list that landed on the phone is done', ubo.autoSwitchOn({ ...landed, filterLists: d.filterLists }, snap, ubo.parseLocale('hi-IN')) === null);
+    // The user's own switch records the decision, either way.
+    const userOff = ubo.withToggle(landed, 'ubo:plowe-0', false);
+    check('toggle: off removes the list and records it', !userOff.filterLists.includes('ubo:plowe-0') && userOff.filterAutoApplied.includes('ubo:plowe-0'));
+    check('toggle: a list the user turned off stays off', ubo.autoSwitchOn(userOff, snap, ubo.parseLocale('hi-IN')) === null);
+    const userOn = ubo.withToggle({ filterLists: d.filterLists, filterAutoApplied: [] }, 'ubo:plowe-0', true);
+    check('toggle: on adds the list once and records it', userOn.filterLists.filter((x) => x === 'ubo:plowe-0').length === 1 && userOn.filterAutoApplied.includes('ubo:plowe-0'));
+    check('toggle: a user switching a default off before it ever landed also keeps it off', ubo.autoSwitchOn(ubo.withToggle(reverted, 'ubo:plowe-0', false), snap, ubo.parseLocale('hi-IN')).added.every((id) => id !== 'ubo:plowe-0'));
+    const moved = ubo.autoSwitchOn(userOff, snap, ubo.parseLocale('de-DE'));
     check('auto: a new region adds only that list', moved && moved.added.join() === 'ubo:deu-0' && !moved.filterLists.includes('ubo:plowe-0'));
     check('auto: the defaults are not in the fresh prefs, they come at run time', !d.filterLists.some((id) => id.startsWith('ubo:')) && d.filterAutoApplied.length === 0);
 
@@ -174,6 +187,27 @@ async function main() {
     check('feed: jsDelivr at a commit named by GitHub, until a day ago, never the raw address', asked.length === 2 && asked[0].includes('repos/gorhill/uBlock/commits') && asked[0].includes('until=2026-12-03T12%3A00%3A00Z') && asked[1] === `https://cdn.jsdelivr.net/gh/gorhill/uBlock@${sha}/assets/assets.json` && !asked.some((u) => u.includes('raw.githubusercontent.com')));
     const none = await ubo.fetchCatalogText(async (url) => ({ ok: true, status: 200, text: async () => (url.startsWith('https://api.github.com/') ? '[]' : 'x') }), now);
     check('feed: no commit a day old means no fetch', none === null);
+    // limitedFeed: User-Agent, a 15 s abort, a 512 KB cap.
+    {
+      let seen = null;
+      const base = (body, extra = {}) => async (url, init) => {
+        seen = init;
+        return { ok: true, status: 200, headers: { get: () => extra.length ?? null }, text: async () => body };
+      };
+      const ok = await ubo.limitedFeed(base('{}'))('https://x.test/a', { headers: { Accept: 'x' } });
+      check('limitedFeed: sends User-Agent Maglev and keeps other headers', seen.headers['User-Agent'] === 'Maglev' && seen.headers.Accept === 'x' && (await ok.text()) === '{}');
+      check('limitedFeed: constants', ubo.FEED_TIMEOUT_MS === 15000 && ubo.FEED_MAX_BYTES === 512 * 1024);
+      check('limitedFeed: a stated length over the cap is refused', await ubo.limitedFeed(base('x', { length: String(600 * 1024) }))('https://x.test/').then(() => false, () => true));
+      check('limitedFeed: a body over the cap is refused', await ubo.limitedFeed(base('x'.repeat(512 * 1024 + 1)))('https://x.test/').then(() => false, () => true));
+      const hang = (url, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
+      check('limitedFeed: a request that hangs is aborted', await ubo.limitedFeed(hang, 20)('https://x.test/').then(() => false, (e) => e.message === 'aborted'));
+    }
+    {
+      const idx = read('utils/filters/index.ts');
+      check('wiring: Update now refreshes the catalog in parallel with the lists, through limitedFeed', /Promise\.all\(\[refreshUboCatalog\(catalogFeed\)[^\]]*filtersUpdateNow\(\)\]\)/.test(idx) && /limitedFeed\(/.test(idx) && !/refreshUboCatalog/.test(read('utils/lists/index.ts')));
+      check('wiring: the screen toggles through toggleFilterList, which records the decision', /toggleFilterList\(id, on\)/.test(read('app/settings/browser-blocklists.tsx')) && /withToggle\(/.test(idx));
+      check('wiring: applied is recorded only for lists on the phone', /l\.on && l\.onPhone && autoThisRun\.has/.test(idx) && !/filterAutoApplied: r\./.test(idx));
+    }
     check('wiring: the screen groups, collapses Regions and says where lists come from', /useUboLists/.test(read('app/settings/browser-blocklists.tsx')) && /regionsOpen/.test(read('app/settings/browser-blocklists.tsx')) && /downloadedNote/.test(read('app/settings/browser-blocklists.tsx')));
   }
   prefs.updateBrowserPrefs({ desktopMode: true });

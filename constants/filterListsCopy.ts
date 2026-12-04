@@ -53,7 +53,7 @@ export const filterListsCopy = {
     downloading: 'Downloading…',
     rules: (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ${Math.round(n) === 1 ? 'rule' : 'rules'}`,
     couldntUpdate: "Couldn't update",
-    waiting: 'Not on your phone yet. It comes with the next update.',
+    waiting: 'Not on your phone yet. Maglev downloads it with the next update, or when you tap Update now.',
     /** A first download that didn't work: the switch went back off (you tapped it) or stays on and tries again. */
     couldntDownload: "Couldn't download this list. Check your connection and try again.",
     couldntDownloadRetry: "Couldn't download this list yet. Maglev tries again with the next update.",
@@ -61,6 +61,8 @@ export const filterListsCopy = {
     unusableRetry: "Couldn't use the file it sent. Maglev tries again with the next update.",
   },
   updateNow: 'Update now',
+  /** Under the button while a list that is on is waiting for its first download. */
+  updateNowHint: 'Lists that are waiting are downloaded too.',
   updating: 'Updating',
   /** Update now's result line. Not stored; the "Updated" times are the answer when a list went live. */
   upToDate: 'Up to date',
@@ -77,7 +79,7 @@ export const filterListsCopy = {
   remove: (name: string) => `Remove ${name}`,
   credit: 'Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.',
   /** Lists from uBlock Origin's catalog are not part of Maglev. */
-  downloadedNote: 'Lists you turn on are downloaded from their authors.',
+  downloadedNote: 'A list you turn on is downloaded to your phone from its authors. The list of lists comes from uBlock Origin, at a version a day old or more.',
 } as const;
 
 /** The names of uBlock Origin's catalog lists (`ubo:<id>`), filled by utils/filters/catalogStore.ts. */

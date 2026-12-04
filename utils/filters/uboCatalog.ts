@@ -63,7 +63,44 @@ export function displayName(title: string): { name: string; codes: string[] } {
 
 export const isUboId = (id: string): boolean => id.startsWith(UBO_PREFIX);
 
-const isHttps = (u: unknown): u is string => typeof u === 'string' && /^https:\/\/[^\s/]+\S*$/i.test(u) && u.length <= 2048;
+/**
+ * Whether a catalog address may be downloaded from: https on a public host name, by name only. The catalog is a third
+ * party's file, so it can't point a phone at its own network or at another app on the phone: no IP address (v4 or
+ * v6, in any spelling), no `localhost`, `.local` or `.internal` name, no `user@` part, no port but 443, and no host
+ * without a dot. Mirrored in FilterCatalog.kt (`isPublicHttpsAddress`), which also checks every redirect.
+ */
+export function isPublicHttpsAddress(u: unknown): u is string {
+  if (typeof u !== 'string' || u.length > 2048 || /[\s\\]/.test(u)) return false;
+  const m = /^https:\/\/([^/?#]*)(?:[/?#]|$)/i.exec(u);
+  if (!m) return false;
+  const authority = m[1];
+  if (authority.includes('@') || authority.includes('[')) return false;
+  const colon = authority.indexOf(':');
+  const port = colon === -1 ? '' : authority.slice(colon + 1);
+  if (port !== '' && port !== '443') return false;
+  const host = (colon === -1 ? authority : authority.slice(0, colon)).toLowerCase().replace(/\.$/, '');
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host) || !host.includes('.') || host.includes('..')) return false;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  // An address in any spelling (1.2.3.4, 2130706433, 0x7f.1) ends in a number, and no real top-level domain does.
+  const tld = host.slice(host.lastIndexOf('.') + 1);
+  if (/^\d+$/.test(tld) || /^0x[0-9a-f]*$/.test(tld)) return false;
+  return true;
+}
+
+const isHttps = isPublicHttpsAddress;
+
+/**
+ * Addresses Maglev uses instead of the one uBlock Origin lists, by list id. uBO's URLhaus list is the 13.7 MB Vivaldi
+ * build, over the phone's 10 MiB download cap, so it could never be downloaded. The AdGuard Home build is the same
+ * project and the same online threats in `||domain^` syntax, about 41 KB. Applied wherever the catalog is read (the
+ * shipped snapshot, the stored copy and a fresh fetch) so no path can bring the big address back.
+ */
+export const URL_OVERRIDES: Readonly<Record<string, string>> = {
+  'ubo:urlhaus-1': 'https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-agh-online.txt',
+};
+
+/** The address to download [id] from: Maglev's own choice when it has one, else [url]. */
+export const addressFor = (id: string, url: string): string => URL_OVERRIDES[id] ?? url;
 
 /**
  * Plain text: no control characters or pictures (uBlock Origin puts flag emoji in its regional titles; Maglev shows the
@@ -136,9 +173,10 @@ export function validateCatalog(text: string, known?: ReadonlyMap<string, UboLis
     if (!title || !content || !cdn) continue;
     // One address that isn't https drops the entry: the file is never allowed to point a download at plain http.
     if (![...content, ...cdn].every(isHttps)) continue;
-    const url = pickAddress(content, cdn);
-    if (!url) continue;
+    const picked = pickAddress(content, cdn);
+    if (!picked) continue;
     const id = `${UBO_PREFIX}${key.toLowerCase()}`;
+    const url = addressFor(id, picked);
     if (lists.some((l) => l.id === id)) continue;
     const langs = typeof e.lang === 'string' ? e.lang.split(/\s+/).filter((l) => /^[a-z]{2,4}$/.test(l)) : [];
     const entry: UboList = { id, title, group, langs, url, format: known?.get(id)?.format ?? guessFormat(url) };
@@ -160,7 +198,7 @@ export function normalizeList(v: unknown): UboList | null {
   const title = plainTitle(e.title);
   if (!id || !group || !title || !isHttps(e.url) || MAGLEV_EQUIVALENTS.has(id.slice(UBO_PREFIX.length))) return null;
   const langs = Array.isArray(e.langs) ? e.langs.filter((l): l is string => typeof l === 'string' && /^[a-z]{2,4}$/.test(l)) : [];
-  return { id, title, group, langs, url: e.url, format: e.format === 'hosts' ? 'hosts' : 'standard' };
+  return { id, title, group, langs, url: addressFor(id, e.url), format: e.format === 'hosts' ? 'hosts' : 'standard' };
 }
 
 /** A catalog without any entry that shadows one of Maglev's own ids (they win) and without repeats. */
@@ -232,33 +270,80 @@ export function regionPicks(lists: readonly UboList[], locale: PhoneLocale): str
 }
 
 /**
- * What to switch on now: the defaults and the region's lists that Maglev has not switched on before. A list Maglev
- * switched on once is remembered in `applied`, so a user who turned it off keeps it off through updates and restarts.
- * Null when there is nothing to do.
+ * What to switch on now: the defaults, and the lists for the phone's language or country, that Maglev has not
+ * switched on before. "Before" means a list is in `applied`, which is written only once the list is on the phone
+ * (see [markApplied]) or the user decided about it ([withToggle]). So a list whose first download failed and was
+ * switched back is tried again next session, and a user who turned one off keeps it off through updates and restarts.
+ * The region part is once per locale: a phone set to another language or country adds that region's lists, and the
+ * earlier region's stay as they were. [skip] holds the lists already switched on in this session, so a switch that
+ * went back is not switched on again in a loop. Null when there is nothing to do.
  */
 export function autoSwitchOn(
   state: { filterLists: readonly string[]; filterAutoApplied: readonly string[] },
   lists: readonly UboList[],
   locale: PhoneLocale,
-): { filterLists: string[]; filterAutoApplied: string[]; added: string[] } | null {
+  skip: ReadonlySet<string> = new Set(),
+): { filterLists: string[]; added: string[] } | null {
   const have = new Set(lists.map((l) => l.id));
   const applied = new Set(state.filterAutoApplied);
-  const wanted = [...DEFAULT_CATALOG_LISTS, ...regionPicks(lists, locale)].filter((id) => have.has(id) && !applied.has(id));
-  if (wanted.length === 0) return null;
   const on = new Set(state.filterLists);
-  const added = wanted.filter((id) => !on.has(id));
-  return {
-    filterLists: [...state.filterLists, ...added],
-    filterAutoApplied: [...state.filterAutoApplied, ...wanted],
-    added,
-  };
+  const added = [...DEFAULT_CATALOG_LISTS, ...regionPicks(lists, locale)].filter((id) => have.has(id) && !applied.has(id) && !skip.has(id) && !on.has(id));
+  if (added.length === 0) return null;
+  return { filterLists: [...state.filterLists, ...added], added };
+}
+
+/** `applied` with [ids] added, once each. Called for a list that is on and on the phone. */
+export function markApplied(applied: readonly string[], ids: readonly string[]): string[] {
+  return [...new Set([...applied, ...ids])];
+}
+
+/**
+ * The prefs after the user switches [id] on or off. The list is also recorded as applied: the user has decided, so
+ * Maglev's own rule never switches it on again.
+ */
+export function withToggle(
+  state: { filterLists: readonly string[]; filterAutoApplied: readonly string[] },
+  id: string,
+  on: boolean,
+): { filterLists: string[]; filterAutoApplied: string[] } {
+  const rest = state.filterLists.filter((x) => x !== id);
+  return { filterLists: on ? [...rest, id] : rest, filterAutoApplied: markApplied(state.filterAutoApplied, [id]) };
 }
 
 // endregion
 
 // region The runtime feed
 
-export type FeedFetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FeedFetch = (
+  url: string,
+  init?: { headers?: Record<string, string>; signal?: unknown },
+) => Promise<{ ok: boolean; status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
+
+export const FEED_TIMEOUT_MS = 15_000;
+/** The catalog is about 100 KB and a GitHub answer a few KB; anything past this is not one. */
+export const FEED_MAX_BYTES = 512 * 1024;
+
+/**
+ * [base] (React Native's fetch) made fit for the feed: `User-Agent: Maglev` on every request, an abort after 15 s that
+ * covers reading the body too, and a refusal of any body over 512 KB (by its stated length first, then its size).
+ * A failure rejects, which the caller takes as "no new copy".
+ */
+export function limitedFeed(base: FeedFetch, timeoutMs: number = FEED_TIMEOUT_MS, maxBytes: number = FEED_MAX_BYTES): FeedFetch {
+  return async (url, init) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await base(url, { ...init, headers: { 'User-Agent': 'Maglev', ...init?.headers }, signal: ctl.signal });
+      const stated = Number(res.headers?.get('content-length'));
+      if (Number.isFinite(stated) && stated > maxBytes) throw new Error('feed too large');
+      const text = await res.text();
+      if (text.length > maxBytes) throw new Error('feed too large');
+      return { ok: res.ok, status: res.status, text: async () => text };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CATALOG_REPO = 'gorhill/uBlock';

@@ -14,7 +14,7 @@ import { Caption, Card, InputSheet, Section, SettingsPage } from '../../componen
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useListPrefs } from '../../utils/prefs/lists';
-import { FILTER_LISTS, customListId, displayName, updateFiltersNow, useFilterStatus, useUboLists, type UboList } from '../../utils/filters';
+import { FILTER_LISTS, customListId, displayName, toggleFilterList, updateFiltersNow, useFilterStatus, useUboLists, type UboList } from '../../utils/filters';
 import { relativeTime } from '../../utils/feeds';
 import { isHttpsUrl } from '../../utils/browserUrl';
 
@@ -90,7 +90,7 @@ export default function FilterListsSettings() {
   const toggle = (id: string, on: boolean) => {
     haptic('select');
     setResult(null);
-    setPrefs((p) => ({ filterLists: on ? [...p.filterLists.filter((x) => x !== id), id] : p.filterLists.filter((x) => x !== id) }));
+    toggleFilterList(id, on);
   };
 
   const update = async () => {
@@ -216,6 +216,7 @@ export default function FilterListsSettings() {
           disabled={!status || updating || applying}
           onPress={() => void update()}
         />
+        {status?.lists.some((l) => l.on && l.failed === 'waiting') ? <Caption>{c.updateNowHint}</Caption> : null}
         <Caption>{c.credit}</Caption>
         <Caption>{c.downloadedNote}</Caption>
       </View>
