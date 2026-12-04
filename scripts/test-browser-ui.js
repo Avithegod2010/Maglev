@@ -185,6 +185,13 @@ async function main() {
     const offNew = ubo.withToggle({ filterLists: upgraded.filterLists, filterAutoApplied: ubo.markApplied(existing.filterAutoApplied, upgraded.added) }, 'ubo:adguard-popup-overlays', false);
     check('auto: a new default turned off stays off, and nothing more is added', ubo.autoSwitchOn(offNew, snap, { language: null, country: null }) === null);
     check('gpc: the pref is on by default and only an explicit off turns it off', d.globalPrivacyControl === true);
+    // A default whose first download was refused never reached the phone: it is not recorded, so the next run offers it again; and a
+    // fresh install ends with every default on, once each.
+    const refusedState = { filterLists: ubo.DEFAULT_CATALOG_LISTS.filter((id) => id !== 'ubo:adguard-spyware-url'), filterAutoApplied: ubo.DEFAULT_CATALOG_LISTS.filter((id) => id !== 'ubo:adguard-spyware-url') };
+    const again = ubo.autoSwitchOn(refusedState, snap, { language: null, country: null });
+    check('auto: a default that never landed (refused first download) is offered again, alone', again && again.added.join() === 'ubo:adguard-spyware-url');
+    const fresh = ubo.autoSwitchOn({ filterLists: [...d.filterLists], filterAutoApplied: [] }, snap, { language: null, country: null });
+    check('auto: a fresh install gets all seven defaults exactly once', fresh && ubo.DEFAULT_CATALOG_LISTS.length === 7 && ubo.DEFAULT_CATALOG_LISTS.every((id) => fresh.filterLists.filter((x) => x === id).length === 1));
     check('auto: the defaults are not in the fresh prefs, they come at run time', !d.filterLists.some((id) => id.startsWith('ubo:')) && d.filterAutoApplied.length === 0);
 
     const cfg = cat.filterConfigOf(['easylist', 'ubo:plowe-0', 'ubo:gone', 'ubo:ind-0'], [], snap, ['ubo:plowe-0', 'easylist']);
@@ -220,7 +227,13 @@ async function main() {
     }
     {
       const idx = read('utils/filters/index.ts');
-      check('wiring: Update now refreshes the catalog in parallel with the lists, through limitedFeed', /Promise\.all\(\[refreshUboCatalog\(catalogFeed\)[^\]]*filtersUpdateNow\(\)\]\)/.test(idx) && /limitedFeed\(/.test(idx) && !/refreshUboCatalog/.test(read('utils/lists/index.ts')));
+      check('wiring: Update now asks native first and sends no catalog request when Wi-Fi-only or VPN-only forbids it (BLOCKED)', /const res = await filtersUpdateNow\(\);\s*if \(!res\.ok && res\.code === 'BLOCKED'\) return res;\s*await refreshUboCatalog\(catalogFeed\)/.test(idx) && !/Promise\.all\(\[refreshUboCatalog/.test(idx));
+      const kt = (f) => read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/' + f);
+      check('wiring: a catalog list\'s first download may have a wider share of unreadable lines (uBO URL tracking list is 6.7%), later copies are held to the copy in use', /FIRST_CATALOG_UNREADABLE = 0\.25/.test(kt('filters/FilterStore.kt')) && /firstCatalog = old == null && list\.pinnedFirst/.test(kt('filters/FilterStore.kt')));
+      check('wiring: a frame the blocker hid gets its own display back when its src changes to an allowed address', /data-maglev-hid/.test(kt('filters/CosmeticScripts.kt')) && /removeAttribute\('data-maglev-hid'\)/.test(kt('filters/CosmeticScripts.kt')));
+      const view = kt('MaglevBrowserView.kt');
+      check('wiring: a certificate error counts only for the main-frame load, and secure follows the refused address', /failed\.substringBefore\('#'\) != mainRequestUrl\?\.substringBefore\('#'\)\) return/.test(view) && /sslRefusedUrl != url/.test(view) && !/sslFailed/.test(view));
+      check('wiring: the refused notice follows the view\'s own flag, not every loading event', /e\.sslRefused\) d\.refused = 'ssl'/.test(read('app/browser.tsx')));
       check('wiring: the screen toggles through toggleFilterList, which records the decision', /toggleFilterList\(id, on\)/.test(read('app/settings/browser-blocklists.tsx')) && /withToggle\(/.test(idx));
       check('wiring: applied is recorded only for lists on the phone', /l\.on && l\.onPhone && autoThisRun\.has/.test(idx) && !/filterAutoApplied: r\./.test(idx));
     }

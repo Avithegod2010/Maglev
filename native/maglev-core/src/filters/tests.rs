@@ -701,6 +701,72 @@ fn removeparam_rewrites_a_navigation() {
     assert_eq!(rewrite_with(&e, "https://other.example/?utm_source=x", "https://other.example/?utm_source=x"), None);
 }
 
+/// The shapes a phone sends for an ad-test page's script probes: a cache-buster query, no Referer (the source is the
+/// page's own address), and a type that may be guessed as `script`, `other` or `image`. Every one must reach the same
+/// answer through the real check path; a host rule can't depend on how the request type was guessed.
+#[test]
+fn network_rules_block_third_party_scripts_in_every_phone_request_shape() {
+    let e = compile_texts(&[(
+        "easylist",
+        "||pagead2.googlesyndication.com^$third-party\n||amazon-adsystem.com^$third-party\n||outbrain.com^$third-party\n/pagead.js\n",
+        "standard",
+    )]);
+    let page = "https://adblockertest.pages.dev/";
+    for url in [
+        "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?sabt=1780000000000-ab12cd",
+        "https://c.amazon-adsystem.com/aax2/apstag.js?sabt=1780000000000-ab12cd",
+        "https://widgets.outbrain.com/outbrain.js?sabt=1780000000000-ab12cd",
+    ] {
+        for kind in ["script", "other", "image", "xhr"] {
+            assert!(blocks(&e, url, page, kind), "{url} as {kind}");
+        }
+    }
+    // A site's own file of the same name is not a third-party ad host: a host rule leaves it alone.
+    assert!(!blocks(&e, "https://adblockertest.pages.dev/assets/bait/ads.js", page, "script"));
+}
+
+/// uBO's URL tracking list writes its generic rules as `$to=~a|~b,removeparam=name`; a navigation to any other site
+/// loses the parameter.
+#[test]
+fn removeparam_generic_rules_with_to_exclusions_strip_tracking_parameters() {
+    let e = compile_texts(&[(
+        "ubo:adguard-spyware-url",
+        "$to=~skip.example|~other.example,removeparam=utm_source\n$removeparam=fbclid\n",
+        "standard",
+    )]);
+    let url = "https://www.news.example/a?utm_source=x&fbclid=y&keep=1";
+    assert_eq!(rewrite_with(&e, url, url), Some("https://www.news.example/a?keep=1".to_string()));
+    let skipped = "https://skip.example/a?utm_source=x&keep=1";
+    assert_eq!(rewrite_with(&e, skipped, skipped), None);
+}
+
+/// A list whose lines the engine can't all read still compiles and counts them: uBO's URL tracking list has 6.7%
+/// (`$removeparam` with no value, regex values). The Kotlin check lets a catalog list's first download have up to a
+/// quarter, so what matters is that these lines are counted as unreadable and the rest still work.
+#[test]
+fn unreadable_lines_are_counted_and_the_rest_of_the_list_works() {
+    let text = "||a.example^$removeparam=utm_source\n||b.example^$xhr,removeparam\n||c.example^$doc,removeparam=/web_only=/\n||d.example^$removeparam=gclid\n";
+    let i = inspect_texts(text, "standard", None);
+    assert!(i.rules >= 2, "{i:?}");
+    assert!(i.bad_lines >= 1, "{i:?}");
+    let e = compile_texts(&[("l", text, "standard")]);
+    assert_eq!(
+        rewrite_with(&e, "https://d.example/?gclid=1&a=2", "https://d.example/?gclid=1&a=2"),
+        Some("https://d.example/?a=2".to_string())
+    );
+}
+
+/// `:style()` rules (a consent wall that locks scrolling, an overlay hidden with a style) reach the page's procedural
+/// runner as actions, with the selector and the style text.
+#[test]
+fn style_rules_come_through_as_procedural_actions() {
+    let e = compile_texts(&[("l", "news.example##body:style(overflow: visible !important;)\nnews.example##.popup-modal:style(display: none !important;)\nnews.example##div[class^=\"OpenAppCTA_\"]\n", "standard")]);
+    let c = cosmetic_with(&e, "https://www.news.example/");
+    assert!(c.procedural.iter().any(|p| p.contains("\"style\"") && p.contains("overflow: visible !important;")), "{:?}", c.procedural);
+    assert!(c.procedural.iter().any(|p| p.contains(".popup-modal")), "{:?}", c.procedural);
+    assert!(c.hide.iter().any(|h| h.starts_with("div[class^=")), "{:?}", c.hide);
+}
+
 #[test]
 fn websocket_rules_block_websocket_requests() {
     let e = compile_texts(&[("l", "||ads.example^$websocket\n", "standard")]);
