@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.maglev.engine.EngineHost
+import com.maglev.engine.debrid.DebridService
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
 import java.util.concurrent.Executors
@@ -114,6 +115,15 @@ class QuickShareActivity : Activity() {
         if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
             startVideo(cls.source ?: "", viaPage = false, fromPage = fromBrowser)
             return
+        }
+        // With a debrid service connected, a magnet is not read from peers before the user chose where it downloads: it goes
+        // straight to the default service, or opens Add torrent where the choice is made. The card reads nothing.
+        if (cls.kind == ShareKind.MAGNET) {
+            when (val route = ShareDebrid.routeFor(applicationContext, QuickSharePrefs.addWithoutAsking(applicationContext) && !fromBrowser)) {
+                ShareDebrid.Route.Maglev -> {}
+                ShareDebrid.Route.OpenAdd -> { openMaglev(null); return }
+                is ShareDebrid.Route.Send -> { setContentView(View(this)); sendToService(route.service); return }
+            }
         }
         val addable = cls.kind == ShareKind.MAGNET || cls.kind == ShareKind.TORRENT_FILE || cls.kind == ShareKind.FILE_LINK
         if (addable && !fromBrowser && QuickSharePrefs.addWithoutAsking(applicationContext)) {
@@ -602,6 +612,23 @@ class QuickShareActivity : Activity() {
             }
             val out = QuickShareAdd.add(app, cls, localTorrent)
             ui.post { finishAdd(out) }
+        }
+    }
+
+    /** No card: send the magnet to the service now, say so with a Toast, close. A failure opens Add torrent instead. */
+    private fun sendToService(service: DebridService) {
+        val source = cls.source ?: run { finish(); return }
+        val app = applicationContext
+        worker.execute {
+            val out = ShareDebrid.send(app, source, service)
+            ui.post {
+                when {
+                    out.ok -> { toast(ShareDebrid.sentText(service)); finish() }
+                    out.duplicate -> { toast(QuickShareText.ALREADY_IN); finish() }
+                    // The service said no (signed out, plan, network): Add torrent explains it and offers this phone.
+                    else -> openMaglev(null)
+                }
+            }
         }
     }
 

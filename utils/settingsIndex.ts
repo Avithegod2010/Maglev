@@ -3,6 +3,8 @@
  * Used by the search box on the Settings tab. Titles are the visible labels.
  */
 
+import { DEBRID_SHOW_ALLDEBRID } from "../constants/debridFlags.ts";
+
 export interface SettingEntry {
   id: string;
   /** Visible label of the row or control. */
@@ -41,7 +43,7 @@ const e = (
   ...extra,
 });
 
-export const SETTINGS_INDEX: SettingEntry[] = [
+const ALL_SETTINGS: SettingEntry[] = [
   // Debrid services
   e(
     "debrid-services",
@@ -65,6 +67,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     "Debrid services",
     ["alldebrid", "all debrid", "debrid", "pin", "connect", "sign in", "api key", "account", "disconnect"],
     "Services",
+  ),
+  e(
+    "debrid-default",
+    "Download torrents with",
+    "debrid",
+    "Debrid services",
+    ["default", "debrid", "torbox", "maglev", "service", "peers", "send to"],
+    "Adding torrents",
   ),
   e(
     "debrid-not-cached",
@@ -2754,6 +2764,11 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     undefined,
   ),
 ];
+
+/** What the search box can reach. AllDebrid has no row while it is hidden (constants/debridFlags.ts). */
+export const SETTINGS_INDEX: SettingEntry[] = DEBRID_SHOW_ALLDEBRID
+  ? ALL_SETTINGS
+  : ALL_SETTINGS.filter((entry) => entry.id !== "debrid-alldebrid");
 
 const MAX_RESULTS = 30;
 

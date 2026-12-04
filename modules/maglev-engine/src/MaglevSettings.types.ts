@@ -155,8 +155,13 @@ export interface SubtitleSettings {
 /** What Maglev does with a torrent the debrid service doesn't have yet. Sent to Rust as `debrid_not_cached`. */
 export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
 
+/** The "Download torrents with" setting. */
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid';
+
 /** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
 export interface DebridSettings {
+  /** Where Add torrent starts: `maglev`, or a connected service. UI and Quick Share only. */
+  downloadWith: DebridDownloadWith;
   /** `ask`: stop and ask. `fetch`: have the service fetch it. `maglev`: download it with Maglev instead. */
   notCached: DebridNotCached;
   /** Take the finished torrent off the service once its files are saved. Only for a copy Maglev added. */
@@ -282,6 +287,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     autoNewVideos: false,
   },
   debrid: {
+    downloadWith: 'maglev',
     notCached: 'ask',
     removeDone: true,
   },

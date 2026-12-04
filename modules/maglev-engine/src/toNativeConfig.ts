@@ -67,7 +67,7 @@ export function toNativeConfig(settings: MaglevSettings): NativeConfig {
 
 /** Payload for `setGovernance`. Kotlin watches connectivity and battery; Rust only sees allowed/not allowed. */
 export function toGovernance(settings: MaglevSettings): GovernanceConfig & KotlinOnlySettings {
-  const { network, power, storage, appearance, bandwidth } = settings;
+  const { network, power, storage, appearance, bandwidth, debrid } = settings;
   return {
     wifiOnly: network.wifiOnly,
     ssidWhitelist: network.ssidWhitelistEnabled ? [...network.allowedSsids] : [],
@@ -78,6 +78,7 @@ export function toGovernance(settings: MaglevSettings): GovernanceConfig & Kotli
     vpnOnly: network.vpnOnly,
     seedOnMobileData: network.seedOnMobileData,
     quickAdd: storage.addWithoutAsking,
+    debridDefault: debrid.downloadWith,
     appearanceMode: appearance.mode,
     hideFromGallery: storage.hideFromGallery,
     autoRetry: bandwidth.autoRetry,

@@ -608,6 +608,8 @@ export interface GovernanceConfig {
   seedOnMobileData: boolean;
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
+  /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
+  debridDefault?: 'maglev' | 'torbox' | 'alldebrid';
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
   /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */

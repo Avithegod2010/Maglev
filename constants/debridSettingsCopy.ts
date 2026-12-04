@@ -18,6 +18,10 @@ export const debridSettingsCopy = {
   planPremium: 'Premium',
   premiumUntil: (date: string) => `Premium until ${date}`,
   addingHeader: 'Adding torrents',
+  downloadWithTitle: 'Download torrents with',
+  downloadWithCaption: "With a service chosen, a magnet isn't looked up through peers.",
+  /** The phone path's name on the setting and on Add torrent. */
+  downloadWithMaglev: 'Maglev',
   notCachedTitle: "If the service doesn't have it",
   notCachedCaption: "Fetching uses one of your account's active downloads.",
   notCachedAsk: 'Ask',
