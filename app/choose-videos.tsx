@@ -57,6 +57,8 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
       source={{ uri }}
       style={style}
       resizeMode="cover"
+      // Android decodes at full size by default; resize keeps a big source from filling memory across many rows.
+      resizeMethod="resize"
       onError={() => setFailed(uri)}
       accessibilityIgnoresInvertColors
       importantForAccessibility="no"

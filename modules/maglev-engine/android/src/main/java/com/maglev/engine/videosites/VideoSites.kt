@@ -1253,7 +1253,7 @@ object VideoSites {
 
     /**
      * One https picture link for a playlist row, or null. Flat reads give either a `thumbnail` or a `thumbnails` list;
-     * from a list, the one 240 to 480 px wide fits the small row best, else the last (usually the largest). Only https is
+     * from a list, the smallest one at least 288 px wide fits the small row best. Only https is
      * kept because the app shows no plain http pictures. A YouTube video with none gets its standard small picture.
      */
     private fun entryThumbnail(e: JSONObject, id: String): String? {
@@ -1261,21 +1261,30 @@ object VideoSites {
         https(if (e.isNull("thumbnail")) null else e.optString("thumbnail", ""))?.let { return it }
         val list = e.optJSONArray("thumbnails")
         if (list != null) {
-            var sized: String? = null
+            // The smallest picture at least 288 px wide fits the row and decodes cheaply; else the largest below that.
+            // A list with no widths falls back to its last link.
+            var enough: String? = null
+            var enoughW = Int.MAX_VALUE
+            var under: String? = null
+            var underW = 0
             var last: String? = null
             for (i in 0 until list.length()) {
                 val t = list.optJSONObject(i) ?: continue
                 val u = https(if (t.isNull("url")) null else t.optString("url", "")) ?: continue
                 last = u
                 val w = t.optInt("width", 0)
-                if (sized == null && w in 240..480) sized = u
+                if (w >= 288 && w < enoughW) { enough = u; enoughW = w }
+                else if (w in 1..287 && w > underW) { under = u; underW = w }
             }
-            (sized ?: last)?.let { return it }
+            (enough ?: under ?: last)?.let { return it }
         }
         val extractor = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
         val link = if (e.isNull("url")) "" else e.optString("url", "")
         val ytId = VideoHosts.youTubeId(link)
-            ?: id.takeIf { extractor.equals("Youtube", ignoreCase = true) || (link.isEmpty() && it.matches(Regex("^[A-Za-z0-9_-]{11}$"))) }
+            ?: id.takeIf {
+                if (extractor.equals("Youtube", ignoreCase = true)) it.matches(Regex("^[A-Za-z0-9_-]{6,32}$"))
+                else link.isEmpty() && it.matches(Regex("^[A-Za-z0-9_-]{11}$"))
+            }
         return ytId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
     }
 
