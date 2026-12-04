@@ -8,12 +8,20 @@ import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
 import { DEBRID_NAMES } from './debridCopy';
 
-/** The services the UI offers, in this order. All but TorBox are marked Experimental (`DEBRID_EXPERIMENTAL`). */
+/** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
 export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
 
-/** The services Add torrent can send to right now: shown, connected and not signed out. */
+/**
+ * True for a connected TorBox account on its Free plan: TorBox refuses every app call from it except the cache check,
+ * so Maglev never offers it. The account stays connected.
+ */
+export function isFreeTorBox(a: Pick<DebridAccount, 'service' | 'connected' | 'plan'>): boolean {
+  return a.service === 'torbox' && a.connected && a.plan === 'free';
+}
+
+/** The services Add torrent can send to right now: shown, connected, not signed out, and not a plan apps can't use. */
 export function usableServices(accounts: readonly DebridAccount[]): DebridService[] {
-  return DEBRID_SERVICES.filter((s) => accounts.some((a) => a.service === s && a.connected && a.state === 'ok'));
+  return DEBRID_SERVICES.filter((s) => accounts.some((a) => a.service === s && a.connected && a.state === 'ok' && !isFreeTorBox(a)));
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -61,7 +69,7 @@ export async function activeJobCount(service: DebridService): Promise<number> {
   return (res.debridJobs ?? []).filter((j) => j.service === service && ACTIVE.has(j.phase)).length;
 }
 
-/** Account details are asked of the service when the page opens, at most this often. */
+/** Account details are asked of the service when the page opens, at most this often (a Free TorBox plan is always asked). */
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const lastRefresh = new Map<DebridService, number>();
 
@@ -98,7 +106,10 @@ export function useDebridAccounts(): {
     const res = await maglevEngine.debridAccounts();
     if (!res.ok) return;
     const now = Date.now();
-    const due = res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service) && a.connected && now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS);
+    // A Free TorBox account is read every time: an upgrade has to lift the gate as soon as the page is opened again.
+    const due = res.accounts.filter(
+      (a) => DEBRID_SERVICES.includes(a.service) && a.connected && (isFreeTorBox(a) || now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS),
+    );
     // Only an answer counts: a refresh that failed on the network is tried again the next time the page opens.
     await Promise.all(
       due.map(async (a) => {

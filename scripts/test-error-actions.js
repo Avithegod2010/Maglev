@@ -46,6 +46,8 @@ async function main() {
     ['DEBRID_CONFIRM', { message: 'TorBox wants to confirm this sign-in', primary: 'retry', secondary: 'maglev' }],
     ['DEBRID_ACCOUNT_CLOSED', { message: 'TorBox has closed this account', primary: 'disconnect', secondary: 'maglev' }],
     ['DEBRID_PLAN', { message: "Your TorBox plan doesn't allow this", primary: 'maglev', secondary: 'remove' }],
+    ['DEBRID_PLAN_NO_APPS', { message: "Your TorBox plan can't be used from apps", primary: 'maglev', secondary: 'remove' }],
+    ['DEBRID_TOO_LARGE', { message: 'Too big for your TorBox plan', primary: 'maglev', secondary: 'remove' }],
     ['DEBRID_LIMIT', { message: 'Your TorBox account is full', primary: 'retry', secondary: 'maglev' }],
     ['DEBRID_QUOTA', { message: "You've used today's TorBox download allowance", primary: 'retry', secondary: 'maglev' }],
     ['DEBRID_UNAVAILABLE', { message: "TorBox isn't answering", primary: 'maglev' }],

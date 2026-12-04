@@ -135,6 +135,21 @@ object DebridAccounts {
         for (a in Json.list(listAnswer["debrid_accounts"])) {
             val s = (a["service"] as? String)?.let { DebridService.fromWire(it) } ?: continue
             if (a["state"] == "sign_in" && !DebridTokenStore.isBad(c, s)) DebridTokenStore.setBad(c, s, true)
+            (a["plan"] as? String)?.let { keepPlan(c, s, it) }
         }
+    }
+
+    /**
+     * Rust re-reads the plan after a plan-type refusal (a paid plan that ran out, a Free one that was upgraded). The
+     * saved copy follows, so the screens gate on the plan the service last reported. Written only when it changes.
+     */
+    private fun keepPlan(c: Context, service: DebridService, plan: String) {
+        if (!DebridTokenStore.hasKey(c, service)) return
+        val saved = DebridTokenStore.account(c, service)?.let { Json.parseObject(it) } ?: return
+        if (saved["plan"] == plan) return
+        val o = JSONObject()
+        for (k in ACCOUNT_FIELDS) if (saved.containsKey(k)) o.put(k, saved[k] ?: JSONObject.NULL)
+        o.put("plan", plan)
+        DebridTokenStore.saveAccount(c, service, o.toString())
     }
 }

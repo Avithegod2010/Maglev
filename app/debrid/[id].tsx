@@ -16,6 +16,7 @@ import { AddFileRow } from '../../components/add/AddFileRow';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { useDebridActions } from '../../components/debrid/useDebridActions';
 import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
+import { useDebridAccounts } from '../../utils/debridAccounts';
 import { downloadProgress, downloadStatus } from '../../utils/downloadCopy';
 import {
   DEBRID_SITES,
@@ -50,6 +51,8 @@ export default function DebridScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
+  // The size cap is only named for an account on its Free plan.
+  const { accounts: debridAccounts } = useDebridAccounts();
   const { debridJobs, downloads, listsLive } = useEngineTelemetry();
   const { showNotice } = useEngineActions();
   const actions = useDebridActions();
@@ -160,7 +163,11 @@ export default function DebridScreen() {
   const tint = toneColor(status.tone, colors);
   const all = debridActions(row);
   const stopped = job.phase === 'ask' || job.phase === 'limit' || job.phase === 'sign_in' || job.phase === 'failed';
-  const errorCopy = job.phase === 'failed' || job.phase === 'limit' || job.phase === 'sign_in' ? debridErrorCopy(job.error?.code ?? PHASE_CODE[job.phase] ?? '', svc) : null;
+  const freePlan = debridAccounts.some((a) => a.service === svc && a.connected && a.plan === 'free');
+  const errorCopy =
+    job.phase === 'failed' || job.phase === 'limit' || job.phase === 'sign_in'
+      ? debridErrorCopy(job.error?.code ?? PHASE_CODE[job.phase] ?? '', svc, { freePlan })
+      : null;
   // The banner's buttons are the stopped phase's own way out. Remove lives in the menu; Choose files is the list below.
   const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && a.kind !== 'pause' && a.kind !== 'resume');
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;

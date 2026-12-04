@@ -41,8 +41,10 @@ export const debridSettingsCopy = {
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',
   bannerAction: 'Sign in again',
-  /** Under the Services card when an experimental service is listed. */
-  experimentalNote: 'Services marked Experimental are built from their public docs and not yet tested with a real account.',
+  /** Under the Services card. Every service is Experimental. */
+  experimentalNote: 'Every debrid service here is Experimental. Each needs a paid plan with that service, and may not work for every account.',
+  /** Under a TorBox row on its Free plan. The account stays connected. */
+  torboxFreeNote: "TorBox Free accounts can't be used from apps. TorBox's website still works. A paid TorBox plan lets Maglev use it.",
 } as const;
 
 /** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud has only a pasted key. */
@@ -52,7 +54,7 @@ export const debridSheetCopy = {
   /** For a service with no sign-in on its website (Offcloud). */
   connectBodyKeyOnly: (service: string) => `Paste your ${service} API key.`,
   experimental: (service: string) =>
-    `Experimental: built from ${service}'s public docs and not yet tested with a real account. Tell us how it goes on GitHub.`,
+    `Experimental: it needs a paid ${service} plan and may not work for every account. Tell us how it goes on GitHub.`,
   signInButton: (service: string) => `Sign in with ${service}`,
   pasteKeyButton: 'Paste API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,

@@ -73,7 +73,7 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
       'Pictures on every video in a playlist',
       'More tips in Settings › Tips',
     ],
-    note: 'Debrid needs your own TorBox account. Turn it on in Settings › Debrid services.',
+    note: "Debrid is experimental and needs a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services.",
     notesLabel: 'See everything new',
   },
 };

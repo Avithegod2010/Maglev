@@ -7,9 +7,9 @@ import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
-import { debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
+import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
 import { DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
-import { activeJobCount, planText } from '../../utils/debridAccounts';
+import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, Sheet, TextField } from '../ui';
 
 type View_ = 'start' | 'code' | 'key' | 'connected';
@@ -307,6 +307,7 @@ export function DebridAccountSheet({
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
+              {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
             </>

@@ -31,7 +31,7 @@ use super::errors::{DebridCode, DebridError};
 use super::http::retry_delay;
 use super::machine::{starts_with_lookup, Child, Event, Found, Job, JobError, JobFile, Phase, Policy};
 use super::tokens::{Token, Tokens};
-use super::{store, Cached, Service, ServiceFile};
+use super::{store, Cached, Plan, Service, ServiceFile};
 use crate::error::{EngineError, ErrorCode};
 use crate::source::{parse_source, Source as Parsed};
 
@@ -163,6 +163,9 @@ pub struct DebridJobs {
     busy: Mutex<HashSet<String>>,
     /// The account each service's current key belongs to, as last seen.
     accounts: Mutex<HashMap<Service, String>>,
+    /// The plan each service last reported for the current key. A leaf lock. Not kept across a restart: the app's saved
+    /// copy is what the screens read, and the first plan-type refusal or account read fills this again.
+    plans: Mutex<HashMap<Service, Plan>>,
     first_tick_ms: AtomicI64,
     next_poll: Mutex<HashMap<String, i64>>,
     last_refresh: Mutex<HashMap<String, i64>>,
@@ -298,6 +301,7 @@ impl DebridJobs {
             service_until: Mutex::new(HashMap::new()),
             busy: Mutex::new(HashSet::new()),
             accounts: Mutex::new(HashMap::new()),
+            plans: Mutex::new(HashMap::new()),
             first_tick_ms: AtomicI64::new(0),
             next_poll: Mutex::new(HashMap::new()),
             last_refresh: Mutex::new(HashMap::new()),
@@ -393,6 +397,7 @@ impl DebridJobs {
         let mut inner = self.inner.lock();
         if key.is_empty() {
             self.tokens.set(svc, "");
+            self.plans.lock().remove(&svc);
             self.bad.lock().remove(&svc);
             self.confirmed.lock().remove(&svc);
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
@@ -422,6 +427,9 @@ impl DebridJobs {
     pub fn add(&self, source: &str, svc: Service, opts: AddOptions, now_secs: i64) -> Result<String, EngineError> {
         if !self.tokens.has(svc) {
             return Err(sign_in_error(svc));
+        }
+        if self.no_apps(svc) {
+            return Err(engine_error(&DebridError::new(svc, DebridCode::PlanNoApps, None, None)));
         }
         let hash = match parse_source(source)? {
             Parsed::Magnet(m) => m.info_hash,
@@ -937,6 +945,47 @@ impl DebridJobs {
             Phase::Dropping | Phase::Cancelling | Phase::Cleaning => self.step_remove(&job, now_ms).await,
             _ => {}
         }
+        // A plan-type refusal may mean the plan changed (a paid plan that ran out, or a Free one that was upgraded):
+        // read it again so the gate follows the account from then on.
+        if job.service == Service::TorBox {
+            let plan_error = |j: &Job| {
+                j.error.as_ref().map(|e| matches!(e.code.as_str(), "DEBRID_PLAN" | "DEBRID_PLAN_NO_APPS" | "DEBRID_TOO_LARGE")).unwrap_or(false)
+            };
+            let fresh = self.get(id).map(|j| plan_error(&j)).unwrap_or(false);
+            if fresh && !plan_error(&job) {
+                if let Some(tok) = self.token(job.service) {
+                    self.refresh_plan(job.service, &tok).await;
+                }
+            }
+        }
+    }
+
+    /// The plan the service last reported, when known.
+    pub fn plan_of(&self, svc: Service) -> Option<Plan> {
+        self.plans.lock().get(&svc).copied()
+    }
+
+    /// Remember what an account call said about the plan. An unknown plan clears the note.
+    pub fn note_plan(&self, svc: Service, plan: Plan) {
+        let mut m = self.plans.lock();
+        if plan == Plan::Unknown {
+            m.remove(&svc);
+        } else {
+            m.insert(svc, plan);
+        }
+    }
+
+    /// True when the service is TorBox and its plan is Free: the account works for lookups only.
+    fn no_apps(&self, svc: Service) -> bool {
+        svc == Service::TorBox && self.plan_of(svc) == Some(Plan::Free)
+    }
+
+    /// Ask the service for the account again and keep the plan. An answer that did not come changes nothing; a refused
+    /// key is left to the next call that uses it.
+    async fn refresh_plan(&self, svc: Service, tok: &Token) {
+        if let Ok(a) = self.client.account(svc, tok).await {
+            self.note_plan(svc, a.plan);
+        }
     }
 
     async fn step_check(&self, job: &Job, now: i64) {
@@ -964,6 +1013,14 @@ impl DebridJobs {
                 Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
             }
             return;
+        }
+        // A Free TorBox plan is refused every app call, so nothing is sent for it. The plan is read again first: an
+        // upgrade lifts the gate, and a plan Maglev has not read yet is read before the first add.
+        if svc == Service::TorBox && self.plan_of(svc) != Some(Plan::Paid) {
+            self.refresh_plan(svc, &tok).await;
+            if self.no_apps(svc) {
+                return self.on_add_error(&job.id, DebridError::new(svc, DebridCode::PlanNoApps, None, None), now, &tok);
+            }
         }
         let Some(j) = self.begin_add(&job.id) else { return };
         let source = match self.read_source(&j) {
@@ -1575,7 +1632,12 @@ impl DebridJobs {
                 } else {
                     "disconnected"
                 };
-                Some(json!({ "service": s.as_str(), "state": state, "unfinished": unfinished, "still_on_service": left }))
+                let mut v = json!({ "service": s.as_str(), "state": state, "unfinished": unfinished, "still_on_service": left });
+                // What Rust learned about the plan after a refusal: Kotlin keeps its saved copy in step with it.
+                if let Some(p) = self.plan_of(s) {
+                    v["plan"] = json!(super::signin::plan_name(p));
+                }
+                Some(v)
             })
             .collect()
     }
@@ -1761,6 +1823,60 @@ mod tests {
         assert_eq!(only_job(&r).phase, Phase::Done);
         assert_eq!(r.net.count("torbox.controltorrent"), 1);
         assert_eq!(r.jobs.snapshots(1)[0]["id"], id);
+    }
+
+    const TB_ME_FREE: &str = r#"{"success":true,"detail":"x","data":{"auth_id":"u1","email":"a@b.test","plan":0}}"#;
+    const TB_ME_PAID: &str = r#"{"success":true,"detail":"x","data":{"auth_id":"u1","email":"a@b.test","plan":1}}"#;
+    const TB_NO_APPS: &str = r#"{"success":false,"error":"PLAN_RESTRICTED_FEATURE","detail":"x","data":null}"#;
+
+    #[tokio::test]
+    async fn a_free_torbox_plan_is_refused_at_the_add_and_never_reaches_createtorrent() {
+        let r = rig("torbox-free-add");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.note_plan(Service::TorBox, Plan::Free);
+        let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
+        assert_eq!(e.code.as_str(), "DEBRID_PLAN_NO_APPS");
+        // Other services keep their own rules, and an upgrade lifts the gate on the next account read.
+        r.jobs.note_plan(Service::TorBox, Plan::Paid);
+        assert!(r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).is_ok());
+        assert_eq!(r.net.count("torbox.createtorrent"), 0);
+    }
+
+    #[tokio::test]
+    async fn a_free_plan_read_before_the_add_stops_the_job_without_adding() {
+        let r = rig("torbox-free-step");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", TB_CACHED);
+        r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        ticks(&r, 4).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Failed, "{:?}", r.net.log.lock());
+        assert_eq!(j.error.unwrap().code, "DEBRID_PLAN_NO_APPS");
+        assert_eq!(r.net.count("torbox.createtorrent"), 0);
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Free));
+    }
+
+    #[tokio::test]
+    async fn a_plan_refusal_makes_the_plan_read_again() {
+        let r = rig("torbox-lapsed");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", TB_CACHED);
+        r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+        // Paid when the add starts, Free by the time the refusal comes.
+        r.net.on("torbox.user_me", TB_ME_PAID);
+        r.net.on("torbox.createtorrent", TB_NO_APPS);
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        ticks(&r, 4).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Failed, "{:?}", r.net.log.lock());
+        assert_eq!(j.error.unwrap().code, "DEBRID_PLAN_NO_APPS");
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Free));
+        // The account list tells the app, which saves it for the screens.
+        let states = r.jobs.account_states();
+        assert_eq!(states[0]["plan"], "free");
     }
 
     const RD_INFO_READY: &str = r#"{"id":"RDID1","filename":"movie","hash":"0123456789abcdef0123456789abcdef01234567","bytes":10,"progress":100,"status":"downloaded","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":1}],"links":["https://real-debrid.com/d/HOSTLINK"]}"#;
