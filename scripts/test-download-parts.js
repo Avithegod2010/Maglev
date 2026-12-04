@@ -86,7 +86,14 @@ async function main() {
   // The batch helper names no count, so the Kotlin funnel below gives it the setting (it stays free of app imports).
   check('browser batch (startFound) leaves the count to Kotlin', !/segments/.test(read('components/browser/startFound.ts')));
   check('the setting is pushed to Kotlin for adds with no JS', /setDownloadParts\(p\.downloadParts\)/.test(read('context/SettingsContext.tsx')));
-  const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+  const hostAll = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+  // Only link downloads read `segments` and `stream_chunks`, so the defaults must sit in addDownload, before its
+  // native call. addTorrent hands them to the torrent engine, which ignores both.
+  const addDl = hostAll.slice(hostAll.indexOf('fun addDownload('), hostAll.indexOf('NativeCore.nativeAddDownload('));
+  const addTor = hostAll.slice(hostAll.indexOf('fun addTorrent('), hostAll.indexOf('NativeCore.nativeAddTorrent('));
+  const host = addDl;
+  check('addDownload body found before its native call', addDl.length > 0 && addDl.startsWith('fun addDownload('));
+  check('addTorrent no longer gives the link-download defaults', addTor.length > 0 && !/QuickSharePrefs\.(downloadParts|streamChunks)/.test(addTor));
   check('Kotlin gives every add with no count the setting (Quick card, playlists, feeds)', /!opts\.containsKey\("segments"\)[\s\S]{0,120}QuickSharePrefs\.downloadParts\(c\)/.test(host));
   check('Kotlin reads 8 before the app has pushed one', /DEFAULT_DOWNLOAD_PARTS = 8/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
   check('the mock engine accepts 32 and refuses 33', /o\.segments > 32/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));

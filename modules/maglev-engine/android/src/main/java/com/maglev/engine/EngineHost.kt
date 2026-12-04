@@ -820,7 +820,8 @@ object EngineHost {
         // wait work or clear alerts already told.
         if (res.containsKey("debrid_jobs")) {
             val debridJobs = Json.list(res["debrid_jobs"])
-            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads), appInForeground) }
+            val serviceHolds = MaglevTorrentService.instance?.isForeground == true
+            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
             notifyDebridStops(debridJobs)
         }
         val summary = summarize(transfers, res["streaming"] == true)
@@ -1458,16 +1459,6 @@ object EngineHost {
         }
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
-        }
-        // Every add that names no count (the Quick card, playlists, feeds, change link) uses the Parts setting. A stream
-        // or a joined pair is fetched in chunks by the stream code, which takes no count of connections, so those are left as they are.
-        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
-            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
-        }
-        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
-        // setting says how many at once.
-        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
-            opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         pollNow()
@@ -2416,6 +2407,17 @@ object EngineHost {
         }
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
+        }
+        // A link download that names no count (the Quick card, playlists, the browser batch, feeds) uses the Parts
+        // setting. Only link downloads read `segments` (torrents ignore it), so the default belongs here.
+        // A stream or a joined pair is fetched in chunks by the stream code, which takes no count of connections.
+        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
+            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+        }
+        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
+        // setting says how many at once.
+        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+            opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
