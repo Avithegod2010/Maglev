@@ -32,6 +32,7 @@ import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
+import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 
 const fileFilterCopy = addTorrentFilterCopy;
@@ -62,6 +63,8 @@ export default function AddTorrentScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
+  const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string }>();
   const { telemetry, downloads, defaultStoragePath, storageStatus, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
@@ -658,6 +661,7 @@ export default function AddTorrentScreen() {
 
     return (
       <Screen title="Add torrent" onBack={close}>
+        <View ref={kbRef} style={{ flex: 1, paddingBottom: kbInset }}>
         <FlatList
           data={visibleFiles}
           keyExtractor={(f) => String(f.index)}
@@ -690,7 +694,7 @@ export default function AddTorrentScreen() {
           initialNumToRender={14}
           windowSize={7}
         />
-        <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+        <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : Math.max(insets.bottom, spacing.md) }]}>
           <Button
             label={
               selected.size === 0
@@ -705,6 +709,7 @@ export default function AddTorrentScreen() {
             disabled={selected.size === 0}
             onPress={() => doAdd(false, doesntFit)}
           />
+        </View>
         </View>
         <PrioritySheet
           visible={!!prioFile}

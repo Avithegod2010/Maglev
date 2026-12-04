@@ -48,7 +48,7 @@ export const glossary = {
 export const ACRONYMS = ['VPN', 'URL', 'RSS', 'SD', 'DHT', 'IP', 'ID', 'USB', 'UI', 'OK', 'API', 'VLC', 'HTTP', 'HTTPS', 'UPnP'] as const;
 
 /** Capitalised words that may appear mid-sentence. */
-export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install'] as const;
+export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install', 'Remove'] as const;
 
 const toName = (s: string | number) => String(s);
 
@@ -149,6 +149,8 @@ export const notices = {
   },
   detail: {
     keepOneFile: 'Keep at least one file.',
+    skippedSome: (n: number | string) => `Skipped ${n} ${Number(n) === 1 ? 'file' : 'files'}. Finished files can't be skipped. Use Remove.`,
+    finishedCantSkip: "Finished files can't be skipped. Use Remove to delete them.",
     priorityFailed: "Couldn't change the file priority.",
     lookingForPeers: 'Looking for more peers.',
     retryIn: (seconds: string | number) => `Try again in ${toName(seconds)} s.`,
@@ -982,6 +984,27 @@ export const updateCopy = {
     wifi: 'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
     vpn: 'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
   },
+  /** Why a file failed its checks, one short line under the notice. The keys are the engine's reason strings. */
+  refusals: {
+    'missing file': 'The download was damaged.',
+    'size mismatch': 'The download was damaged.',
+    'sha256 mismatch': 'The download was damaged.',
+    'unreadable package': 'The download was damaged.',
+    'installed app unreadable': "Maglev couldn't read the installed app.",
+    'installed signer unreadable': "Maglev couldn't read the installed app.",
+    'not a release copy': "This copy of Maglev can't update itself. Install the release from GitHub.",
+    'wrong package': "It isn't a Maglev update.",
+    'different signer': "It wasn't signed by Maglev.",
+    'signer unreadable': "It wasn't signed by Maglev.",
+    "versionCode not the manifest's": "It doesn't match the release that was announced.",
+    "versionCode not the tag's": "It doesn't match the release that was announced.",
+    pulled: 'This release was withdrawn.',
+    'not newer': "It isn't newer than this version.",
+    'needs a newer Android': 'It needs a newer version of Android.',
+    "no code for this phone's ABI": "It isn't built for this phone.",
+    'too large': "It's too large.",
+    'unexpected address': 'It came from an unexpected address.',
+  } as Record<string, string>,
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',

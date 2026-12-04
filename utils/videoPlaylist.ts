@@ -27,6 +27,8 @@ export interface VideoPlaylistEntry {
   title: string;
   url: string;
   durationSec: number | null;
+  /** An https picture link for the row, or null. */
+  thumbnail: string | null;
   /** Private, removed or members-only: shown, never ticked. */
   unavailable: boolean;
 }
@@ -111,6 +113,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
       title: rawTitle || eid || `Video ${entries.length + 1}`,
       url: entryUrl,
       durationSec: dur,
+      thumbnail: typeof e.thumbnail === 'string' && /^https:\/\//i.test(e.thumbnail.trim()) ? e.thumbnail.trim() : null,
       unavailable: false,
     });
   }
@@ -157,8 +160,11 @@ export function entryResultLabel(
 /**
  * Entries that "Try again" starts over: the ones that failed or took too long, and the ones the list stopped itself
  * before reaching (they never ran, so dropping them would lose most of a playlist that stopped at its first video).
+ * A stopped queue retries every entry that wasn't added.
  */
-export function retryableEntries<T extends QueueEntryLike>(entries: T[]): T[] {
+export function retryableEntries<T extends QueueEntryLike>(entries: T[], queueState?: string): T[] {
+  // A queue the user stopped: whatever didn't get added (including entries that never started) can run again.
+  if (queueState === 'stopped') return entries.filter((e) => e.result !== 'added' && e.result !== 'duplicate');
   return entries.filter((e) => e.result === 'failed' || e.result === 'timeout' || e.result === 'listStopped');
 }
 

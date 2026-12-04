@@ -316,6 +316,8 @@ export type EngineResult<T = object> =
       httpStatus?: number;
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
+      /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
+      reason?: string;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
