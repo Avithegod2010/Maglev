@@ -5,6 +5,10 @@ import { dropPendingShare as dropNativeShare, takePendingShare } from '../module
 // to the front. Nothing here remembers a link: a start-up that finds the store empty must see an empty store, even when
 // the JS runtime outlived the screen (a download kept the process alive after a swipe away).
 
+// A shared magnet is never read from peers here: the link only waits in this store. While a debrid service is connected
+// and "Download torrents with" is not "This phone", Add torrent holds the magnet until the user picks (utils/debridAdd.ts
+// `peerReadAllowed`), and the Kotlin card does the same before it reads anything (`ShareDebrid.routeFor`).
+
 let sharedLaunch = false;
 const listeners = new Set<() => void>();
 
