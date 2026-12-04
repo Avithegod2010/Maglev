@@ -59,6 +59,24 @@ export function peerReadAllowed(
   return loaded && blocked === null && startingChoice(setting, usable) === 'maglev';
 }
 
+/**
+ * The service a magnet on Add torrent must wait on before anything reads it from peers, or null when it may go ahead.
+ * `choice` is the screen's choice, `picked` says the user made it on this screen, and `blocked` is the saved default
+ * when it can't be used (`unusableDefault`). A service whose account can't be used now (signed out, disconnected, or a
+ * plan apps can't use) asks too, whether it was picked or is the default: the choice never quietly becomes Direct.
+ * A pick of Direct stands over the default's question.
+ */
+export function magnetWaitsOn(
+  choice: DownloadChoice,
+  usable: readonly DebridService[],
+  debridEnabled: boolean,
+  picked: boolean,
+  blocked: DebridService | null,
+): DebridService | null {
+  if (debridEnabled && choice !== 'maglev' && !usable.includes(choice)) return choice;
+  return picked ? null : blocked;
+}
+
 /** What a `debridCheck` answer means for the screen. */
 export type CheckOutcome =
   | { kind: 'ready'; files: { path: string; size: number | null }[] | null }

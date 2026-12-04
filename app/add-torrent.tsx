@@ -38,8 +38,8 @@ import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
-import { DEBRID_SERVICES, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
-import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
+import { DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
+import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, magnetWaitsOn, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
 
 const fileFilterCopy = addTorrentFilterCopy;
 
@@ -345,9 +345,10 @@ export default function AddTorrentScreen() {
   );
 
   const submit = useCallback(
-    (raw: string, fromFile = false, as: DownloadChoice = effChoice) => {
+    (raw: string, fromFile = false, as: DownloadChoice = choice) => {
       const input = raw.trim();
-      const service = as && as !== 'maglev' ? as : null;
+      // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
+      const service = as && as !== 'maglev' && usable.includes(as) ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
       if (!choiceReady && defaultWith !== 'maglev') {
         pendingRef.current = { raw, fromFile };
@@ -405,16 +406,17 @@ export default function AddTorrentScreen() {
         void runDebrid(source, service);
         return;
       }
-      if (parsed.kind === 'magnet' && blocked && !pickedRef.current) {
+      const ask = magnetWaitsOn(as, usable, debridEnabled, pickedRef.current, blocked);
+      if (parsed.kind === 'magnet' && ask) {
         sourceRef.current = source;
         setMessage(null);
-        setDebridView({ service: blocked, state: 'blocked' });
+        setDebridView({ service: ask, state: 'blocked' });
         setPhase('debrid');
         return;
       }
       void resolve(source);
     },
-    [effChoice, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked],
+    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked],
   );
 
   // A submit held while the accounts loaded runs now.
@@ -425,14 +427,14 @@ export default function AddTorrentScreen() {
     submit(p.raw, p.fromFile);
   }, [choiceReady, submit]);
 
-  // Signed in again while the magnet waited: it goes to the service, as the setting says.
+  // Signed in again while the magnet waited: it goes to the service it waited on (the user's pick, or the setting's).
   useEffect(() => {
-    if (blocked || debridView?.state !== 'blocked' || pickedRef.current) return;
-    const setting = defaultWith;
-    if (setting === 'maglev' || !usable.includes(setting)) return;
-    setChoice(setting);
-    submit(sourceRef.current, false, setting);
-  }, [blocked, debridView, usable, defaultWith, submit]);
+    if (debridView?.state !== 'blocked') return;
+    const service = debridView.service;
+    if (!usable.includes(service)) return;
+    setChoice(service);
+    submit(sourceRef.current, false, service);
+  }, [debridView, usable, submit]);
 
   // The `source` param prefills the input and resolves. A new value (a second intent while this
   // screen is open) discards the old state and starts over.
@@ -444,6 +446,9 @@ export default function AddTorrentScreen() {
     if (!choiceReady || !incoming || incoming === lastIncoming.current) return;
     lastIncoming.current = incoming;
     token.current++;
+    // A pick of Direct was for the magnet before. The new one gets the saved default's question again; a service
+    // picked here stays chosen, and asks if its account can't be used.
+    pickedRef.current = false;
     setMeta(null);
     setDebridView(null);
     setSelected(new Set());
@@ -997,6 +1002,9 @@ export default function AddTorrentScreen() {
   if (phase === 'debrid' && debridView) {
     const view = debridView;
     const name = DEBRID_NAMES[view.service];
+    // Signing in again does not help a plan the service refuses to apps: say that instead.
+    const waitingAccount = accounts.find((a) => a.service === view.service);
+    const freePlan = view.state === 'blocked' && waitingAccount && isFreeTorBox(waitingAccount) ? debridErrorCopy('DEBRID_PLAN_NO_APPS', view.service) : null;
     return (
       <Screen title="Add torrent" onBack={close} scroll contentStyle={styles.inputContent}>
         {riskyBanner}
@@ -1013,8 +1021,10 @@ export default function AddTorrentScreen() {
         {view.state === 'blocked' ? (
           <Card>
             <View style={styles.askCard}>
-              <Text style={styles.askTitle}>{accountsFailed ? debridCopy.unreadableTitle(name) : debridCopy.signInAgainTitle(name)}</Text>
-              <Text style={styles.meta}>{debridCopy.blockedBody(name)}</Text>
+              <Text style={styles.askTitle}>
+                {accountsFailed ? debridCopy.unreadableTitle(name) : freePlan ? freePlan.title : debridCopy.signInAgainTitle(name)}
+              </Text>
+              <Text style={styles.meta}>{freePlan ? freePlan.body : debridCopy.blockedBody(name)}</Text>
               <View style={styles.actions}>
                 <Button label={debridCopy.signIn} onPress={() => router.push('/settings/debrid')} />
                 <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
