@@ -38,6 +38,7 @@ const LISTS = [
   { id: 'ubo-badware', url: 'https://ublockorigin.github.io/uAssets/filters/badware.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/badware.txt'], min: 1000 },
   { id: 'ubo-unbreak', url: 'https://ublockorigin.github.io/uAssets/filters/unbreak.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/unbreak.txt'], min: 1000 },
   { id: 'ubo-quick-fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/quick-fixes.txt'], min: 100 },
+  { id: 'hagezi-pro', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt', gh: ['hagezi/dns-blocklists', 'main', 'adblock/pro.txt'], min: 90000 },
 ];
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -116,7 +117,7 @@ async function main() {
     gz += zipped;
     console.log(`${list.id}: ${rules} rule lines, ${(size / 1024).toFixed(0)} KB (${(zipped / 1024).toFixed(0)} KB gzip) from ${url}`);
   }
-  console.log(`All seven: ${(total / 1048576).toFixed(2)} MB, ${(gz / 1048576).toFixed(2)} MB gzip, in ${OUT}`);
+  console.log(`All lists: ${(total / 1048576).toFixed(2)} MB, ${(gz / 1048576).toFixed(2)} MB gzip, in ${OUT}`);
 }
 
 main().catch((e) => {

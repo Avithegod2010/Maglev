@@ -2120,14 +2120,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         /**
-         * A blocked load that must look blocked. A frame is the exception: a failed frame shows WebView's "Webpage not
-         * available" page inside the site, so it gets an empty 204 and stays blank as before. Frames are told by
-         * `Sec-Fetch-Dest` or an `Accept` led by text/html (fetch() and XHR send `*` / `*` unless the page sets it).
+         * A blocked load that must look blocked, frames included: a frame that got an empty 204 counted as loaded, so pages
+         * that test for blocking saw it succeed. A failed frame shows WebView's "Webpage not available" inside the site,
+         * so the page's start script collapses every `<iframe src>` the lists refuse (CosmeticScripts.FRAMES). A frame
+         * that is not collapsed (reached by a redirect, or by navigating an existing frame) can still show that box.
          */
+        @Suppress("UNUSED_PARAMETER")
         private fun failedLoad(headers: Map<String, String>?): WebResourceResponse {
-            val dest = headerValue(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
-            val accept = headerValue(headers, "Accept")?.substringBefore(',')?.substringBefore(';')?.trim()?.lowercase()
-            if (dest == "iframe" || dest == "frame" || (dest == null && accept == "text/html")) return noContent()
             return if (BLOCK_AS_NETWORK_ERROR) WebResourceResponse(null, null, FailingStream()) else WebResourceResponse("text/plain", "utf-8", null)
         }
 

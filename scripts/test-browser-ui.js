@@ -90,13 +90,13 @@ async function main() {
   console.log('prefs');
   const d = prefs.defaultBrowserPrefs();
   const SB = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
-  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes';
+  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,hagezi-pro';
   check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.filterLists.join() === SEVEN && d.customLists.length === 0);
   const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], filterLists: ['easylist'], customLists: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
   check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
   // 1.3 and older saved list addresses: moved once, as the design's table says.
   const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
-  check('migration: the old default becomes the seven lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
+  check('migration: the old default becomes the eight lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
   check('migration: sites allowed to show ads stay Allowed sites', untouched.allowAdsHosts.join() === 'shop.test');
   const changed = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB, 'https://lists.test/hosts'] });
   check('migration: changed addresses stay on, StevenBlack too', changed.filterLists.includes('stevenblack') && changed.customLists.join() === 'https://lists.test/hosts' && changed.filterLists.filter((x) => x.startsWith('custom-')).length === 1);

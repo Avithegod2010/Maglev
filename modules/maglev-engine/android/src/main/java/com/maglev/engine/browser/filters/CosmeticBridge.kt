@@ -99,6 +99,28 @@ class CosmeticBridge(
         return FilterStore.check(url, pageUrl, "websocket", "GET") == 1
     }
 
+    /** The same yes/no for `navigator.sendBeacon`, judged as a `ping`. Nothing else about the lists leaves this call. */
+    @JavascriptInterface
+    fun blockBeacon(url: String?, pageUrl: String?): Boolean {
+        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
+        val scheme = Uri.parse(url).scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        val host = pageHost()
+        if (host == null || !blockingFor(host)) return false
+        return FilterStore.check(url, pageUrl, "ping", "POST") == 1
+    }
+
+    /** Whether the network check would refuse [url] as a frame, so the page's script can collapse that `<iframe>`. */
+    @JavascriptInterface
+    fun blockFrame(url: String?, pageUrl: String?): Boolean {
+        if (url == null || pageUrl == null || url.length > MAX_URL_CHARS || pageUrl.length > MAX_URL_CHARS) return false
+        val scheme = Uri.parse(url).scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        val host = pageHost()
+        if (host == null || !blockingFor(host)) return false
+        return FilterStore.check(url, pageUrl, "subdocument", "GET") == 1
+    }
+
     internal fun answerUrl(url: String?, top: Boolean): String {
         if (url == null || url.length > MAX_URL_CHARS) return EMPTY
         val uri = try { Uri.parse(url) } catch (_: Exception) { return EMPTY }

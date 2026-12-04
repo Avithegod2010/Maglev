@@ -13,6 +13,7 @@ export const filterListsCopy = {
     'ubo-badware': { name: 'uBlock Origin badware', line: 'Sites known for scams and malware.' },
     'ubo-unbreak': { name: 'uBlock Origin unbreak', line: 'Lets through what sites need to work.' },
     'ubo-quick-fixes': { name: 'uBlock Origin quick fixes', line: 'Fixes for sites the other lists break, often the same day.' },
+    'hagezi-pro': { name: 'HaGeZi Pro: trackers and telemetry', line: 'Tracking, telemetry and ad servers that DNS blockers catch.' },
     stevenblack: { name: 'StevenBlack hosts', line: 'A large list of ad and malware addresses.' },
   } as Record<string, { name: string; line: string }>,
   /** An address added before 1.4, shown under Hosts by its host name. */

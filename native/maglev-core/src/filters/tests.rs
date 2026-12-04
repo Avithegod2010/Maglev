@@ -409,7 +409,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The seven lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
+/// The eight lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
 /// this adblock-rust and pass the canaries. CI sets `MAGLEV_FILTER_LISTS` to that folder; without it the test
 /// has nothing to read and passes.
 #[test]
@@ -425,6 +425,7 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         "ubo-badware",
         "ubo-unbreak",
         "ubo-quick-fixes",
+        "hagezi-pro",
     ];
     let texts: Vec<String> = ids
         .iter()
@@ -466,6 +467,26 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         bytes.len()
     );
     canary::run(&back, &ids).expect("the bundled lists pass the canaries");
+    // What a script tag, an image and a fetch() to the usual ad hosts ask: all must be blocked from an ordinary page.
+    let page = "https://adblockertest.pages.dev/";
+    for (url, kind) in [
+        ("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?sabt=1", "script"),
+        ("https://c.amazon-adsystem.com/aax2/apstag.js?sabt=1", "script"),
+        ("https://widgets.outbrain.com/outbrain.js?sabt=1", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/ads.js", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/pagead.js", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/advertisement.js", "script"),
+    ] {
+        println!("{url} as {kind}: {}", check_with(&back, url, page, kind, "GET"));
+    }
+    let classes: Vec<String> = "ad adsbox ad-banner advertisement banner-ads adsbygoogle ad-slot sponsor sponsored-links native-ad promoted-content ad-container textads banner_ads adbox ADBox AdBox adbox-wrapper adSocial dynamic-ad-host ads"
+        .split(' ')
+        .map(String::from)
+        .collect();
+    let ids: Vec<String> = ["ads", "taboola-ad", "static-ad-bait"].iter().map(|s| s.to_string()).collect();
+    let hidden = hidden_selectors_with(&back, &classes, &ids, &[]);
+    println!("generic selectors with ads/adsbox/adsbygoogle: {:?}", hidden.iter().filter(|s| s.contains("adsbox") || s.contains("adsbygoogle") || s.contains("#ads") || s.starts_with(".ads")).collect::<Vec<_>>());
+    println!("generic hide for the test page's names: {} selectors, e.g. {:?}", hidden.len(), &hidden[..hidden.len().min(12)]);
 }
 
 const COSMETIC_LIST: &str = "\

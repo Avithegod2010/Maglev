@@ -128,9 +128,12 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(stream, 'FailingStream missing');
   assert(/override fun available\(\): Int = throw IOException\(/.test(stream[0]), 'available() throws');
   assert(/override fun read\(\): Int = -1/.test(stream[0]), 'read() is end of stream');
-  // Frames keep the empty 204: a failed frame would show WebView's error page inside the site.
-  assert(/WebResourceResponse\("text\/plain", "utf-8", 204, "No Content", emptyMap\(\), ByteArrayInputStream\(ByteArray\(0\)\)\)/.test(view), '204 for frames');
-  assert(/fun failedLoad[\s\S]*?"iframe"[\s\S]*?noContent\(\)/.test(view), 'frames are answered with noContent()');
+  // Frames fail too; the page's start script collapses the refused <iframe src> so no error page shows.
+  assert(!/fun failedLoad[\s\S]*?"iframe"[\s\S]*?noContent\(\)/.test(view), 'frames are no longer answered with an empty 204');
+  const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
+  const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
+  assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
+  assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load.
   assert(/RedirectResponse\.responseFor\(url, source, type, method\) \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
@@ -211,9 +214,9 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(store.includes('BrowserGovernance.blockedReason'), 'governance check');
 });
 
-check('the APK carries the seven filter lists, fetched at build time', () => {
+check('the APK carries the eight filter lists, fetched at build time', () => {
   const script = read('scripts/build-filter-lists.js');
-  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes']) {
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'hagezi-pro']) {
     assert(script.includes(`id: '${id}'`), `${id} not fetched`);
   }
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');

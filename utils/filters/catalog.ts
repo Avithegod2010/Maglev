@@ -23,12 +23,13 @@ export const FILTER_LISTS: readonly FilterListDef[] = [
   { id: 'ubo-badware', section: 'security', bundled: true },
   { id: 'ubo-unbreak', section: 'fixes', bundled: true },
   { id: 'ubo-quick-fixes', section: 'fixes', bundled: true },
+  { id: 'hagezi-pro', section: 'privacy', bundled: true },
   { id: 'stevenblack', section: 'hosts', bundled: false },
 ];
 
 export const FILTER_SECTIONS: readonly FilterSection[] = ['ads', 'privacy', 'security', 'fixes', 'hosts'];
 
-/** The lists on for a fresh install: the seven the APK carries. */
+/** The lists on for a fresh install: the eight the APK carries. */
 export const DEFAULT_FILTER_LISTS: readonly string[] = FILTER_LISTS.filter((l) => l.bundled).map((l) => l.id);
 
 const KNOWN = new Set(FILTER_LISTS.map((l) => l.id));
@@ -46,7 +47,7 @@ export function customListId(url: string): string {
 
 /**
  * What 1.4 makes of the list addresses saved by 1.3 and older (`blocklistUrls`), once:
- * - none, or StevenBlack alone (the default, never touched): the seven lists, StevenBlack off, as a fresh install;
+ * - none, or StevenBlack alone (the default, never touched): the eight lists, StevenBlack off, as a fresh install;
  * - anything else: every address stays on, StevenBlack as its own list when it was there, the others as lists under
  *   Hosts (hosts files, as Maglev always read them).
  */

@@ -770,6 +770,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Fixes",
   ),
   e(
+    "browser-list-hagezi-pro",
+    "HaGeZi Pro: trackers and telemetry",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["hagezi", "dns", "telemetry", "trackers", "domain list", "filter list"],
+    "Privacy",
+  ),
+  e(
     "browser-list-stevenblack",
     "StevenBlack hosts",
     "browser-blocklists",

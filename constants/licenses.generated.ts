@@ -34,6 +34,7 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "expo-status-bar", version: "58.0.5", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo-status-bar" },
   { name: "expo-task-manager", version: "58.0.14", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo-task-manager" },
   { name: "expo-web-browser", version: "58.1.0", license: "MIT", url: "https://github.com/expo/expo/tree/HEAD/packages/expo-web-browser" },
+  { name: "HaGeZi's Multi Pro domain list", version: "daily", license: "GPL-3.0", url: "https://github.com/hagezi/dns-blocklists" },
   { name: "LAME", version: "4.0", license: "LGPL-2.0-or-later, via mp3lame-sys (LGPL-3.0)", url: "https://github.com/Kaos599/Maglev/tree/main/assets/licenses" },
   { name: "librqbit", version: "9.1.0", license: "Apache-2.0", url: "https://github.com/ikatson/rqbit" },
   { name: "pixelarticons", version: "2.4.2", license: "MIT", url: "https://github.com/halfmage/pixelarticons" },

@@ -259,6 +259,7 @@ Maglev does not host, store, or distribute any content. Search queries third-par
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
 - [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
 - [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
+- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
 - [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list
 
 ## License
