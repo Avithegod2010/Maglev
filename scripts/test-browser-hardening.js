@@ -113,6 +113,21 @@ check('kotlin: Back uses BackRules over a history list and goBackOrForward', /Ba
 check('kotlin: history is recorded from doUpdateVisitedHistory, not for reloads', /if \(url != null && !isReload\) recordHistory\(url\)/.test(view));
 check('kotlin: canGoBack still comes from the WebView', /"canGoBack" to \(customView != null \|\| w\.canGoBack\(\)\)/.test(view));
 check('kotlin: https-first on typed loads and link or redirect navigations', /httpsTryFor\(url\)/.test(view) && /httpsTryFor\(url, request\.method/.test(view) && /if \(httpsFirst\) HttpsFirst\.upgrade\(url, fallbackHostsInUse\(\), method\)/.test(view));
+// loadUrl never reaches shouldOverrideUrlLoading, so a typed, deep-linked or held-redirect load is cleaned where the
+// view starts it, before the https try; a link or a server redirect is cleaned in shouldOverrideUrlLoading.
+check('kotlin: $removeparam cleans every top-level load the view starts, before the https try', (() => {
+  const start = /private fun startLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const begin = /private fun beginLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const follow = /fun followRedirect\(raw: String, promise: Promise\) \{[\s\S]*?\n    \}/.exec(view);
+  if (!start || !begin || !follow) return false;
+  return /beginLoad\(withoutTracking\(url\)\)/.test(start[0]) &&
+    // Right after a cold start the lists may still be loading: the load waits for them off the main thread.
+    /if \(cleanable\(url\) && !FilterStore\.ready\(\)\) \{[\s\S]*?FilterStore\.awaitPage\(context\)[\s\S]*?token == startToken/.test(start[0]) &&
+    /httpsTryFor\(url\)/.test(begin[0]) &&
+    /val clean = withoutTracking\(url\)[\s\S]*?httpsTryFor\(clean\)/.test(follow[0]) &&
+    /private fun withoutTracking\(url: String\): String = if \(cleanable\(url\)\) FilterStore\.rewriteUrl\(url, url\) \?: url else url/.test(view) &&
+    /val clean = FilterStore\.rewriteUrl\(url, url\)/.test(view);
+})());
 check('kotlin: the fallback runs before the SSL refusal and only for the upgrade', (() => {
   const i = view.indexOf('override fun onReceivedSslError');
   const body = view.slice(i, i + 700);

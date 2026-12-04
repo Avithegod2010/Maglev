@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.browser.filters.RequestType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -128,5 +129,44 @@ class BrowserHardeningTest {
         assertEquals("example.com", HttpsFirst.hostOf("http://u:p@Example.com:8080/x"))
         assertEquals("2001:db8::1", HttpsFirst.hostOf("http://[2001:db8::1]:80/"))
         assertNull(HttpsFirst.hostOf("not a url"))
+    }
+
+    // ---- request type of a frame ----
+    // The headers WebView hands shouldInterceptRequest for an iframe navigation: no Sec-Fetch-Dest, the navigation's
+    // Accept and Upgrade-Insecure-Requests.
+    private val frameNav = mapOf(
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "Upgrade-Insecure-Requests" to "1",
+        "Referer" to "https://news.example/",
+    )
+
+    @Test fun aFrameNavigationWithoutSecFetchDestIsASubdocument() {
+        val url = "https://imasdk.googleapis.com/js/core/bridge3.801.1_en.html"
+        assertEquals("subdocument", RequestType.guess(false, frameNav, url))
+        assertTrue(RequestType.isFrame(frameNav))
+        assertEquals("subdocument", RequestType.guess(false, mapOf("accept" to "text/html", "upgrade-insecure-requests" to "1"), url))
+        assertEquals("document", RequestType.guess(true, frameNav, url))
+    }
+
+    @Test fun secFetchDestDecidesWhenItIsThere() {
+        assertEquals("subdocument", RequestType.guess(false, mapOf("Accept" to "text/html", "Sec-Fetch-Dest" to "iframe"), "https://a.example/f"))
+        assertEquals("other", RequestType.guess(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+    }
+
+    @Test fun aFetchForHtmlIsNotAFrame() {
+        assertEquals("other", RequestType.guess(false, mapOf("Accept" to "text/html"), "https://a.example/partial"))
+        assertEquals("other", RequestType.guess(false, mapOf("Accept" to "*/*"), "https://a.example/page.html"))
+        assertFalse(RequestType.isFrame(mapOf("Accept" to "*/*", "Upgrade-Insecure-Requests" to "1")))
+        assertFalse(RequestType.isFrame(null))
+        assertEquals("script", RequestType.guess(false, mapOf("Accept" to "*/*"), "https://imasdk.googleapis.com/js/sdkloader/ima3.js"))
+        assertEquals("media", RequestType.guess(false, mapOf("Accept" to "*/*"), "https://cdn.example/seg-1.m4s"))
+    }
+
+    // ---- an address typed without a scheme ----
+    @Test fun aBareHostTypedAsHttpIsTriedAsHttpsFirst() {
+        // The address bar turns a bare host into http:// so the https try can fall back on a certificate error.
+        assertEquals("https://example.com", HttpsFirst.upgrade("http://example.com", emptySet()))
+        assertEquals("https://example.com/a?b=1", HttpsFirst.upgrade("http://example.com/a?b=1", emptySet()))
+        assertNull(HttpsFirst.upgrade("https://example.com", emptySet()))
     }
 }
