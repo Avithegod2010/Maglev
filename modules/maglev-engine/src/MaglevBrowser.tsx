@@ -97,7 +97,13 @@ export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl
  * Refused under `block`, by the block list, or by the always-refuse rules. Count it and log it; never show a notice here.
  * `sourceUrl` is the page that tried to open `url`. `url` is '' when the view could not learn it.
  */
-export type BrowserPopupBlockedEvent = { url: string; kind: PopupKind; sourceUrl: string };
+export type BrowserPopupBlockedEvent = {
+  url: string;
+  kind: PopupKind;
+  sourceUrl: string;
+  /** Present when an opted-in site rule blocked the current-tab redirect. */
+  siteRedirect?: { canOpenOnce: boolean };
+};
 /** A long press on a link or an image. `url` is an absolute http(s) address or `magnet:`; `imageUrl` an absolute http(s) address. */
 export type BrowserLongPressEvent = {
   kind: 'link' | 'image' | 'imageLink';
@@ -111,7 +117,7 @@ export type BrowserMediaHitEvent = { json: string };
 export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 /** `active` is 0-based. `total` is 0 when nothing matches. `done` is false while the page is still being counted. */
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
-export type OpenAppResult = { opened: boolean; fallbackUrl: string | null };
+export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
 export type MaglevBrowserProps = {
   url?: string;
@@ -132,6 +138,8 @@ export type MaglevBrowserProps = {
   popupAllowHosts?: string[];
   /** Sites whose untapped pop-ups, redirects and app hand-offs are always refused. A tapped window still opens. */
   popupBlockHosts?: string[];
+  /** Sites blocked from sending automatic redirects to other sites. */
+  redirectBlockHosts?: string[];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
@@ -214,6 +222,7 @@ type NativeProps = {
   popupPolicy?: 'ask' | 'block' | 'allow';
   popupAllowHosts?: string[];
   popupBlockHosts?: string[];
+  redirectBlockHosts?: string[];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;

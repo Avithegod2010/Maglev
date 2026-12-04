@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { siteSheetCopy } from '../../constants/copy';
+import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { PixelIcon } from '../PixelIcon';
 import { Button, ListRow, RadioCard, Sheet, Toggle } from '../ui';
 
@@ -13,7 +14,9 @@ export interface SiteSettingsSheetProps {
   onClose: () => void;
   host: string;
   /** https page. Shown as "Secure connection" or "Not secure". */
-  secure: boolean;
+  secure?: boolean;
+  blockedRedirectHost?: string;
+  onOpenRedirect?: () => void;
   /** The global ad blocker is on. When it is off the Ads section is hidden, as the menu did before. */
   adBlockOn: boolean;
   /** This site is in Allowed sites ("Blocking on this site" is off). The toggle shows the inverse. */
@@ -23,6 +26,8 @@ export interface SiteSettingsSheetProps {
   popupMode: SitePopupMode;
   onPopupMode: (mode: SitePopupMode) => void;
   popupsBlockedCount: number;
+  redirectsBlocked: boolean;
+  onToggleRedirects?: (blocked: boolean) => void;
   /** Opens the confirm dialog for clearing this site's data. Only passed for http(s) pages. */
   onClear?: () => void;
 }
@@ -36,6 +41,8 @@ export function SiteSettingsSheet({
   onClose,
   host,
   secure,
+  blockedRedirectHost,
+  onOpenRedirect,
   adBlockOn,
   adsAllowed,
   adsBlockedCount,
@@ -43,13 +50,15 @@ export function SiteSettingsSheet({
   popupMode,
   onPopupMode,
   popupsBlockedCount,
+  redirectsBlocked,
+  onToggleRedirects,
   onClear,
 }: SiteSettingsSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const c = siteSheetCopy;
   const choices: { value: SitePopupMode; title: string; hint: string; icon: 'bell' | 'check' | 'close' }[] = [
-    { value: 'ask', title: c.ask, hint: c.askHint, icon: 'bell' },
+    { value: 'ask', title: browserSettingsCopy.siteRules.useDefault, hint: browserSettingsCopy.siteRules.useDefaultHint, icon: 'bell' },
     { value: 'allow', title: c.allow, hint: c.allowHint, icon: 'check' },
     { value: 'block', title: c.block, hint: c.blockHint, icon: 'close' },
   ];
@@ -57,15 +66,24 @@ export function SiteSettingsSheet({
     <Sheet visible={visible} onClose={onClose} title={c.title}>
       <View style={styles.head}>
         <View style={styles.tile}>
-          <PixelIcon name={secure ? 'lock' : 'warning'} size={20} color={secure ? colors.accent : colors.warning} />
+          <PixelIcon name={secure == null ? 'shield' : secure ? 'lock' : 'warning'} size={20} color={secure == null ? colors.textMuted : secure ? colors.accent : colors.warning} />
         </View>
         <View style={styles.headText}>
           <Text style={styles.host} numberOfLines={1}>
             {host}
           </Text>
-          <Text style={[styles.status, !secure && { color: colors.warning }]}>{secure ? c.secure : c.notSecure}</Text>
+          {secure != null ? <Text style={[styles.status, !secure && { color: colors.warning }]}>{secure ? c.secure : c.notSecure}</Text> : null}
         </View>
       </View>
+
+      {blockedRedirectHost ? (
+        <ListRow
+          icon="shield"
+          title={c.redirectBlocked}
+          subtitle={blockedRedirectHost}
+          accessory={onOpenRedirect ? <Button label={c.redirectOpenOnce} variant="secondary" onPress={onOpenRedirect} /> : undefined}
+        />
+      ) : null}
 
       {adBlockOn ? (
         <>
@@ -99,6 +117,14 @@ export function SiteSettingsSheet({
           />
         ))}
       </View>
+
+      {onToggleRedirects ? (
+        <ListRow
+          title={c.redirectToggle}
+          subtitle={c.redirectHint}
+          accessory={<Toggle value={redirectsBlocked} onValueChange={onToggleRedirects} accessibilityLabel={c.redirectToggle} />}
+        />
+      ) : null}
 
       {onClear ? (
         <View style={styles.clear}>

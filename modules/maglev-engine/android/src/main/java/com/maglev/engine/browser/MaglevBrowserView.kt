@@ -157,6 +157,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var popupAllowHosts: List<String> = emptyList()
     // Sites whose untapped pop-ups, redirects and app hand-offs are always refused. Main thread only.
     private var popupBlockHosts: List<String> = emptyList()
+    private var redirectBlockHosts: Set<String> = emptySet()
+    // A server hop can arrive before WebView's visible URL changes. Keep the last main-frame request for its source.
+    private var navigationUrl: String? = null
     // The current document has finished loading at least once. Redirects during its first load are part of the page.
     private var loadedOnce = false
     // A view mounted hidden finishes its first load before it is paused (a paused WebView may not load).
@@ -333,7 +336,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (value == desktopMode) return
         desktopMode = value
         applyUserAgent()
-        if (!destroyed && webView.url != null) webView.reload()
+        if (!destroyed && webView.url != null) reloadMainFrame()
     }
 
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
@@ -385,6 +388,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * header is not sent: it is deprecated and only adds a fingerprinting signal.
      */
     private fun loadMain(url: String) {
+        navigationUrl = url
         if (globalPrivacyControl) webView.loadUrl(url, mapOf("Sec-GPC" to "1")) else webView.loadUrl(url)
     }
 
@@ -604,6 +608,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         popupBlockHosts = hosts.map { PopupRules.normalizeSite(it) }.filter { it.isNotEmpty() }
     }
 
+    fun setRedirectBlockHosts(hosts: List<String>) {
+        redirectBlockHosts = hosts.map(RegistrableHost::siteOf).filter { it.isNotEmpty() }.toSet()
+    }
+
     /** Called after all props of an update are set. Loads the url prop when it changed. */
     fun applyProps() {
         val u = pendingUrl ?: return
@@ -632,6 +640,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             null
         }
         if (list == null || list.size == 0) return false
+        navigationUrl = list.currentItem?.url
         typedUrl = saved.typedUrl
         typedHost = saved.typedHost
         history.restore(saved.history)
@@ -683,13 +692,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!webView.canGoBack()) return
         cancelUpgrade()
         // Back steps over entries the page added without a tap, to the last one the user made.
-        val steps = BackRules.steps(history.flags(), webView.copyBackForwardList().currentIndex)
+        val backForward = webView.copyBackForwardList()
+        val steps = BackRules.steps(history.flags(), backForward.currentIndex)
+        navigationUrl = backForward.getItemAtIndex(backForward.currentIndex - steps)?.url
         if (steps > 1) webView.goBackOrForward(-steps) else webView.goBack()
     }
 
     fun goForward() {
         if (destroyed || !webView.canGoForward()) return
         cancelUpgrade()
+        val backForward = webView.copyBackForwardList()
+        navigationUrl = backForward.getItemAtIndex(backForward.currentIndex + 1)?.url
         webView.goForward()
     }
 
@@ -699,7 +712,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         armUpgradeTimeout()
         if (webView.url != null) {
             beginReload()
-            webView.reload()
+            reloadMainFrame()
         } else {
             requestedUrl?.let {
                 beginReload()
@@ -733,8 +746,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onReloadState(mapOf("state" to "end"))
     }
 
+    private fun reloadMainFrame() {
+        navigationUrl = webView.url
+        webView.reload()
+    }
+
     fun stop() {
         if (destroyed) return
+        navigationUrl = null
         webView.stopLoading()
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
         loading = false
@@ -842,8 +861,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
         }
-        val result = startApp(raw.trim())
-        promise.resolve(mapOf("opened" to result.first, "fallbackUrl" to result.second))
+        val source = docUrl ?: sourceUrl()
+        val (opened, fallback) = startApp(raw.trim())
+        val fallbackBlocked = fallback != null && blockAppFallback(fallback, source)
+        promise.resolve(mapOf("opened" to opened, "fallbackUrl" to fallback.takeUnless { fallbackBlocked }, "fallbackBlocked" to fallbackBlocked))
     }
 
     /** Returns (opened, fallbackUrl). Never throws. */
@@ -1091,6 +1112,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         endReload()
         loadedOnce = false
         redirectInFlight = false
+        navigationUrl = null
         history.clear()
         pendingUserNav = false
         upgrade = null
@@ -1452,8 +1474,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun sourceUrl(): String = webView.url ?: curUrl
 
     /** onPopupBlocked {url, kind, sourceUrl}: sourceUrl is the page that tried to open the target. */
-    private fun emitBlocked(url: String, kind: String) {
-        onPopupBlocked(mapOf("url" to url, "kind" to kind, "sourceUrl" to sourceUrl()))
+    private fun emitBlocked(url: String, kind: String, source: String = sourceUrl(), canOpenSiteRedirectOnce: Boolean? = null) {
+        val event = mutableMapOf<String, Any?>("url" to url, "kind" to kind, "sourceUrl" to source)
+        if (canOpenSiteRedirectOnce != null) event["siteRedirect"] = mapOf("canOpenOnce" to canOpenSiteRedirectOnce)
+        onPopupBlocked(event)
     }
 
     /**
@@ -1476,19 +1500,38 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             scheme !in DANGEROUS_SCHEMES
 
     /** A main-frame navigation to another app's scheme. */
-    private fun handleAppNavigation(url: String, gesture: Boolean) {
+    private fun handleAppNavigation(url: String, gesture: Boolean, source: String) {
         when (decide(gesture, "app")) {
             PopupRules.OPEN -> {
                 val r = startApp(url)
                 // Same as the card's Open: an app that isn't there falls back to the page the link offers.
                 val fb = r.second
-                if (!r.first && fb != null && mainFrameRefusal(Uri.parse(fb), asked = gesture) == null) {
+                if (!r.first && fb != null && mainFrameRefusal(Uri.parse(fb), asked = gesture) == null && !blockAppFallback(fb, source)) {
                     followAllowUrl = fb
                     loadMain(fb)
                 }
             }
             PopupRules.ASK -> emitRequest(url, "app")
             else -> emitBlocked(url, "app")
+        }
+    }
+
+    private fun blockAppFallback(url: String, source: String): Boolean {
+        val from = HttpsFirst.hostOf(source)
+        val to = HttpsFirst.hostOf(url)
+        if (!NavRules.blocksRedirect(from, to, redirectBlockHosts, serverRedirect = true) { false }) return false
+        stopSiteRedirect(url, "redirect", source, canOpenOnce = true, serverRedirect = false)
+        return true
+    }
+
+    private fun stopSiteRedirect(url: String, kind: String, source: String, canOpenOnce: Boolean, serverRedirect: Boolean) {
+        emitBlocked(url, kind, source, canOpenSiteRedirectOnce = canOpenOnce)
+        redirectInFlight = false
+        pendingUserNav = false
+        vouchCarry = false
+        if (serverRedirect) {
+            followAllowUrl = null
+            stop()
         }
     }
 
@@ -1661,14 +1704,22 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return scheme != "http" && scheme != "https" && uri.toString() != "about:blank"
             }
             redirectInFlight = request.isRedirect
-            // A link the user tapped (or a navigation with a gesture) is theirs; a script's jump is not.
             if (!request.isRedirect) {
                 pendingUserNav = request.hasGesture() || (recentTap() && entryTapUses++ == 0)
                 if (pendingUserNav) vouchCarry = true // the new document inherits the tap vouch
             }
+            val source by lazy(LazyThreadSafetyMode.NONE) {
+                if (request.isRedirect) navigationUrl ?: sourceUrl() else docUrl ?: sourceUrl()
+            }
+            // One decision covers the site rule and the normal pop-up check. Server hops never spend a tap.
+            val trustedTap by lazy(LazyThreadSafetyMode.NONE) { trustTap(request.hasGesture(), uri.host, jump = true) }
             if (isAppScheme(scheme)) {
-                redirectInFlight = false
-                handleAppNavigation(uri.toString(), request.hasGesture())
+                if (NavRules.blocksAppRedirect(HttpsFirst.hostOf(source), redirectBlockHosts, request.isRedirect) { trustedTap }) {
+                    stopSiteRedirect(uri.toString(), "app", source, canOpenOnce = false, serverRedirect = request.isRedirect)
+                } else {
+                    redirectInFlight = false
+                    handleAppNavigation(uri.toString(), request.hasGesture(), source)
+                }
                 return true
             }
             val reason = mainFrameRefusal(uri, asked = pendingUserNav && !request.isRedirect)
@@ -1677,17 +1728,28 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 refuse(uri.toString(), reason)
                 return true
             }
-            // Held redirect: untapped, not a server redirect, after the document finished once, to another site.
             val allowedOnce = followAllowUrl != null && followAllowUrl == uri.toString()
+            if ((!allowedOnce || request.isRedirect) && (scheme == "http" || scheme == "https") &&
+                redirectBlockHosts.isNotEmpty()
+            ) {
+                if (NavRules.blocksRedirect(
+                        HttpsFirst.hostOf(source), HttpsFirst.hostOf(uri.toString()), redirectBlockHosts, request.isRedirect,
+                    ) { trustedTap }
+                ) {
+                    stopSiteRedirect(uri.toString(), "redirect", source, request.method == "GET", request.isRedirect)
+                    return true
+                }
+            }
             if (allowedOnce) followAllowUrl = null
-            // Also held: a tap that is not on a link to that site (an invisible overlay, an onclick on a blank area).
+            // The usual pop-up policy holds untapped cross-site jumps after the document has loaded.
             val held = !allowedOnce && scheme != "about" && !request.isRedirect && loadedOnce &&
-                !RegistrableHost.same(uri.host, currentHost()) && !trustTap(request.hasGesture(), uri.host, jump = true)
+                !RegistrableHost.same(uri.host, currentHost()) && !trustedTap
             if (held) {
                 when (decide(false, "redirect")) {
                     PopupRules.OPEN -> {
                         // The page goes elsewhere, so a pending https try is replaced and its timer must not fire.
                         cancelUpgrade()
+                        navigationUrl = uri.toString()
                         return false
                     }
                     PopupRules.ASK -> emitRequest(uri.toString(), "redirect")
@@ -1729,6 +1791,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     }
                     // A hop that can't be upgraded (excluded host) loads as http; the try ends because the page went elsewhere.
                     cancelUpgrade()
+                    navigationUrl = url
                     return false
                 }
                 // Only GET is ever upgraded. A new http navigation starts its own try and replaces any pending one.
@@ -1747,6 +1810,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (request.isRedirect && scheme == "https") HttpsFirst.hostOf(url)?.let { pending.hosts.add(HttpsFirst.bareHost(it)) }
                 else cancelUpgrade()
             }
+            navigationUrl = url
             return false
         }
 
@@ -1770,6 +1834,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // A new top-level load starts a new document; a server redirect hop continues the current load.
             if (!redirectInFlight) loadedOnce = false
             if (!redirectInFlight) {
+                navigationUrl = url
                 docEpoch++
                 // A navigation the tap started carries the vouch to the new document.
                 if (vouchCarry) vouchEpoch = docEpoch

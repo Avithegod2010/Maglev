@@ -306,6 +306,12 @@ A format picker should offer a video and audio pair only when `StreamMuxer.canJo
 
 Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video and audio. Try again." and "Couldn't take the sound from this video. Try again.". A platform exception's class name and message stay in the log.
 
+### Browser redirect rules
+
+The browser view takes an optional `redirectBlockHosts: string[]` prop, defaulting to an empty list. The values are site keys derived from the configured addresses. The browser stores the keys in its own preferences and sends the current list to every open tab. A redirect sent by a subdomain uses the same rule as its site.
+
+For top-level HTTP and HTTPS navigations reported by Android WebView, the switch blocks a move to another site when the configured site sends an HTTP redirect or starts the navigation without a trusted tap. The existing browser rules handle direct taps, same-site moves, and unlisted sites. An automatic main-frame jump to another app is also checked. A deliberate app link follows the existing pop-up decision, and its HTTP(S) fallback gets its own redirect check. When the switch stops a navigation, the view emits `onPopupBlocked` with `kind: redirect` for web addresses or `kind: app` for app links, the sending page as its source, and `siteRedirect: { canOpenOnce: boolean }`. For a blocked web GET, the browser can call `followRedirect(url)` for that destination. When an explicit `openApp(url)` request has a blocked web fallback, it returns `{ opened: false, fallbackUrl: null, fallbackBlocked: true }` and emits the same site event. Later hops are evaluated independently. A private tab holds the event only in memory. Turning the switch off returns that site to the existing rules immediately.
+
 ## Events
 
 | Event | Payload | When |

@@ -117,7 +117,8 @@ check('Ask / Allow / Block chips move the site between the two lists, never both
 console.log('settings');
 check('section "Pop-ups and redirects"', /title=\{h\.popups\}/.test(set));
 check('radio rows Ask, Block without asking, Allow write popupPolicy', /browserTabs\.settings\.ask/.test(set) && /browserTabs\.settings\.block/.test(set) && /browserTabs\.settings\.allow/.test(set) && /setPrefs\(\{ popupPolicy: c\.value \}\)/.test(set) && /selected=\{prefs\.popupPolicy === c\.value\}/.test(set));
-check('"Sites allowed to open pop-ups" with Remove', /browserTabs\.settings\.allowedSites/.test(set) && /browserTabs\.settings\.remove/.test(popupSites) && /popupAllowHosts: prefs\.popupAllowHosts\.filter/.test(popupSites));
+check('configured sites share one manager with independent controls', /copy\.siteRules/.test(set) && /browser-redirect-sites/.test(popupSites) &&
+  /popupOverridePatch/.test(read('app/settings/browser-site-rules.tsx')) && /redirectBlockHosts/.test(read('app/settings/browser-site-rules.tsx')));
 
 console.log('copy and style');
 check('copy keys exist', ['tabButtonMany', 'capNotice', 'openedInNewTab', 'switchTo', 'closedTab', 'closedAll', 'popupsRow', 'blockedOnPage'].every((k) => copy.includes(k)));

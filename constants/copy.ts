@@ -1224,6 +1224,11 @@ export const siteSheetCopy = {
   askHint: 'A card asks before a pop-up opens.',
   allowHint: 'Pop-ups from this site open in a new tab.',
   blockHint: 'Pop-ups from this site never open.',
+  redirectToggle: 'Block automatic redirects',
+  redirectHint: 'Stops automatic jumps to other sites in this tab. Some form redirects still go through.',
+  redirectBlocked: 'Redirect blocked',
+  redirectOpenOnce: 'Open once',
+  redirectApp: 'Another app',
   clear: 'Clear data for this site',
   padlockLabel: 'Site settings',
 } as const;
