@@ -626,8 +626,10 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
-  /** Parts setting (1 to 16): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
+  /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
+  streamChunks?: number;
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -898,7 +900,7 @@ export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
-  /** 1 to 16 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -932,6 +934,8 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /** 1 to 12 chunks of a stream (or of a joined pair) fetched at once. Left out, the engine uses the Video stream chunks setting Kotlin was last given (6 before the first push). */
+  streamChunks?: number;
   /**
    * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
    * downloads from 0 on the new link, whatever file it points at.

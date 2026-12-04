@@ -18,10 +18,15 @@ object QuickSharePrefs {
     const val KEY_AUDIO_FORMAT = "audio_format"
     const val KEY_MP3_BITRATE = "mp3_bitrate"
     const val KEY_DOWNLOAD_PARTS = "download_parts"
+    const val KEY_STREAM_CHUNKS = "stream_chunks"
 
     /** The Parts setting before the app ever pushed one. */
     const val DEFAULT_DOWNLOAD_PARTS = 8
-    val DOWNLOAD_PARTS_RANGE = 1..16
+    val DOWNLOAD_PARTS_RANGE = 1..32
+
+    /** The Video stream chunks setting before the app ever pushed one. */
+    const val DEFAULT_STREAM_CHUNKS = 6
+    val STREAM_CHUNKS_RANGE = 1..12
 
     /** What the Audio settings say: the format to save, the sound quality to take, and the MP3 bitrate. */
     data class AudioPrefs(val format: String, val quality: String, val mp3: String)
@@ -46,16 +51,26 @@ object QuickSharePrefs {
         (rules["audioFormat"] as? String)?.let { if (it in AUDIO_FORMATS) e.putString(KEY_AUDIO_FORMAT, it) }
         (rules["mp3Bitrate"] as? String)?.let { if (it in MP3_BITRATES) e.putString(KEY_MP3_BITRATE, it) }
         (rules["downloadParts"] as? Number)?.toInt()?.let { if (it in DOWNLOAD_PARTS_RANGE) e.putInt(KEY_DOWNLOAD_PARTS, it) }
+        (rules["streamChunks"] as? Number)?.toInt()?.let { if (it in STREAM_CHUNKS_RANGE) e.putInt(KEY_STREAM_CHUNKS, it) }
         e.apply()
     }
 
     /**
      * The Parts setting: connections for a download added with no count of its own. Before the app ever pushed one, or
-     * for a saved value outside 1 to 16: 8.
+     * for a saved value outside 1 to 32: 8.
      */
     fun downloadParts(c: Context): Int {
         val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_DOWNLOAD_PARTS, DEFAULT_DOWNLOAD_PARTS)
         return if (v in DOWNLOAD_PARTS_RANGE) v else DEFAULT_DOWNLOAD_PARTS
+    }
+
+    /**
+     * The Video stream chunks setting: how many chunks of a stream (or of a joined pair) are fetched at once. Before the
+     * app ever pushed one, or for a saved value outside 1 to 12: 6.
+     */
+    fun streamChunks(c: Context): Int {
+        val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_STREAM_CHUNKS, DEFAULT_STREAM_CHUNKS)
+        return if (v in STREAM_CHUNKS_RANGE) v else DEFAULT_STREAM_CHUNKS
     }
 
     fun addWithoutAsking(c: Context): Boolean =
