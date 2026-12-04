@@ -918,6 +918,8 @@ export interface DownloadOptions {
     'User-Agent'?: string;
     /** The page's origin ("https://host"). Streams send it on every request. */
     Origin?: string;
+    /** The page's origin for a direct file. Not sent on the first request; the engine adds it once after a 400, 401 or 403. */
+    RetryOrigin?: string;
     /** WebView jar cookies per host. Streams send each host its own. */
     Cookies?: { host: string; cookie: string }[];
   };

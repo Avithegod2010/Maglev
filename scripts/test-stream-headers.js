@@ -70,15 +70,27 @@ check('a direct file gets Referer, cookies and User-Agent but no Origin; a strea
   assert.strictEqual(direct.Cookie, 'k=1');
   assert.deepStrictEqual(direct.Cookies.map((c) => c.host), ['cdn.test', 'player.test', 'page.test']);
   assert(!('Origin' in direct), 'a direct file must not carry Origin');
+  assert.strictEqual(direct.RetryOrigin, 'https://player.test', 'a direct file hands its page origin over for the retry');
+  assert(!('RetryOrigin' in (await buildDownloadHeaders(t, cookieFor, { stream: true }))), 'a stream sends Origin itself, no retry value');
   const stream = await buildDownloadHeaders(t, cookieFor, { stream: true });
   assert.strictEqual(stream.Origin, 'https://player.test');
-  assert.deepStrictEqual({ ...stream, Origin: undefined }, { ...direct, Origin: undefined });
+  const { RetryOrigin: _r, ...directRest } = direct;
+  const { Origin: _o, ...streamRest } = stream;
+  assert.deepStrictEqual(streamRest, directRest);
   const bare = await buildDownloadHeaders({ url: 'https://cdn.test/a.mp4', pageUrl: '', userAgent: '' }, async () => null);
   assert.deepStrictEqual(bare, {});
 });
 
 check('the TS options type carries Origin and Cookies', () => {
   assert(/Origin\?: string/.test(types) && /Cookies\?: \{ host: string; cookie: string \}\[\]/.test(types));
+});
+
+check('Rust reads RetryOrigin into the retry-only origin of a direct file and never sends it first', () => {
+  assert(/Origin\?: string/.test(types) && /RetryOrigin\?: string/.test(types), 'the TS options type lacks RetryOrigin');
+  assert(/rename = "RetryOrigin"/.test(driver), 'Rust does not parse RetryOrigin');
+  assert(/retry_origin: h\.retry_origin\.clone\(\)\.or_else\(\|\| h\.origin\.clone\(\)\)/.test(driver), 'LinkHeaders ignores RetryOrigin (options)');
+  assert(/retry_origin: l\.retry_origin\.clone\(\)\.or_else\(\|\| l\.origin\.clone\(\)\)/.test(driver), 'LinkHeaders ignores RetryOrigin (stored download)');
+  assert(/a_browser_found_download_whose_server_insists_on_origin_finishes/.test(driver), 'the Rust test for the browser-style add is missing');
 });
 
 check('Rust parses Origin and Cookies and keeps them in memory per download', () => {

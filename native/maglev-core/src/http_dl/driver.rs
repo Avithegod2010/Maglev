@@ -95,6 +95,10 @@ pub struct HeaderOptions {
     /// The page's `Origin` (scheme and host). Streams send it on every request.
     #[serde(rename = "Origin", alias = "origin")]
     pub origin: Option<String>,
+    /// The page's `Origin`, handed over for a direct file only: it is never sent on the first request (a browser's
+    /// own file request carries none), and is added once when the server refuses with 400, 401 or 403.
+    #[serde(rename = "RetryOrigin", alias = "retryOrigin")]
+    pub retry_origin: Option<String>,
     /// Cookies the app read from the WebView jar, per host. Streams send each host its own.
     #[serde(rename = "Cookies", alias = "cookies")]
     pub cookies: Vec<HostCookie>,
@@ -411,6 +415,8 @@ struct Live {
     user_agent: Option<String>,
     /// Stream downloads only: the page's `Origin` and the per-host cookies (memory only, like `cookie`).
     origin: Option<String>,
+    /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
+    retry_origin: Option<String>,
     host_cookies: Vec<(String, String)>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
@@ -973,6 +979,7 @@ impl NewLinkBind<'_> {
         live.referer = h.referer;
         live.user_agent = h.user_agent;
         live.origin = h.origin;
+        live.retry_origin = h.retry_origin;
         live.host_cookies = host_cookies;
         live.attempts = 0;
         live.denied = 0;
@@ -2388,6 +2395,7 @@ impl Downloads {
                     referer: h.referer,
                     user_agent: h.user_agent,
                     origin: h.origin,
+                    retry_origin: h.retry_origin,
                     host_cookies,
                     two_files,
                     ..Live::default()
@@ -3900,7 +3908,7 @@ impl LinkHeaders {
         Self {
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
-            retry_origin: h.origin.clone(),
+            retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
             cookie: h.cookie.clone(),
             host_cookies: h.host_cookies(),
         }
@@ -3910,7 +3918,7 @@ impl LinkHeaders {
         Self {
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
-            retry_origin: l.origin.clone(),
+            retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
         }
@@ -5509,6 +5517,20 @@ mod link_refused_tests {
         let port = serve_origin(true).await;
         let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), WITH_HEADERS).unwrap();
+        wait_state(&d, "finished").await;
+        assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_browser_found_download_whose_server_insists_on_origin_finishes() {
+        // The app hands a direct file's page origin over as `RetryOrigin` (no `Origin`), so the first request is
+        // Origin-free and only the retry after the refusal carries it.
+        let dir = tmpdir("retry-origin");
+        let port = serve_origin(true).await;
+        let opts = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","RetryOrigin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         wait_state(&d, "finished").await;
         assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
         let _ = std::fs::remove_dir_all(&dir);
