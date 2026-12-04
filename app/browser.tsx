@@ -766,13 +766,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         if (e.loading) {
           d.crashed = false;
           d.refused = null;
-          if (e.url !== d.lastUrl) d.blockedRedirects = undefined;
         }
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
+          if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
+            d.blockedRedirects = undefined;
+          }
           newDocument = true;
           d.lastUrl = e.url;
           d.notes.clear();
