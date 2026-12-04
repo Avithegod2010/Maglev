@@ -155,11 +155,17 @@ export interface SubtitleSettings {
 /** What Maglev does with a torrent the debrid service doesn't have yet. Sent to Rust as `debrid_not_cached`. */
 export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
 
-/** The "Download torrents with" setting. */
+/** The "Default for new torrents" setting. `maglev` is the stored word for Direct: it is also what Kotlin and old backups hold. */
 export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid';
 
 /** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
 export interface DebridSettings {
+  /**
+   * The "Use debrid" switch. Off hides every debrid choice (Add torrent, Quick Share, Search act as direct) while jobs
+   * already running stay visible. `null` means not decided yet: a build before the switch existed may already have an
+   * account connected, so the app sets it once it has read the accounts. Until then it counts as off.
+   */
+  enabled: boolean | null;
   /** Where Add torrent starts: `maglev`, or a connected service. UI and Quick Share only. */
   downloadWith: DebridDownloadWith;
   /** `ask`: stop and ask. `fetch`: have the service fetch it. `maglev`: download it with Maglev instead. */
@@ -287,6 +293,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     autoNewVideos: false,
   },
   debrid: {
+    enabled: null,
     downloadWith: 'maglev',
     notCached: 'ask',
     removeDone: true,

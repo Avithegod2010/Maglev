@@ -25,6 +25,7 @@ import { useSubtitleSettings } from '../../components/subtitles-settings/useSubt
 import { tipsCopy } from '../../constants/tipsCopy';
 import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
 import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
+import { debridOn } from '../../utils/debridAdd';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
 const ACCENT_LABEL = {
@@ -63,13 +64,14 @@ function StatsRow() {
 
 /** Debrid row: what Kotlin saved about the accounts, read again each time Settings comes into view. It makes no call to a service. */
 function DebridRow() {
+  const { settings } = useSettings();
   const { accounts, reload } = useDebridAccounts();
   useFocusEffect(
     useCallback(() => {
       void reload();
     }, [reload]),
   );
-  return <SettingsRow icon="cloud" title={debridSettingsCopy.rowTitle} value={hubValue(accounts)} route="debrid" />;
+  return <SettingsRow icon="cloud" title={debridSettingsCopy.rowTitle} value={hubValue(accounts, debridOn(settings.debrid))} route="debrid" />;
 }
 
 /** Storage row: the only row that reads the engine, kept apart so the rest of the list stays still. */

@@ -63,6 +63,22 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return subscribeBrowserPrefs(push);
   }, []);
 
+  // A build from before the "Use debrid" switch may already have an account connected: for those users it starts on. Once
+  // decided it is never asked again; an unreadable answer leaves it undecided (off) until the next start.
+  const debridUndecided = settings.debrid.enabled === null;
+  useEffect(() => {
+    if (!debridUndecided) return;
+    let alive = true;
+    void maglevEngine.debridAccounts().then((res) => {
+      if (!alive || !res.ok) return;
+      const connected = res.accounts.some((a) => a.connected);
+      settingsStore.updateSettings((prev) => (prev.debrid.enabled === null ? { debrid: { ...prev.debrid, enabled: connected } } : {}));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [debridUndecided]);
+
   const updateSettings = useCallback(
     (updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)) => {
       const updated = settingsStore.updateSettings(updater);

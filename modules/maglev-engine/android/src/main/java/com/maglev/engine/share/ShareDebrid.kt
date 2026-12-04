@@ -35,7 +35,7 @@ object ShareDebrid {
     /**
      * The route for a shared magnet. A default service that is connected sends (with Add without
      * asking) or opens Add torrent (with the card); one that is marked signed out always opens Add torrent, where the chips
-     * explain it. A default service that is not connected any more is this phone.
+     * explain it. A default service that is not connected any more is direct.
      */
     fun routeFor(c: Context, addWithoutAsking: Boolean): Route {
         val accounts = DebridAccounts.accounts(c).filter { a -> DebridService.fromWire(a["service"] as? String ?: "")?.let { shown(it) } == true }

@@ -6,7 +6,7 @@ import { dropPendingShare as dropNativeShare, takePendingShare } from '../module
 // the JS runtime outlived the screen (a download kept the process alive after a swipe away).
 
 // A shared magnet is never read from peers here: the link only waits in this store. While a debrid service is connected
-// and "Download torrents with" is not "This phone", Add torrent holds the magnet until the user picks (utils/debridAdd.ts
+// and "Use debrid" is on with a default that is not Direct, Add torrent holds the magnet until the user picks (utils/debridAdd.ts
 // `peerReadAllowed`), and the Kotlin card does the same before it reads anything (`ShareDebrid.routeFor`).
 
 let sharedLaunch = false;

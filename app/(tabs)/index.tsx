@@ -9,7 +9,7 @@ import { CARD_GAP, TransferCard } from '../../components/TransferCard';
 import { DownloadCard } from '../../components/transfers/DownloadCard';
 import { DebridCard } from '../../components/transfers/DebridCard';
 import { useDebridActions } from '../../components/debrid/useDebridActions';
-import { debridDetailCopy, type DebridRowActionKind } from '../../utils/debridCopy';
+import { debridRemoveNote, type DebridRowActionKind } from '../../utils/debridCopy';
 import { closeOpenSwipe } from '../../components/transfers/SwipeRow';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
 import { FloatingActionButton } from '../../components/FloatingActionButton';
@@ -768,7 +768,7 @@ export default function TransfersScreen() {
         visible={!!removeRow}
         count={1}
         bytes={removeRow ? removeRow.children.reduce((n, d) => n + d.downloaded, 0) : 0}
-        note={removeRow && removeRow.job.addedByMaglev && removeRow.job.phase !== 'done' ? debridDetailCopy.removeAlso(removeRow.job.service) : null}
+        note={removeRow ? debridRemoveNote(removeRow.job) : null}
         onClose={() => setRemoveJobId(null)}
         onConfirm={(deleteFiles) => {
           const row = removeRow;

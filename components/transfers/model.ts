@@ -178,6 +178,8 @@ export interface TorrentStatus {
   amount?: string;
   slot?: StatusSlot;
   tone: StatusTone;
+  /** A debrid row: the status line starts with a cloud. */
+  cloud?: boolean;
 }
 
 type StatusRow = Pick<
@@ -686,8 +688,8 @@ export function debridStatus(
   const size = t.size > 0 ? formatBytes(t.size) : undefined;
   const mk = (lead: string, tone: StatusTone, pct: number | null = null, value?: string, slot?: StatusSlot): TorrentStatus => {
     const left = pct == null ? lead : `${lead} · ${pct}%`;
-    if (value) return { text: [left, value, via].join(' · '), lead, pct: pct == null ? undefined : `${pct}%`, value, amount: via, slot, tone };
-    return { text: `${left} · ${via}`, lead, pct: pct == null ? undefined : `${pct}%`, value: via, slot: 'size', tone };
+    if (value) return { text: [left, value, via].join(' · '), lead, pct: pct == null ? undefined : `${pct}%`, value, amount: via, slot, tone, cloud: true };
+    return { text: `${left} · ${via}`, lead, pct: pct == null ? undefined : `${pct}%`, value: via, slot: 'size', tone, cloud: true };
   };
   const note = job.phase === 'done' || job.phase === 'cancelled' ? null : retrying(job) ? debridRowCopy.notAnswering(svc, job.retryAtMs, opts.nowMs ?? Date.now()) : null;
   if (note) return mk(note, 'muted');
@@ -713,7 +715,7 @@ export function debridStatus(
       const pct = t.size > 0 ? Math.min(99, Math.round(debridProgress(r) * 100)) : null;
       if (allPaused(r)) {
         const by = children.find((d) => d.state === 'paused')?.pausedBy;
-        return mk(reasonFor(by, ctx)?.short ?? debridRowCopy.paused, 'muted', t.downloaded > 0 ? pct : null, size, size ? 'size' : undefined);
+        return mk(by === 'offline' ? debridRowCopy.offline : reasonFor(by, ctx)?.short ?? debridRowCopy.paused, 'muted', t.downloaded > 0 ? pct : null, size, size ? 'size' : undefined);
       }
       const hasEta = t.eta >= 0 && etaLabel !== '—';
       const lead = hasEta ? `${etaLabel} left` : 'Downloading';
@@ -739,7 +741,7 @@ export function debridStatus(
 export interface DebridRowAction {
   kind: DebridRowActionKind;
   label: string;
-  icon: 'cloud' | 'download' | 'trash' | 'retry' | 'file' | 'pause' | 'play' | 'close' | 'external' | 'share';
+  icon: 'cloud' | 'download' | 'trash' | 'retry' | 'file' | 'pause' | 'play' | 'close' | 'external' | 'share' | 'folder' | 'select';
 }
 
 const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
@@ -747,7 +749,7 @@ const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
   maglev: 'download',
   remove: 'trash',
   retry: 'retry',
-  chooseFiles: 'file',
+  chooseFiles: 'select',
   downloadAll: 'download',
   pause: 'pause',
   resume: 'play',
@@ -755,11 +757,21 @@ const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
   resend: 'retry',
   disconnect: 'close',
   open: 'external',
+  openFolder: 'folder',
   share: 'share',
 };
 
 function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service']): DebridRowAction[] {
   return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc), icon: ACTION_ICON[kind] }));
+}
+
+/** The kinds a row's own button may be: working, needs a choice, or done. A stopped row has none; its actions are on its page and in its menu. */
+const ROW_BUTTON: ReadonlySet<DebridRowActionKind> = new Set(['pause', 'resume', 'chooseFiles', 'open', 'openFolder']);
+
+/** The one button at the right of a row, or null. */
+export function debridRowButton(r: DebridRow): DebridRowAction | null {
+  const first = debridActions(r)[0];
+  return first && ROW_BUTTON.has(first.kind) ? first : null;
 }
 
 /**
@@ -796,7 +808,7 @@ export function debridActions(r: DebridRow): DebridRowAction[] {
       return [];
     case 'done':
       // Share needs one file; several files open their folder.
-      return actionsOf(r.children.length === 1 ? ['open', 'share', 'remove'] : ['open', 'remove'], svc);
+      return actionsOf(r.children.length === 1 ? ['open', 'share', 'remove'] : ['openFolder', 'remove'], svc);
     default:
       return [];
   }

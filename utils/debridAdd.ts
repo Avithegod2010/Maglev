@@ -5,12 +5,22 @@
 import type { DebridAccount, DebridCheck, DebridDownloadWith, DebridService, Metadata } from 'maglev-engine';
 import { DEBRID_NAMES } from './debridCopy.ts';
 
-/** What the user picked: Maglev or a service. */
+/** The "Use debrid" switch. Off (or not decided yet) means no debrid choice shows anywhere and every add is direct. */
+export function debridOn(d: { enabled: boolean | null }): boolean {
+  return d.enabled === true;
+}
+
+/** The saved default as the screens should read it: with the switch off it is always direct. */
+export function effectiveDefault(d: { enabled: boolean | null; downloadWith: DebridDownloadWith }): DebridDownloadWith {
+  return debridOn(d) ? d.downloadWith : 'maglev';
+}
+
+/** What the user picked: Direct (stored as `maglev`) or a service. */
 export type DownloadChoice = 'maglev' | DebridService;
 
 /**
  * The choice a screen starts on. With no usable service there is no choice to make. A saved service that is not usable
- * now (signed out, disconnected) starts on Maglev, because Add torrent still opens and the chips show why.
+ * now (signed out, disconnected) starts on Direct, because Add torrent still opens and the choice shows why.
  */
 export function startingChoice(setting: DebridDownloadWith, usable: readonly DebridService[]): DownloadChoice {
   return setting !== 'maglev' && usable.includes(setting) ? setting : 'maglev';
@@ -19,7 +29,7 @@ export function startingChoice(setting: DebridDownloadWith, usable: readonly Deb
 /**
  * The service the saved default names when it can't be used right now: its account is connected but signed out, or the
  * accounts could not be read at all. Then nothing may quietly fall back to peers: Add torrent says why and waits for a
- * tap. A service the user disconnected is not one of these: the setting is left over, and this phone is the choice (as
+ * tap. A service the user disconnected is not one of these: the setting is left over, and Direct is the choice (as
  * on the Quick Share card). `shown` is the services the app offers.
  */
 export function unusableDefault(

@@ -4,14 +4,16 @@ import { Stack, useFocusEffect } from 'expo-router';
 import type { DebridAccount, DebridService } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, type } from '../../constants/theme';
+import { ThemeColors, spacing, type } from '../../constants/theme';
 import { debridSettingsCopy as copy } from '../../constants/debridSettingsCopy';
 import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
 import { DEBRID_NAMES } from '../../utils/debridCopy';
-import { DEBRID_SERVICES, serviceSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
+import { DEBRID_SERVICES, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
 import { DEBRID_SHOW_ALLDEBRID } from '../../constants/debridFlags';
+import { DebridChoiceLine } from '../../components/add/DebridChoice';
+import { debridOn } from '../../utils/debridAdd';
 
 const NOT_CACHED = [
   { value: 'ask', label: copy.notCachedAsk },
@@ -47,18 +49,31 @@ export default function DebridSettings() {
   const setDebrid = (patch: Partial<typeof d>) => updateSettings((prev) => ({ debrid: { ...prev.debrid, ...patch } }));
   const torbox = subtitleOf('torbox');
   const alldebrid = subtitleOf('alldebrid');
-  // Where Add torrent starts: Maglev, or a connected service.
-  const downloadWith = [
-    { value: 'maglev', label: copy.downloadWithMaglev },
-    ...DEBRID_SERVICES.filter((service) => by(service)?.connected).map((service) => ({ value: service, label: DEBRID_NAMES[service] })),
-  ] as const;
+  const enabled = debridOn(d);
+  // Where Add torrent starts: Direct, or a connected service.
+  const connectedServices = DEBRID_SERVICES.filter((service) => by(service)?.connected);
+  const sheetSubs: Partial<Record<DebridService, string>> = {};
+  for (const service of connectedServices) {
+    const a = by(service);
+    if (a) sheetSubs[service] = sheetSubtitle(a);
+  }
 
   return (
     <SettingsPage title={copy.pageTitle}>
       <Stack.Screen options={{ headerShown: false }} />
       <Text style={s.body}>{copy.intro}</Text>
 
-      {signedOut ? (
+      <Card>
+        <ListRow
+          title={copy.useDebridTitle}
+          subtitle={copy.useDebridSubtitle}
+          accessory={
+            <Toggle value={enabled} onValueChange={(v) => setDebrid({ enabled: v })} accessibilityLabel={copy.useDebridTitle} />
+          }
+        />
+      </Card>
+
+      {enabled && signedOut ? (
         <Banner
           tone="warning"
           title={copy.bannerTitle(DEBRID_NAMES[signedOut])}
@@ -68,37 +83,48 @@ export default function DebridSettings() {
         />
       ) : null}
 
-      <SectionHeader title={copy.servicesHeader} />
-      <Card>
-        <ListRow
-          icon="cloud"
-          title="TorBox"
-          subtitle={torbox.text}
-          subtitleTone={torbox.danger ? 'danger' : undefined}
-          onPress={() => setOpen('torbox')}
-        />
-        {DEBRID_SHOW_ALLDEBRID ? (
-          <ListRow
-            icon="cloud"
-            title={DEBRID_NAMES.alldebrid}
-            subtitle={alldebrid.text}
-            subtitleTone={alldebrid.danger ? 'danger' : undefined}
-            onPress={() => setOpen('alldebrid')}
-          />
-        ) : null}
-      </Card>
+      {enabled ? (
+        <>
+          <SectionHeader title={copy.servicesHeader} />
+          <Card>
+            <ListRow
+              icon="cloud"
+              title="TorBox"
+              subtitle={torbox.text}
+              subtitleTone={torbox.danger ? 'danger' : undefined}
+              onPress={() => setOpen('torbox')}
+            />
+            {DEBRID_SHOW_ALLDEBRID ? (
+              <ListRow
+                icon="cloud"
+                title={DEBRID_NAMES.alldebrid}
+                subtitle={alldebrid.text}
+                subtitleTone={alldebrid.danger ? 'danger' : undefined}
+                onPress={() => setOpen('alldebrid')}
+              />
+            ) : null}
+          </Card>
+        </>
+      ) : null}
 
-      {anyConnected ? (
+      {enabled && anyConnected ? (
         <>
           <SectionHeader title={copy.addingHeader} />
           <Card>
             <ChipGroup
-              label={copy.downloadWithTitle}
-              caption={copy.downloadWithCaption}
-              options={downloadWith}
-              value={d.downloadWith}
-              onChange={(v) => setDebrid({ downloadWith: v })}
+              label={copy.defaultTitle}
+              caption={copy.defaultCaption}
+              control={
+                <DebridChoiceLine
+                  services={connectedServices}
+                  value={d.downloadWith}
+                  onChange={(v) => setDebrid({ downloadWith: v })}
+                  subtitles={sheetSubs}
+                  caption={false}
+                />
+              }
             />
+            <Text style={[s.muted, s.privacy]}>{copy.defaultPrivacy}</Text>
             <ChipGroup
               label={copy.notCachedTitle}
               caption={copy.notCachedCaption}
@@ -139,5 +165,6 @@ export default function DebridSettings() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     body: { ...type.body, fontSize: type.size.base, color: c.text },
+    privacy: { paddingHorizontal: spacing.lg },
     muted: { ...type.body, fontSize: type.size.md, color: c.textMuted },
   });

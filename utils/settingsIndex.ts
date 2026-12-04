@@ -53,6 +53,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "premium", "cloud", "cached", "cache", "debrid account"],
   ),
   e(
+    "debrid-use",
+    "Use debrid",
+    "debrid",
+    "Debrid services",
+    ["use debrid", "debrid", "turn on", "turn off", "enable", "disable", "switch", "torbox", "alldebrid", "cloud", "premium"],
+  ),
+  e(
     "debrid-torbox",
     "TorBox",
     "debrid",
@@ -70,10 +77,10 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "debrid-default",
-    "Download torrents with",
+    "Default for new torrents",
     "debrid",
     "Debrid services",
-    ["default", "debrid", "torbox", "maglev", "service", "peers", "send to"],
+    ["default", "download torrents with", "download with", "direct", "debrid", "torbox", "service", "peers", "send to"],
     "Adding torrents",
   ),
   e(

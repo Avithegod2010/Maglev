@@ -1,5 +1,5 @@
 /**
- * Words for Settings → Debrid services and its account sheet (handbook/designs/debrid.md, "Settings").
+ * Words for Settings → Debrid services and its account sheet.
  * Service names come from the one table in utils/debridCopy.ts; the "code" a service shows is a PIN on AllDebrid.
  */
 export const debridSettingsCopy = {
@@ -18,15 +18,23 @@ export const debridSettingsCopy = {
   planPremium: 'Premium',
   premiumUntil: (date: string) => `Premium until ${date}`,
   addingHeader: 'Adding torrents',
-  downloadWithTitle: 'Download torrents with',
-  downloadWithCaption: "With a service chosen, a magnet isn't looked up through peers.",
-  /** The phone path's name on the setting and on Add torrent. */
-  downloadWithMaglev: 'Maglev',
+  useDebridTitle: 'Use debrid',
+  useDebridSubtitle: 'Show Direct or Debrid when you add a torrent.',
+  defaultTitle: 'Default for new torrents',
+  defaultCaption: 'Add torrent starts on this choice. You can change it each time.',
+  defaultPrivacy: "With Debrid, a magnet isn't looked up through peers.",
+  /** The two segments of the one-line choice (Add torrent and this page) and the words under it. */
+  directLabel: 'Direct',
+  debridLabel: (service: string) => `Debrid · ${service}`,
+  directCaption: 'From people sharing it',
+  debridCaption: (service: string) => `Fetched by ${service}, then saved to your phone`,
+  /** The fallback button and the "If the service doesn't have it" option. */
+  downloadDirectly: 'Download directly',
   notCachedTitle: "If the service doesn't have it",
   notCachedCaption: "Fetching uses one of your account's active downloads.",
   notCachedAsk: 'Ask',
   notCachedFetch: 'Fetch it there',
-  notCachedMaglev: 'Use Maglev',
+  notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
   removeDoneSubtitle: "Frees your account's space once the files are on your phone.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',

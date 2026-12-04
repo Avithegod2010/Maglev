@@ -14,7 +14,7 @@ import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
 import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
-import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
+import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
 import { FollowSheet } from '../../components/search/FollowSheet';
@@ -532,18 +532,21 @@ export default function SearchScreen() {
   // Look inside before the tap: read the top result's file list in the background, once it has held
   // its place (or every source answered), so Add -> choose files opens at once. One read at a time,
   // magnets only, never a download (components/search/prefetch.ts), and only when the network rule allows.
-  // While a debrid service is connected and the choice is not "This phone", peers hear nothing about a magnet before the
+  // While a debrid service is connected and the choice is not Direct, peers hear nothing about a magnet before the
   // user picks where it downloads, so no background read starts. Accounts are re-read whenever this tab is in front.
   // Nothing is read before the accounts are known, and nothing while the default service is signed out or unreadable.
   const { accounts: debridAccounts, loaded: debridLoaded, failed: debridFailed, reload: reloadDebrid } = useDebridAccounts();
   useEffect(() => {
     if (tabFocused) void reloadDebrid();
   }, [tabFocused, reloadDebrid]);
+  // With "Use debrid" off Search acts as direct and does not wait for the accounts.
+  const debridEnabled = debridOn(settings.debrid);
+  const debridDefault = effectiveDefault(settings.debrid);
   const peersFirst = peerReadAllowed(
-    settings.debrid.downloadWith,
-    usableServices(debridAccounts),
-    unusableDefault(settings.debrid.downloadWith, debridAccounts, debridFailed, DEBRID_SERVICES),
-    debridLoaded,
+    debridDefault,
+    debridEnabled ? usableServices(debridAccounts) : [],
+    unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
+    debridEnabled ? debridLoaded : true,
   );
   peersFirstRef.current = peersFirst;
   const netOk = useMemo(
