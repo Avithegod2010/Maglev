@@ -480,10 +480,15 @@ impl DebridJobs {
 
     /// YouCancel. Removes the link downloads that are not finished; the copy comes off the service in the poller.
     pub fn cancel(&self, id: &str) -> Result<(), EngineError> {
-        let before = self.get(id).ok_or_else(EngineError::not_found)?;
-        self.user_event(id, Event::Cancel)?;
+        // The cancel and the copy of the children are one lock section. A link download that a late service reply
+        // starts meanwhile is either registered before it (so it is in this list and removed below) or registers after
+        // it, sees the job cancelled and removes itself (`get_link`). A list read before the cancel would miss it.
+        let taken = self
+            .with(id, |j, pol| j.apply(Event::Cancel, pol).then(|| j.children.clone()))
+            .ok_or_else(EngineError::not_found)?
+            .ok_or_else(|| EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))?;
         let mut finished: HashSet<String> = HashSet::new();
-        for c in &before.children {
+        for c in &taken {
             if self.host.child_state(&c.download_id) == ChildState::Finished {
                 finished.insert(c.download_id.clone());
             } else {
@@ -1310,6 +1315,13 @@ impl DebridJobs {
         }
     }
 
+    /// Whether a link got with `tok` may still start or refresh a download of this job: the job gets or uses links
+    /// (not cancelled, taking its copy off, failed or done) and the service's key is still the one the link was got
+    /// with. Called with `inner` held; the key registry is a leaf lock, so taking it here keeps the lock order.
+    fn takes_links(&self, j: &Job, tok: &Token) -> bool {
+        matches!(j.phase, Phase::Ready | Phase::Downloading) && self.tokens.get(j.service).as_ref() == Some(tok)
+    }
+
     async fn get_link(&self, job: &Job, f: &JobFile, child: Option<String>, tok: &Token, copy_id: &str, now: i64) {
         let sf = ServiceFile { id: f.service_id.clone(), path: f.path.clone(), size: f.size };
         let key = format!("{}\0{}", job.id, f.key);
@@ -1336,6 +1348,12 @@ impl DebridJobs {
             }
             Err(e) => return self.on_error(&job.id, e, now, Some(tok)),
         };
+        // The reply may come after the user cancelled the job, disconnected the account or signed in with another
+        // key. The link is then dropped: nothing would ever remove a download started for a job that is over.
+        let still_wanted = self.inner.lock().jobs.get(&job.id).map(|j| self.takes_links(j, tok)).unwrap_or(false);
+        if !still_wanted {
+            return;
+        }
         self.ok_call(&job.id);
         match child {
             Some(did) => {
@@ -1385,12 +1403,24 @@ impl DebridJobs {
                 for s in parts.iter().take(parts.len().saturating_sub(1)) {
                     folder.push(s);
                 }
+                // Reserve, start, confirm: the host call cannot run under `inner`, so the job is checked again in the
+                // same lock section that registers the download. A cancel or disconnect that landed during the start
+                // is seen here, and the download is removed rather than left running for a job that is over.
                 match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy()) {
                     Ok(did) => {
-                        self.with(&job.id, |j, _| {
-                            j.children.retain(|c| c.file_key != f.key);
-                            j.children.push(Child { file_key: f.key.clone(), download_id: did });
-                        });
+                        let registered = self
+                            .with(&job.id, |j, _| {
+                                if !self.takes_links(j, tok) {
+                                    return false;
+                                }
+                                j.children.retain(|c| c.file_key != f.key);
+                                j.children.push(Child { file_key: f.key.clone(), download_id: did.clone() });
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !registered {
+                            self.host.remove_child(&did, true);
+                        }
                     }
                     Err(e) => {
                         let je = JobError { code: e.code.as_str().to_string(), message: e.message, http_status: e.http_status, service_code: None };
@@ -1654,6 +1684,8 @@ mod tests {
         owners: Mutex<HashMap<String, String>>,
         /// Called inside `add_torrent`, standing in for the engine's own locks.
         on_add_torrent: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        /// Called inside `start_child` once the download exists: a tap that lands while the download is being made.
+        on_start_child: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     }
 
     impl Host for FakeHost {
@@ -1661,6 +1693,9 @@ mod tests {
             let id = format!("dl_{}", self.children.lock().len() + 1);
             self.children.lock().insert(id.clone(), ChildState::Running);
             self.started.lock().push((url.to_string(), job_id.to_string(), file_key.to_string()));
+            if let Some(f) = self.on_start_child.lock().as_ref() {
+                f();
+            }
             Ok(id)
         }
         fn refresh_child<'a>(&'a self, download_id: &'a str, _url: &'a str) -> BoxFut<'a, Result<(), EngineError>> {
@@ -2150,6 +2185,78 @@ mod tests {
         // OnlyConnectedService: with no key, adding answers "sign in".
         let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
         assert_eq!(e.code.as_str(), "DEBRID_SIGN_IN");
+    }
+
+    /// A TorBox job with one cached file, scripted up to its link: the next five ticks get it to the link request.
+    fn torbox_job_up_to_the_link(name: &str) -> (Rig, String) {
+        let r = rig(name);
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.net.on("torbox.checkcached", TB_CACHED);
+        r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+        r.net.on("torbox.createtorrent", TB_CREATED);
+        r.net.on("torbox.mylist", TB_READY_ONE);
+        r.net.on("torbox.requestdl", TB_LINK);
+        (r, id)
+    }
+
+    // A cancel while the link request is on the wire: the late link starts nothing.
+    #[tokio::test]
+    async fn a_link_that_arrives_after_cancel_starts_no_download() {
+        let (r, id) = torbox_job_up_to_the_link("late-link-cancel");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("torbox.requestdl", Box::new(move || jobs.cancel(&id).unwrap()));
+        ticks(&r, 5).await;
+        assert_eq!(r.net.count("torbox.requestdl"), 1, "{:?}", r.net.log.lock());
+        assert!(r.host.started.lock().is_empty());
+        let j = only_job(&r);
+        assert!(j.children.is_empty());
+        assert!(matches!(j.phase, Phase::Cancelling | Phase::Cancelled), "{:?}", j.phase);
+    }
+
+    // A disconnect while the link request is on the wire: the job is cancelled and the late link starts nothing.
+    #[tokio::test]
+    async fn a_link_that_arrives_after_disconnect_starts_no_download() {
+        let (r, _) = torbox_job_up_to_the_link("late-link-disconnect");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("torbox.requestdl", Box::new(move || jobs.set_token(Service::TorBox, "")));
+        ticks(&r, 5).await;
+        assert_eq!(r.net.count("torbox.requestdl"), 1, "{:?}", r.net.log.lock());
+        assert!(r.host.started.lock().is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        assert!(only_job(&r).children.is_empty());
+    }
+
+    // A new sign-in while the link request is on the wire: the link got with the old key is dropped, and the job gets
+    // a fresh one with the new key.
+    #[tokio::test]
+    async fn a_link_got_with_a_replaced_key_is_dropped() {
+        let (r, _) = torbox_job_up_to_the_link("late-link-new-key");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("torbox.requestdl", Box::new(move || jobs.set_token(Service::TorBox, "another-fixture-key")));
+        ticks(&r, 5).await;
+        assert!(r.host.started.lock().is_empty());
+        r.net.during.lock().clear();
+        r.net.on("torbox.requestdl", TB_LINK);
+        ticks(&r, 1).await;
+        assert_eq!(r.host.started.lock().len(), 1);
+        assert_eq!(only_job(&r).children.len(), 1);
+    }
+
+    // A cancel while the download is being made (after the job was checked, before it is registered): the download
+    // is removed, so nothing is left running for a cancelled job.
+    #[tokio::test]
+    async fn a_cancel_during_the_start_removes_the_new_download() {
+        let (r, id) = torbox_job_up_to_the_link("cancel-during-start");
+        let jobs = r.jobs.clone();
+        *r.host.on_start_child.lock() = Some(Box::new(move || jobs.cancel(&id).unwrap()));
+        ticks(&r, 5).await;
+        assert_eq!(r.host.started.lock().len(), 1);
+        assert_eq!(*r.host.removed.lock(), vec!["dl_1".to_string()]);
+        assert!(r.host.children.lock().is_empty());
+        let j = only_job(&r);
+        assert!(j.children.is_empty());
+        assert!(matches!(j.phase, Phase::Cancelling | Phase::Cancelled), "{:?}", j.phase);
     }
 
     // MaglevStarts: a file that was downloading waits for a fresh link, and its job record is read from disk.

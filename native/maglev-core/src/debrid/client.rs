@@ -665,6 +665,9 @@ pub mod fake {
         pub log: Mutex<Vec<&'static str>>,
         /// Whether each call carried its key in the URL, in call order.
         pub key_in_url: Mutex<Vec<bool>>,
+        /// Run while a call to this endpoint is on the wire, after the caller let go of the turn: something the user
+        /// does while the service has not answered yet.
+        pub during: Mutex<HashMap<&'static str, Box<dyn Fn() + Send + Sync>>>,
     }
 
     impl Fake {
@@ -687,6 +690,9 @@ pub mod fake {
             Box::pin(async move {
                 // Hand the turn to other tasks, as a real network call would, so calls made at the same time overlap.
                 tokio::task::yield_now().await;
+                if let Some(f) = self.during.lock().get(spec.endpoint) {
+                    f();
+                }
                 next.unwrap_or_else(|| Err(DebridError::unreachable(spec.service)))
             })
         }

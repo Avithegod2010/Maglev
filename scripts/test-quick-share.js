@@ -82,6 +82,18 @@ async function main() {
   const signedOut = [{ service: 'torbox', connected: true, state: 'sign_in' }];
   check('a signed-out or unreadable default never falls back to peers', unusableDefault('torbox', signedOut, false, ['torbox']) === 'torbox' && unusableDefault('torbox', [], true, ['torbox']) === 'torbox' && !peerReadAllowed('torbox', [], 'torbox'));
   check('a disconnected default is direct; nothing is read before the accounts load', unusableDefault('torbox', [], false, ['torbox']) === null && !peerReadAllowed('maglev', [], null, false));
+  // A service picked on Add torrent whose account then can't be used (signed out, or a Free TorBox plan) is kept: a
+  // magnet waits on it instead of going to peers, even though the pick skips the default's question.
+  const { magnetWaitsOn } = await import('../utils/debridAdd.ts');
+  check('a picked service that is no longer usable asks, picked or not', magnetWaitsOn('torbox', [], true, true, null) === 'torbox' && magnetWaitsOn('alldebrid', ['torbox'], true, false, null) === 'alldebrid');
+  check('a usable picked service and a picked Direct ask nothing', magnetWaitsOn('torbox', ['torbox'], true, true, null) === null && magnetWaitsOn('maglev', [], true, true, 'torbox') === null);
+  check('an unusable default asks until the user picks', magnetWaitsOn('maglev', [], true, false, 'torbox') === 'torbox');
+  check('with Use debrid off nothing asks', magnetWaitsOn('torbox', [], false, true, null) === null);
+  const addTorrent = read('app/add-torrent.tsx');
+  check('Add torrent keeps the raw choice and asks through magnetWaitsOn', /as: DownloadChoice = choice\)/.test(addTorrent) && /magnetWaitsOn\(as, usable, debridEnabled, pickedRef\.current, blocked\)/.test(addTorrent));
+  check('a new shared magnet asks the default question again', /lastIncoming\.current = incoming;[\s\S]{0,400}pickedRef\.current = false;/.test(addTorrent));
+  check('a waiting magnet goes to the service it waited on once usable', /const service = debridView\.service;\s*if \(!usable\.includes\(service\)\) return;/.test(addTorrent));
+  check('a Free TorBox wait says the plan, not sign in', /isFreeTorBox\(waitingAccount\) \? debridErrorCopy\('DEBRID_PLAN_NO_APPS'/.test(addTorrent));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
