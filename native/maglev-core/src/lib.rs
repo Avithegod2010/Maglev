@@ -4,7 +4,7 @@
 //! shapes defined in `types.rs` and `config.rs`, with error codes from `error.rs`.
 //!
 //! Pure, JVM-free and session-free modules (unit tested on any host):
-//! `activity`, `config`, `debrid` (the clients and parsers; only `http::send` touches the network), `error`, `file_health`, `http_dl` (all but its driver), `source`, `scheduler`, `meta`, `priority`, `readiness`, `relocate`, `storage_guard`, `torrent_limits`, `trackers`, `simd`, and the parsing half of `streaming`.
+//! `activity`, `config`, `debrid` (the clients and parsers; only `http::send` touches the network), `error`, `file_health`, `http_dl` (all but its driver), `mp3`, `ogg_opus`, `sort`, `source`, `scheduler`, `meta`, `priority`, `readiness`, `relocate`, `storage_guard`, `torrent_limits`, `trackers`, `simd`, and the parsing half of `streaming`.
 
 pub mod activity;
 pub mod android_log;
@@ -15,11 +15,14 @@ pub mod error;
 pub mod file_health;
 pub mod http_dl;
 pub mod meta;
+pub mod mp3;
+pub mod ogg_opus;
 pub mod priority;
 pub mod readiness;
 pub mod relocate;
 pub mod scheduler;
 pub mod simd;
+pub mod sort;
 pub mod source;
 pub mod storage_guard;
 pub mod streaming;

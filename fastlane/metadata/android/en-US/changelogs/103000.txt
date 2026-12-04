@@ -1,0 +1,5 @@
+- Share a video and a card opens at once: Download, or More options for quality, sound language, subtitles and Audio.
+- Save sound in its best quality, or as Opus, M4A or MP3, picked by bitrate. Playlists open Choose videos.
+- Reads videos on almost any site, plus streamed sites such as SoundCloud. Up to 2160p.
+- Sign in for videos that need your account, or import cookies.txt.
+- Exact sizes, Change link, Sort by type folders. Filter files when adding a torrent.

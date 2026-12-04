@@ -780,7 +780,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             try {
               res = sent === 'pause' ? await maglevEngine.pause(id) : await maglevEngine.resume(id);
             } catch (e) {
-              res = { ok: false, code: 'INTERNAL', message: e instanceof Error ? e.message : 'Engine call failed' };
+              res = { ok: false, code: 'INTERNAL', debugMessage: e instanceof Error ? e.message : 'Engine call failed' };
             }
           }
           tapQueues.current.delete(id);
@@ -988,7 +988,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sequential,
         onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
       });
-      if (res.ok === false) throw engineError(res.code, res.message, res.id, (res as { engineStopped?: boolean }).engineStopped);
+      if (res.ok === false) throw engineError(res.code, res.debugMessage, res.id, (res as { engineStopped?: boolean }).engineStopped);
       return res.id;
     },
     []
@@ -1113,7 +1113,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
       const res = await call();
-      if (!res.ok) showNotice({ message: res.message || notices.engine.downloadActionFailed(label) });
+      if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label) });
       return res.ok;
     },
     [showNotice]
@@ -1145,7 +1145,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const startHttpStream = useCallback(async (id: string, fileIndex: number) => {
     const res = await maglevEngine.streamUrl(id, fileIndex);
-    if (res.ok === false) throw engineError(res.code, res.message);
+    if (res.ok === false) throw engineError(res.code, res.debugMessage);
     return res.url;
   }, []);
 

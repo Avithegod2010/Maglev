@@ -37,7 +37,7 @@ export interface UpdateInfo {
   minSdk?: number;
   /**
    * How it was found: `signed` (a verified manifest), `backup` (1.1.2's list reader, because the signed check
-   * crashed) or `manual` (Check GitHub without the update signature). Absent means unsigned. Only a signed find may
+   * crashed) or `manual` (Check for updates another way). Absent means unsigned. Only a signed find may
    * install on its own or be skipped.
    */
   mode?: 'signed' | 'backup' | 'manual';

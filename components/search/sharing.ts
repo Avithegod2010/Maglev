@@ -1,6 +1,6 @@
 /** Plain-words helpers for how many people share a result. No React, so tests run them directly. */
 
-/** Zero or one person sharing: the download may never start or may crawl. */
+/** Zero or one person sharing: how fast it goes, or whether it starts, depends on the people sharing it. */
 export function isLowShare(seeders: number | undefined): boolean {
   return seeders !== undefined && seeders <= 1;
 }
@@ -8,15 +8,25 @@ export function isLowShare(seeders: number | undefined): boolean {
 /** Short badge for a row, or null when the result is healthy or the source gives no counts. */
 export function sharingBadge(seeders: number | undefined): string | null {
   if (seeders === undefined) return null;
-  if (seeders === 0) return 'No one sharing';
-  if (seeders === 1) return 'Only 1 sharing';
+  if (seeders === 0) return '0 seeders';
+  if (seeders === 1) return 'Low seeders: 1';
+  return null;
+}
+
+/**
+ * The preview's one line on what a badge means. It says the limit is the torrent's (who shares it), never Maglev's:
+ * a torrent downloads only from the people sharing it.
+ */
+export function sharingHint(seeders: number | undefined): string | null {
+  if (seeders === 0) return 'Torrents download from seeders, the people sharing them. This one has none right now.';
+  if (seeders === 1) return 'Torrents download from seeders, the people sharing them. With one seeder, the speed depends on that person.';
   return null;
 }
 
 /** "12 sharing, 3 downloading" for the preview and screen readers. */
 export function sharingWords(seeders: number | undefined, leechers: number | undefined): string {
   if (seeders === undefined && leechers === undefined) return 'Sharing count unknown';
-  const sharing = seeders === undefined ? 'Sharing count unknown' : seeders === 0 ? 'No one sharing' : `${seeders.toLocaleString('en-US')} sharing`;
+  const sharing = seeders === undefined ? 'Sharing count unknown' : seeders === 0 ? '0 sharing' : `${seeders.toLocaleString('en-US')} sharing`;
   return leechers === undefined ? sharing : `${sharing}, ${leechers.toLocaleString('en-US')} downloading`;
 }
 

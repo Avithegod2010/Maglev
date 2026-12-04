@@ -306,8 +306,8 @@ export const motion = {
   },
   /** Repeating animations: one pass or one step. Loops, so they sit outside the `duration.max` ceiling. */
   loop: {
-    /** One pass of an indeterminate bar's sweep. */
-    sweep: 1400,
+    /** One cycle of an indeterminate bar: a long and a short segment cross the track, then it starts again. */
+    sweep: 2000,
     /** One fade of a skeleton or assistant shimmer (it runs there and back). */
     shimmer: 900,
     /** One leg of the "more below" hint bob. */

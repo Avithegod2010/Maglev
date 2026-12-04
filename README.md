@@ -54,14 +54,14 @@
 
 ## Download
 
-Requires Android 7.0 or later. Direct downloads for `v1.1.3` (or browse [all releases](https://github.com/Kaos599/Maglev/releases) or use the device picker on [harshdayal.dev/maglev](https://harshdayal.dev/maglev)):
+Requires Android 7.0 or later. Direct downloads for `v1.3` (or browse [all releases](https://github.com/Kaos599/Maglev/releases) or use the device picker on [harshdayal.dev/maglev](https://harshdayal.dev/maglev)):
 
-| APK (`v1.1.3`) | Device | Download |
+| APK (`v1.3`) | Device | Download |
 | --- | --- | --- |
-| `Maglev-v1.2-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-arm64-v8a.apk) |
-| `Maglev-v1.2-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-armeabi-v7a.apk) |
-| `Maglev-v1.2-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-x86_64.apk) |
-| `Maglev-v1.2-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.2/Maglev-v1.2-universal.apk) |
+| `Maglev-v1.3-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-arm64-v8a.apk) |
+| `Maglev-v1.3-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-armeabi-v7a.apk) |
+| `Maglev-v1.3-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-x86_64.apk) |
+| `Maglev-v1.3-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-universal.apk) |
 
 <details>
 <summary>Verify APK signature and SHA-256 checksums</summary>
@@ -72,7 +72,7 @@ Every release APK is built by GitHub Actions and signed with the same key. Its S
 c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
 ```
 
-Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.2/SHA256SUMS) file:
+Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.3/SHA256SUMS) file:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
@@ -108,8 +108,8 @@ Full details on the [Maglev website](https://harshdayal.dev/maglev#features).
 Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolves available streams on-device with `yt-dlp`:
 
 1. **Share or paste** the link into Maglev (or long-press a video in Maglev's browser and tap **Download this video**).
-2. **Pick a quality** from up to 6 available streams.
-3. **Download** with pause and resume into `Download/Maglev`.
+2. **Pick a quality** from up to 8 qualities.
+3. **Download** with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
 
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
@@ -138,35 +138,13 @@ Full 10-app matrix with sources on the [comparison page](https://harshdayal.dev/
 
 ## Sponsor
 
-Maglev is free, open source, and has no ads. Support development with GitHub Sponsors or UPI:
+Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev is free, open source and has no ads. If it has earned a spot on your phone, you can chip in here:
 
-<div align="center">
-
-<table>
-  <tr>
-    <td width="50%" align="center" valign="middle">
-      <p><strong>Global</strong></p>
-      <p>
-        <a href="https://github.com/sponsors/Kaos599"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-Kaos599-CCFF00?style=for-the-badge&logo=githubsponsors&logoColor=05070A&labelColor=0D1117" alt="Sponsor Kaos599 on GitHub"></a>
-      </p>
-      <p>Monthly or one-time sponsorship via GitHub.</p>
-      <br>
-      <p>
-        <img src="https://img.shields.io/badge/Ko--fi-Coming_Soon-1F2937?style=for-the-badge&logo=kofi&logoColor=8B949E&labelColor=0D1117" alt="Ko-fi coming soon">
-      </p>
-      <p>One-time tips via Ko-fi (coming soon).</p>
-    </td>
-    <td width="50%" align="center" valign="middle">
-      <p><strong>UPI</strong></p>
-      <p>
-        <img src="assets/readme/support-upi.svg" alt="Support Maglev with UPI: scan QR or pay dayal.28@superyes" width="230">
-      </p>
-      <p><strong>UPI ID:</strong> <code>dayal.28@superyes</code></p>
-    </td>
-  </tr>
-</table>
-
-</div>
+<p align="center">
+  <a href="https://github.com/sponsors/Kaos599"><img src="assets/readme/support-btn-github.svg" alt="Sponsor on GitHub: monthly or one-time" width="312"></a><br>
+  <a href="https://ko-fi.com/kaos599"><img src="assets/readme/support-kofi.svg" alt="Scan to tip on Ko-fi, or open ko-fi.com/kaos599" width="312"></a><img src="assets/readme/support-upi.svg" alt="Pay with any UPI app: scan the code or use dayal.28@superyes" width="312">
+</p>
+<p align="center">Ko-fi: <a href="https://ko-fi.com/kaos599">ko-fi.com/kaos599</a><br>UPI ID: <code>dayal.28@superyes</code></p>
 
 ---
 
@@ -189,7 +167,7 @@ Yes. Like 1DM+, Maglev downloads links and torrents and has a browser that detec
 <details>
 <summary><strong>Can Maglev download YouTube, Instagram Reels, and X (Twitter) videos?</strong></summary>
 
-Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Updates → Video sites**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
+Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Video sites → Keep video sites working**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
 
 </details>
 

@@ -34,6 +34,9 @@ import type {
   ScheduleConfig,
   ScheduleStatus,
   Snapshot,
+  SortPreviewFile,
+  SortPreviewRequest,
+  SortPreviewResult,
   StorageStatus,
   PlaybackSupport,
   TelemetryEvent,
@@ -52,14 +55,26 @@ import type {
   UpdateCheck,
   UpdateResultEvent,
   UrlProbe,
+  VideoQueueRequest,
+  SignInMode,
+  SignInUse,
+  SignInStatus,
+  SignInSite,
+  CookiesFileInfo,
+  VideoQueue,
+  VideoJob,
 } from './MaglevEngine.types.ts';
 import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
 import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
   DEFAULT_SETTINGS,
+  DEFAULT_SORT_FOLDERS,
+  SORT_CATEGORY_IDS,
   type KotlinOnlySettings,
   type MaglevSettings,
+  type SortByTypeFolders,
+  type SortCategoryId,
   SPEED_PRESET_MAP,
 } from './MaglevSettings.types.ts';
 import { ipFilter } from './MaglevIpFilter.ts';
@@ -158,6 +173,113 @@ function bytesToB64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 const SUBTITLE_EXT = /\.(srt|ass|ssa|vtt)$/i;
+
+// ---- sortPreview classifier (dev and web copy of native/maglev-core/src/sort.rs) ----
+const MOCK_EXT_FOLDER: Record<string, string> = {
+  // Videos + subtitles
+  mp4: 'Videos', mkv: 'Videos', avi: 'Videos', mov: 'Videos', webm: 'Videos', m4v: 'Videos',
+  wmv: 'Videos', flv: 'Videos', ts: 'Videos', m2ts: 'Videos', mts: 'Videos', mpg: 'Videos',
+  mpeg: 'Videos', '3gp': 'Videos', ogv: 'Videos', vob: 'Videos', divx: 'Videos',
+  srt: 'Videos', ass: 'Videos', ssa: 'Videos', vtt: 'Videos', sub: 'Videos', idx: 'Videos', sup: 'Videos',
+  // Music
+  mp3: 'Music', flac: 'Music', ogg: 'Music', oga: 'Music', opus: 'Music', wav: 'Music',
+  m4a: 'Music', aac: 'Music', wma: 'Music', alac: 'Music', aiff: 'Music', ape: 'Music', mka: 'Music',
+  // Images
+  jpg: 'Images', jpeg: 'Images', png: 'Images', gif: 'Images', webp: 'Images', bmp: 'Images',
+  heic: 'Images', heif: 'Images', avif: 'Images', svg: 'Images', tif: 'Images', tiff: 'Images',
+  // Documents
+  pdf: 'Documents', txt: 'Documents', md: 'Documents', rtf: 'Documents', doc: 'Documents', docx: 'Documents',
+  odt: 'Documents', xls: 'Documents', xlsx: 'Documents', ods: 'Documents', csv: 'Documents', ppt: 'Documents',
+  pptx: 'Documents', odp: 'Documents', epub: 'Documents', mobi: 'Documents', azw3: 'Documents', djvu: 'Documents',
+  cbz: 'Documents', cbr: 'Documents', nfo: 'Documents', html: 'Documents', htm: 'Documents',
+  // Archives (disc images iso/img/dmg; bin/cue intentionally go to Other)
+  zip: 'Archives', rar: 'Archives', '7z': 'Archives', tar: 'Archives', gz: 'Archives', bz2: 'Archives',
+  xz: 'Archives', zst: 'Archives', tgz: 'Archives', iso: 'Archives', img: 'Archives', dmg: 'Archives',
+  // Apps
+  apk: 'Apps', xapk: 'Apps', apks: 'Apps', apkm: 'Apps', aab: 'Apps',
+};
+
+function mockFolderFromContentType(contentType: string): string | null {
+  const mime = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  if (!mime || mime === 'application/octet-stream' || mime.startsWith('binary/')) return null;
+  if (mime.startsWith('video/')) return 'Videos';
+  if (mime.startsWith('audio/')) return 'Music';
+  if (mime.startsWith('image/')) return 'Images';
+  if (
+    mime === 'application/pdf' ||
+    mime.startsWith('text/') ||
+    mime === 'application/epub+zip' ||
+    mime === 'application/rtf' ||
+    mime === 'application/msword' ||
+    mime === 'application/vnd.ms-excel' ||
+    mime === 'application/vnd.ms-powerpoint' ||
+    mime.startsWith('application/vnd.openxmlformats-officedocument.') ||
+    mime.startsWith('application/vnd.oasis.opendocument.')
+  ) {
+    return 'Documents';
+  }
+  if (
+    mime === 'application/zip' ||
+    mime === 'application/x-rar-compressed' ||
+    mime === 'application/vnd.rar' ||
+    mime === 'application/x-7z-compressed' ||
+    mime === 'application/gzip' ||
+    mime === 'application/x-gzip' ||
+    mime === 'application/x-tar'
+  ) {
+    return 'Archives';
+  }
+  if (mime === 'application/vnd.android.package-archive') return 'Apps';
+  return null;
+}
+
+function resolveMockFolder(category: string, folders: SortByTypeFolders): string {
+  const key = category.toLowerCase() as SortCategoryId;
+  return folders[key] ?? category;
+}
+
+function mockClassifyFile(name: string, contentType: string | null | undefined, folders: SortByTypeFolders): string {
+  const base = (name.split(/[\\/]/).pop() ?? name).trim();
+  const dot = base.lastIndexOf('.');
+  if (dot > 0 && dot + 1 < base.length) {
+    const extFolder = MOCK_EXT_FOLDER[base.slice(dot + 1).toLowerCase()];
+    if (extFolder) return resolveMockFolder(extFolder, folders);
+  }
+  if (contentType) {
+    const ctFolder = mockFolderFromContentType(contentType);
+    if (ctFolder) return resolveMockFolder(ctFolder, folders);
+  }
+  return resolveMockFolder('Other', folders);
+}
+
+function mockSortPreview(
+  request: SortPreviewRequest,
+  folders: SortByTypeFolders = DEFAULT_SORT_FOLDERS,
+): SortPreviewResult {
+  if (Array.isArray(request.files)) {
+    if (request.files.length === 0) return { folder: null, known: false };
+    let best: SortPreviewFile = request.files[0];
+    let bestSize = 'size' in best ? best.size : best.length;
+    for (let i = 1; i < request.files.length; i++) {
+      const f = request.files[i];
+      const size = 'size' in f ? f.size : f.length;
+      if (size > bestSize) {
+        best = f;
+        bestSize = size;
+      }
+    }
+    const bestName = 'name' in best ? best.name : best.path;
+    return { folder: mockClassifyFile(bestName, null, folders), known: true };
+  }
+  const name = request.name?.trim() || '';
+  const contentType = request.contentType?.trim() || '';
+  if (name) return { folder: mockClassifyFile(name, contentType || null, folders), known: true };
+  if (contentType) {
+    const folder = mockFolderFromContentType(contentType);
+    if (folder) return { folder: resolveMockFolder(folder, folders), known: true };
+  }
+  return { folder: null, known: false };
+}
 /** Stable 32-bit FNV-1a, used only to make the mock hash look like a hash. */
 function fnv1a(text: string, seed: number): number {
   let h = seed >>> 0;
@@ -399,7 +521,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       sequential,
       onlyFiles: selectedFileIndices ?? null,
     });
-    if (r.ok === false) throw new MaglevEngineError(r.code, r.message, r.id);
+    if (r.ok === false) throw new MaglevEngineError(r.code, r.debugMessage, r.id);
     return r.id;
   }
 
@@ -426,7 +548,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       }
       for (const url of fresh) t.trackers.push({ url, status: 'Announcing', seeds: 0, peers: 0 });
       if (fresh.length > 0) this.broadcast();
-      return { ok: false, code: 'DUPLICATE', message: 'This torrent is already in your list.', id, mergedTrackers: fresh.length };
+      return { ok: false, code: 'DUPLICATE', debugMessage: 'This torrent is already in your list.', id, mergedTrackers: fresh.length };
     }
     const name = parsed.name || `Torrent_${id.slice(0, 8)}`;
     const totalSize = parsed.exactLength && parsed.exactLength > 5120 ? parsed.exactLength : DEFAULT_PAYLOAD_BYTES;
@@ -853,18 +975,81 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   /** Dev and web only. The simulator can't fetch playlists, so it says so instead of inventing qualities. */
   public probeStream(_url: string, _options: DownloadOptions = {}, _timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
-    return Promise.resolve({ ok: false, code: 'STREAM_UNSUPPORTED', message: "Maglev can't save this kind of stream yet." });
+    return Promise.resolve({ ok: false, code: 'STREAM_UNSUPPORTED', debugMessage: "Maglev can't save this kind of stream yet." });
   }
   /** Dev and web only. The simulator has no browser page to read. */
   public resolveFreshStreamLink(_frameUrl: string, _foundUrl: string, _userAgent: string, _options: { cookie?: string | null; referer?: string | null } = {}, _timeoutMs = 12_000): Promise<EngineResult<{ url: string; userAgent: string }>> {
-    return Promise.resolve({ ok: false, code: 'NOT_FOUND', message: "Maglev can't read that page here." });
+    return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: "Maglev can't read that page here." });
   }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string }>> {
     return this.downloads.add(url, options);
   }
   /** Dev and web only. The simulator can't read video pages, so it says so instead of inventing qualities. */
-  public videoSitesResolve(_url: string): Promise<EngineResult<{ json: string }>> {
-    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', message: "Video sites aren't available in this build." });
+  public videoSitesResolve(_url: string, _readId?: string, _fresh?: boolean, _signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoSitesOptions(_url: string, _readId: string, _takeOver?: string | null, _fresh?: boolean, _since?: number | null, _signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt: number; signIn: SignInUse }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoSitesSubtitles(_url: string, _languages: string[], _downloadId: string, _signIn?: 'auto' | 'off'): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
+  public videoSitesCancel(_readId: string): Promise<EngineResult<{ killed: boolean }>> {
+    return Promise.resolve({ ok: true, killed: false });
+  }
+  public videoSitesResolvePlaylist(_url: string, _start?: number, _readId?: string, _signIn?: SignInMode): Promise<EngineResult<{ json: string; signIn: SignInUse }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoQueueStart(_queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoQueueStop(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
+  public signInStatus(_siteOrUrl: string): Promise<EngineResult<SignInStatus>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInAddSite(_siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInDeclineSite(_site: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInBeginTab(_site: string): Promise<EngineResult<{ tabToken: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInRecordTab(_site: string, _tabToken?: string | null): Promise<EngineResult<{ recorded: boolean }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInTakeTicket(_ticket: string): Promise<EngineResult<{ site: string | null }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInRemoveSite(_site: string, _signOut: boolean): Promise<EngineResult<{ signedOut: number }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInImportCookies(_contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInRemoveCookies(): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoQueueRetryWithAccount(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoQueueStopAccount(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
+    return Promise.resolve({ ok: true, queues: [], jobs: [] });
+  }
+  public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
   }
   public videoSitesVersion(): Promise<string | null> {
     return Promise.resolve(null);
@@ -895,18 +1080,18 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async allowLanHost(id: string): Promise<EngineResult> {
     const d = this.downloads.snapshots().find((s) => s.id === id);
-    if (!d) return { ok: false, code: 'NOT_FOUND', message: 'No such download.' };
-    if (d.state !== 'error' || d.error?.code !== 'LAN_ADDRESS') return { ok: false, code: 'INVALID_STATE', message: "This download doesn't need that." };
+    if (!d) return { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
+    if (d.state !== 'error' || d.error?.code !== 'LAN_ADDRESS') return { ok: false, code: 'INVALID_STATE', debugMessage: "This download doesn't need that." };
     return { ok: true };
   }
   public async openDownloadFolder(id: string): Promise<EngineResult> {
-    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', message: 'No such download.' };
+    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
   public async openDownload(id: string): Promise<EngineResult> {
-    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', message: 'No such download.' };
+    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
   public async shareDownload(id: string): Promise<EngineResult> {
-    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', message: 'No such download.' };
+    return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
   public async getNetworkState(): Promise<EngineResult<NetworkState>> {
     return { ok: true, metered: false, connected: true };
@@ -1218,7 +1403,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       return {
         ok: false,
         code: 'UNSUPPORTED',
-        message: 'Try again in a moment.',
+        debugMessage: 'Try again in a moment.',
         retryAfterSecs: Math.ceil((60_000 - (now - last)) / 1000),
       };
     }
@@ -1427,9 +1612,16 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { engine: 'simulator', version: 'dev' };
   }
 
+  public async sortPreview(request: SortPreviewRequest): Promise<SortPreviewResult> {
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return mockSortPreview(request, folders);
+  }
+
   public async pickDownloadFolder(): Promise<PickFolderResult> {
     return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
   }
+
+  public async useDefaultDownloadFolder(): Promise<void> {}
 
   public async pickFolder(): Promise<PickFolderResult> {
     return this.pickDownloadFolder();
@@ -1444,7 +1636,13 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async getStorageStatus(): Promise<StorageStatus> {
-    return { path: this.getDefaultStoragePath(), fallback: false, safLost: false };
+    const folders = (this.nativeConfig ?? toNativeConfig(this.settings)).sort_by_type.folders;
+    return {
+      path: this.getDefaultStoragePath(),
+      fallback: false,
+      safLost: false,
+      typeFolders: SORT_CATEGORY_IDS.map((id) => ({ id, name: folders[id], usable: true })),
+    };
   }
 
   public async openFile(id: string, _fileIndex: number): Promise<EngineResult> {
@@ -1511,7 +1709,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { installer: null, managedBy: null, versionCode: null };
   }
   private updateUnavailable(): EngineResult<never> {
-    return { ok: false, code: 'UNSUPPORTED', message: 'Updates only work in a real build (the dev simulator cannot download or install).' } as EngineResult<never>;
+    return { ok: false, code: 'UNSUPPORTED', debugMessage: 'Updates only work in a real build (the dev simulator cannot download or install).' } as EngineResult<never>;
   }
   public async downloadUpdate(): Promise<EngineResult<{ path: string }>> {
     return this.updateUnavailable();

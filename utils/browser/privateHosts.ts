@@ -88,6 +88,12 @@ export type PrivateSessionDeps = {
   clearCache(): Promise<void>;
   /** Hosts to leave alone. Read at wipe time so it is current. */
   keepHosts(): string[];
+  /**
+   * True when private views have a profile of their own, so their cookies never reach the shared jar. The per-host
+   * wipe then has nothing to remove, and running it would sign the person out of sites they visited normally (it
+   * expires the site's cookies in the jar every normal tab uses). Optional: absent means the wipe always runs.
+   */
+  profilesIsolate?(): Promise<boolean>;
 };
 
 export function createPrivateSession(deps: PrivateSessionDeps) {
@@ -137,6 +143,22 @@ export function createPrivateSession(deps: PrivateSessionDeps) {
       const set = load();
       if (set.size === 0) return 0;
       const snapshot = [...set];
+      let isolated = false;
+      try {
+        isolated = (await deps.profilesIsolate?.()) === true;
+      } catch {
+        // Unknown counts as not isolated: the wipe runs, as it did before profiles.
+      }
+      if (isolated) {
+        try {
+          await deps.clearCache();
+        } catch {
+          // The cache is best effort.
+        }
+        for (const h of snapshot) set.delete(h);
+        save();
+        return 0;
+      }
       const targets = hostsToWipe(snapshot, deps.keepHosts());
       let removed = 0;
       let cookiesOk = true;
