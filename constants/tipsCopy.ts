@@ -40,7 +40,7 @@ export interface Tip {
 
 export const tipsCopy = {
   title: 'Tips',
-  rowValue: (count: number) => `${count} short tips, by topic`,
+  rowValue: 'Guides to what Maglev can do',
   topicsTitle: 'Topics',
   steps: 'Steps',
   pickTopic: 'Pick another topic',
