@@ -5,16 +5,15 @@
 import { LANGUAGES, defaultLanguages, languageName, phoneLocale, type LanguageInfo } from './subtitles/languages.ts';
 import { effectiveLanguages, withLanguageAt } from './subtitles/prefs.ts';
 import { listTurnedOff, providerEnabled, type ListOverrides } from './subtitles/providers/index.ts';
+import { getRegisteredOpenSubtitlesStore } from './subtitles/providers/opensubtitles.ts';
 import type { SubtitleProvider } from './subtitles/types.ts';
 import type { SubtitleSettings } from '../modules/maglev-engine/src/MaglevSettings.types.ts';
 
 /**
- * Whether this build carries an OpenSubtitles.com app key (`OPENSUBTITLES_API_KEY`). The app has no
- * build-time config channel yet (no expo `extra`), so this is false and the account row stays hidden. When the
- * maintainers register the key, read it here and add the account screen.
+ * Whether the user has configured an OpenSubtitles.com API key (in SecureStore via opensubtitlesApp).
  */
 export function hasOpenSubtitlesKey(): boolean {
-  return false;
+  return Boolean(getRegisteredOpenSubtitlesStore()?.get().hasKey);
 }
 
 // ---------------------------------------------------------------- languages
@@ -94,13 +93,16 @@ function abbrOf(name: string): string {
   return name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'SU';
 }
 
-/** One row per provider, in registry order, with the list's say applied. */
+/** One row per provider, in registry order, with the list's say applied. OpenSubtitles appears only once set up. */
 export function sourceRows(
   providers: readonly SubtitleProvider[],
   prefs: Pick<SubtitleSettings, 'sourceEnabled'>,
   overrides: ListOverrides,
+  showOpenSubtitles = hasOpenSubtitlesKey(),
 ): SourceRow[] {
-  return providers.map((p) => {
+  return providers
+    .filter((p) => p.id !== 'opensubtitles' || showOpenSubtitles)
+    .map((p) => {
     const off = listTurnedOff(p.id, overrides);
     return {
       id: p.id,

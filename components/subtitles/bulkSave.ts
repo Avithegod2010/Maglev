@@ -5,6 +5,9 @@ import { useSettings } from '../../context/SettingsContext';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders } from '../../utils/subtitles/providers';
+import { openSubtitlesPrefs } from '../../utils/subtitles/opensubtitlesApp';
+import { isQuotaExhausted } from '../../utils/subtitles/opensubtitlesMachine';
+import { ID as OPENSUBTITLES_ID } from '../../utils/subtitles/providers/opensubtitles';
 import { effectiveLanguages } from '../../utils/subtitles/prefs';
 import { buildQuery, searchSubtitles } from '../../utils/subtitles/search';
 import { bulkResult } from '../../utils/subtitles/copy';
@@ -148,6 +151,9 @@ async function bulkOnce(keys: readonly string[], env: BulkEnv): Promise<string |
         const provider = env.providers.find((p) => p.id === cand.p);
         if (!target) return 'stay';
         if (!provider) return 'failed';
+        if (cand.p === OPENSUBTITLES_ID && isQuotaExhausted(openSubtitlesPrefs.get(), Date.now())) {
+          return 'stay';
+        }
         const candidate: SubtitleCandidate = { providerId: cand.p, id: cand.id, language: cand.l, releaseName: cand.rel, matchedBy: 'title' };
         const query = buildQuery({ fileName: target.fileName, videoBytes: target.videoBytes }, env.languages);
         if (isHeld(r.askKey, target.videoPath) || isWriting(r.askKey, target.videoPath)) return 'stay';

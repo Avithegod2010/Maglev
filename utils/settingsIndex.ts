@@ -356,11 +356,26 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "subtitles-opensubtitles-account",
-    "OpenSubtitles account",
+    "OpenSubtitles",
     "subtitles",
     "Subtitles",
-    ["opensubtitles", "account", "api key", "login", "sign in", "subtitles", "captions", "download limit"],
+    ["opensubtitles", "add opensubtitles", "account", "api key", "login", "sign in", "subtitles", "captions", "download limit", "fingerprint", "hash"],
     "Where from",
+  ),
+  e(
+    "opensubtitles-enabled",
+    "Use OpenSubtitles",
+    "opensubtitles",
+    "OpenSubtitles",
+    ["opensubtitles", "enable", "disable", "api key", "fingerprint", "moviehash", "subtitles", "account", "sign in", "allowance", "quota"],
+  ),
+  e(
+    "opensubtitles-auto",
+    "Use for automatic subtitles",
+    "opensubtitles",
+    "OpenSubtitles",
+    ["opensubtitles", "automatic", "auto", "allowance", "daily limit", "quota", "subtitles"],
+    "Today's allowance",
   ),
   e(
     "subtitles-privacy",
