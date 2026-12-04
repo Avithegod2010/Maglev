@@ -136,7 +136,7 @@ check('miners asset: declared count matches, valid unique domains', Number(/Doma
   && domains.every((d) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d)));
 check('miners asset: well-known CoinHive hosts are listed', domains.includes('coinhiveproxy.com') && domains.includes('authedmine.com'));
 check('miners: checked on every subresource before the ad-block switch, Allowed sites or a visit exemption', /ASSET = "miners\.txt"/.test(store)
-  && /MinerList\.matcher\(\)\.matches\(host\)/.test(view) && view.indexOf('MinerList.matcher()') < view.indexOf('if (host != null && blockingOn(page))'));
+  && /MinerList\.matcher\(\)\.matches\(host\)/.test(view) && view.indexOf('MinerList.matcher()') < view.indexOf('if (!filtersOn) return null'));
 check('build script exists', fs.existsSync(path.join(ROOT, 'scripts/build-miners.js')));
 check('Kotlin JVM test exists', fs.existsSync(path.join(ROOT, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/BrowserHardeningTest.kt')));
 
