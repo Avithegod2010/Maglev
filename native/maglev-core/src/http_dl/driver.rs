@@ -324,6 +324,10 @@ pub struct DlRecord {
     /// and keep finishing as `.ts`. Never set for an audio save.
     #[serde(default)]
     pub remux_to_mp4: bool,
+    /// The `.ts` name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
+    /// between finds the renamed file (`keep_as_ts`). None until a rewrap fails.
+    #[serde(default)]
+    pub ts_fallback: Option<String>,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
     /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
@@ -394,6 +398,7 @@ impl Default for DlRecord {
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
+            ts_fallback: None,
             extract_audio: false,
             audio_convert: None,
             mux_progress: None,
@@ -4009,6 +4014,7 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
         rec.mux_progress = None;
+        rec.ts_fallback = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
@@ -4017,11 +4023,18 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     let old = rec.name.clone();
     // A stream that couldn't be rewrapped into an MP4 (`finish_mux` cleared `mux_needed`) keeps its bytes as they came:
     // an MPEG-TS file, so it takes the `.ts` name it would have had without the rewrap.
-    let wanted = if rec.remux_to_mp4 { ts_name(&old) } else { old.clone() };
-    let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
-    std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
+    let wanted = if rec.remux_to_mp4 { rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old)) } else { old.clone() };
+    let name = if rec.remux_to_mp4 && !part.exists() && final_path(&folder, &wanted).is_file() {
+        // The rename was done before Android closed Maglev, and the list was saved with the `.ts` name first.
+        wanted
+    } else {
+        let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
+        std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
+        name
+    };
     let _ = std::fs::remove_file(sidecar_path(&folder, &old));
     rec.remux_to_mp4 = false;
+    rec.ts_fallback = None;
     // A stream's size was an estimate until now.
     if rec.stream.is_some() {
         if let Ok(m) = std::fs::metadata(final_path(&folder, &name)) {

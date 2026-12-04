@@ -275,14 +275,37 @@ impl Downloads {
 
     /// The rewrap of a single MPEG-TS stream into an MP4 failed: the picture or sound can't go into an MP4, the
     /// timestamps run backwards (an ad break spliced in), or the muxer refused. The download still has every byte, so
-    /// it finishes as the `.ts` file it was before the rewrap existed, never as a failed download. `mux_needed` is
-    /// cleared and the finish happens under the same lock, so a restart sees either the wait (and Kotlin tries the
-    /// rewrap once more) or the finished `.ts`, and a Retry has nothing to loop on. False when this download is not a
-    /// rewrap, or when its downloaded file is gone (then it fails like a join with a missing part).
+    /// it finishes as the `.ts` file it was before the rewrap existed, never as a failed download, and a Retry has
+    /// nothing to loop on.
+    ///
+    /// Two steps, because the rename and the save of the list can't be one: first the `.ts` name is chosen and saved
+    /// while the download still waits, then `<name>.part` is renamed to it and the download finishes under one lock.
+    /// Android closing Maglev between the rename and the next save leaves the saved wait with the part gone; the next
+    /// start rewraps again, finds no part, reports a failure, and lands here, where the saved name points at the file
+    /// already in place. False when this download is not a rewrap, or when neither its part nor that file is there
+    /// (then it fails like a join with a missing part).
     fn keep_as_ts(self: &Arc<Self>, id: &str, message: Option<&str>) -> bool {
+        let waiting = |r: &DlRecord| r.remux_to_mp4 && r.mux_needed && r.state == State::Verifying;
+        let chose = self
+            .update(id, |r, _| {
+                if !waiting(r) {
+                    return false;
+                }
+                if r.ts_fallback.is_none() {
+                    let folder = PathBuf::from(&r.folder);
+                    r.ts_fallback = Some(unique_name(&ts_name(&r.name), |n| final_path(&folder, n).exists()));
+                }
+                true
+            })
+            .unwrap_or(false);
+        if !chose {
+            return false;
+        }
+        self.save();
         self.dispatch_if(id, None, None, |r, _| {
-            let rewrap = r.remux_to_mp4 && r.mux_needed && r.state == State::Verifying;
-            if !rewrap || !part_path(&PathBuf::from(&r.folder), &r.name).is_file() {
+            let folder = PathBuf::from(&r.folder);
+            let renamed_before = r.ts_fallback.as_deref().is_some_and(|n| final_path(&folder, n).is_file());
+            if !waiting(r) || !(part_path(&folder, &r.name).is_file() || renamed_before) {
                 return None;
             }
             if let Some(m) = message {
@@ -1095,6 +1118,25 @@ mod tests {
         let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
         m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
         assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn android_closing_maglev_between_the_ts_rename_and_the_save_still_finishes_the_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-killed");
+        // Saved: still waiting, with the `.ts` name chosen. On disk: the part already renamed to it.
+        let rec = DlRecord { ts_fallback: Some("Film 1080p.ts".into()), ..rewrap_record("dl_r", &d) };
+        std::fs::write(d.join("Film 1080p.ts"), b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rec]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        // The next start rewraps again, finds no part, and says so.
+        m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.ts".into(), 16.into()));
+        assert!(snap[0]["error"].is_null());
+        assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"transport stream");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -200,7 +200,9 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
   assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
   assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
-  assert(/if rec\.remux_to_mp4 \{ ts_name\(&old\) \}/.test(driver), 'the kept stream is renamed to .ts');
+  assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
+  // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
+  assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
   // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
   assert(/writeJoin\(source, source, dest, durable, rewrap = true\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
   assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');
