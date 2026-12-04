@@ -6,12 +6,122 @@
 export type SearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave';
 export const SEARCH_ENGINES: readonly SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
 
-export const SEARCH_URLS: Record<SearchEngine, string> = {
-  duckduckgo: 'https://html.duckduckgo.com/html/?q=',
-  google: 'https://www.google.com/search?q=',
-  bing: 'https://www.bing.com/search?q=',
-  brave: 'https://search.brave.com/search?q=',
+/** Every engine is a template: `%s` is where the search words go. The presets are just the ones that ship with Maglev. */
+export const SEARCH_TEMPLATES: Record<SearchEngine, string> = {
+  duckduckgo: 'https://html.duckduckgo.com/html/?q=%s',
+  google: 'https://www.google.com/search?q=%s',
+  bing: 'https://www.bing.com/search?q=%s',
+  brave: 'https://search.brave.com/search?q=%s',
 };
+
+/** An engine the user added. `id` is stable so renaming or re-addressing it keeps it selected. */
+export interface CustomEngine {
+  id: string;
+  name: string;
+  template: string;
+}
+
+/** A preset id, or `custom:<id>` for an entry in the saved list. */
+export type SearchEngineId = SearchEngine | `custom:${string}`;
+
+export const MAX_CUSTOM_ENGINES = 8;
+export const MAX_ENGINE_NAME = 40;
+const MAX_TEMPLATE = 2000;
+const CUSTOM_PREFIX = 'custom:';
+const SAMPLE_QUERY = 'test';
+
+export const engineErrors = {
+  nameEmpty: 'Give the search engine a name.',
+  nameLong: `Use ${MAX_ENGINE_NAME} letters or fewer.`,
+  addressEmpty: 'Enter the search address.',
+  noPlaceholder: 'Add %s where the search words go, like https://example.com/search?q=%s',
+  notHttps: 'The address must start with https://',
+  invalid: 'That is not a web address that works. Check it and try again.',
+  tooLong: 'That address is too long.',
+} as const;
+
+/**
+ * Checks a search address. It must be https and hold `%s`, and with a sample query filled in it must be a
+ * web address with a real host. The host itself can't hold `%s`, or the words would pick the site.
+ * Returns the trimmed address, or a plain-English reason.
+ * Plain pattern checks, not `new URL`: Hermes' URL is not complete.
+ */
+export function validateSearchTemplate(text: string): { ok: true; template: string } | { ok: false; error: string } {
+  const t = (text ?? '').trim();
+  if (!t) return { ok: false, error: engineErrors.addressEmpty };
+  if (t.length > MAX_TEMPLATE) return { ok: false, error: engineErrors.tooLong };
+  if (!t.includes('%s')) return { ok: false, error: engineErrors.noPlaceholder };
+  if (!/^https:\/\//i.test(t)) return { ok: false, error: engineErrors.notHttps };
+  const sample = t.split('%s').join(SAMPLE_QUERY);
+  const host = hostOf(sample);
+  const hostPart = /^https:\/\/([^/?#]*)/i.exec(t)?.[1] ?? '';
+  if (/\s/.test(t) || !isHttpsUrl(sample) || host === '' || hostPart.includes('%s') || !/^[a-z0-9.-]+$/i.test(host.replace(/^\[.*\]$/, 'x'))) {
+    return { ok: false, error: engineErrors.invalid };
+  }
+  return { ok: true, template: t };
+}
+
+/** A name for the list: trimmed, not empty, not long. */
+export function validateEngineName(text: string): { ok: true; name: string } | { ok: false; error: string } {
+  const n = (text ?? '').trim().replace(/\s+/g, ' ');
+  if (!n) return { ok: false, error: engineErrors.nameEmpty };
+  if (n.length > MAX_ENGINE_NAME) return { ok: false, error: engineErrors.nameLong };
+  return { ok: true, name: n };
+}
+
+/** The selection id for a saved engine. */
+export function customEngineId(id: string): SearchEngineId {
+  return `${CUSTOM_PREFIX}${id}`;
+}
+
+/**
+ * The saved list as read from storage: entries that are not `{ id, name, template }`, have a bad address or repeat an
+ * id are dropped, and only the first eight are kept.
+ */
+export function normalizeCustomEngines(v: unknown): CustomEngine[] {
+  if (!Array.isArray(v)) return [];
+  const out: CustomEngine[] = [];
+  const seen = new Set<string>();
+  for (const e of v) {
+    if (out.length >= MAX_CUSTOM_ENGINES) break;
+    if (!e || typeof e !== 'object') continue;
+    const { id, name, template } = e as Record<string, unknown>;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(id) || seen.has(id)) continue;
+    if (typeof name !== 'string' || typeof template !== 'string') continue;
+    const n = validateEngineName(name);
+    const t = validateSearchTemplate(template);
+    if (!n.ok || !t.ok) continue;
+    seen.add(id);
+    out.push({ id, name: n.name, template: t.template });
+  }
+  return out;
+}
+
+/** True when `id` names a preset or an engine in `customs`. */
+export function isKnownEngine(id: unknown, customs: readonly CustomEngine[]): id is SearchEngineId {
+  if (typeof id !== 'string') return false;
+  if ((SEARCH_ENGINES as readonly string[]).includes(id)) return true;
+  return id.startsWith(CUSTOM_PREFIX) && customs.some((c) => c.id === id.slice(CUSTOM_PREFIX.length));
+}
+
+/** The engine a selection means. A removed or broken selection is DuckDuckGo. */
+export function resolveEngine(
+  id: string | undefined,
+  customs: readonly CustomEngine[] = [],
+): { id: SearchEngineId; template: string; custom?: CustomEngine } {
+  if (id && (SEARCH_ENGINES as readonly string[]).includes(id)) return { id: id as SearchEngine, template: SEARCH_TEMPLATES[id as SearchEngine] };
+  if (id && id.startsWith(CUSTOM_PREFIX)) {
+    const custom = customs.find((c) => c.id === id.slice(CUSTOM_PREFIX.length));
+    if (custom) return { id: id as SearchEngineId, template: custom.template, custom };
+  }
+  return { id: 'duckduckgo', template: SEARCH_TEMPLATES.duckduckgo };
+}
+
+/** The search address for `query`: every `%s` becomes the escaped words. */
+export function searchUrlFor(template: string, query: string): string {
+  const q = encodeURIComponent(query);
+  return template.split('%s').join(q);
+}
 
 export type BrowserTarget =
   | { kind: 'empty' }
@@ -26,7 +136,7 @@ const LOCAL_LIKE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::|\/|\?|#|$)/i;
  * a bare host gets a scheme, and anything else becomes a search on the chosen engine.
  * Only http and https load. Other schemes (javascript:, file:, intent:) turn into a search.
  */
-export function toBrowserUrl(text: string, engine: SearchEngine = 'duckduckgo'): BrowserTarget {
+export function toBrowserUrl(text: string, engine: string = 'duckduckgo', customs: readonly CustomEngine[] = []): BrowserTarget {
   const t = (text ?? '').trim();
   if (!t) return { kind: 'empty' };
   if (/^magnet:/i.test(t)) return { kind: 'magnet', uri: t };
@@ -34,7 +144,7 @@ export function toBrowserUrl(text: string, engine: SearchEngine = 'duckduckgo'):
   if (!/\s/.test(t) && HOST_LIKE.test(t)) {
     return { kind: 'url', url: `${LOCAL_LIKE.test(t) ? 'http' : 'https'}://${t}` };
   }
-  return { kind: 'url', url: SEARCH_URLS[engine] + encodeURIComponent(t) };
+  return { kind: 'url', url: searchUrlFor(resolveEngine(engine, customs).template, t) };
 }
 
 /** The host of an http(s) link without a port or credentials, lower case, or '' when there is none. */

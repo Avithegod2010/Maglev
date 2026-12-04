@@ -4,7 +4,7 @@
  * search index matches (utils/settingsIndex.ts).
  */
 import type { BrowserPrefs, PopupPolicy } from '../utils/prefs/browser';
-import type { SearchEngine } from '../utils/browserUrl';
+import type { CustomEngine, SearchEngine } from '../utils/browserUrl';
 
 export type HubSection = 'general' | 'startPage' | 'privacy' | 'blocking' | 'more';
 
@@ -14,6 +14,14 @@ export const searchEngineNames: Record<SearchEngine, string> = {
   bing: 'Bing',
   brave: 'Brave',
 };
+
+/** The name shown for the selected engine: a preset's, or the saved name of a custom one. */
+export function engineName(id: string, customs: readonly CustomEngine[]): string {
+  // No runtime import of utils/browserUrl here: the settings checks load this file on its own.
+  const custom = customs.find((c) => `custom:${c.id}` === id);
+  if (custom) return custom.name;
+  return searchEngineNames[id as SearchEngine] ?? searchEngineNames.duckduckgo;
+}
 
 const popupShort: Record<PopupPolicy, string> = { ask: 'Ask', block: 'Block', allow: 'Allow' };
 
@@ -62,6 +70,20 @@ export const browserSettingsCopy = {
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',
+    addEngine: 'Add search engine',
+    addEngineSubtitle: 'Use a site such as SearXNG or Kagi.',
+    editEngine: 'Edit search engine',
+    nameField: 'Name',
+    namePlaceholder: 'SearXNG',
+    addressField: 'Search address',
+    addressHelper: 'Use %s where the search words go, like https://example.com/search?q=%s',
+    save: 'Save',
+    full: (max: number) => `You can add up to ${max} search engines. Remove one to add another.`,
+    editLabel: (name: string) => `Edit ${name}`,
+    deleteLabel: (name: string) => `Delete ${name}`,
+    deleted: (name: string) => `Removed ${name}.`,
+    deletedFallback: (name: string) => `Removed ${name}. Searching with DuckDuckGo now.`,
+    undo: 'Undo',
   },
   startPage: {
     showFrequent: 'Show often visited sites',
@@ -141,7 +163,7 @@ export const browserSettingsCopy = {
 export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
   const start = [p.showFrequentSites && 'Often visited sites', p.showBookmarksOnStart && 'Bookmarks'].filter(Boolean);
   return {
-    general: `${searchEngineNames[p.searchEngine]} · Text ${p.browserTextZoom}% · ${p.darkPages ? 'Dark pages on' : 'Dark pages off'}`,
+    general: `${engineName(p.searchEngine, p.customEngines)} · Text ${p.browserTextZoom}% · ${p.darkPages ? 'Dark pages on' : 'Dark pages off'}`,
     startPage: start.length ? start.join(' · ') : 'Nothing shown',
     privacy: `${p.privateBrowsing ? 'Private browsing on' : 'Private browsing off'} · ${p.saveHistory ? 'History saved' : 'History not saved'}`,
     blocking: `${p.adBlock ? 'Ads blocked' : 'Ads allowed'} · Pop-ups: ${popupShort[p.popupPolicy]}`,
