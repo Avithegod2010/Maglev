@@ -111,6 +111,7 @@ impl ReqCtx {
             host_cookies: self.host_cookies.clone(),
             link_cookie: self.cookie.clone(),
             link_host: self.origin_host.clone(),
+            origin: None,
         };
         send_following(&self.client, self.request(url, range), &picker).await
     }
