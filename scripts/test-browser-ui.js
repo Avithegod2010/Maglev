@@ -69,11 +69,20 @@ async function main() {
 
   console.log('prefs');
   const d = prefs.defaultBrowserPrefs();
-  check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.blocklistUrls[0] === 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts');
-  check('default list address matches the bundled list header', read('modules/maglev-engine/android/src/main/assets/blocklist.txt').includes(d.blocklistUrls[0]));
-  const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], blocklistUrls: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
-  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.blocklistUrls.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
-  check('no usable list falls back to the default', prefs.normalizeBrowserPrefs({ blocklistUrls: ['http://x'] }).blocklistUrls[0] === d.blocklistUrls[0]);
+  const SB = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
+  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes';
+  check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.filterLists.join() === SEVEN && d.customLists.length === 0);
+  const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], filterLists: ['easylist'], customLists: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
+  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
+  // 1.3 and older saved list addresses: moved once, as the design's table says.
+  const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
+  check('migration: the old default becomes the seven lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
+  check('migration: sites allowed to show ads stay Allowed sites', untouched.allowAdsHosts.join() === 'shop.test');
+  const changed = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB, 'https://lists.test/hosts'] });
+  check('migration: changed addresses stay on, StevenBlack too', changed.filterLists.includes('stevenblack') && changed.customLists.join() === 'https://lists.test/hosts' && changed.filterLists.filter((x) => x.startsWith('custom-')).length === 1);
+  const removedSb = prefs.normalizeBrowserPrefs({ blocklistUrls: ['https://lists.test/hosts'] });
+  check('migration: StevenBlack removed stays off', !removedSb.filterLists.includes('stevenblack') && removedSb.customLists.length === 1);
+  check('no usable old list falls back to the defaults', prefs.normalizeBrowserPrefs({ blocklistUrls: ['http://x'] }).filterLists.join() === SEVEN);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
   prefs.updateBrowserPrefs({ desktopMode: true });
   check('update persists in the cache', prefs.getBrowserPrefs().desktopMode === true);

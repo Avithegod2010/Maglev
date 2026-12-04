@@ -21,6 +21,10 @@ native/maglev-core/target/
 
 # Cloud-compiled native binaries (built in CI, never committed)
 modules/maglev-engine/android/src/main/jniLibs/
+# Filter lists the APK carries: fetched by scripts/build-filter-lists.js before each build.
+modules/maglev-engine/android/src/main/assets/filters/
+# Scriptlet and redirect resources: built by scripts/build-filter-resources.js before each APK build.
+modules/maglev-engine/android/src/main/assets/filter-resources.json
 
 # Environment & Secrets
 .env

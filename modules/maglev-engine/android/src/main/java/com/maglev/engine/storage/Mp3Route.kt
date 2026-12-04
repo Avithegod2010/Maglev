@@ -86,7 +86,7 @@ internal object Mp3Route {
                 android.util.Log.i("Mp3Route", "mp3 $id: decode ${t1 - t0} ms, sync ${android.os.SystemClock.elapsedRealtime() - t1} ms")
             } else {
                 // No sync here: the work file is thrown away after the copy, and a cut-short run starts over. The copy can
-                // take a while on shared storage; the bar stays at the decode's last value until the rename.
+                // take a while on shared storage; the bar moves from the encoder's end to the sync value until the rename.
                 Mp3Converter.convert(source, work, spec, isCancelled, onProgress)
                 val t1 = android.os.SystemClock.elapsedRealtime()
                 copyDurably(work, tmp, isCancelled, onProgress)
@@ -134,7 +134,7 @@ internal object Mp3Route {
 
     /**
      * Copies [from] to [to] and syncs it. The copy is the slow step on shared storage, so it reports its share of the
-     * bar (from the decode's end up to [SYNC_PERMILLE]) one chunk at a time, and stops when the download is removed.
+     * bar (from the encoder's end up to [SYNC_PERMILLE]) one chunk at a time, and stops when the download is removed.
      */
     internal fun copyDurably(from: File, to: File, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
         val total = from.length()
@@ -149,8 +149,8 @@ internal object Mp3Route {
                     out.write(buf, 0, n)
                     done += n
                     if (total > 0) {
-                        val span = SYNC_PERMILLE - Mp3Converter.DECODE_PERMILLE_CAP
-                        onProgress(Mp3Converter.DECODE_PERMILLE_CAP + (span * done / total).toInt().coerceIn(0, span))
+                        val span = SYNC_PERMILLE - Mp3Converter.ENCODED_PERMILLE
+                        onProgress(Mp3Converter.ENCODED_PERMILLE + (span * done / total).toInt().coerceIn(0, span))
                     }
                 }
                 out.flush()

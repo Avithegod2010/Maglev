@@ -32,10 +32,12 @@ const ts = read(`${ENGINE}/src/MaglevBrowser.tsx`);
 const scan = read(`${BROWSER}/PageScan.kt`);
 
 // The events, commands, props and module functions the browser view exposes.
-const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed'];
-const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData'];
+const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
+const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
 const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
-const MODULE_FUNCTIONS = ['updateBlocklist', 'getBlocklistInfo', 'resetBlocklist', 'clearBrowserData'];
+// The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
+const MODULE_FUNCTIONS = ['clearBrowserData'];
+const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
 check('view is registered in MaglevEngineModule', () => {
   assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
@@ -153,36 +155,163 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 1, 'no other JS interface');
 });
 
-check('blocklist store: https only, atomic write, 10 MB cap, 30 s timeouts', () => {
-  const store = read(`${BROWSER}/BlocklistStore.kt`);
-  const parser = read(`${BROWSER}/Blocklist.kt`);
-  assert(/TIMEOUT_MS\s*=\s*30_000/.test(store) && store.includes('connectTimeout') && store.includes('readTimeout'), '30 s timeouts');
-  assert(/MAX_BYTES\s*=\s*10 \* 1024 \* 1024/.test(parser), '10 MB cap');
+check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {
+  const part = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`));
+  for (const f of FILTER_FUNCTIONS) {
+    assert(part.includes(`AsyncFunction("${f}")`), `${f} not in FilterModulePart.kt`);
+    assert(ts.includes(`'${f}'`), `${f} missing in the TS binding`);
+  }
+  assert(/filterFunctions \{ context \}/.test(mod), 'definition() calls filterFunctions');
+  assert(/"onFilterStatus"/.test(mod), 'onFilterStatus is a module event');
+  const fetch = read(`${BROWSER}/filters/FilterFetch.kt`);
+  const store = read(`${BROWSER}/filters/FilterStore.kt`);
+  assert(/TIMEOUT_MS\s*=\s*30_000/.test(fetch) && fetch.includes('connectTimeout') && fetch.includes('readTimeout'), '30 s timeouts');
+  assert(/MAX_BYTES\s*=\s*10 \* 1024 \* 1024/.test(fetch), '10 MB cap');
+  assert(fetch.includes('startsWith("https://"'), 'https only');
   assert(store.includes('fd.sync()') && store.includes('renameTo'), 'tmp + fsync + rename');
-  assert(store.includes('isHttpsUrl'), 'https only');
-  assert(/LIST_INVALID/.test(parser) && /LIST_TOO_LARGE/.test(parser), 'error codes');
-  for (const c of ['NETWORK', 'HTTP_STATUS', 'BLOCKED']) assert(store.includes(`"${c}"`), `${c} code`);
+  for (const c of ['NETWORK', 'HTTP_STATUS', 'LIST_INVALID', 'LIST_TOO_LARGE']) assert(fetch.includes(`"${c}"`), `${c} code`);
   assert(store.includes('BrowserGovernance.blockedReason'), 'governance check');
 });
 
-check('bundled blocklist asset: header, valid domains, <= 400 KB gzipped', () => {
-  const file = path.join(ROOT, `${ENGINE}/android/src/main/assets/blocklist.txt`);
-  const buf = fs.readFileSync(file);
-  const gz = zlib.gzipSync(buf, { level: 9 }).length;
-  assert(gz <= 400 * 1024, `asset is ${gz} bytes gzipped`);
-  const text = buf.toString('utf8');
-  const lines = text.split('\n');
-  const head = lines.filter((l) => l.startsWith('#')).join('\n');
-  for (const key of ['Source: https://', 'License:', 'Date: 20', 'Domains: ']) assert(head.includes(key), `header lacks "${key}"`);
-  const domains = lines.filter((l) => l && !l.startsWith('#'));
-  const declared = Number(/Domains: (\d+)/.exec(head)[1]);
-  assert.strictEqual(domains.length, declared, 'declared domain count matches');
-  assert(domains.length >= 1000, 'at least 1000 domains');
-  const bad = domains.filter((d) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d));
-  assert.strictEqual(bad.length, 0, `invalid lines: ${bad.slice(0, 3).join(', ')}`);
-  assert.strictEqual(new Set(domains).size, domains.length, 'no duplicates');
-  assert(!domains.includes('localhost'), 'no localhost-type names');
-  assert(read('scripts/build-blocklist.js').includes('MAX_GZ'), 'build script enforces the size');
+check('the APK carries the seven filter lists, fetched at build time', () => {
+  const script = read('scripts/build-filter-lists.js');
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes']) {
+    assert(script.includes(`id: '${id}'`), `${id} not fetched`);
+  }
+  assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
+  assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
+});
+
+check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s own lists are trusted', () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  assert(/^[0-9a-f]{40}$/.test(lock.ubo.commit) && /^[0-9a-f]{40}$/.test(lock.brave.commit), 'both sources are pinned to a commit');
+  const script = read('scripts/build-filter-resources.js');
+  assert(script.includes('filter-resources.lock.json'), 'the build reads the lock');
+  assert(read('.gitignore').includes('assets/filter-resources.json'), 'the built resources are not committed');
+  for (const wf of ['.github/workflows/ci.yml', '.github/workflows/release-apk.yml']) {
+    assert(read(wf).includes('node scripts/build-filter-resources.js'), `${wf} builds them`);
+  }
+  const catalog = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterCatalog.kt`);
+  const trusted = /val trustedIds: Set<String> = setOf\(([^)]*)\)/.exec(catalog);
+  assert(trusted, 'FilterCatalog names its trusted ids');
+  const ids = [...trusted[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort().join(',');
+  assert(ids === ['ubo-badware', 'ubo-filters', 'ubo-privacy', 'ubo-quick-fixes', 'ubo-unbreak'].join(','), `only the five uBO lists are trusted, got ${ids}`);
+  assert(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`).includes('"trusted", id in FilterCatalog.trustedIds'), 'compile marks them');
+});
+
+check("uBO's scriptlets become adblock-rust resources, pinned file by file", () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  const files = Object.entries(lock.ubo.scriptlets || {});
+  assert(files.some(([f]) => f === 'js/resources/scriptlets.js'), 'the lock pins the module graph root');
+  assert(files.length >= 30 && files.every(([f, h]) => /^js\//.test(f) && /^[0-9a-f]{64}$/.test(h)), 'each scriptlet file has a SHA-256');
+  // The trusted bit the build writes is the one the engine checks.
+  assert(/pub const TRUSTED: PermissionMask = PermissionMask::from_bits\(1\);/.test(read('native/maglev-core/src/filters/mod.rs')), 'TRUSTED is bit 1');
+  const { scriptletResources, importsOf, functionName } = require('./build-filter-resources.js');
+  assert.deepStrictEqual(importsOf("import './a.js';\nimport {\n  b,\n  c,\n} from '../d.js';\nexport { e } from './e.js';\nconst f = 1;"), ['./a.js', '../d.js', './e.js']);
+  assert.strictEqual(functionName('function setConstant(\n  ...args\n) {}'), 'setConstant');
+  assert.strictEqual(functionName('class JSONPath {}'), null);
+  const e = (name, code, more = {}) => ({ name, aliases: [], dependencies: [], world: 'MAIN', requiresTrust: false, code, ...more });
+  const out = scriptletResources([
+    e('safe-self.fn', 'function safeSelf() {}'),
+    e('jsonpath.fn', 'class JSONPath {}'),
+    e('unused.fn', 'function unused() {}'),
+    e('json-prune.js', 'function jsonPrune() { new JSONPath(); }', { dependencies: ['jsonpath.fn'] }),
+    e('set-constant.js', 'function setConstant(a, b) { safeSelf(); }', { aliases: ['set.js'], dependencies: ['safe-self.fn'] }),
+    e('trusted-set-constant.js', 'function trustedSetConstant() {}', { requiresTrust: true }),
+    e('prevent-clipboard-write.js', 'function preventClipboardWrite() {}', { requiresTrust: true }),
+    e('trusted-create-html.js', 'function trustedCreateHTML() { createHtml(); }', { requiresTrust: true, dependencies: ['create-html.fn'] }),
+    e('create-html.fn', 'function createHtml() {}'),
+    e('trusted-replace-node-text.js', 'function trustedReplaceNodeText() {}', { requiresTrust: true, aliases: ['rpnt.js'] }),
+    e('remove-class.js', 'function removeClass() {}', { world: 'ISOLATED' }),
+    e('talks-to-extension.js', 'function x() { vAPI.messaging.send(); }'),
+    e('needs-it.js', 'function y() {}', { dependencies: ['talks-to-extension.js'] }),
+    e('needs-nothing-there.js', 'function z() {}', { dependencies: ['gone.fn'] }),
+    e('arrow.js', '(a) => a'),
+  ]);
+  const by = Object.fromEntries(out.resources.map((r) => [r.name, r]));
+  assert.deepStrictEqual(by['set-constant.js'].kind, 'template', 'a scriptlet is a template: callable, never a redirect body');
+  assert.deepStrictEqual(by['set-constant.js'].aliases, ['set.js']);
+  assert.deepStrictEqual(by['set-constant.js'].dependencies, ['safe-self.fn']);
+  assert.strictEqual(Buffer.from(by['set-constant.js'].content, 'base64').toString(), 'function setConstant(a, b) { safeSelf(); }');
+  assert.strictEqual(by['set-constant.js'].permission, undefined, 'an ordinary scriptlet needs no permission');
+  assert.deepStrictEqual(by['safe-self.fn'].kind, { mime: 'fn/javascript' }, 'a helper is fn/javascript');
+  assert.deepStrictEqual(by['jsonpath.fn'].kind, { mime: 'fn/javascript' }, 'a class helper is kept as it is');
+  assert.strictEqual(by['trusted-set-constant.js'].permission, 1, 'an allowlisted privileged scriptlet keeps the trusted bit');
+  assert.deepStrictEqual(out.trusted.sort(), ['trusted-set-constant.js']);
+  // Privileged scriptlets off the allowlist are not converted at all, whatever their name, and so are their aliases.
+  assert.deepStrictEqual(out.dropped, ['prevent-clipboard-write.js', 'trusted-create-html.js', 'trusted-replace-node-text.js']);
+  assert(out.refused.includes('rpnt.js'), 'a dropped scriptlet refuses its aliases too');
+  assert(!by['prevent-clipboard-write.js'] && !by['trusted-create-html.js'] && !by['trusted-replace-node-text.js']);
+  // A helper only a dropped scriptlet needs, or that nothing needs, is left out; one a kept scriptlet needs stays.
+  assert(!by['create-html.fn'] && !by['unused.fn'], 'unused helpers are left out');
+  assert.deepStrictEqual(out.unused.sort(), ['create-html.fn', 'unused.fn']);
+  // The real allowlist: nothing that writes markup, rewrites responses or evaluates strings.
+  const { TRUSTED_ALLOWED, lockChanges } = require('./build-filter-resources.js');
+  for (const n of TRUSTED_ALLOWED) {
+    assert(!/create-html|replace|edit|prune|set-attr|clipboard|override|suppress|prevent-fetch/.test(n), `${n} must not be on the allowlist`);
+  }
+  assert.deepStrictEqual(lockChanges('x', { a: '1', b: '2' }, { b: '3', c: '4' }), ['- x a 1', '~ x b 2 -> 3', '+ x c 4']);
+  assert(by['remove-class.js'] && out.isolated.includes('remove-class.js'), "uBO's isolated-world scriptlets run in the page's world");
+  assert.deepStrictEqual(out.skipped.map((s) => s.name).sort(), ['arrow.js', 'needs-it.js', 'needs-nothing-there.js', 'talks-to-extension.js']);
+  assert(by['jsonpath.fn'] && by['safe-self.fn'], 'helpers a kept scriptlet needs stay');
+  assert(!by['arrow.js'] && !by['talks-to-extension.js'] && !by['needs-it.js'], 'skipped ones are not written');
+});
+
+check('the lock pins the redirect files, their index and Brave\'s file', () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  assert(/^[0-9a-f]{64}$/.test(lock.ubo.redirectIndex), 'redirect-resources.js has a SHA-256');
+  const files = Object.entries(lock.ubo.redirects || {});
+  assert(files.length >= 30 && files.every(([, h]) => /^[0-9a-f]{64}$/.test(h)), 'each redirect file has a SHA-256');
+  assert(files.some(([f]) => f === 'noop.js') && files.some(([f]) => f === '1x1.gif'), 'the common ones are there');
+  assert(/^[0-9a-f]{64}$/.test(lock.brave.sha256), "Brave's resources.json has a SHA-256");
+  const script = read('scripts/build-filter-resources.js');
+  assert(/timeout: 60000/.test(script), 'the child Node has a time limit');
+  assert(/process\.env\.CI/.test(script), '--update-lock refuses to run in CI');
+});
+
+/**
+ * The resources to check: the built file when there is one (CI's MAGLEV_FILTER_RESOURCES, or the APK asset after a
+ * build), else a few resources shaped the same way.
+ */
+function builtOrFixtureResources() {
+  const asset = path.join(ROOT, `${ENGINE}/android/src/main/assets/filter-resources.json`);
+  const file = process.env.MAGLEV_FILTER_RESOURCES || (fs.existsSync(asset) ? asset : null);
+  if (file) return { from: file, list: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  const b64 = (t) => Buffer.from(t).toString('base64');
+  return {
+    from: 'fixture',
+    list: [
+      { name: 'safe-self.fn', aliases: [], kind: { mime: 'fn/javascript' }, content: b64('function safeSelf() { return { uboLog() {} }; }') },
+      { name: 'set-constant.js', aliases: [], kind: 'template', content: b64("function setConstant(a = '', b = '') { safeSelf().uboLog(scriptletGlobals, a, b); }"), dependencies: ['safe-self.fn'] },
+      { name: 'trusted-set-cookie.js', aliases: [], kind: 'template', content: b64('function trustedSetCookie(...args) { safeSelf(); }'), dependencies: ['safe-self.fn'], permission: 1 },
+    ],
+  };
+}
+
+check('the largest script a page can get parses: every scriptlet and helper in one wrapper', () => {
+  const rs = read('native/maglev-core/src/filters/mod.rs');
+  const notice = /pub const SCRIPTLET_NOTICE: &str = "([\s\S]*?)";/.exec(rs);
+  assert(notice, 'mod.rs has the licence notice');
+  assert(rs.includes(`format!("{SCRIPTLET_NOTICE}(function(){{\\n'use strict';\\nconst scriptletGlobals = {{}};\\n{script}\\n}})();\\n")`), 'the wrapper is the one this check rebuilds');
+  const vm = require('vm');
+  const { from, list } = builtOrFixtureResources();
+  const text = (r) => Buffer.from(r.content, 'base64').toString('utf8');
+  // adblock-rust's shape: each dependency's source once, then each call in its own try/catch.
+  const fns = list.filter((r) => r.kind === 'template' || (r.kind && r.kind.mime === 'fn/javascript'));
+  const calls = list.filter((r) => r.kind === 'template').map((r) => /^function\s+([^(){}\s]+)\s*\(/.exec(text(r)));
+  assert(fns.length >= 3 && calls.every(Boolean), `${from}: every scriptlet is a named function`);
+  const body = fns.map((r) => `${text(r)}\n`).join('') + calls.map((m) => `try {\n${m[1]}("a", "b", "c")\n} catch ( e ) { }\n`).join('');
+  const script = `${notice[1]}(function(){\n'use strict';\nconst scriptletGlobals = {};\n${body}\n})();\n`;
+  try {
+    new vm.Script(script, { filename: 'worst-case-scriptlets.js' });
+  } catch (e) {
+    throw new Error(`${from}: ${e.message}`);
+  }
+  console.log(`     ${from}: ${fns.length} functions, ${calls.length} calls, ${(script.length / 1024).toFixed(0)} KB`);
+  // Redirect files are not scriptlets: a `+js(...)` rule can't name one.
+  for (const r of list) {
+    if (r.kind && r.kind.mime === 'application/x-maglev-redirect-javascript') assert(!r.dependencies, `${r.name} is a plain redirect body`);
+  }
 });
 
 check('Kotlin unit tests exist for the pure files', () => {

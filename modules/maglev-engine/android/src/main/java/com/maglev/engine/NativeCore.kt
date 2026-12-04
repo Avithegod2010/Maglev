@@ -112,4 +112,19 @@ object NativeCore {
     @JvmStatic external fun nativeOpusAbort(handle: Long)
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
+    // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;
+    // nativeFiltersCheck is the only one request threads call, and it answers an Int (1 block, 0 allow,
+    // -1 no engine, -2 an address the engine can't read).
+    @JvmStatic external fun nativeFiltersCompile(epoch: Long, listsJson: String, outPath: String): String
+    @JvmStatic external fun nativeFiltersLoad(path: String, epoch: Long): String
+    @JvmStatic external fun nativeFiltersCheck(url: String, sourceUrl: String, type: String, method: String): Int
+    @JvmStatic external fun nativeFiltersInspect(path: String, format: String, oldPath: String): String
+    @JvmStatic external fun nativeFiltersDrop(epoch: Long): String
+    // Element hiding (phase 2). Pure reads of the engine in use, safe on any thread.
+    @JvmStatic external fun nativeFiltersCosmetic(url: String): String
+    @JvmStatic external fun nativeFiltersHiddenIds(classesJson: String, idsJson: String, exceptionsJson: String): String
+    // Scriptlets and redirects (phase 3).
+    @JvmStatic external fun nativeFiltersResources(path: String): String
+    @JvmStatic external fun nativeFiltersRedirect(url: String, sourceUrl: String, type: String, method: String): String
+    @JvmStatic external fun nativeFiltersRewrite(url: String, sourceUrl: String): String
 }

@@ -16,7 +16,7 @@ import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { Card, formatLimit, friendlyPath } from '../../components/settings/SettingsParts';
 import { spacing } from '../../constants/theme';
-import { banners, watchCopy } from '../../constants/copy';
+import { audioCopy, banners, watchCopy } from '../../constants/copy';
 import { useWatches } from '../../utils/watch/store';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useStatsPrefs } from '../../utils/stats/prefs';
@@ -25,7 +25,6 @@ import { useSubtitleSettings } from '../../components/subtitles-settings/useSubt
 import { tipsCopy } from '../../constants/tipsCopy';
 import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
 import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
-import { visibleTips } from '../../components/tips/tipsLogic';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
 const ACCENT_LABEL = {
@@ -223,7 +222,10 @@ export default function SettingsIndex() {
   const videoSitesRow: RowSpec = {
     icon: 'file-video',
     title: 'Video sites',
-    value: `${browserPrefs.videoType === 'audio' ? 'Audio' : 'Video'} · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
+    value:
+      browserPrefs.videoType === 'audio'
+        ? `Audio · ${audioCopy.qualities[browserPrefs.audioQuality]} · ${audioCopy.formats[browserPrefs.audioFormat]}`
+        : `Video · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
     route: 'video-sites',
   };
   const scheduleRow: RowSpec = { icon: 'schedule', title: 'Scheduling', value: scheduling, route: 'scheduling' };
@@ -232,7 +234,7 @@ export default function SettingsIndex() {
     { icon: 'network', title: 'Network', value: network, route: 'network' },
     { icon: 'power', title: 'Power', value: power, route: 'power' },
   ];
-  const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue(visibleTips().length), route: 'tips' };
+  const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue, route: 'tips' };
   const appRows: RowSpec[] = [
     { icon: 'about', title: 'About', value: APP_VERSION, route: 'about' },
     { icon: 'download', title: 'Updates', value: updatePrefs.updateAutoCheck ? 'Checks daily' : 'Manual', route: 'updates' },

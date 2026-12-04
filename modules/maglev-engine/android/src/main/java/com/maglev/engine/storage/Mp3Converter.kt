@@ -47,6 +47,12 @@ internal object Mp3Converter {
      */
     const val DECODE_PERMILLE_CAP = 900
 
+    /** Reported just before the encoder's last flush, so the bar doesn't sit at the decode's cap while it runs. */
+    private const val FINISH_START_PERMILLE = 920
+
+    /** Reported once the encoder has finished; the steps after it (copy, sync) take the bar from here. */
+    const val ENCODED_PERMILLE = 950
+
     /** The replies of `nativeMp3Open` (negative) and of `nativeMp3Encode` / `nativeMp3Finish` (not 0). */
     private const val NATIVE_NO_SPACE = 1
     private const val NATIVE_OPEN_NO_SPACE = -1L
@@ -190,7 +196,7 @@ internal object Mp3Converter {
                             else -> -1
                         }
                         val p = (if (share < 0) -1 else share * DECODE_PERMILLE_CAP / 1000).coerceIn(-1, DECODE_PERMILLE_CAP)
-                        if (p >= 0 && p != lastPermille) {
+                        if (p > lastPermille) {
                             lastPermille = p
                             onProgress(p)
                         }
@@ -202,8 +208,9 @@ internal object Mp3Converter {
             if (handle == 0L) throw StreamMuxer.MuxException(NO_SOUND)
             val h = handle
             handle = 0L
+            onProgress(FINISH_START_PERMILLE)
             when (NativeCore.nativeMp3Finish(h)) {
-                0 -> {}
+                0 -> onProgress(ENCODED_PERMILLE)
                 NATIVE_NO_SPACE -> throw StreamMuxer.MuxException(STORAGE_FULL)
                 else -> throw StreamMuxer.MuxException(FAILED)
             }

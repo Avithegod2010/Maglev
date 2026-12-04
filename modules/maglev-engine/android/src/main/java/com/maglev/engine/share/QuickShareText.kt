@@ -172,7 +172,7 @@ object QuickShareText {
             if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this video to people who are signed in."
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
-        "SITE_NO_VIDEO" -> "There's nothing here to download."
+        "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
         "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
         "SITE_UPCOMING" -> "Try again once it's out."
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
@@ -202,9 +202,9 @@ object VideoErrorSteps {
         "SITE_NEEDS_LOGIN", "SITE_SIGN_IN_REFUSED", "SITE_BLOCKED_WITH_SIGN_IN", "SIGN_IN_PRIVATE", "SIGN_IN_MISSING",
         "SIGN_IN_FILE_UNREADABLE", "SIGN_IN_BROWSER_UNSUPPORTED", "SIGN_IN_UNAVAILABLE" -> ErrorStep.OPEN to ErrorStep.CLOSE
         "SITE_RATE_LIMITED" -> ErrorStep.CLOSE to null
-        "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "PLAYLIST_EMPTY" ->
+        "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "SITE_NO_VIDEO", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
-        "SITE_PROTECTED", "SITE_UPCOMING", "SITE_NO_VIDEO", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
+        "SITE_PROTECTED", "SITE_UPCOMING", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
         "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
         "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE

@@ -7,9 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
-import com.maglev.engine.browser.BlocklistException
-import com.maglev.engine.browser.BlocklistInfo
-import com.maglev.engine.browser.BlocklistStore
+import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.browser.HistoryWipe
@@ -100,25 +98,6 @@ class MaglevEngineModule : Module() {
     }
 
     private fun native(promise: Promise, block: () -> String) = engine(promise) { EngineHost.call(block) }
-
-    /** Runs a block list call off the main thread. Failures resolve as the usual `{ ok: false, code, message }`. */
-    private fun blocklist(promise: Promise, block: (Context) -> Map<String, Any?>) {
-        val c = context
-        if (c == null) {
-            promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            return
-        }
-        EngineHost.ioScope.launch {
-            val result = try {
-                block(c)
-            } catch (e: BlocklistException) {
-                Json.failure(e.code, e.message ?: "The block list call failed")
-            } catch (t: Throwable) {
-                Json.failure("INTERNAL", t.message ?: "The block list call failed")
-            }
-            promise.resolve(Json.camelize(result))
-        }
-    }
 
     /**
      * Runs a subtitle call off the main thread. The result resolves; a [SubtitleException]
@@ -233,20 +212,10 @@ class MaglevEngineModule : Module() {
 
     private fun requireContext(): Context = context ?: throw SubtitleException("IO", "Module is not attached")
 
-    private fun BlocklistInfo.toResult(): Map<String, Any?> = linkedMapOf(
-        "ok" to true,
-        "domains" to domains,
-        "bytes" to bytes.toDouble(),
-        "updatedAt" to updatedAt?.toDouble(),
-        "source" to source,
-        "urls" to urls,
-        "changed" to changed,
-    )
-
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -263,12 +232,15 @@ class MaglevEngineModule : Module() {
                 FeedScheduler.apply(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
+            FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
+            context?.let { FilterStore.warm(it) }
         }
 
         OnDestroy {
             networkWatcher?.stop()
             context?.let { AppIconManager.applyPending(it) }
             EngineHost.emitter = null
+            FilterStore.listener = null
             pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
             pendingPick = null
         }
@@ -610,6 +582,7 @@ class MaglevEngineModule : Module() {
         videoSitesFunctions()
         signInFunctions()
         selfUpdatingFunctions { context }
+        filterFunctions { context }
 
         // endregion
 
@@ -709,23 +682,9 @@ class MaglevEngineModule : Module() {
 
         // region Browser
 
-        // `options.conditional` sends If-None-Match / If-Modified-Since. The result carries `changed`.
-        AsyncFunction("updateBlocklist") { urls: List<String>, options: Map<String, Any?>, promise: Promise ->
-            val conditional = options["conditional"] == true
-            blocklist(promise) { c -> BlocklistStore.update(c, urls, conditional).toResult() }
-        }
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
-        }
-        AsyncFunction("getBlocklistInfo") { promise: Promise ->
-            blocklist(promise) { c -> BlocklistStore.info(c).toResult() }
-        }
-        AsyncFunction("resetBlocklist") { promise: Promise ->
-            blocklist(promise) { c ->
-                BlocklistStore.reset(c)
-                BlocklistStore.info(c).toResult()
-            }
         }
         // Cookies and web storage (`cookies`), cache and form data (`cache`). History is cleared by the JS store.
         // Works without the view mounted.
@@ -770,7 +729,7 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState")
+                "onReloadState", "onBlockedPage")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
@@ -797,6 +756,8 @@ class MaglevEngineModule : Module() {
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }
             AsyncFunction("stop") { view: MaglevBrowserView -> view.stop() }
             AsyncFunction("loadUrl") { view: MaglevBrowserView, url: String -> view.loadTyped(url) }
+            AsyncFunction("setVisitExempt") { view: MaglevBrowserView, on: Boolean -> view.setVisitExempt(on) }
+            AsyncFunction("openAnyway") { view: MaglevBrowserView, url: String -> view.openAnyway(url) }
             AsyncFunction("scan") { view: MaglevBrowserView -> view.scan() }
             AsyncFunction("resetFound") { view: MaglevBrowserView, promise: Promise -> view.resetFound(promise) }
             AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->

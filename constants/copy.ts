@@ -48,7 +48,7 @@ export const glossary = {
 export const ACRONYMS = ['VPN', 'URL', 'RSS', 'SD', 'DHT', 'IP', 'ID', 'USB', 'UI', 'OK', 'API', 'VLC', 'HTTP', 'HTTPS', 'UPnP'] as const;
 
 /** Capitalised words that may appear mid-sentence. */
-export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install'] as const;
+export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install', 'Remove'] as const;
 
 const toName = (s: string | number) => String(s);
 
@@ -113,10 +113,8 @@ export const notices = {
       if (a === 0 && d === 0) return `Couldn't add ${f} ${f === 1 ? 'file' : 'files'}.`;
       return [a > 0 ? `Added ${a}.` : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
     },
-    adsAllowed: (site: string | number) => `Ads allowed on ${toName(site)}.`,
-    adsBlocked: (site: string | number) => `Blocking ads on ${toName(site)}.`,
-    listUpdated: (domains: string | number) => `Block list updated. ${toName(domains)} domains.`,
-    listReset: 'Back to the built-in list.',
+    adsAllowed: (site: string | number) => `Blocking off on ${toName(site)}.`,
+    adsBlocked: (site: string | number) => `Blocking on for ${toName(site)}.`,
     listAddressAdded: 'List address added.',
     dataCleared: 'Browsing data cleared.',
     dataClearFailed: "Couldn't clear browsing data.",
@@ -127,15 +125,11 @@ export const notices = {
       `Removed ${toName(count)} ${Number(count) === 1 ? 'page' : 'pages'} from ${toName(host)}.`,
     historyRemoveFailed: "Couldn't remove that page.",
     historyRestoreFailed: "Couldn't bring it back.",
-    /** Block list update errors, keyed by the native error code. */
+    /** Filter list update errors, keyed by the native error code. Blocking always keeps the lists in use. */
     listError: {
-      NETWORK: "Couldn't reach the list. Check your connection.",
-      HTTP_STATUS: 'The list server returned an error.',
-      LIST_TOO_LARGE: 'That list is too big.',
-      LIST_INVALID: "That list doesn't look like a block list.",
       BLOCKED: 'Blocked by your network settings.',
-      INVALID_ARGUMENT: "That list address isn't valid.",
-      OTHER: "Couldn't update the list.",
+      INVALID_STATE: 'Blocking is busy. Try again in a moment.',
+      OTHER: "Couldn't update the lists. Blocking still uses the copies on your phone.",
     },
   },
   addDownload: {
@@ -149,6 +143,8 @@ export const notices = {
   },
   detail: {
     keepOneFile: 'Keep at least one file.',
+    skippedSome: (n: number | string) => `Skipped ${n} ${Number(n) === 1 ? 'file' : 'files'}. Finished files can't be skipped. Use Remove.`,
+    finishedCantSkip: "Finished files can't be skipped. Use Remove to delete them.",
     priorityFailed: "Couldn't change the file priority.",
     lookingForPeers: 'Looking for more peers.',
     retryIn: (seconds: string | number) => `Try again in ${toName(seconds)} s.`,
@@ -284,7 +280,7 @@ export const empty = {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
     crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
     noFiles: { title: 'No files found yet', body: 'Play a video or open a page with files. Maglev lists what it finds here.' },
-    noAllowedSites: { title: 'No sites allowed', body: 'Sites you allow ads on show up here.' },
+    noAllowedSites: { title: 'No allowed sites', body: 'Sites where you turn blocking off show up here.' },
     historyEmpty: { title: 'No history yet', body: 'Pages you open in the browser show up here.' },
     historyOff: { title: 'History is off', body: 'Turn it on in the browser settings to keep pages you open.' },
     historyNoResults: { title: 'No matches', body: 'Try another word or part of an address.' },
@@ -317,6 +313,26 @@ export const addTorrentFilterCopy = {
   deselectAll: 'Deselect all files',
   /** Files tab: starts selecting with every matching file ticked, so First, Normal, Skip or Remove act on them. */
   selectThese: 'Select these',
+} as const;
+
+/** The selection card on Add torrent: how many files are ticked and whether they fit on the phone. */
+export const addTorrentSpaceCopy = {
+  selected: (n: number, of: number) => `${n} of ${of} selected`,
+  fits: (leaves: string, afterOthers: boolean) => `Fits. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  tight: (leaves: string, afterOthers: boolean) => `Tight fit. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  over: (over: string, othersUseRest: boolean) =>
+    `${over} over the line. Untick files to fit.${othersUseRest ? ' Your other downloads are using the rest.' : ''}`,
+  picked: (size: string) => `${size} picked`,
+  roomFor: (size: string) => `Room for ${size}`,
+  biggestFirst: 'Biggest first',
+  biggestFirstHint: 'Untick the largest files until the rest fits',
+  skipToFit: 'Untick this and it fits',
+  stagingMaglev: 'Maglev storage',
+  stagingTarget: 'Target folder',
+  stagingFree: (size: string) => `${size} free`,
+  stagingNote: 'Files wait in Maglev storage before they move, so room there counts twice.',
+  barLabel: (picked: string, room: string, over: boolean) =>
+    `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
 } as const;
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
@@ -965,6 +981,27 @@ export const updateCopy = {
     wifi: 'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
     vpn: 'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
   },
+  /** Why a file failed its checks, one short line under the notice. The keys are the engine's reason strings. */
+  refusals: {
+    'missing file': 'The download was damaged.',
+    'size mismatch': 'The download was damaged.',
+    'sha256 mismatch': 'The download was damaged.',
+    'unreadable package': 'The download was damaged.',
+    'installed app unreadable': "Maglev couldn't read the installed app.",
+    'installed signer unreadable': "Maglev couldn't read the installed app.",
+    'not a release copy': "This copy of Maglev can't update itself. Install the release from GitHub.",
+    'wrong package': "It isn't a Maglev update.",
+    'different signer': "It wasn't signed by Maglev.",
+    'signer unreadable': "It wasn't signed by Maglev.",
+    "versionCode not the manifest's": "It doesn't match the release that was announced.",
+    "versionCode not the tag's": "It doesn't match the release that was announced.",
+    pulled: 'This release was withdrawn.',
+    'not newer': "It isn't newer than this version.",
+    'needs a newer Android': 'It needs a newer version of Android.',
+    "no code for this phone's ABI": "It isn't built for this phone.",
+    'too large': "It's too large.",
+    'unexpected address': 'It came from an unexpected address.',
+  } as Record<string, string>,
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
@@ -1003,9 +1040,8 @@ export const listsCopy = {
   checkNow: 'Check now',
   checking: 'Checking',
   adList: {
-    title: 'Ad block list',
-    info: (domains: number | string, when: string) => `${domains} domains · updated ${when}`,
-    builtIn: (domains: number | string) => `${domains} domains · built in`,
+    title: 'Filter lists',
+    updated: (when: string) => `Updated ${when}`,
   },
   sources: {
     title: 'Search sources and trackers',
@@ -1021,7 +1057,7 @@ export const listsCopy = {
   },
   /** Sentences shown under a row. */
   hints: {
-    autoUpdateSubtitle: 'Ad block list, search sources and trackers, once a day.',
+    autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
   },
@@ -1154,8 +1190,16 @@ export const pageMenuCopy = {
   desktopSite: 'Desktop site',
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
-  adsBlocked: 'Ads blocked',
-  adsAllowed: 'Ads allowed',
+  adsBlocked: 'Blocking on',
+  adsAllowed: 'Blocking off',
+  /** "Reload without blocking": this visit only. */
+  reloadWithout: 'Reload without blocking',
+  reloadWithoutLine: 'For when this page looks broken.',
+  reloadWith: 'Reload with blocking',
+  reloadWithLine: 'Blocking is off for this visit.',
+  /** The note at the bottom of an exempt page. */
+  visitOff: 'Blocking is off for this visit',
+  visitOn: 'Turn it back on',
   popupsSummary: (mode: 'Ask' | 'Allow' | 'Block') => `Pop-ups: ${mode}`,
   blockedHere: (n: number | string) => `${n} blocked here`,
 } as const;
@@ -1165,8 +1209,9 @@ export const siteSheetCopy = {
   title: 'Site settings',
   secure: 'Secure connection',
   notSecure: 'Not secure',
-  adsSection: 'Ads',
-  adsToggle: 'Block ads on this site',
+  adsSection: 'Ads and trackers',
+  adsToggle: 'Blocking on this site',
+  adsOff: 'Off. Ads and trackers load here.',
   popupsSection: 'Pop-ups and redirects',
   blockedOnPage: (n: number | string) => `${n} blocked on this page`,
   ask: 'Ask',
@@ -1177,6 +1222,26 @@ export const siteSheetCopy = {
   blockHint: 'Pop-ups from this site never open.',
   clear: 'Clear data for this site',
   padlockLabel: 'Site settings',
+} as const;
+
+/**
+ * The browser's blocked page: a filter list blocks the whole address (a scam site, a tracking redirect), or the first
+ * filter engine never came. What was stopped, why in one plain sentence, and two ways out.
+ */
+export const blockedPageCopy = {
+  siteTitle: 'Maglev stopped this site',
+  linkTitle: 'Maglev stopped this link',
+  /** Lists of trackers: the page is a tracking link on the way somewhere else. */
+  trackerBody: (host: string, list: string) => `This link goes through ${host}, which is on ${list}, a list of sites that track you.`,
+  scamBody: (host: string, list: string) => `${host} is on ${list}, a list of sites known for scams and malware.`,
+  adBody: (host: string, list: string) => `${host} is on ${list}, a list of ad and tracker addresses.`,
+  unknownBody: (host: string) => `${host} is on one of your filter lists.`,
+  openOnce: "If you know it's safe, you can open it this once.",
+  goBack: 'Go back',
+  openAnyway: 'Open anyway',
+  couldntStartTitle: "Blocking couldn't start",
+  couldntStartBody: "Maglev couldn't get ad blocking ready, so it didn't open this page without it.",
+  tryAgain: 'Try again',
 } as const;
 
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
