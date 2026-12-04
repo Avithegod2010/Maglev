@@ -169,6 +169,8 @@ export const debridRowCopy = {
 
 /** The detail screen. */
 export const debridDetailCopy = {
+  /** Before the engine's first list after a cold start (a notification tap): the job may well be there. */
+  loading: 'Loading…',
   missingTitle: 'This transfer is gone',
   missingBody: 'It may have been removed.',
   back: 'Back to transfers',

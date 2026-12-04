@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Linking, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DebridJob, type DebridJobFile, type DownloadSnapshot } from 'maglev-engine';
@@ -48,7 +48,7 @@ export default function DebridScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { debridJobs, downloads } = useEngineTelemetry();
+  const { debridJobs, downloads, listsLive } = useEngineTelemetry();
   const { showNotice } = useEngineActions();
   const actions = useDebridActions();
   const blockCtx = useLiveBlockContext();
@@ -132,6 +132,15 @@ export default function DebridScreen() {
     [row, busy, actions, goBack],
   );
 
+  // A cold start from a notification lands here before the engine's first list: wait for it rather than say "gone".
+  if (id && !job && !listsLive) {
+    return (
+      <Screen title="Transfer" onBack={goBack}>
+        <Text style={[styles.hint, styles.content]}>{copy.loading}</Text>
+      </Screen>
+    );
+  }
+
   if (!id || !job || !row) {
     return (
       <Screen title="Transfer" onBack={goBack}>
@@ -169,82 +178,97 @@ export default function DebridScreen() {
   );
 
   return (
-    <Screen onBack={goBack} actions={headerActions} scroll contentStyle={styles.content} testID="debrid-page">
-      <View style={styles.nameRow}>
-        <LongName name={job.name || 'Torrent'} heading accessibilityLabel={`${job.name}, ${status.text}`} />
-        <Text style={styles.via}>{debridRowCopy.via(svc)}</Text>
-      </View>
-
-      <ProgressCard
-        badge={<ProgressBadge label={status.lead} tint={tint} />}
-        percent={bar.indeterminate || job.phase === 'ask' || stopped ? '—' : `${pct}%`}
-        progress={bar.progress}
-        indeterminate={bar.indeterminate}
-        tone={bar.tone}
-        barLabel="Transfer progress"
-        accessibilityLabel={`${status.lead}, ${bar.indeterminate ? 'in progress' : `${pct} percent`}`}
-      />
-
-      {job.phase === 'ask' ? (
-        <View style={styles.block}>
-          <Banner tone="info" title={debridRowCopy.ask(svc)} body={copy.askBody(svc)} />
-        </View>
-      ) : errorCopy ? (
-        <View style={styles.block}>
-          <Banner tone="danger" title={errorCopy.title} body={errorCopy.body} />
-        </View>
-      ) : null}
-      {job.retryAtMs != null && job.error?.code === 'DEBRID_UNAVAILABLE' && !errorCopy ? (
-        <Text style={[styles.hint, styles.block]}>{debridRowCopy.notAnswering(svc, job.retryAtMs, Date.now())}</Text>
-      ) : null}
-      {archiveLine ? <Text style={[styles.hint, styles.block]}>{archiveLine}</Text> : null}
-      {job.stillOnService ? (
-        <View style={styles.block}>
-          <Banner tone="warning" title={copy.stillOnService(svc)} actionLabel={copy.openService(svc)} onAction={() => void Linking.openURL(DEBRID_SITES[svc]).catch(() => undefined)} />
-        </View>
-      ) : null}
-
-      {buttons.length > 0 ? (
-        <View style={[styles.block, styles.stack]}>
-          {buttons.map((a, i) => (
-            <Button key={a.kind} label={a.label} icon={a.icon} variant={i === 0 ? 'primary' : 'secondary'} fullWidth disabled={busy} onPress={() => void run(a.kind)} />
-          ))}
-        </View>
-      ) : null}
-
-      <SectionHeader title={copy.filesHeading} />
-      {job.files.length === 0 ? (
-        <Text style={styles.hint}>{copy.noFiles}</Text>
-      ) : choosing ? (
-        <View>
-          <Text style={[styles.hint, styles.block]}>{copy.chooseHint}</Text>
-          <View style={[styles.row, styles.block]}>
-            <View style={styles.half}>
-              <Button label={copy.allNone.all} variant="secondary" fullWidth disabled={picked.size === job.files.length} onPress={() => setPicked(new Set(job.files.map((f) => f.key)))} />
+    <Screen onBack={goBack} actions={headerActions} testID="debrid-page">
+      {/* The file list is virtualised: a torrent can hold thousands of files. Everything above it is the list's header. */}
+      <FlatList
+        data={job.files}
+        keyExtractor={(f) => f.key}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={20}
+        renderItem={({ item: f, index: i }) =>
+          choosing ? (
+            <AddFileRow file={{ index: i, path: f.path, length: f.size ?? 0 }} checked={picked.has(f.key)} onToggle={toggleFile} />
+          ) : (
+            <View style={styles.fileGap}>
+              <FileLine file={f} child={f.downloadId ? childById.get(f.downloadId) ?? null : null} onOpen={(childId) => router.push({ pathname: '/download/[id]', params: { id: childId } })} />
             </View>
-            <View style={styles.half}>
-              <Button label={copy.allNone.none} variant="secondary" fullWidth disabled={picked.size === 0} onPress={() => setPicked(new Set())} />
+          )
+        }
+        ListEmptyComponent={<Text style={styles.hint}>{copy.noFiles}</Text>}
+        ListFooterComponent={
+          choosing && job.files.length > 0 ? (
+            <Button
+              label={copy.chooseStart(picked.size, formatBytes(pickedBytes))}
+              size="lg"
+              fullWidth
+              loading={busy}
+              disabled={picked.size === 0}
+              onPress={() => void startChosen()}
+            />
+          ) : undefined
+        }
+        ListHeaderComponent={
+          <View>
+            <View style={styles.nameRow}>
+              <LongName name={job.name || 'Torrent'} heading accessibilityLabel={`${job.name}, ${status.text}`} />
+              <Text style={styles.via}>{debridRowCopy.via(svc)}</Text>
             </View>
+
+            <ProgressCard
+              badge={<ProgressBadge label={status.lead} tint={tint} />}
+              percent={bar.indeterminate || job.phase === 'ask' || stopped ? '—' : `${pct}%`}
+              progress={bar.progress}
+              indeterminate={bar.indeterminate}
+              tone={bar.tone}
+              barLabel="Transfer progress"
+              accessibilityLabel={`${status.lead}, ${bar.indeterminate ? 'in progress' : `${pct} percent`}`}
+            />
+
+            {job.phase === 'ask' ? (
+              <View style={styles.block}>
+                <Banner tone="info" title={debridRowCopy.ask(svc)} body={copy.askBody(svc)} />
+              </View>
+            ) : errorCopy ? (
+              <View style={styles.block}>
+                <Banner tone="danger" title={errorCopy.title} body={errorCopy.body} />
+              </View>
+            ) : null}
+            {job.retryAtMs != null && job.error?.code === 'DEBRID_UNAVAILABLE' && !errorCopy ? (
+              <Text style={[styles.hint, styles.block]}>{debridRowCopy.notAnswering(svc, job.retryAtMs, Date.now())}</Text>
+            ) : null}
+            {archiveLine ? <Text style={[styles.hint, styles.block]}>{archiveLine}</Text> : null}
+            {job.stillOnService ? (
+              <View style={styles.block}>
+                <Banner tone="warning" title={copy.stillOnService(svc)} actionLabel={copy.openService(svc)} onAction={() => void Linking.openURL(DEBRID_SITES[svc]).catch(() => undefined)} />
+              </View>
+            ) : null}
+
+            {buttons.length > 0 ? (
+              <View style={[styles.block, styles.stack]}>
+                {buttons.map((a, i) => (
+                  <Button key={a.kind} label={a.label} icon={a.icon} variant={i === 0 ? 'primary' : 'secondary'} fullWidth disabled={busy} onPress={() => void run(a.kind)} />
+                ))}
+              </View>
+            ) : null}
+
+            <SectionHeader title={copy.filesHeading} />
+            {choosing && job.files.length > 0 ? (
+              <View>
+                <Text style={[styles.hint, styles.block]}>{copy.chooseHint}</Text>
+                <View style={[styles.row, styles.block]}>
+                  <View style={styles.half}>
+                    <Button label={copy.allNone.all} variant="secondary" fullWidth disabled={picked.size === job.files.length} onPress={() => setPicked(new Set(job.files.map((f) => f.key)))} />
+                  </View>
+                  <View style={styles.half}>
+                    <Button label={copy.allNone.none} variant="secondary" fullWidth disabled={picked.size === 0} onPress={() => setPicked(new Set())} />
+                  </View>
+                </View>
+              </View>
+            ) : null}
           </View>
-          {job.files.map((f, i) => (
-            <AddFileRow key={f.key} file={{ index: i, path: f.path, length: f.size ?? 0 }} checked={picked.has(f.key)} onToggle={toggleFile} />
-          ))}
-          <Button
-            label={copy.chooseStart(picked.size, formatBytes(pickedBytes))}
-            size="lg"
-            fullWidth
-            loading={busy}
-            disabled={picked.size === 0}
-            onPress={() => void startChosen()}
-          />
-        </View>
-      ) : (
-        <View style={styles.stack}>
-          {job.files.map((f) => (
-            <FileLine key={f.key} file={f} child={f.downloadId ? childById.get(f.downloadId) ?? null : null} onOpen={(childId) => router.push({ pathname: '/download/[id]', params: { id: childId } })} />
-          ))}
-        </View>
-      )}
+        }
+      />
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'}>
         {choosing ? <ListRow title={copy.chooseTitle} icon="file" onPress={() => setMoreOpen(false)} /> : null}
@@ -301,6 +325,7 @@ const makeStyles = (c: ThemeColors) =>
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md, gap: spacing.xs },
     via: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     stack: { gap: spacing.sm },
+    fileGap: { marginBottom: spacing.sm },
     row: { flexDirection: 'row', gap: spacing.sm },
     half: { flex: 1 },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },
