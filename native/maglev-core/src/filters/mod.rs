@@ -7,9 +7,9 @@
 //!
 //! Network and cosmetic rules are parsed (`RuleTypes::All`), so the engine can answer `cosmetic` (the CSS selectors,
 //! procedural filters and `$generichide` state for one address) and `hidden_selectors` (the generic selectors for
-//! the classes and ids a page has). Scriptlet rules are parsed too, but no resources are loaded yet, so the engine
-//! returns no script. A `$redirect` or `$redirect-rule` match is a plain block: no redirect resources are loaded,
-//! so the engine blocks the request and has no body to put in its place.
+//! the classes and ids a page has). Scriptlet rules come back as one script built from the resources Kotlin loads
+//! (`load_resources`: uBO's scriptlets and redirect files, Brave's scriptlets). A `$redirect` or `$redirect-rule` match
+//! answers with the named resource; without resources loaded it is a plain block.
 //!
 //! Pure apart from file I/O: no JVM, so it is unit tested on any host. The JNI exports are in `jni.rs`.
 
@@ -409,8 +409,20 @@ pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
         procedural: sorted(r.procedural_actions),
         exceptions: sorted(r.exceptions),
         generichide: r.generichide,
-        script: r.injected_script,
+        script: wrap_scriptlets(&r.injected_script),
     }
+}
+
+/// adblock-rust's script is the scriptlets' helper functions, then each `+js(...)` call in its own try/catch, so one
+/// that throws doesn't stop the rest. It goes in one function: the helpers' names (`safeSelf`, `setConstant`, ...)
+/// stay off the page's `window`, where the page could find or replace them. uBO's scriptlets read a
+/// `scriptletGlobals` object that uBO's extension normally declares around them (logging and its own file origin);
+/// an empty one means "no logger, no extension files", which every scriptlet handles.
+fn wrap_scriptlets(script: &str) -> String {
+    if script.trim().is_empty() {
+        return String::new();
+    }
+    format!("(function(){{\nconst scriptletGlobals = {{}};\n{script}\n}})();\n")
 }
 
 /// The cosmetic resources of one address against the engine in use.

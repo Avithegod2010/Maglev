@@ -651,3 +651,143 @@ fn resources_json_loads_and_is_used_by_new_engines() {
     *RESOURCES.lock() = None;
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A resource shaped as scripts/build-filter-resources.js writes uBO's scriptlets: the function's source in a
+/// `template`, which adblock-rust calls by name with the rule's arguments.
+fn ubo_scriptlet(name: &str, aliases: &[&str], body: &str, deps: &[&str]) -> Resource {
+    Resource {
+        name: name.to_string(),
+        aliases: aliases.iter().map(|a| a.to_string()).collect(),
+        kind: adblock::resources::ResourceType::Template,
+        content: b64(body.as_bytes()),
+        dependencies: deps.iter().map(|d| d.to_string()).collect(),
+        permission: PermissionMask::default(),
+    }
+}
+
+/// A uBO helper (`name.fn`): put in once before the calls that list it, never callable from a rule.
+fn ubo_helper(name: &str, body: &str) -> Resource {
+    Resource {
+        kind: adblock::resources::ResourceType::Mime(adblock::resources::MimeType::FnJavascript),
+        ..ubo_scriptlet(name, &[], body, &[])
+    }
+}
+
+fn ubo_like() -> Vec<Resource> {
+    let mut trusted = ubo_scriptlet(
+        "trusted-set-constant.js",
+        &["trusted-set.js"],
+        "function trustedSetConstant(chain = '', value = '') { safeSelf(); window.__tsc = [chain, value]; }",
+        &["safe-self.fn"],
+    );
+    trusted.permission = TRUSTED;
+    vec![
+        ubo_helper("safe-self.fn", "function safeSelf() { return safeSelf.safe || (safeSelf.safe = {}); }"),
+        ubo_scriptlet(
+            "set-constant.js",
+            &["set.js"],
+            "function setConstant(chain = '', value = '') { safeSelf(); window.__sc = [chain, value]; }",
+            &["safe-self.fn"],
+        ),
+        ubo_scriptlet(
+            "abort-on-property-read.js",
+            &["aopr.js"],
+            "function abortOnPropertyRead(chain = '') { window.__aopr = chain; }",
+            &[],
+        ),
+        trusted,
+    ]
+}
+
+#[test]
+fn a_ubo_scriptlet_is_called_with_its_arguments_after_its_helpers() {
+    let text = "example.com##+js(set-constant, foo, true)\nalias.example##+js(set, bar.baz, false)\nquote.example##+js(set-constant, x, a\"b)\n";
+    let mut e = compile_texts(&[("easylist", text, "standard")]);
+    e.use_resources(ubo_like());
+
+    let s = cosmetic_with(&e, "https://example.com/").script;
+    assert!(s.contains(r#"setConstant("foo", "true")"#), "{s}");
+    assert!(s.contains("function setConstant(") && s.contains("function safeSelf("), "{s}");
+    // The helper is declared before the call, and both sit inside one function with `scriptletGlobals` declared.
+    assert!(s.find("function safeSelf(").unwrap() < s.find(r#"setConstant("foo""#).unwrap());
+    assert!(s.starts_with("(function(){\nconst scriptletGlobals = {};\n"), "{s}");
+    assert!(s.trim_end().ends_with("})();"), "{s}");
+    assert!(s.contains("try {"), "each call in its own try: {s}");
+
+    // An alias reaches the same scriptlet.
+    let a = cosmetic_with(&e, "https://alias.example/").script;
+    assert!(a.contains(r#"setConstant("bar.baz", "false")"#), "{a}");
+
+    // Arguments are JSON strings: a quote in a rule can't end the string and add code.
+    let q = cosmetic_with(&e, "https://quote.example/").script;
+    assert!(q.contains(r#"setConstant("x", "a\"b")"#), "{q}");
+
+    // No rule for the address: no script at all, not an empty wrapper.
+    assert!(cosmetic_with(&e, "https://other.example/").script.is_empty());
+}
+
+#[test]
+fn a_trusted_ubo_scriptlet_from_an_untrusted_list_is_refused() {
+    let text = "example.com##+js(trusted-set-constant, foo, 1)\nexample.com##+js(trusted-set, bar, 2)\nexample.com##+js(set-constant, ok, 1)\n";
+
+    let mut yours = compile_texts_trusted(&[("my-list", text, "standard")], &[]);
+    yours.use_resources(ubo_like());
+    let s = cosmetic_with(&yours, "https://example.com/").script;
+    assert!(!s.contains("trustedSetConstant"), "{s}");
+    assert!(s.contains(r#"setConstant("ok", "1")"#), "the untrusted scriptlet still runs: {s}");
+
+    let mut ours = compile_texts_trusted(&[("ubo-filters", text, "standard")], &["ubo-filters"]);
+    ours.use_resources(ubo_like());
+    let t = cosmetic_with(&ours, "https://example.com/").script;
+    assert!(t.contains(r#"trustedSetConstant("foo", "1")"#), "{t}");
+    assert!(t.contains(r#"trustedSetConstant("bar", "2")"#), "{t}");
+}
+
+#[test]
+fn an_unknown_scriptlet_is_left_out_and_the_others_still_run() {
+    let text = "example.com##+js(no-such-scriptlet, x)\nexample.com##+js(aopr, adsbygoogle)\nexample.com##+js(safe-self.fn)\n";
+    let mut e = compile_texts(&[("easylist", text, "standard")]);
+    e.use_resources(ubo_like());
+    let s = cosmetic_with(&e, "https://example.com/").script;
+    assert!(s.contains(r#"abortOnPropertyRead("adsbygoogle")"#), "{s}");
+    assert!(!s.contains("no-such-scriptlet"), "{s}");
+    // A helper can't be called from a rule.
+    assert!(!s.contains("safeSelf("), "{s}");
+}
+
+#[test]
+fn a_scriptlet_never_answers_a_redirect() {
+    let mut e = compile_texts(&[("l", "||r.example/x.js$script,redirect=set-constant.js\n", "standard")]);
+    e.use_resources(ubo_like());
+    assert_eq!(redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET"), None);
+    assert!(blocks(&e, "https://r.example/x.js", "https://news.example/", "script"));
+}
+
+/// The resources the APK carries (`node scripts/build-filter-resources.js <file>`): every one loads, and uBO's real
+/// scriptlets come out as calls. CI sets `MAGLEV_FILTER_RESOURCES` to the built file; without it the test passes.
+#[test]
+fn bundled_resources_load_and_run_ubo_scriptlets() {
+    let Ok(path) = std::env::var("MAGLEV_FILTER_RESOURCES") else {
+        return;
+    };
+    let list: Vec<Resource> =
+        serde_json::from_slice(&fs::read(&path).expect("the built resources")).expect("adblock-rust's shape");
+    let mut storage = adblock::resources::InMemoryResourceStorage::default();
+    for r in list.iter().cloned() {
+        let name = r.name.clone();
+        storage.add_resource(r).unwrap_or_else(|e| panic!("{name} doesn't load: {e:?}"));
+    }
+    let text = "example.com##+js(set-constant, foo, true)\nexample.com##+js(aopr, adsbygoogle)\nexample.com##+js(json-prune, ads)\nexample.com##+js(trusted-set-constant, bar, 1)\n";
+    let mut yours = compile_texts_trusted(&[("my-list", text, "standard")], &[]);
+    yours.use_resources(list.iter().cloned());
+    let s = cosmetic_with(&yours, "https://example.com/").script;
+    println!("scriptlet script for 3 rules: {} bytes", s.len());
+    assert!(s.contains(r#"setConstant("foo", "true")"#), "set-constant");
+    assert!(s.contains(r#"abortOnPropertyRead("adsbygoogle")"#), "aopr");
+    assert!(s.contains(r#"jsonPrune("ads")"#), "json-prune");
+    assert!(s.contains("function safeSelf("), "its helper");
+    assert!(!s.contains(r#"trustedSetConstant("bar""#), "a trusted scriptlet from an untrusted list");
+    let mut ours = compile_texts_trusted(&[("ubo-filters", text, "standard")], &["ubo-filters"]);
+    ours.use_resources(list);
+    assert!(cosmetic_with(&ours, "https://example.com/").script.contains(r#"trustedSetConstant("bar", "1")"#));
+}
