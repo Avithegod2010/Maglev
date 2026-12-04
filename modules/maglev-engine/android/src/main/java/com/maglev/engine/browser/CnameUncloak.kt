@@ -3,8 +3,10 @@ package com.maglev.engine.browser
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.DnsResolver
+import android.net.Network
 import android.os.Build
 import android.os.CancellationSignal
+import androidx.annotation.RequiresApi
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
@@ -28,12 +30,17 @@ object CnameUncloak {
     const val MAX_TTL_S = 60 * 60L
     // A failed or timed-out lookup is remembered briefly, so a broken resolver doesn't add a wait to every request.
     private const val FAILURE_TTL_S = 60L
-    private const val TYPE_CNAME = 5
+    const val MAX_SITES = 200
+    const val MAX_HOSTS_PER_SITE = 20
 
     private class Entry(val chain: List<String>, val expiresAt: Long)
 
     private val cache = object : LinkedHashMap<String, Entry>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > MAX_HOSTS
+    }
+    // Names seen per site, for prefetch. Never written to disk.
+    private val seen = object : LinkedHashMap<String, LinkedHashSet<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LinkedHashSet<String>>?) = size > MAX_SITES
     }
     private val inFlight = ConcurrentHashMap<String, CompletableFuture<List<String>?>>()
     private val direct = Executor { it.run() }
@@ -69,11 +76,7 @@ object CnameUncloak {
         if (hit != null && hit.expiresAt > now) {
             chain = hit.chain
         } else {
-            // putIfAbsent, then start: a lookup that finishes at once must not remove its entry before it is added.
-            val fresh = CompletableFuture<List<String>?>()
-            val running = inFlight.putIfAbsent(key, fresh)
-            if (running == null) startLookup(key, fresh)
-            val future = running ?: fresh
+            val future = lookup(key)
             chain = try {
                 future.get(WAIT_MS, TimeUnit.MILLISECONDS)
             } catch (_: Throwable) {
@@ -81,6 +84,49 @@ object CnameUncloak {
             }
         }
         return foreignTargets(key, chain ?: return emptyList())
+    }
+
+    /** The running lookup for [key], or a new one. */
+    private fun lookup(key: String): CompletableFuture<List<String>?> {
+        // putIfAbsent, then start: a lookup that finishes at once must not remove its entry before it is added.
+        val fresh = CompletableFuture<List<String>?>()
+        val running = inFlight.putIfAbsent(key, fresh)
+        if (running == null) startLookup(key, fresh)
+        return running ?: fresh
+    }
+
+    /**
+     * Notes that [host] (on the page's own site) was asked for, so the next visit to the site can look it up before the
+     * page asks. Kept in memory only: up to [MAX_SITES] sites with up to [MAX_HOSTS_PER_SITE] names each, least recently
+     * used first out.
+     */
+    fun noteHost(host: String, page: String?) {
+        if (!eligible(host, page)) return
+        val h = host.lowercase().trimEnd('.')
+        synchronized(seen) {
+            val names = seen.getOrPut(RegistrableHost.of(page)) { LinkedHashSet() }
+            names.remove(h)
+            names.add(h)
+            if (names.size > MAX_HOSTS_PER_SITE) names.remove(names.first())
+        }
+    }
+
+    /**
+     * Starts the lookups for the names remembered for [page]'s site whose answer is missing or stale, without waiting.
+     * A cold lookup often takes longer than [WAIT_MS], so this is what lets a repeat visit's first request see its
+     * answer. Never throws.
+     */
+    fun prefetch(page: String?) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || page.isNullOrEmpty()) return
+            val names = synchronized(seen) { seen[RegistrableHost.of(page)]?.toList() } ?: return
+            val now = System.currentTimeMillis()
+            for (name in names) {
+                val hit = synchronized(cache) { cache[name] }
+                if (hit == null || hit.expiresAt <= now) lookup(name)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     /** The names in [chain] outside [host]'s own site. Pure. */
@@ -91,30 +137,75 @@ object CnameUncloak {
         future.whenComplete { _, _ -> inFlight.remove(key, future) }
         val cm = connectivity
         val network = try { cm?.activeNetwork } catch (_: Throwable) { null }
-        if (network == null) {
+        if (network == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             remember(key, null, 0)
             future.complete(null)
             return
         }
         try {
-            DnsResolver.getInstance().rawQuery(
-                network, key, DnsResolver.CLASS_IN, TYPE_CNAME, DnsResolver.FLAG_EMPTY, direct, CancellationSignal(),
-                object : DnsResolver.Callback<ByteArray> {
-                    override fun onAnswer(answer: ByteArray, rcode: Int) {
-                        val parsed = if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null
-                        remember(key, parsed?.chain, parsed?.ttlSeconds ?: 0)
-                        future.complete(parsed?.chain)
-                    }
-
-                    override fun onError(error: DnsResolver.DnsException) {
-                        remember(key, null, 0)
-                        future.complete(null)
-                    }
-                },
-            )
+            query(network, key, future)
         } catch (_: Throwable) {
             remember(key, null, 0)
             future.complete(null)
+        }
+    }
+
+    /**
+     * Collects the answers to one name's A and AAAA queries. A resolver answers a CNAME-type query with only the record
+     * at the queried name, but an A (or AAAA) query returns the whole chain, so those are what is asked. Both go out at
+     * once so an IPv6-only network is not slower; the result completes on the A answer when it has a chain, else when
+     * both are in.
+     */
+    private class Pending(val key: String, val future: CompletableFuture<List<String>?>) {
+        private var remaining = 2
+        private var ok = false
+        private var done = false
+        private val chain = LinkedHashSet<String>()
+        private var ttl = Long.MAX_VALUE
+
+        fun answer(viaA: Boolean, parsed: CnameAnswer?) {
+            var finish = false
+            synchronized(this) {
+                if (done) return
+                remaining--
+                if (parsed != null) {
+                    ok = true
+                    chain.addAll(parsed.chain)
+                    if (parsed.chain.isNotEmpty() && parsed.ttlSeconds > 0) ttl = minOf(ttl, parsed.ttlSeconds)
+                }
+                if (remaining == 0 || (viaA && chain.isNotEmpty())) {
+                    done = true
+                    finish = true
+                }
+            }
+            if (!finish) return
+            val result = if (ok) chain.toList() else null
+            remember(key, result, if (ttl == Long.MAX_VALUE) 0 else ttl)
+            future.complete(result)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun query(network: Network, key: String, future: CompletableFuture<List<String>?>) {
+        val pending = Pending(key, future)
+        for (type in intArrayOf(DnsResolver.TYPE_A, DnsResolver.TYPE_AAAA)) {
+            val viaA = type == DnsResolver.TYPE_A
+            try {
+                DnsResolver.getInstance().rawQuery(
+                    network, key, DnsResolver.CLASS_IN, type, DnsResolver.FLAG_EMPTY, direct, CancellationSignal(),
+                    object : DnsResolver.Callback<ByteArray> {
+                        override fun onAnswer(answer: ByteArray, rcode: Int) {
+                            pending.answer(viaA, if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null)
+                        }
+
+                        override fun onError(error: DnsResolver.DnsException) {
+                            pending.answer(viaA, null)
+                        }
+                    },
+                )
+            } catch (_: Throwable) {
+                pending.answer(viaA, null)
+            }
         }
     }
 

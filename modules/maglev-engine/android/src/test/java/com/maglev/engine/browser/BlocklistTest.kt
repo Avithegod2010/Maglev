@@ -155,22 +155,37 @@ class BlocklistTest {
     private fun record(owner: ByteArray, type: Int, ttl: Int, rdata: ByteArray) =
         owner + u16(type) + u16(1) + u16(0) + u16(ttl) + u16(rdata.size) + rdata
 
+    // The question is for type A, as the lookup sends it; a resolver answers it with the whole chain.
     private fun message(answers: List<ByteArray>): ByteArray =
         u16(1) + u16(0x8180) + u16(1) + u16(answers.size) + u16(0) + u16(0) +
-            name("metrics", "example", "com") + u16(5) + u16(1) + answers.fold(ByteArray(0)) { a, b -> a + b }
+            name("metrics", "example", "com") + u16(1) + u16(1) + answers.fold(ByteArray(0)) { a, b -> a + b }
 
-    @Test fun cnameChainFollowsTwoHops() {
+    private val ptr = byteArrayOf(0xc0.toByte(), 12)
+
+    @Test fun cnameChainFollowsTwoHopsInATypeAAnswer() {
+        // What a resolver sends for an A query: the two CNAMEs, then the address at the end of the chain.
         val msg = message(listOf(
-            record(byteArrayOf(0xc0.toByte(), 12), 5, 900, name("example", "com", "tracker", "net")),
+            record(ptr, 5, 900, name("example", "com", "tracker", "net")),
             record(name("example", "com", "tracker", "net"), 5, 300, name("edge", "cdn", "net")),
+            record(name("edge", "cdn", "net"), 1, 60, byteArrayOf(1, 2, 3, 4)),
         ))
         val r = DnsAnswer.cnameChain(msg, "metrics.example.com")!!
         assertEquals(listOf("example.com.tracker.net", "edge.cdn.net"), r.chain)
         assertEquals(300L, r.ttlSeconds)
     }
 
+    @Test fun cnameChainHandlesRecordsOutOfOrder() {
+        val msg = message(listOf(
+            record(name("edge", "cdn", "net"), 1, 60, byteArrayOf(1, 2, 3, 4)),
+            record(name("example", "com", "tracker", "net"), 5, 300, name("edge", "cdn", "net")),
+            record(name("edge", "cdn", "net"), 28, 60, ByteArray(16)),
+            record(ptr, 5, 900, name("example", "com", "tracker", "net")),
+        ))
+        assertEquals(listOf("example.com.tracker.net", "edge.cdn.net"), DnsAnswer.cnameChain(msg, "metrics.example.com")!!.chain)
+    }
+
     @Test fun cnameChainEmptyWhenNoCname() {
-        val msg = message(listOf(record(byteArrayOf(0xc0.toByte(), 12), 1, 60, byteArrayOf(1, 2, 3, 4))))
+        val msg = message(listOf(record(ptr, 1, 60, byteArrayOf(1, 2, 3, 4)), record(ptr, 28, 60, ByteArray(16))))
         assertEquals(emptyList<String>(), DnsAnswer.cnameChain(msg, "metrics.example.com")!!.chain)
     }
 

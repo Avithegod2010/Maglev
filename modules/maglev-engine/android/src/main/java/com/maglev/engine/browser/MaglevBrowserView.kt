@@ -1721,6 +1721,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (destroyed) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            // Start the lookups for this site's remembered names now, so the first request finds them answered.
+            CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.
             exemptSite?.let { if (!RegistrableHost.sameSite(pageHost, it)) exemptSite = null }
             docUrl = url
@@ -2117,11 +2119,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val type = RequestType.guess(false, headers, url)
             if (FilterStore.check(url, source, type, method) != 1) {
                 // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
-                if (CnameUncloak.eligible(host, page)) {
-                    for (target in CnameUncloak.targetsFor(host)) {
-                        val swapped = CnameUncloak.swapHost(url, target) ?: continue
-                        if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                // Whatever goes wrong in the uncloak step, the request loads as it would have.
+                try {
+                    if (CnameUncloak.eligible(host, page)) {
+                        CnameUncloak.noteHost(host, page)
+                        for (target in CnameUncloak.targetsFor(host)) {
+                            val swapped = CnameUncloak.swapHost(url, target) ?: continue
+                            if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                        }
                     }
+                } catch (_: Throwable) {
                 }
                 return null
             }
