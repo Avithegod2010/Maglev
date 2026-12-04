@@ -11,6 +11,7 @@ import { Card, ChipGroup, SettingsPage } from '../../components/settings/Setting
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
 import { DEBRID_NAMES } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, serviceSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
+import { DEBRID_SHOW_ALLDEBRID } from '../../constants/debridFlags';
 
 const NOT_CACHED = [
   { value: 'ask', label: copy.notCachedAsk },
@@ -46,6 +47,12 @@ export default function DebridSettings() {
   const setDebrid = (patch: Partial<typeof d>) => updateSettings((prev) => ({ debrid: { ...prev.debrid, ...patch } }));
   const torbox = subtitleOf('torbox');
   const alldebrid = subtitleOf('alldebrid');
+  // Where Add torrent starts: Ask, this phone, or a connected service.
+  const downloadWith = [
+    { value: 'ask', label: copy.downloadWithAsk },
+    { value: 'maglev', label: copy.downloadWithPhone },
+    ...DEBRID_SERVICES.filter((service) => by(service)?.connected).map((service) => ({ value: service, label: DEBRID_NAMES[service] })),
+  ] as const;
 
   return (
     <SettingsPage title={copy.pageTitle}>
@@ -71,19 +78,28 @@ export default function DebridSettings() {
           subtitleTone={torbox.danger ? 'danger' : undefined}
           onPress={() => setOpen('torbox')}
         />
-        <ListRow
-          icon="cloud"
-          title="AllDebrid"
-          subtitle={alldebrid.text}
-          subtitleTone={alldebrid.danger ? 'danger' : undefined}
-          onPress={() => setOpen('alldebrid')}
-        />
+        {DEBRID_SHOW_ALLDEBRID ? (
+          <ListRow
+            icon="cloud"
+            title={DEBRID_NAMES.alldebrid}
+            subtitle={alldebrid.text}
+            subtitleTone={alldebrid.danger ? 'danger' : undefined}
+            onPress={() => setOpen('alldebrid')}
+          />
+        ) : null}
       </Card>
 
       {anyConnected ? (
         <>
           <SectionHeader title={copy.addingHeader} />
           <Card>
+            <ChipGroup
+              label={copy.downloadWithTitle}
+              caption={copy.downloadWithCaption}
+              options={downloadWith}
+              value={d.downloadWith}
+              onChange={(v) => setDebrid({ downloadWith: v })}
+            />
             <ChipGroup
               label={copy.notCachedTitle}
               caption={copy.notCachedCaption}

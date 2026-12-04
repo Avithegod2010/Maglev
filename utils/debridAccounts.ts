@@ -6,9 +6,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
+import { DEBRID_SHOW_ALLDEBRID } from '../constants/debridFlags.ts';
 import { DEBRID_NAMES } from './debridCopy';
 
-export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid'];
+/** The services the UI offers. AllDebrid is left out while `DEBRID_SHOW_ALLDEBRID` is off. */
+export const DEBRID_SERVICES: readonly DebridService[] = DEBRID_SHOW_ALLDEBRID ? ['torbox', 'alldebrid'] : ['torbox'];
+
+/** The services Add torrent can send to right now: shown, connected and not signed out. */
+export function usableServices(accounts: readonly DebridAccount[]): DebridService[] {
+  return DEBRID_SERVICES.filter((s) => accounts.some((a) => a.service === s && a.connected && a.state === 'ok'));
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -70,14 +77,14 @@ export function useDebridAccounts(): { accounts: DebridAccount[]; loaded: boolea
   const reload = useCallback(async () => {
     const res = await maglevEngine.debridAccounts();
     if (!alive.current) return;
-    setAccounts(res.ok ? res.accounts : []);
+    setAccounts(res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : []);
     setLoaded(true);
   }, []);
   const refresh = useCallback(async () => {
     const res = await maglevEngine.debridAccounts();
     if (!res.ok) return;
     const now = Date.now();
-    const due = res.accounts.filter((a) => a.connected && now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS);
+    const due = res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service) && a.connected && now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS);
     // Only an answer counts: a refresh that failed on the network is tried again the next time the page opens.
     await Promise.all(
       due.map(async (a) => {
