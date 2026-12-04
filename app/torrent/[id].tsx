@@ -416,19 +416,18 @@ export default function TorrentDetailScreen() {
   const applyPriority = useCallback(
     async (indices: number[], priority: FilePriority) => {
       if (!id) return;
+      // A finished file has nothing left to skip; only Remove can get rid of it. One already skipped isn't a change.
+      let blocked = 0;
       if (priority === 'skip') {
-        // A finished file has nothing left to skip; only Remove can get rid of it.
-        const finished = new Set(files.filter((f) => f.length > 0 && f.progressBytes >= f.length).map((f) => f.index));
-        const unfinished = indices.filter((i) => !finished.has(i));
-        if (unfinished.length < indices.length) {
+        const finished = new Set(files.filter((f) => f.length > 0 && f.progressBytes >= f.length && f.priority !== 'skip').map((f) => f.index));
+        blocked = indices.filter((i) => finished.has(i)).length;
+        if (blocked === indices.length && blocked > 0) {
           showNotice({ tone: 'info', text: notices.detail.finishedCantSkip });
-          if (unfinished.length === 0) {
-            setPrioTarget(null);
-            setSelection(null);
-            return;
-          }
-          indices = unfinished;
+          setPrioTarget(null);
+          setSelection(null);
+          return;
         }
+        if (blocked > 0) indices = indices.filter((i) => !finished.has(i));
       }
       const chosen = new Set(indices);
       const next = files.map((f) => ({ index: f.index, priority: chosen.has(f.index) ? priority : f.priority }));
@@ -440,6 +439,10 @@ export default function TorrentDetailScreen() {
         return;
       }
       haptic('select');
+      if (blocked > 0) {
+        const done = indices.filter((i) => files.find((f) => f.index === i)?.priority !== 'skip').length;
+        showNotice({ tone: 'info', text: notices.detail.skippedSome(done) });
+      }
       setPrioError(null);
       setPrioTarget(null);
       setSelection(null);

@@ -209,7 +209,10 @@ export default function SettingsIndex() {
   const videoSitesRow: RowSpec = {
     icon: 'file-video',
     title: 'Video sites',
-    value: `${browserPrefs.videoType === 'audio' ? 'Audio' : 'Video'} · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`} · ${audioCopy.formats[browserPrefs.audioFormat]}`,
+    value:
+      browserPrefs.videoType === 'audio'
+        ? `Audio · ${audioCopy.qualities[browserPrefs.audioQuality]} · ${audioCopy.formats[browserPrefs.audioFormat]}`
+        : `Video · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
     route: 'video-sites',
   };
   const scheduleRow: RowSpec = { icon: 'schedule', title: 'Scheduling', value: scheduling, route: 'scheduling' };
