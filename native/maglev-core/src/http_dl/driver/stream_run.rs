@@ -634,7 +634,7 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to `MAX_IN_FLIGHT` segments (and `MAX_IN_FLIGHT_BYTES` of them) at once, written strictly in order.
+    /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
@@ -697,6 +697,7 @@ impl Downloads {
             };
         }
 
+        let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
         let mut next = runs[ti].done;
         let mut window = Window(VecDeque::new(), VecDeque::new());
         let mut biggest_seen: u64 = 0;
@@ -716,7 +717,7 @@ impl Downloads {
             while next < total {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.1.iter().copied().collect();
-                if !stream::may_start(&flying, weight) {
+                if !stream::may_start(&flying, weight, chunks) {
                     break;
                 }
                 let seg = items[next].clone();
@@ -919,6 +920,7 @@ mod tests {
                 audio_id: None,
                 segments_done: 9,
                 segments_total: 9,
+                chunks: 6,
             }),
             ..DlRecord::default()
         }

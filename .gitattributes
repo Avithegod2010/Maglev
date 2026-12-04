@@ -4,3 +4,6 @@ scripts/** linguist-detectable=false
 scripts/fixtures/** linguist-vendored
 native/maglev-core/vendor/** linguist-vendored
 site/** linguist-documentation
+*.mmd linguist-detectable=false
+plugins/** linguist-detectable=false
+metro.config.js linguist-detectable=false

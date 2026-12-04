@@ -151,8 +151,8 @@ async function main() {
   check('ftp is INVALID_SOURCE', (await m.add('ftp://x.test/a', {})).code === 'INVALID_SOURCE');
   check('magnet is INVALID_SOURCE', (await m.add('magnet:?xt=urn:btih:abc', {})).code === 'INVALID_SOURCE');
   check('segments 0 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 0 })).code === 'INVALID_ARGUMENT');
-  check('segments 17 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 17 })).code === 'INVALID_ARGUMENT');
-  check('segments 16 is accepted', (await m.add('https://x.test/b.bin', { segments: 16 })).ok === true);
+  check('segments 33 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 33 })).code === 'INVALID_ARGUMENT');
+  check('segments 32 is accepted', (await m.add('https://x.test/b.bin', { segments: 32 })).ok === true);
   check('a checksum is UNSUPPORTED', (await m.add('https://x.test/a.bin', { expectedHash: { alg: 'sha256', hex: 'ab' } })).code === 'UNSUPPORTED');
   check('probe 404 is HTTP_STATUS with the status', eq(
     (({ code, httpStatus }) => ({ code, httpStatus }))(await m.probeUrl('https://x.test/404/a.bin', {})),

@@ -97,7 +97,7 @@ async function main() {
   check('missing banner title (1 file)', m.fileHealthBanner({ kind: 'missing', indices: [1] }).title === '1 file was deleted outside Maglev.');
   check(
     'missing banner buttons',
-    JSON.stringify(b2.buttons.map((b) => b.label)) === JSON.stringify(['Stop downloading them', 'Download again', 'Pick folder']),
+    JSON.stringify(b2.buttons.map((b) => b.label)) === JSON.stringify(['Stop downloading them', 'Use same folder', 'Pick a folder']),
   );
   const bc = m.fileHealthBanner(changed);
   check('changed banner title', bc.title === 'Files were changed after downloading. Recheck before sharing them?');
@@ -113,9 +113,38 @@ async function main() {
   check('no_peers copy and actions', np.title === 'No one is sharing this yet' && np.buttons.map((b) => b.label).join('|') === 'Keep trying|Remove');
   check('no banner for the file tags or null here', m.healthBannerFor('files_missing') === null && m.healthBannerFor(null) === null);
 
+  // Needs your choice for an earlier install's files: Pick a folder only. Android refuses this install's writes to
+  // those files, so there is no Use same folder, and nothing in the machine leads to it.
+  const foreign = { kind: 'foreign', indices: [] };
+  row('idle + files_foreign needs a choice', idle, { type: 'SYNC', health: 'files_foreign', missing: [] }, 'foreign', []);
+  row('foreign + Pick a folder opens the picker', foreign, { type: 'PICK_FOLDER' }, 'picking', [{ type: 'pickFolder' }]);
+  row('foreign + AGAIN does nothing', foreign, { type: 'AGAIN' }, 'foreign', []);
+  row('foreign + STOP does nothing', foreign, { type: 'STOP' }, 'foreign', []);
+  const fPick = { kind: 'picking', indices: [], back: 'foreign', action: 'folder' };
+  row('foreign picker backed out: the choice is back', fPick, { type: 'FOLDER_CANCELLED' }, 'foreign', []);
+  row('foreign picker answered: resolve at that folder', fPick, { type: 'FOLDER_PICKED', dir: 'content://x' }, 'working', [
+    { type: 'call', action: 'folder', indices: [], dir: 'content://x' },
+  ]);
+  const fRefused = step({ kind: 'working', indices: [], back: 'foreign', action: 'folder' }, { type: 'RESULT_ERR', code: 'PERMISSION', message: '' });
+  check('a refused folder brings the foreign choice back with a reason', fRefused.kind === 'foreign' && /Pick another one/.test(fRefused.state.error), JSON.stringify(fRefused.state));
+  const fb = m.fileHealthBanner(foreign);
+  check('foreign banner: title and Pick a folder only', fb.title === 'Files from an earlier install are in this folder.' && fb.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(fb));
+  const fd = m.folderChoiceDialog(foreign);
+  check('foreign dialog: Pick a folder only, never Use same folder', fd.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(fd.buttons));
+  check('foreign dialog says why in plain words', fd.body.startsWith(m.FOREIGN_REASON) && /Android doesn't let this install/.test(m.FOREIGN_REASON), fd.body);
+  check('foreign dialog says not to pick the folder with the old files', /Pick a different folder, not the one that holds the old files/.test(fd.body), fd.body);
+  check('a second folder answer says the torrent already has one', m.resolveErrorCopy('INVALID_STATE', m.ALREADY_HAS_FOLDER) === 'This torrent already has a folder.' && m.resolveErrorCopy('INVALID_STATE', 'busy') === 'Wait until the move or check finishes.');
+  const md = m.folderChoiceDialog(missing);
+  check('missing dialog keeps Use same folder and Pick a folder', md.buttons.map((b) => b.label).join('|') === 'Use same folder|Pick a folder', JSON.stringify(md.buttons));
+  check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);
+  check('the machine has no Use same folder event for foreign files', !/USE_SAME|sameFailed/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/detail/fileHealthMachine.ts'), 'utf8')));
+  const page = require('fs').readFileSync(require('path').join(__dirname, '../app/torrent/[id].tsx'), 'utf8');
+  check('Pick a folder opens the picker at the torrent folder', /\.pickFolder\(detail\?\.snapshot\.outputFolder \?\? null\)/.test(page));
+
   // State labels
   const labels = {
-    files_missing: 'Files missing',
+    files_missing: 'Needs your choice',
+    files_foreign: 'Needs your choice',
     files_changed: 'Files changed',
     storage_full: 'Storage full',
     storage_unavailable: 'SD card removed',

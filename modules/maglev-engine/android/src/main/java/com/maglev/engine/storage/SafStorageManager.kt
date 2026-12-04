@@ -67,6 +67,32 @@ object SafStorageManager {
         }
     }
 
+    /**
+     * The external-storage document for a POSIX path, the reverse of [treeToPosixPath]: `/storage/emulated/0/Download/X`
+     * becomes `primary:Download/X`, and `/storage/1234-ABCD/X` (an SD card) becomes `1234-ABCD:X`. Null for a path on no
+     * shared volume (app-private folders), which the picker can't open at.
+     */
+    fun documentUriForPath(path: String): Uri? {
+        val clean = path.trimEnd('/')
+        val primary = "/storage/emulated/0"
+        val docId = when {
+            clean == primary -> "primary:"
+            clean.startsWith("$primary/") -> "primary:" + clean.removePrefix("$primary/")
+            clean.startsWith("/storage/") -> {
+                val rest = clean.removePrefix("/storage/")
+                val volume = rest.substringBefore('/')
+                if (volume.isEmpty() || volume == "emulated" || volume == "self") return null
+                "$volume:" + rest.substringAfter('/', "")
+            }
+            else -> return null
+        }
+        return try {
+            DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun displayName(context: Context, treeUri: Uri): String =
         DocumentFile.fromTreeUri(context, treeUri)?.name ?: treeUri.lastPathSegment ?: "Selected folder"
 

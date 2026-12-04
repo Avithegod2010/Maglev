@@ -114,6 +114,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub peer_read_write_timeout: Option<Duration>,
     pub peer_max_request_window: Option<usize>,
     pub allow_overwrite: bool,
+    /// MAGLEV PATCH (hunk 27): see `AddTorrentOptions::keep_missing_files`.
+    pub keep_missing_files: bool,
     pub output_folder: PathBuf,
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
