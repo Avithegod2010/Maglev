@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.maglev.engine.service.TileModel
 import com.maglev.engine.debrid.DebridAccounts
+import com.maglev.engine.debrid.DebridAlerts
+import com.maglev.engine.debrid.DebridWait
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.storage.DownloadFileCheck
@@ -115,6 +117,8 @@ object EngineHost {
      */
     private const val DOWNLOAD_CHECK_POLLS = 30
     private const val FEED_RESOLVE_MS = 20_000L
+    /** How long a wait round lets Rust's poller ask the service before the result is read. A call may take up to 30 s. */
+    private const val DEBRID_ROUND_MS = 35_000L
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
     private const val BUSY_POLL_MS = 1000L
@@ -787,6 +791,9 @@ object EngineHost {
         val transfers = allTransfers(torrents, downloads)
         notifyNeedsLink(downloads)
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
+        val debridJobs = Json.list(res["debrid_jobs"])
+        ctx?.let { DebridWait.sync(it, debridJobs.any { j -> j["phase"] == "cloud" }) }
+        notifyDebridStops(debridJobs)
         val summary = summarize(transfers, res["streaming"] == true)
         lastSummary = summary
         refreshTile(summary)
@@ -2506,7 +2513,8 @@ object EngineHost {
      */
     private fun notifyNeedsLink(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
-        val count = downloads.count { it["state"] == "needs_link" }
+        // A debrid file gets its link again from its job, so it never asks the user for one.
+        val count = downloads.count { it["state"] == "needs_link" && it["debrid_job_id"] == null }
         if (count == needsLinkShown) return
         needsLinkShown = count
         if (count > 0) Notifications.notifyNeedsLink(c, count) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
@@ -2980,6 +2988,57 @@ object EngineHost {
         val c = ctx ?: return
         if (RestartEntry.onAppOpen(c)) emit("onNotificationAction", mapOf("action" to "stopped_by_android", "message" to RestartEntry.STOPPED_NOTICE))
         if (initialized) scope.launch { scanFileHealth() }
+    }
+
+    private val debridAlerted = HashMap<String, String>()
+    private var debridAlertedLoaded = false
+
+    /**
+     * Tells the user once when a debrid job stops and needs them (see [DebridAlerts]), only while the app is in the
+     * background. What was told is kept in SharedPreferences, so a restart does not tell it again.
+     */
+    private fun notifyDebridStops(jobs: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        val p = c.getSharedPreferences("maglev_debrid_alerts", Context.MODE_PRIVATE)
+        synchronized(debridAlerted) {
+            if (!debridAlertedLoaded) {
+                for ((k, v) in p.all) if (v is String) debridAlerted[k] = v
+                debridAlertedLoaded = true
+            }
+            val plan = DebridAlerts.plan(debridAlerted, jobs, announce = !appInForeground)
+            if (plan.next == debridAlerted) return
+            for (a in plan.post) Notifications.notifyDebridStopped(c, a.jobId, a.title, a.text)
+            for (id in plan.clear) Notifications.cancel(c, Notifications.debridId(id))
+            debridAlerted.clear()
+            debridAlerted.putAll(plan.next)
+            p.edit().clear().apply { for ((k, v) in plan.next) putString(k, v) }.apply()
+        }
+    }
+
+    /** True while the Rust engine runs in this process. */
+    fun engineRunning(): Boolean = initialized
+
+    /**
+     * One round for the torrents a debrid service is still fetching, started by the wait worker with Maglev closed.
+     * Rust's own poller asks the service about each waiting job every few seconds once the engine runs, so this starts
+     * the engine, gives it time for an answer, then reads the result: a job that became ready has started its downloads
+     * (the service stays up for them as for any download), and with nothing running the service stops by itself.
+     * Waiting alone never keeps it on.
+     */
+    fun debridWaitRound() {
+        scope.launch {
+            val c = ctx ?: return@launch
+            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) {
+                stopService()
+                return@launch
+            }
+            if (!initialized && !isOk(startEngine(""))) {
+                stopService()
+                return@launch
+            }
+            delay(DEBRID_ROUND_MS)
+            pollNow()
+        }
     }
 
     /** Clears every no_peers tag so the 10 minute resolve window starts again. Starts the engine if needed. */

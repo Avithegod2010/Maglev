@@ -452,6 +452,28 @@ object Notifications {
         }
     }
 
+    /** Notification id of a debrid job's stop, stable per job so it updates in place and can be cleared. */
+    fun debridId(jobId: String): Int = 8000 + (jobId.hashCode() and 0xFFFF)
+
+    /**
+     * "TorBox: {name}" with the status line, when a debrid job stops and needs you (choose files, account full, signed
+     * out, couldn't fetch). Same channel as the other alerts. Tap opens the job's page.
+     */
+    fun notifyDebridStopped(context: Context, jobId: String, title: String, text: String) {
+        post(
+            context, debridId(jobId),
+            NotificationCompat.Builder(context, CH_COMPLETED)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setContentIntent(contentIntent(context, route = "debrid/" + Uri.encode(jobId)))
+                .build(),
+        )
+    }
+
     fun cancel(context: Context, id: Int) {
         try {
             NotificationManagerCompat.from(context).cancel(id)
