@@ -1058,6 +1058,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) s.setSafeBrowsingEnabled(true)
+        // Pull request builds only (an app id of its own, never the released app): pages can be inspected over USB
+        // with chrome://inspect, and every blocked request is logged, so a page broken by blocking can be traced.
+        if (context.packageName == PR_PACKAGE) {
+            prBuild = true
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
         if (defaultUserAgent.isEmpty()) defaultUserAgent = s.userAgentString
         val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
         s.userAgentString = ua
@@ -2109,6 +2115,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
+
+        /** The pull request build's app id (plugins/withPrBuild.js). The released app is com.maglev and never matches. */
+        private const val PR_PACKAGE = "com.maglev.pr"
+        /** Set once a view of a pull request build is made: only then are blocked requests logged ([logBlocked]). */
+        @Volatile private var prBuild = false
         // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 
@@ -2224,7 +2235,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         CnameUncloak.noteHost(host, page)
                         for (target in CnameUncloak.targetsFor(host)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
-                            if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                            if (FilterStore.check(swapped, source, type, method) == 1) {
+                                logBlocked("cname", type, url)
+                                return failedLoad(headers)
+                            }
                         }
                     }
                 } catch (_: Throwable) {
@@ -2232,8 +2246,25 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return null
             }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
-            return RedirectResponse.responseFor(url, source, type, method) ?: failedLoad(headers)
+            val stub = RedirectResponse.responseFor(url, source, type, method)
+            logBlocked(if (stub != null) "redirect" else "list", type, url)
+            return stub ?: failedLoad(headers)
         }
+
+        /**
+         * One logcat line per blocked request, in pull request builds only: how it was blocked, the guessed type, and the
+         * host and path. Never the query or fragment (they can carry ids and tokens), never a header or cookie.
+         */
+        private fun logBlocked(how: String, type: String, url: String) {
+            if (!prBuild) return
+            try {
+                val u = Uri.parse(url)
+                Log.i(BLOCK_TAG, "$how $type ${u.host}${u.path ?: ""}")
+            } catch (_: Throwable) {
+            }
+        }
+
+        private const val BLOCK_TAG = "MaglevBlocked"
 
         /**
          * A blocked load that must look blocked. A frame is the exception: it gets an empty, transparent 200 page, not the
