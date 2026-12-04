@@ -3,9 +3,9 @@ import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, spacing, touch, type } from '../../constants/theme';
 import { addressCopy, historyCopy } from '../../constants/copy';
-import { searchEngineNames } from '../../constants/browserSettingsCopy';
+import { engineName } from '../../constants/browserSettingsCopy';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { SEARCH_URLS, toBrowserUrl } from '../../utils/browserUrl';
+import { resolveEngine, searchUrlFor, toBrowserUrl } from '../../utils/browserUrl';
 import { listHistory, suggestHistory, type HistoryEntry } from '../../utils/history';
 import { useBookmarks, filterBookmarks, normalizeUrl } from '../../utils/browser/bookmarks';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
@@ -102,8 +102,8 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
   const items = useMemo<Item[]>(() => {
     const out: Item[] = [];
     if (typed) {
-      const t = toBrowserUrl(query, prefs.searchEngine);
-      const isSearch = t.kind === 'url' && t.url.startsWith(SEARCH_URLS[prefs.searchEngine]) && t.url !== query;
+      const t = toBrowserUrl(query, prefs.searchEngine, prefs.customEngines);
+      const isSearch = t.kind === 'url' && t.url === searchUrlFor(resolveEngine(prefs.searchEngine, prefs.customEngines).template, query.trim());
       out.push({
         key: 'first',
         icon: isSearch ? 'search' : 'external',
@@ -112,7 +112,7 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
           t.kind === 'magnet'
             ? addressCopy.addMagnet
             : isSearch
-              ? addressCopy.searchFor(searchEngineNames[prefs.searchEngine], query)
+              ? addressCopy.searchFor(engineName(prefs.searchEngine, prefs.customEngines), query)
               : addressCopy.goTo(t.kind === 'url' ? shown(t.url) : query),
         sub: '',
         pick: query,
@@ -141,7 +141,7 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, onPick, onF
       });
     }
     return out;
-  }, [typed, query, prefs.searchEngine, rows, pageUrl]);
+  }, [typed, query, prefs.searchEngine, prefs.customEngines, rows, pageUrl]);
 
   return (
     <Animated.View style={[styles.root, { opacity: fade }]} accessibilityLabel={addressCopy.surfaceLabel}>

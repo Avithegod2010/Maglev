@@ -801,6 +801,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Search engine",
   ),
   e(
+    "browser-add-search-engine",
+    "Add search engine",
+    "browser-general",
+    "Browser · General",
+    ["custom search engine", "add search engine", "searxng", "kagi", "own search engine", "search address", "custom search", "other search engine"],
+    "Search engine",
+  ),
+  e(
     "browser-engine-google",
     "Google",
     "browser-general",

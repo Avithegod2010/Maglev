@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
-import { SEARCH_ENGINES, type SearchEngine } from '../browserUrl.ts';
+import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../audioLadder.ts';
 
 export { toBrowserUrl, SEARCH_ENGINES } from '../browserUrl.ts';
-export type { SearchEngine, BrowserTarget } from '../browserUrl.ts';
+export type { SearchEngine, SearchEngineId, CustomEngine, BrowserTarget } from '../browserUrl.ts';
 export type { AudioFormatPref, AudioQualityPref, Mp3BitratePref } from '../audioLadder.ts';
 
 /** The address of the one list Maglev used before 1.4 (StevenBlack). Read only to move old settings over. */
@@ -29,7 +29,10 @@ export interface BrowserPrefs {
   desktopMode: boolean;
   /** Hide video and audio under 1 MB and images under 50 KB in the found-files list. */
   hideSmallFiles: boolean;
-  searchEngine: SearchEngine;
+  /** A preset id, or `custom:<id>` of an entry in customEngines. Anything unknown reads as DuckDuckGo. */
+  searchEngine: SearchEngineId;
+  /** Search engines the user added (at most 8), in the order added. */
+  customEngines: CustomEngine[];
   /** Keep a history of the pages opened in the browser. */
   saveHistory: boolean;
   /** Offer history matches under the address bar. */
@@ -124,6 +127,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     desktopMode: false,
     hideSmallFiles: true,
     searchEngine: 'duckduckgo',
+    customEngines: [],
     saveHistory: true,
     suggestFromHistory: true,
     clearHistoryOnClose: false,
@@ -164,6 +168,8 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const lists = Array.isArray(o.filterLists)
     ? { filterLists: [...new Set(strings(o.filterLists))], customLists: [...new Set(strings(o.customLists).filter((u) => /^https:\/\/\S+$/i.test(u)))] }
     : migrateBlocklistUrls(strings(o.blocklistUrls));
+  // Saved by 1.3 or older: a plain preset id with no list. That value stays valid as it is.
+  const customEngines = normalizeCustomEngines(o.customEngines);
   return {
     adBlock: o.adBlock !== false,
     // Sites allowed to show ads before 1.4 are Allowed sites now: the same list, the same matching.
@@ -172,7 +178,9 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     customLists: lists.customLists,
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
-    searchEngine: (SEARCH_ENGINES as readonly unknown[]).includes(o.searchEngine) ? (o.searchEngine as SearchEngine) : d.searchEngine,
+    // A selection that names a removed or broken custom engine falls back to DuckDuckGo.
+    searchEngine: isKnownEngine(o.searchEngine, customEngines) ? o.searchEngine : d.searchEngine,
+    customEngines,
     saveHistory: o.saveHistory !== false,
     suggestFromHistory: o.suggestFromHistory !== false,
     clearHistoryOnClose: o.clearHistoryOnClose === true,

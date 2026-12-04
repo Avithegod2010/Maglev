@@ -425,12 +425,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   const go = useCallback(
     (text: string) => {
-      const t = toBrowserUrl(text, prefs.searchEngine);
+      const t = toBrowserUrl(text, prefs.searchEngine, prefs.customEngines);
       if (t.kind === 'empty') return;
       if (t.kind === 'magnet') return toAddTorrent(t.uri);
       open(t.url);
     },
-    [prefs.searchEngine, open, toAddTorrent],
+    [prefs.searchEngine, prefs.customEngines, open, toAddTorrent],
   );
 
   // `url` opens in a new active tab (the active one when it is blank). It comes from a deep link or the card
@@ -444,7 +444,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const key = `${params.url}|${params.open ?? ''}`;
     if (key === handled.current) return;
     handled.current = key;
-    const t = toBrowserUrl(params.url, prefs.searchEngine);
+    const t = toBrowserUrl(params.url, prefs.searchEngine, prefs.customEngines);
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
     // The sign-in tab: its own tab for the site (never the blank one, never private), at the page the caller chose.
@@ -467,7 +467,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, prefs.customEngines, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({

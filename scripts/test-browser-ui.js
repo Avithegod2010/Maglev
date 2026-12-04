@@ -37,6 +37,26 @@ async function main() {
   check('a file name with a dot and spaces searches', t('my file.txt').url.startsWith('https://html.duckduckgo.com/'));
   check('query characters are escaped', t('a&b=c').url.endsWith('a%26b%3Dc'));
 
+  console.log('custom search engines');
+  const custom = [{ id: 'k1', name: 'SearXNG', template: 'https://searx.example/search?q=%s&lang=en' }];
+  check('presets are templates with the same urls', u.SEARCH_TEMPLATES.duckduckgo === 'https://html.duckduckgo.com/html/?q=%s' && t('a b', 'brave').url === 'https://search.brave.com/search?q=a%20b');
+  check('custom engine fills the template', u.toBrowserUrl('a b&c', 'custom:k1', custom).url === 'https://searx.example/search?q=a%20b%26c&lang=en');
+  check('every %s is filled', u.toBrowserUrl('x', 'custom:k1', [{ id: 'k1', name: 'N', template: 'https://s.test/%s/?q=%s' }]).url === 'https://s.test/x/?q=x');
+  check('a removed custom engine falls back to DuckDuckGo', u.toBrowserUrl('a', 'custom:gone', custom).url === 'https://html.duckduckgo.com/html/?q=a');
+  const v = (x) => u.validateSearchTemplate(x);
+  check('valid template', v(' https://searx.example/search?q=%s ').ok && v('https://a.test/%s').ok);
+  check('no %s is refused in plain words', !v('https://a.test/search').ok && /%s/.test(v('https://a.test/search').error));
+  check('only https', !v('http://a.test/?q=%s').ok && !v('javascript:alert(%s)').ok && !v('data:text/html,%s').ok && !v('intent://x/%s').ok && !v('//a.test/?q=%s').ok);
+  check('needs a real host', !v('https:///?q=%s').ok && !v('https://%s.test/').ok && !v('https://a b.test/?q=%s').ok && !v('').ok);
+  check('name rules', u.validateEngineName(' Kagi ').ok && !u.validateEngineName('  ').ok && !u.validateEngineName('x'.repeat(41)).ok);
+  const nc = u.normalizeCustomEngines([custom[0], custom[0], { id: 'b', name: 'Bad', template: 'http://x.test/%s' }, { id: 'c d', name: 'N', template: 'https://x.test/%s' }, 5, null]);
+  check('saved list drops duplicates and broken entries', nc.length === 1 && nc[0].id === 'k1');
+  check('saved list holds at most 8', u.normalizeCustomEngines(Array.from({ length: 12 }, (_, i) => ({ id: 'e' + i, name: 'E' + i, template: 'https://x.test/%s' }))).length === 8);
+  const pn = prefs.normalizeBrowserPrefs({ searchEngine: 'custom:k1', customEngines: custom });
+  check('selection of a saved engine is kept', pn.searchEngine === 'custom:k1' && pn.customEngines.length === 1);
+  check('selection of a missing engine reads as DuckDuckGo', prefs.normalizeBrowserPrefs({ searchEngine: 'custom:zz', customEngines: custom }).searchEngine === 'duckduckgo');
+  check('an old preset value keeps working', prefs.normalizeBrowserPrefs({ searchEngine: 'brave' }).searchEngine === 'brave');
+
   console.log('hosts');
   check('hostOf', u.hostOf('https://User:pw@Sub.Example.com:8443/a?b') === 'sub.example.com' && u.hostOf('about:blank') === '');
   check('isHttpsUrl', u.isHttpsUrl('https://x.test/hosts') && !u.isHttpsUrl('http://x.test/hosts') && !u.isHttpsUrl('https://') && !u.isHttpsUrl('x.test'));
