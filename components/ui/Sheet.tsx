@@ -94,6 +94,9 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
+  // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
+  const [viewH, setViewH] = useState(0);
+  const [contentH, setContentH] = useState(0);
   const titleRef = useRef<any>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapBackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -315,6 +318,9 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
                 showsVerticalScrollIndicator
+                persistentScrollbar={contentH > viewH + 1}
+                onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
+                onContentSizeChange={(_w, h) => setContentH(h)}
               >
                 {children}
               </ScrollView>

@@ -204,8 +204,9 @@ export default function AddDownloadScreen() {
       // On a page that isn't a known video site, no formats is just a page: it ends as a page link always did.
       if (quiet && none) return false;
       setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
-      setNoVideo(none);
-      setNotAFile(!none);
+      // Both answers offer Maglev's browser, so both take the generic error view with that button.
+      setNoVideo(false);
+      setNotAFile(true);
       setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT'), primary: 'retry' });
       setPhase('error');
       return true;
