@@ -132,6 +132,8 @@ async function main() {
   const fd = m.folderChoiceDialog(foreign);
   check('foreign dialog: Pick a folder only, never Use same folder', fd.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(fd.buttons));
   check('foreign dialog says why in plain words', fd.body.startsWith(m.FOREIGN_REASON) && /Android doesn't let this install/.test(m.FOREIGN_REASON), fd.body);
+  check('foreign dialog says not to pick the folder with the old files', /Pick a different folder, not the one that holds the old files/.test(fd.body), fd.body);
+  check('a second folder answer says the torrent already has one', m.resolveErrorCopy('INVALID_STATE', m.ALREADY_HAS_FOLDER) === 'This torrent already has a folder.' && m.resolveErrorCopy('INVALID_STATE', 'busy') === 'Wait until the move or check finishes.');
   const md = m.folderChoiceDialog(missing);
   check('missing dialog keeps Use same folder and Pick a folder', md.buttons.map((b) => b.label).join('|') === 'Use same folder|Pick a folder', JSON.stringify(md.buttons));
   check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);

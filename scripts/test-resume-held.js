@@ -82,6 +82,15 @@ const row = (o = {}) => ({
   n = rules.resumeFailureNotice(refused, undefined, 'Season');
   check('an unknown torrent keeps the generic text', !n.openTorrent);
 
+  console.log('[which failed resume opens the choice dialog]');
+  check('FILES_MISSING invites the choice', rules.resumeFailedOnFiles({ ok: false, code: 'FILES_MISSING' }, row({ pausedBy: 'user', health: null })));
+  check('UNSUPPORTED on a files_foreign hold invites it', rules.resumeFailedOnFiles({ ok: false, code: 'UNSUPPORTED' }, row({ pausedBy: 'files_foreign', health: 'files_foreign' })));
+  check('UNSUPPORTED on a files_changed hold does not', !rules.resumeFailedOnFiles({ ok: false, code: 'UNSUPPORTED' }, row()));
+  check('an unrelated failure does not', !rules.resumeFailedOnFiles({ ok: false, code: 'INTERNAL' }, row({ pausedBy: 'files_missing', health: 'files_missing' })) && !rules.resumeFailedOnFiles({ ok: false, code: 'NETWORK' }, undefined));
+  check('a resume that worked does not', !rules.resumeFailedOnFiles({ ok: true, code: 'FILES_MISSING' }, undefined));
+  const page = read('app/torrent/[id].tsx');
+  check('the page marks the Resume only through the files-hold callback', /resumeTorrent\(id, \(\) => \{\s*resumeTriedAt\.current = Date\.now\(\);/.test(page) && !/if \(!ok && !btnRunning\) resumeTriedAt/.test(page));
+
   console.log('[wiring]');
   const ctx = read('context/EngineContext.tsx');
   check('resume toast reads resumeFailureNotice and opens the torrent page', /resumeFailureNotice\(/.test(ctx) && /actionLabel: OPEN_TORRENT_LABEL/.test(ctx) && /pathname: '\/torrent\/\[id\]'/.test(ctx));
@@ -99,7 +108,12 @@ const row = (o = {}) => ({
   const loop = kt.slice(kt.indexOf('private fun startForegroundScans()'), kt.indexOf('private fun startForegroundScans()') + 700);
   check('a 45 s scan runs while the app is on screen', /FOREGROUND_SCAN_MS = 45_000L/.test(kt) && /startForegroundScans\(\)/.test(fg));
   check('the scan stops when the app leaves the screen', /stopForegroundScans\(\)/.test(bg) && /foregroundScanJob\?\.cancel\(\)/.test(kt));
-  check('one loop at a time, scans in sequence, only with the engine up', /foregroundScanJob\?\.isActive == true\) return/.test(loop) && /delay\(FOREGROUND_SCAN_MS\)/.test(loop) && /if \(!appInForeground\) break/.test(loop) && /if \(initialized\) scanFileHealth\(\)/.test(loop));
+  check('one loop at a time, scans in sequence, only with the engine up', /foregroundScanJob\?\.isActive == true\) return/.test(loop) && /delay\(FOREGROUND_SCAN_MS\)/.test(loop) && /if \(!appInForeground\) break/.test(loop) && /if \(!initialized \|\| scansInFlight\.get\(\) > 0 \|\| resolvesInFlight\.get\(\) > 0\) continue/.test(loop));
+  // A scan is a long run of blocking disk checks: it must not run on the control thread that user actions queue on.
+  check('the on-screen scans run on the IO pool, not the control thread', /foregroundScanJob = ioScope\.launch/.test(loop) && /ioScope\.launch \{ scanFileHealth\(\) \}/.test(kt));
+  const heldRule = kt.slice(kt.indexOf('private fun heldByRule('), kt.indexOf('private fun heldByRule(') + 400);
+  check('Pause all leaves a torrent held for a folder choice alone', /files_foreign/.test(heldRule));
+  check('Rust pause keeps a held torrent\'s files_foreign tag', /let held = m\.health\.as_deref\(\) == Some\(HEALTH_FILES_FOREIGN\) && m\.pending\.is_some\(\);\s*if !held \{\s*m\.paused_by = Some\(PAUSED_BY_USER/.test(read('native/maglev-core/src/engine.rs')));
 
   console.log('[Rust source]');
   const fh = read('native/maglev-core/src/file_health.rs');

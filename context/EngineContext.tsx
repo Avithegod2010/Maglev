@@ -40,7 +40,7 @@ import {
 import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { router } from 'expo-router';
 import { notices } from '../constants/copy';
-import { OPEN_TORRENT_LABEL, resumableIds, resumeFailureNotice } from '../components/transfers/resumeRules';
+import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
@@ -96,7 +96,8 @@ interface EngineContextType {
   checkClipboard: () => Promise<void>;
   clearClipboardMagnet: () => void;
   pauseTorrent: (id: string) => Promise<boolean>;
-  resumeTorrent: (id: string) => Promise<boolean>;
+  /** `onFilesHold` runs when the resume failed because files are gone or belong to an earlier install. */
+  resumeTorrent: (id: string, onFilesHold?: () => void) => Promise<boolean>;
   pauseAll: () => Promise<void>;
   resumeAll: () => Promise<void>;
   deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
@@ -825,7 +826,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [nameOf, sendTap, showNotice]
   );
   const resumeTorrent = useCallback(
-    async (id: string) => {
+    async (id: string, onFilesHold?: () => void) => {
       if (pendingRef.current[id]?.kind === 'remove') return false;
       const label = nameOf(id);
       const { res, last } = await sendTap(id, 'resume');
@@ -833,6 +834,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!res.ok) {
         // A file-health hold says why, and Open goes to the Recheck banner.
         const held = liveRef.current.torrents.find((t) => t.id === id);
+        if (onFilesHold && resumeFailedOnFiles(res, held)) onFilesHold();
         const failure = resumeFailureNotice(res, held, label);
         showNotice(
           failure.openTorrent

@@ -153,6 +153,16 @@ YouPause ==
   /\ UNCHANGED <<app, cause, folder, disk, progress, grants, modal, origin, picker, picked, rowButton, snap,
                  touched, silentDrop>>
 
+\* Pause all, from the app or the notification, also reaches a torrent in Needs your choice. It keeps
+\* the choice's own hold, so Pick a folder still starts it; marking it paused by you would leave it
+\* stopped after you chose a folder.
+YouPauseAll ==
+  /\ app # "closed"
+  /\ st \in {"running", "choice"}
+  /\ st' = IF st = "running" THEN "paused" ELSE st
+  /\ UNCHANGED <<app, cause, folder, disk, progress, grants, modal, origin, picker, picked, rowButton, snap,
+                 touched, silentDrop>>
+
 \* Resume checks the folder first.
 YouResume ==
   /\ st = "paused"
@@ -300,6 +310,7 @@ Next ==
   \/ \E who \in {"user", "background"} : Add(who)
   \/ PiecesArrive
   \/ YouPause
+  \/ YouPauseAll
   \/ YouResume
   \/ FilesDeletedOutside
   \/ ScanFindsMissing

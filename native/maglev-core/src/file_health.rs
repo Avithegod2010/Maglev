@@ -316,13 +316,27 @@ pub fn have_any(bitfield: &[u8], pieces: std::ops::Range<u32>) -> bool {
     })
 }
 
+/// True when a librqbit bitfield covers all `num_pieces` pieces (one bit each, rounded up to whole bytes).
+/// A missing or cut-short `.bitv` can't say which pieces were verified.
+pub fn bitfield_complete(bitfield: &[u8], num_pieces: u32) -> bool {
+    bitfield.len() >= num_pieces.div_ceil(8) as usize
+}
+
+/// Whether a file could have lost data: it has a verified piece, or the bitfield can't be trusted
+/// (`bitfield_ok` false) for a torrent known to have had data. Only these files need looking at.
+pub fn may_have_had_data(bitfield: &[u8], bitfield_ok: bool, pieces: std::ops::Range<u32>) -> bool {
+    !bitfield_ok || have_any(bitfield, pieces)
+}
+
 /// The files that had verified pieces and are gone from disk: deleted while Maglev was closed. A file
 /// that can't be looked at (`Unknown`, an unmounted volume) is never counted, and neither is a file that
-/// never had a verified piece (its first write makes it).
-pub fn lost_while_closed(files: &[StartFile], bitfield: &[u8]) -> Vec<u32> {
+/// never had a verified piece (its first write makes it). `bitfield_ok` false means the bitfield is
+/// missing or cut short while the torrent did have data: every absent file counts, because reading
+/// "no bitfield" as "no data" would let the session make the files again and start over from zero.
+pub fn lost_while_closed(files: &[StartFile], bitfield: &[u8], bitfield_ok: bool) -> Vec<u32> {
     files
         .iter()
-        .filter(|f| f.on_disk == OnDisk::Absent && have_any(bitfield, f.pieces.clone()))
+        .filter(|f| f.on_disk == OnDisk::Absent && may_have_had_data(bitfield, bitfield_ok, f.pieces.clone()))
         .map(|f| f.index)
         .collect()
 }
@@ -343,8 +357,12 @@ mod tests {
             StartFile { index: 3, pieces: 9..12, on_disk: OnDisk::Unknown },
         ];
         // File 1 never had a piece; file 2 is there; file 3 can't be looked at.
-        assert_eq!(lost_while_closed(&files, &bits), vec![0]);
-        assert!(lost_while_closed(&files, &[]).is_empty());
+        assert_eq!(lost_while_closed(&files, &bits, true), vec![0]);
+        assert!(lost_while_closed(&files, &[0u8; 2], true).is_empty());
+        // No usable bitfield for a torrent that had data: every absent file counts, an unreadable one still doesn't.
+        assert!(bitfield_complete(&bits, 12) && bitfield_complete(&bits, 16) && !bitfield_complete(&bits, 17));
+        assert!(!bitfield_complete(&[], 1) && bitfield_complete(&[], 0));
+        assert_eq!(lost_while_closed(&files, &[], false), vec![0, 1]);
     }
 
     use super::*;

@@ -7,7 +7,7 @@
  * skip it, and a Resume that reaches the engine anyway explains itself.
  */
 import { notices } from '../../constants/copy.ts';
-import { isHeldByFiles } from './model.ts';
+import { isHeldByFiles, needsChoice } from './model.ts';
 
 /** The toast action that goes to the torrent's page, where the Recheck banner or the folder choice is. */
 export const OPEN_TORRENT_LABEL = 'Open';
@@ -32,6 +32,20 @@ export function resumeFailureNotice(
   if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
   if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
   return { message: notices.engine.resumeFailed(label), openTorrent: false };
+}
+
+/**
+ * True when a resume failed because the torrent's files are gone or belong to an earlier install: the failures that
+ * Needs your choice answers. Only these invite the choice dialog on the torrent's page; any other failure (a network
+ * error, a full disk) must not open it, even if a file scan finds a problem a moment later.
+ */
+export function resumeFailedOnFiles(
+  res: { ok?: boolean; code?: string },
+  torrent: { pausedBy?: string | null; health?: string | null } | undefined,
+): boolean {
+  if (res.ok) return false;
+  if (res.code === 'FILES_MISSING') return true;
+  return res.code === 'UNSUPPORTED' && !!torrent && needsChoice(torrent);
 }
 
 /** The torrents "Resume all" and bulk Resume act on: paused by the user (or by nothing), and not held by a file health tag. */

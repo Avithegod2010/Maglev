@@ -673,9 +673,13 @@ export default function TorrentDetailScreen() {
   const handlePlayPause = useCallback(async () => {
     if (!id || !btn) return;
     haptic('tap');
-    const ok = btnRunning ? await pauseTorrent(id) : await resumeTorrent(id);
-    // A Resume that found files gone puts the torrent in Needs your choice; the dialog answers this tap.
-    if (!ok && !btnRunning) resumeTriedAt.current = Date.now();
+    // A Resume that failed because files are gone (or are an earlier install's) puts the torrent in Needs your choice,
+    // and the dialog answers this tap. Any other failure leaves the dialog shut, even if a scan finds a problem soon after.
+    const ok = btnRunning
+      ? await pauseTorrent(id)
+      : await resumeTorrent(id, () => {
+          resumeTriedAt.current = Date.now();
+        });
     if (!ok) showNotice({ tone: 'danger', text: notices.detail.stateFailed });
   }, [id, pauseTorrent, resumeTorrent, showNotice, btn, btnRunning]);
 

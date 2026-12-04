@@ -50,6 +50,9 @@ export interface FileHealthStep {
 
 export const FILE_HEALTH_INITIAL: FileHealthState = { kind: 'idle', indices: [] };
 
+/** The engine's answer to a folder choice for a torrent that already got one. */
+export const ALREADY_HAS_FOLDER = 'This torrent already has a folder.';
+
 /** Copy for a failed resolve. Known codes get fixed text; anything else shows the native message. */
 export function resolveErrorCopy(code: string, message: string): string {
   switch (code) {
@@ -58,6 +61,8 @@ export function resolveErrorCopy(code: string, message: string): string {
     case 'PERMISSION':
       return message || "Maglev can't write to that folder. Pick another one.";
     case 'INVALID_STATE':
+      // A second Pick a folder answer after the first one went through: say so, rather than "wait".
+      if (message === ALREADY_HAS_FOLDER) return message;
       return 'Wait until the move or check finishes.';
     case 'NOT_FOUND':
       return 'This torrent is gone.';
@@ -239,7 +244,7 @@ export function folderChoiceDialog(state: FileHealthState): FolderChoiceDialog |
   if (state.kind === 'foreign') {
     return {
       title: FOREIGN_TITLE,
-      body: `${FOREIGN_REASON} Pick another folder; the old files stay where they are.`,
+      body: `${FOREIGN_REASON} Pick a different folder, not the one that holds the old files. The old files stay where they are.`,
       buttons: FOREIGN_BUTTONS,
     };
   }
