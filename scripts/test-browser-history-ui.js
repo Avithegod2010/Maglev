@@ -39,6 +39,12 @@ check('suggestions are debounced about 120 ms', /SUGGEST_DEBOUNCE_MS = 120/.test
 check('a tapped suggestion loads through go()', /onPick=\{[\s\S]{0,200}go\(u\)/.test(browser));
 check('typed text still goes through go(draft)', /go\(draft\)/.test(browser));
 
+console.log('copied-link row');
+check('the clipboard is read only when the bar opens, asking hasStringAsync first', /Clipboard\.hasStringAsync\(\)[\s\S]{0,200}Clipboard\.getStringAsync\(\)/.test(browser) && (browser.match(/Clipboard\.getStringAsync\(/g) || []).length === 1);
+check('the read is capped at 2000 characters and wrapped in try/catch', /clip\.length <= 2000/.test(browser) && /Clipboard\.hasStringAsync[\s\S]{0,600}catch/.test(browser));
+check('the copied row shows only while nothing is typed and goes through onPick', /!idle \|\| !clip/.test(sugg) && /pick: clip/.test(sugg) && /renderRow\(copiedItem\)/.test(sugg));
+check('the copied row reuses toBrowserUrl', /toBrowserUrl\(clip,/.test(sugg));
+
 console.log('settings');
 check('three history toggles', /prefs\.saveHistory/.test(settings) && /prefs\.suggestFromHistory/.test(settings) && /prefs\.clearHistoryOnClose/.test(settings));
 check('toggles write their prefs', /setPrefs\(\{ saveHistory \}\)/.test(settings) && /setPrefs\(\{ suggestFromHistory \}\)/.test(settings) && /setPrefs\(\{ clearHistoryOnClose \}\)/.test(settings));
