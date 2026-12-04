@@ -228,7 +228,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   ok('pauseAll also holds rule-paused and schedule-paused torrents (keeps user, seed_limit and the health tags that wait for the user untouched)',
     /t\["state"\] != "PAUSED"\) return false/.test(heldByRule) &&
     /by != "user" && by != "seed_limit"/.test(heldByRule) &&
-    /setOf\("files_changed", "files_missing", "no_peers"\)/.test(heldByRule) &&
+    /setOf\("files_changed", "files_missing", "files_foreign", "no_peers"\)/.test(heldByRule) &&
     /\|\|\s*heldByRule\(t\)/.test(pauseAll));
 
   // Notification actions follow the service (contract 8.2).
