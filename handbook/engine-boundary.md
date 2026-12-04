@@ -508,7 +508,7 @@ Add a link shows these after a read. The message is `VIDEO_SITE_MESSAGES` for th
 | `SITE_PROTECTED` | The site locks this video, so Maglev can't save it. | Back |
 | `SITE_UPCOMING` | Try again once it's out. | Back |
 | `STREAM_LIVE` | Maglev can save it once the stream has ended. | Back, Open in Maglev's browser |
-| `SITE_NO_VIDEO` | There's nothing here to download. | Back |
+| `SITE_NO_VIDEO` | There's no video in this post. Open it in Maglev's browser to see it. | Open in browser, Close |
 | `LAN_ADDRESS` | Maglev doesn't read video from addresses on your own network. | Back |
 | `VIDEO_SITES_OUTDATED` | Video support still runs the version that came with the app, and sites refuse it. … | Update now, Back |
 | `SITE_FAILED`, `READ_TIMEOUT`, any other code | Couldn't read this video. Try again. / The site didn't answer in time. Try again. | Try again, Open in Maglev's browser |
