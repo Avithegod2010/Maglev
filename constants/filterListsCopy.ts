@@ -16,6 +16,24 @@ export const filterListsCopy = {
     'hagezi-pro': { name: 'HaGeZi Pro: trackers and telemetry', line: 'Tracking, telemetry and ad servers that DNS blockers catch.' },
     stevenblack: { name: 'StevenBlack hosts', line: 'A large list of ad and malware addresses.' },
   } as Record<string, { name: string; line: string }>,
+  /** The groups of uBlock Origin's catalog, in its order after Maglev's own lists. */
+  groups: {
+    builtIn: 'Built in',
+    ads: 'Ads',
+    privacy: 'Privacy',
+    malware: 'Malware',
+    annoyances: 'Annoyances',
+    multipurpose: 'Multipurpose',
+    regions: 'Regions',
+  },
+  /** Regions: a closed row with the count; the codes under a list are its countries. */
+  regions: {
+    count: (n: number) => `${n} ${n === 1 ? 'list' : 'lists'}`,
+    on: (n: number) => `${n} on`,
+    show: 'Show',
+    hide: 'Hide',
+    codes: (codes: string[]) => codes.join(' · '),
+  },
   /** An address added before 1.4, shown under Hosts by its host name. */
   customLine: 'A list address you added.',
   notOnPhone: 'Not on your phone until you turn it on.',
@@ -32,12 +50,13 @@ export const filterListsCopy = {
   /** A row's last line. */
   row: {
     updated: (when: string) => `Updated ${when}`,
-    downloading: 'Downloading',
+    downloading: 'Downloading…',
+    rules: (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ${Math.round(n) === 1 ? 'rule' : 'rules'}`,
     couldntUpdate: "Couldn't update",
     waiting: 'Not on your phone yet. It comes with the next update.',
     /** A first download that didn't work: the switch went back off (you tapped it) or stays on and tries again. */
-    couldntDownload: "Couldn't download it. Turn it on to try again.",
-    couldntDownloadRetry: "Couldn't download it yet. Maglev tries again with the next update.",
+    couldntDownload: "Couldn't download this list. Check your connection and try again.",
+    couldntDownloadRetry: "Couldn't download this list yet. Maglev tries again with the next update.",
     unusable: "Couldn't use the file it sent. Turn it on to try again.",
     unusableRetry: "Couldn't use the file it sent. Maglev tries again with the next update.",
   },
@@ -57,12 +76,19 @@ export const filterListsCopy = {
   addListInvalid: 'Use an address that starts with https.',
   remove: (name: string) => `Remove ${name}`,
   credit: 'Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.',
+  /** Lists from uBlock Origin's catalog are not part of Maglev. */
+  downloadedNote: 'Lists you turn on are downloaded from their authors.',
 } as const;
+
+/** The names of uBlock Origin's catalog lists (`ubo:<id>`), filled by utils/filters/catalogStore.ts. */
+export const catalogNames = new Map<string, string>();
 
 /** The plain name of a list id, for rows, notices and the blocked page. */
 export function filterListName(id: string, url?: string | null): string {
   const known = filterListsCopy.lists[id];
   if (known) return known.name;
+  const fromCatalog = catalogNames.get(id);
+  if (fromCatalog) return fromCatalog.replace(/^(?:[a-z]{2,3}\s+)*[a-z]{2,3}:\s*/, '');
   if (url) {
     const m = /^https:\/\/([^/?#]+)/i.exec(url);
     if (m) return m[1];

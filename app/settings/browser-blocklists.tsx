@@ -14,7 +14,7 @@ import { Caption, Card, InputSheet, Section, SettingsPage } from '../../componen
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useListPrefs } from '../../utils/prefs/lists';
-import { FILTER_LISTS, FILTER_SECTIONS, customListId, updateFiltersNow, useFilterStatus } from '../../utils/filters';
+import { FILTER_LISTS, customListId, displayName, updateFiltersNow, useFilterStatus, useUboLists, type UboList } from '../../utils/filters';
 import { relativeTime } from '../../utils/feeds';
 import { isHttpsUrl } from '../../utils/browserUrl';
 
@@ -32,6 +32,7 @@ function metaOf(id: string, on: boolean, st: FilterListState | undefined): Filte
   const parts: FilterMetaPart[] = [];
   if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });
   if (st?.failed === 'update') parts.push({ text: c.row.couldntUpdate, tone: 'danger' });
+  if (st?.rules != null && st.onPhone) parts.unshift({ text: c.row.rules(st.rules) });
   if (!parts.length && id === 'stevenblack' && !st?.onPhone && !on) parts.push({ text: c.notOnPhone });
   return parts;
 }
@@ -52,10 +53,28 @@ export default function FilterListsSettings() {
   // Update now's own result line: not stored, and not a time.
   const [result, setResult] = useState<FilterUpdateResult | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [regionsOpen, setRegionsOpen] = useState(false);
+  const catalog = useUboLists();
+  // uBlock Origin's own group sits with Maglev's lists; the rest follow in its order.
+  const groupLists = (g: UboList['group']) => catalog.filter((l) => l.group === g);
+  const regions = groupLists('regions');
 
   const states = useMemo(() => new Map((status?.lists ?? []).map((l) => [l.id, l])), [status]);
   const isOn = (id: string) => prefs.filterLists.includes(id);
   const onCount = prefs.filterLists.length;
+  const catalogRow = (l: UboList) => {
+    const { name, codes } = displayName(l.title);
+    return (
+      <FilterListRow
+        key={l.id}
+        name={name}
+        line={codes.length ? c.regions.codes(codes) : undefined}
+        meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
+        on={isOn(l.id)}
+        onToggle={(on) => toggle(l.id, on)}
+      />
+    );
+  };
 
   // A change native couldn't apply: the switch already moved back; say which list.
   const seenRevert = useRef(status?.revertCount ?? 0);
@@ -123,44 +142,68 @@ export default function FilterListsSettings() {
         />
       ) : null}
 
-      {FILTER_SECTIONS.map((sec) => (
-        <Section key={sec} title={c.sections[sec]}>
-          <Card>
-            {FILTER_LISTS.filter((l) => l.section === sec).map((l) => (
+      <Section title={c.groups.builtIn}>
+        <Card>
+          {FILTER_LISTS.map((l) => (
+            <FilterListRow
+              key={l.id}
+              name={c.lists[l.id].name}
+              line={c.lists[l.id].line}
+              meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
+              on={isOn(l.id)}
+              onToggle={(on) => toggle(l.id, on)}
+            />
+          ))}
+          {groupLists('default').map(catalogRow)}
+          {prefs.customLists.map((url) => {
+            const id = customListId(url);
+            const name = filterListName(id, url);
+            return (
               <FilterListRow
-                key={l.id}
-                name={c.lists[l.id].name}
-                line={c.lists[l.id].line}
-                meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
-                on={isOn(l.id)}
-                onToggle={(on) => toggle(l.id, on)}
+                key={id}
+                name={name}
+                line={c.customLine}
+                meta={metaOf(id, isOn(id), states.get(id))}
+                on={isOn(id)}
+                onToggle={(on) => toggle(id, on)}
+                removeLabel={c.remove(name)}
+                onRemove={() => {
+                  haptic('tap');
+                  setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
+                }}
               />
-            ))}
-            {sec === 'hosts'
-              ? prefs.customLists.map((url) => {
-                  const id = customListId(url);
-                  const name = filterListName(id, url);
-                  return (
-                    <FilterListRow
-                      key={id}
-                      name={name}
-                      line={c.customLine}
-                      meta={metaOf(id, isOn(id), states.get(id))}
-                      on={isOn(id)}
-                      onToggle={(on) => toggle(id, on)}
-                      removeLabel={c.remove(name)}
-                      onRemove={() => {
-                        haptic('tap');
-                        setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
-                      }}
-                    />
-                  );
-                })
-              : null}
-            {sec === 'hosts' ? <ListRow icon="plus" title={c.addList} onPress={() => setAddOpen(true)} /> : null}
+            );
+          })}
+          <ListRow icon="plus" title={c.addList} onPress={() => setAddOpen(true)} />
+        </Card>
+      </Section>
+
+      {(['ads', 'privacy', 'malware', 'annoyances', 'multipurpose'] as const).map((g) => {
+        const rows = groupLists(g);
+        return rows.length ? (
+          <Section key={g} title={c.groups[g]}>
+            <Card>{rows.map(catalogRow)}</Card>
+          </Section>
+        ) : null;
+      })}
+
+      {regions.length ? (
+        <Section title={c.groups.regions}>
+          <Card>
+            <ListRow
+              title={c.regions.count(regions.length)}
+              subtitle={regions.some((l) => isOn(l.id)) ? c.regions.on(regions.filter((l) => isOn(l.id)).length) : undefined}
+              value={regionsOpen ? c.regions.hide : c.regions.show}
+              onPress={() => {
+                haptic('select');
+                setRegionsOpen((o) => !o);
+              }}
+              accessibilityHint={regionsOpen ? undefined : 'Shows the lists for languages and countries'}
+            />
+            {regionsOpen ? regions.map(catalogRow) : null}
           </Card>
         </Section>
-      ))}
+      ) : null}
 
       <View style={s.footer}>
         {resultLine ? <Text style={s.result}>{resultLine}</Text> : null}
@@ -174,6 +217,7 @@ export default function FilterListsSettings() {
           onPress={() => void update()}
         />
         <Caption>{c.credit}</Caption>
+        <Caption>{c.downloadedNote}</Caption>
       </View>
 
       <InputSheet

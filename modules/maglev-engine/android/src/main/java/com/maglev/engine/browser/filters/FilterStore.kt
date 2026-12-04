@@ -112,6 +112,10 @@ object FilterStore {
         private set
     private var enabled: Set<String> = FilterCatalog.bundledIds
     private var custom: Map<String, String> = emptyMap()
+    /** The switched-on lists of uBlock Origin's catalog: id to (address, format). Sent by JS and saved with the switches. */
+    private var catalog: Map<String, Pair<String, String>> = emptyMap()
+    /** Catalog lists Maglev switched on itself (not a tap): their first download that fails is retried, not undone. */
+    private var quiet: Set<String> = emptySet()
     /** The current epoch's job: idle, fetch, compile or test. */
     private var job = "idle"
     private var jobKind = ""
@@ -387,15 +391,24 @@ object FilterStore {
      * The lists switched on and the addresses added before 1.4, from JS. Saved at once (the daily job and the next cold
      * start read them without JS); applied 500 ms after the last call, so quick taps make one rebuild.
      */
-    fun configure(context: Context, enabledIds: Collection<String>, customLists: Map<String, String>) {
+    fun configure(
+        context: Context,
+        enabledIds: Collection<String>,
+        customLists: Map<String, String>,
+        catalogLists: Map<String, Pair<String, String>> = emptyMap(),
+        quietIds: Collection<String> = emptyList(),
+    ) {
         warm(context)
-        val known = FilterCatalog.builtIn.map { it.id }.toSet() + customLists.keys
         synchronized(lock) {
             custom = customLists.filter { (_, u) -> u.startsWith("https://", ignoreCase = true) }
-            val next = enabledIds.filter { it in known && (it in custom || FilterCatalog.builtIn(it) != null) }.toSet()
+            // Only an entry that FilterCatalog accepts (its id of the catalog's shape, https, a known format) counts.
+            catalog = catalogLists.filter { (id, v) -> FilterCatalog.catalog(id, v.first, v.second) != null }
+            quiet = quietIds.toSet()
+            val next = enabledIds.filter { it in custom || it in catalog || FilterCatalog.builtIn(it) != null }.toSet()
             context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("enabled", JSONArray(next.toList()).toString())
                 .putString("custom", JSONObject(custom).toString())
+                .putString("catalog", JSONObject(catalog.mapValues { (_, v) -> JSONObject().put("url", v.first).put("format", v.second) }).toString())
                 .apply()
             // A tap back to what is already applied cancels the change still waiting.
             pendingApply?.cancel(false)
@@ -434,7 +447,9 @@ object FilterStore {
                 val otherChange = (before - next) + ((next - before) - newOff)
                 if (otherChange.isEmpty() && newOff.isNotEmpty() && job == "idle") {
                     // A list that isn't on the phone: download it first; pages keep the engine in use until it is in.
-                    startFetchLocked("download", newOff, user = true)
+                    // A list Maglev switched on itself (a default, the phone's region) is not a tap: it obeys "Update
+                    // lists automatically" and stays on, retrying, if the first download fails.
+                    startFetchLocked("download", newOff, user = newOff.any { it !in quiet })
                 } else {
                     giveUpLocked()
                     startCompileLocked("rebuild", floor = false, base = a)
@@ -1075,15 +1090,16 @@ object FilterStore {
             jobKind == "download" -> "ready"
             else -> "applying"
         }
-        val ids = FilterCatalog.builtIn.map { it.id } + custom.keys
+        val ids = FilterCatalog.builtIn.map { it.id } + custom.keys + catalog.keys
         val lists = ids.map { id ->
             mapOf(
                 "id" to id,
-                "url" to (custom[id] ?: FilterCatalog.builtIn(id)?.url),
+                "url" to (custom[id] ?: catalog[id]?.first ?: FilterCatalog.builtIn(id)?.url),
                 "custom" to (id in custom),
                 "on" to (id in enabled),
                 "onPhone" to (a?.lists?.containsKey(id) == true),
                 "updatedAt" to a?.lists?.get(id)?.updatedAt?.toDouble(),
+                "rules" to a?.lists?.get(id)?.rules?.toDouble(),
                 "downloading" to (id in downloading),
                 "failed" to when (id) {
                     in failedFirst -> failedFirst[id]
@@ -1126,12 +1142,21 @@ object FilterStore {
                 val o = JSONObject(s)
                 custom = o.keys().asSequence().associateWith { o.getString(it) }
             }
+            p.getString("catalog", null)?.let { s ->
+                val o = JSONObject(s)
+                catalog = o.keys().asSequence().mapNotNull { id ->
+                    val e = o.optJSONObject(id) ?: return@mapNotNull null
+                    id to (e.optString("url") to e.optString("format"))
+                }.filter { (id, v) -> FilterCatalog.catalog(id, v.first, v.second) != null }.toMap()
+            }
         } catch (_: Exception) {
             // Unreadable: the defaults, as on a fresh install.
         }
     }
 
-    private fun listDef(id: String): FilterList? = FilterCatalog.builtIn(id) ?: custom[id]?.let { FilterCatalog.custom(id, it) }
+    private fun listDef(id: String): FilterList? = FilterCatalog.builtIn(id)
+        ?: custom[id]?.let { FilterCatalog.custom(id, it) }
+        ?: catalog[id]?.let { FilterCatalog.catalog(id, it.first, it.second) }
 
     private fun formatOf(id: String) = listDef(id)?.format ?: "standard"
 

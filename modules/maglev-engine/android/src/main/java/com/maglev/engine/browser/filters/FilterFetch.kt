@@ -53,6 +53,19 @@ object FilterFetch {
      */
     fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis()): Fetched {
         val host = hostOf(list.url)
+        // A list from uBlock Origin's catalog that lives on GitHub is taken the safe way first, like the catalog file:
+        // jsDelivr's copy at a commit a day old. When that can't be had (GitHub's API limits), its own address is used.
+        if (list.pinnedFirst && list.github != null) {
+            try {
+                val sha = pinnedCommit(list.github, now)
+                if (sha != null) {
+                    val mirrored = fetchFrom("https://cdn.jsdelivr.net/gh/${list.github.repo}@$sha/${list.github.path}", null, list.format, host)
+                    return Fetched(mirrored.text, null, mirror = true)
+                }
+            } catch (_: Exception) {
+                // Fall through to the list's own address.
+            }
+        }
         return try {
             fetchFrom(list.url, validators, list.format, host)
         } catch (e: FetchException) {

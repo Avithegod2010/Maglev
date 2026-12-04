@@ -2,6 +2,7 @@
  * The filter lists Settings shows, and the move from the old single block list. Pure: no React, no native module.
  * The ids are the same as the Kotlin catalog (browser/filters/FilterCatalog.kt) and scripts/build-filter-lists.js.
  */
+import type { UboList } from './uboCatalog.ts';
 
 /** The StevenBlack hosts list: the only list before 1.4, and now an optional one, off by default. */
 export const STEVENBLACK_URL = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
@@ -61,9 +62,35 @@ export function migrateBlocklistUrls(urls: readonly string[]): { filterLists: st
   return { filterLists, customLists };
 }
 
-/** What native gets from the prefs: the lists on, and the added addresses with their ids. */
-export function filterConfigOf(filterLists: readonly string[], customLists: readonly string[]): { enabled: string[]; custom: { id: string; url: string }[] } {
+/** A list of uBlock Origin's catalog that is switched on: the address and format native downloads it with. */
+export interface CatalogConfig {
+  id: string;
+  url: string;
+  format: 'standard' | 'hosts';
+}
+
+/**
+ * What native gets from the prefs: the lists on, the added addresses with their ids, and the address of each catalog
+ * list that is on (only those; the rest of the catalog stays in the app). A `ubo:` id the catalog doesn't know is left
+ * out. [quiet] are lists Maglev switched on itself this session, so a failed first download isn't taken as a tap that
+ * should switch them back off.
+ */
+export function filterConfigOf(
+  filterLists: readonly string[],
+  customLists: readonly string[],
+  catalog: readonly UboList[] = [],
+  quiet: readonly string[] = [],
+): { enabled: string[]; custom: { id: string; url: string }[]; catalog: CatalogConfig[]; quiet: string[] } {
   const custom = customLists.map((url) => ({ id: customListId(url), url }));
+  const byId = new Map(catalog.map((l) => [l.id, l]));
   const allowed = new Set([...KNOWN, ...custom.map((c) => c.id)]);
-  return { enabled: filterLists.filter((id) => allowed.has(id)), custom };
+  const enabled = filterLists.filter((id) => allowed.has(id) || byId.has(id));
+  const on = new Set(enabled);
+  const chosen = [...on].map((id) => byId.get(id)).filter((l): l is UboList => l !== undefined);
+  return {
+    enabled,
+    custom,
+    catalog: chosen.map((l) => ({ id: l.id, url: l.url, format: l.format })),
+    quiet: quiet.filter((id) => on.has(id) && byId.has(id)),
+  };
 }

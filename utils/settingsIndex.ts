@@ -719,7 +719,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["easylist", "ad list", "filter list"],
-    "Ads",
+    "Built in",
   ),
   e(
     "browser-list-ubo-filters",
@@ -727,7 +727,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["ublock", "ubo", "pop-ups", "filter list"],
-    "Ads",
+    "Built in",
   ),
   e(
     "browser-list-easyprivacy",
@@ -735,7 +735,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["trackers", "privacy", "tracking", "easyprivacy", "filter list"],
-    "Privacy",
+    "Built in",
   ),
   e(
     "browser-list-ubo-privacy",
@@ -743,7 +743,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["ublock", "trackers", "tracking links", "privacy", "filter list"],
-    "Privacy",
+    "Built in",
   ),
   e(
     "browser-list-ubo-badware",
@@ -751,7 +751,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["scam", "malware", "phishing", "security", "ublock", "filter list"],
-    "Security",
+    "Built in",
   ),
   e(
     "browser-list-ubo-unbreak",
@@ -759,7 +759,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["broken sites", "fixes", "unbreak", "ublock", "filter list"],
-    "Fixes",
+    "Built in",
   ),
   e(
     "browser-list-ubo-quick-fixes",
@@ -767,7 +767,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["quick fixes", "broken sites", "ublock", "filter list"],
-    "Fixes",
+    "Built in",
   ),
   e(
     "browser-list-hagezi-pro",
@@ -775,7 +775,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["hagezi", "dns", "telemetry", "trackers", "domain list", "filter list"],
-    "Privacy",
+    "Built in",
   ),
   e(
     "browser-list-stevenblack",
@@ -783,7 +783,39 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["hosts", "stevenblack", "malware", "ads", "filter list"],
-    "Hosts",
+    "Built in",
+  ),
+  e(
+    "browser-group-malware",
+    "Malware",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["urlhaus", "online malicious url blocklist", "phishing", "scam", "malicious", "filter list"],
+    "Malware",
+  ),
+  e(
+    "browser-group-multipurpose",
+    "Multipurpose",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["peter lowe", "ad and tracking server list", "dan pollock", "hosts", "filter list"],
+    "Multipurpose",
+  ),
+  e(
+    "browser-group-annoyances",
+    "Annoyances",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["cookie notices", "cookie banners", "consent", "social widgets", "pop-up overlays", "filter list"],
+    "Annoyances",
+  ),
+  e(
+    "browser-list-regions",
+    "Regions",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["regional", "language", "country", "indianlist", "easylist germany", "filter list"],
+    "Regions",
   ),
   e(
     "browser-add-list",
@@ -791,7 +823,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocklists",
     "Browser · Filter lists",
     ["block list", "hosts", "domain list", "custom list", "url", "https", "filter"],
-    "Hosts",
+    "Built in",
   ),
   e(
     "browser-update-list",
