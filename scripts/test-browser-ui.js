@@ -139,7 +139,7 @@ async function main() {
     check('snapshot: validated, small, https, prefixed', snap.length > 40 && snap.every((l) => /^ubo:[a-z0-9_-]{1,64}$/.test(l.id) && l.url.startsWith('https://')) && read('constants/uboCatalog.generated.ts').length < 24 * 1024);
     check('snapshot: hosts files are marked', byId.get('ubo:plowe-0').format === 'hosts' && byId.get('ubo:dpollock-0').format === 'hosts' && byId.get('ubo:urlhaus-1').format === 'standard');
     check('snapshot: Maglev\'s own lists are not repeated', !snap.some((l) => /^ubo:(easylist|easyprivacy|ublock-(filters|badware|privacy|unbreak|quick-fixes))$/.test(l.id)));
-    check('snapshot: the four defaults exist', ubo.DEFAULT_CATALOG_LISTS.every((id) => byId.has(id)));
+    check('snapshot: the seven defaults exist', ubo.DEFAULT_CATALOG_LISTS.every((id) => byId.has(id)));
 
     check('locale: tags parse', JSON.stringify(ubo.parseLocale('en-IN')) === '{"language":"en","country":"IN"}' && ubo.parseLocale('hi').country === null && ubo.parseLocale('zh-Hans-CN').country === 'CN' && ubo.parseLocale('').language === null);
     check('region: Hindi phone gets IndianList', ubo.regionPicks(snap, ubo.parseLocale('hi-IN')).join() === 'ubo:ind-0');
@@ -151,11 +151,21 @@ async function main() {
     // Defaults and the region switch on once; a user's "off" is kept through every later run.
     const start = { filterLists: [...d.filterLists], filterAutoApplied: [] };
     const first = ubo.autoSwitchOn(start, snap, ubo.parseLocale('hi-IN'));
-    check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 5);
+    check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 8);
     const off = { filterLists: first.filterLists.filter((id) => id !== 'ubo:plowe-0' && id !== 'ubo:ind-0'), filterAutoApplied: first.filterAutoApplied };
     check('auto: a list the user turned off stays off', ubo.autoSwitchOn(off, snap, ubo.parseLocale('hi-IN')) === null);
     const moved = ubo.autoSwitchOn(off, snap, ubo.parseLocale('de-DE'));
     check('auto: a new region adds only that list', moved && moved.added.join() === 'ubo:deu-0' && !moved.filterLists.includes('ubo:plowe-0'));
+    // A phone that already ran the first four defaults gets the three newer ones once, and nothing it turned off returns.
+    const olds = ['ubo:urlhaus-1', 'ubo:plowe-0', 'ubo:adguard-mobile', 'ubo:ublock-cookies-easylist'];
+    const newer = ['ubo:adguard-popup-overlays', 'ubo:adguard-mobile-app-banners', 'ubo:adguard-spyware-url'];
+    const existing = { filterLists: [...d.filterLists, ...olds.filter((id) => id !== 'ubo:plowe-0')], filterAutoApplied: olds };
+    const upgraded = ubo.autoSwitchOn(existing, snap, { language: null, country: null });
+    check('auto: an existing phone gets the three new default lists once', upgraded && upgraded.added.join() === newer.join() && ubo.DEFAULT_CATALOG_LISTS.includes(newer[0]) && newer.every((id) => byId.has(id)));
+    check('auto: the list an existing user turned off does not come back', upgraded && !upgraded.filterLists.includes('ubo:plowe-0'));
+    const offNew = { filterLists: upgraded.filterLists.filter((id) => id !== 'ubo:adguard-popup-overlays'), filterAutoApplied: upgraded.filterAutoApplied };
+    check('auto: a new default turned off stays off, and nothing more is added', ubo.autoSwitchOn(offNew, snap, { language: null, country: null }) === null);
+    check('gpc: the pref is on by default and only an explicit off turns it off', d.globalPrivacyControl === true);
     check('auto: the defaults are not in the fresh prefs, they come at run time', !d.filterLists.some((id) => id.startsWith('ubo:')) && d.filterAutoApplied.length === 0);
 
     const cfg = cat.filterConfigOf(['easylist', 'ubo:plowe-0', 'ubo:gone', 'ubo:ind-0'], [], snap, ['ubo:plowe-0', 'easylist']);

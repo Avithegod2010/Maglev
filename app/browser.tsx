@@ -1270,6 +1270,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
+                    globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
