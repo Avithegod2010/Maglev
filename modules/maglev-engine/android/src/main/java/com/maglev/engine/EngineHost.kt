@@ -119,6 +119,9 @@ object EngineHost {
     private const val FEED_RESOLVE_MS = 20_000L
     /** How long a wait round lets Rust's poller ask the service before the result is read. A call may take up to 30 s. */
     private const val DEBRID_ROUND_MS = 35_000L
+    /** A job still mid-step after this long is left for the next round. */
+    private const val DEBRID_ROUND_MAX_MS = 120_000L
+    private const val DEBRID_ROUND_STEP_MS = 5_000L
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
     private const val BUSY_POLL_MS = 1000L
@@ -152,7 +155,11 @@ object EngineHost {
     private var pollJob: Job? = null
     /** Wakes the poll loop out of its idle sleep so it re-reads the summary (something was added or resumed). */
     private val pollWake = Channel<Unit>(Channel.CONFLATED)
-    @Volatile private var appInForeground = true
+    /**
+     * False until an Activity comes to the front ([onForeground]). A process started with no screen (the service after a
+     * kill, a worker, the alarm) never sees one, and must count as "in the background" so alerts are posted.
+     */
+    @Volatile private var appInForeground = false
     /** Set when the app comes to the front: the next poll emits telemetry whatever the background throttle says. */
     @Volatile private var forceEmit = false
     @Volatile private var lastEmitAt = 0L
@@ -699,6 +706,8 @@ object EngineHost {
         if (initialized) pollNow()
         holdForPaused = false
         val c = ctx ?: return
+        // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
+        DebridWait.onAppOpened(c)
         onForegroundHealth()
         val p = prefs(c)
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
@@ -791,9 +800,13 @@ object EngineHost {
         val transfers = allTransfers(torrents, downloads)
         notifyNeedsLink(downloads)
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
-        val debridJobs = Json.list(res["debrid_jobs"])
-        ctx?.let { DebridWait.sync(it, debridJobs.any { j -> j["phase"] == "cloud" }) }
-        notifyDebridStops(debridJobs)
+        // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
+        // wait work or clear alerts already told.
+        if (res.containsKey("debrid_jobs")) {
+            val debridJobs = Json.list(res["debrid_jobs"])
+            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads), appInForeground) }
+            notifyDebridStops(debridJobs)
+        }
         val summary = summarize(transfers, res["streaming"] == true)
         lastSummary = summary
         refreshTile(summary)
@@ -3007,11 +3020,19 @@ object EngineHost {
             }
             val plan = DebridAlerts.plan(debridAlerted, jobs, announce = !appInForeground)
             if (plan.next == debridAlerted) return
-            for (a in plan.post) Notifications.notifyDebridStopped(c, a.jobId, a.title, a.text)
+            val next = LinkedHashMap(plan.next)
+            for (a in plan.post) {
+                // Not posted (notifications off, permission missing): not told, so the next look tries again.
+                if (!Notifications.notifyDebridStopped(c, a.jobId, a.title, a.text)) {
+                    val before = debridAlerted[a.jobId]
+                    if (before != null) next[a.jobId] = before else next.remove(a.jobId)
+                }
+            }
             for (id in plan.clear) Notifications.cancel(c, Notifications.debridId(id))
+            if (next == debridAlerted) return
             debridAlerted.clear()
-            debridAlerted.putAll(plan.next)
-            p.edit().clear().apply { for ((k, v) in plan.next) putString(k, v) }.apply()
+            debridAlerted.putAll(next)
+            p.edit().clear().apply { for ((k, v) in next) putString(k, v) }.apply()
         }
     }
 
@@ -3019,27 +3040,61 @@ object EngineHost {
     fun engineRunning(): Boolean = initialized
 
     /**
-     * One round for the torrents a debrid service is still fetching, started by the wait worker with Maglev closed.
-     * Rust's own poller asks the service about each waiting job every few seconds once the engine runs, so this starts
-     * the engine, gives it time for an answer, then reads the result: a job that became ready has started its downloads
-     * (the service stays up for them as for any download), and with nothing running the service stops by itself.
-     * Waiting alone never keeps it on.
+     * One round for the torrents a debrid service is still fetching, started by the service ([MaglevTorrentService]
+     * with ACTION_DEBRID_WAIT). See [awaitDebridRound]; with nothing running at its end the service stops by itself.
      */
     fun debridWaitRound() {
         scope.launch {
-            val c = ctx ?: return@launch
-            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) {
-                stopService()
-                return@launch
-            }
-            if (!initialized && !isOk(startEngine(""))) {
-                stopService()
-                return@launch
-            }
-            delay(DEBRID_ROUND_MS)
-            pollNow()
+            if (awaitDebridRound() == null) stopService()
         }
     }
+
+    /**
+     * One round for the debrid jobs, run to its end: the wait worker awaits it, so the process is not let go halfway.
+     * Rust's own poller asks the service about each job every few seconds once the engine runs, so this starts the
+     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going while a job is mid-step (being checked, added or
+     * getting its links, up to [DEBRID_ROUND_MAX_MS]), then polls once: a job that became ready has started its
+     * downloads, and the poll hands them to the service as for any download. Waiting alone never keeps it on.
+     *
+     * Null when the round could not run (the restart rule says stay stopped, or the engine would not start); else
+     * whether transfers are running at its end.
+     */
+    suspend fun awaitDebridRound(): Boolean? {
+        val c = ctx ?: return null
+        if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) return null
+        if (!isOk(ensureStarted())) return null
+        val started = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(DEBRID_ROUND_STEP_MS)
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (elapsed >= DEBRID_ROUND_MAX_MS) break
+            if (elapsed < DEBRID_ROUND_MS) continue
+            val res = call { NativeCore.nativeListTorrents() }
+            if (!isOk(res)) break
+            if (Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
+        }
+        try {
+            pollOnce()
+        } catch (t: Throwable) {
+            Log.w(TAG, "poll failed", t)
+        }
+        return (lastSummary?.busy ?: 0) > 0
+    }
+
+    /** Polls once and says whether transfers run now. For a worker holding downloads with no service polling. */
+    fun pollTransfersBusy(): Boolean {
+        if (!initialized) return false
+        try {
+            pollOnce()
+        } catch (t: Throwable) {
+            Log.w(TAG, "poll failed", t)
+        }
+        return (lastSummary?.busy ?: 0) > 0
+    }
+
+    /** The ongoing notification for the transfers running now, for a worker that must hold them in the foreground. */
+    fun ongoingNotification(c: Context): android.app.Notification? =
+        lastSummary?.let { Notifications.ongoing(c, it) }
 
     /** Clears every no_peers tag so the 10 minute resolve window starts again. Starts the engine if needed. */
     fun resolveRetry() {

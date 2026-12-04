@@ -5,6 +5,7 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.debrid.DebridService
+import com.maglev.engine.debrid.DebridWait
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.util.Json
 
@@ -46,14 +47,26 @@ object ShareDebrid {
         return if (account["state"] == "ok" && addWithoutAsking) Route.Send(service) else Route.OpenAdd
     }
 
-    /** Sends the magnet to the service and says whether it worked. Blocking: call from a worker thread. */
+    /**
+     * Saves the job and says whether that worked. Blocking: call from a worker thread. The service itself is called by
+     * the engine's next round a few seconds later, after this activity has closed, so the job is handed to the wait
+     * work at once: an expedited check now (the process may be cached or killed once the card is gone) and the periodic
+     * one while the job waits.
+     */
     fun send(c: Context, source: String, service: DebridService): QuickShareAdd.Outcome {
         if (!QuickShareAdd.startEngine(c)) return QuickShareAdd.Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         val opts = linkedMapOf<String, Any?>("service" to service.wire, "folder" to StorageManager.activeTarget(c).path, "approved" to false)
         val res = EngineHost.call { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }
         val code = res["code"] as? String
+        if (res["ok"] == true) {
+            EngineHost.pollNow()
+            DebridWait.startNow(c)
+            DebridWait.checkSoon(c)
+        }
         return QuickShareAdd.Outcome(res["ok"] == true, code, code == "DUPLICATE", false)
     }
 
-    fun sentText(service: DebridService) = "Sent to ${if (service == DebridService.TORBOX) "TorBox" else "AllDebrid"}"
+    /** The toast after [send]: the job is saved, the service has not seen it yet. */
+    fun sendingText(service: DebridService) =
+        QuickShareText.sendingTo(if (service == DebridService.TORBOX) "TorBox" else "AllDebrid")
 }

@@ -793,6 +793,9 @@ export const quickShareCopy = {
   added: 'Added to Maglev',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
+  /** A magnet sent to the default debrid service without the card. The service gets it a few seconds later, so this
+   * says it is on its way, not that it arrived. Mirrored in share/QuickShareText.kt sendingTo. */
+  sendingTo: (service: string) => `Sending to ${service}`,
   engineFailed: "Maglev couldn't start. Open the app and try again.",
   /** The low-space line. Same wording as freeUpLine in utils/admissionCopy.ts; mirrored in QuickShareText.kt notEnoughSpace. */
   notEnoughSpace: (shortfall: string, othersPending: boolean) =>

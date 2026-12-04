@@ -623,7 +623,7 @@ class QuickShareActivity : Activity() {
             val out = ShareDebrid.send(app, source, service)
             ui.post {
                 when {
-                    out.ok -> { toast(ShareDebrid.sentText(service)); finish() }
+                    out.ok -> { toast(ShareDebrid.sendingText(service)); finish() }
                     out.duplicate -> { toast(QuickShareText.ALREADY_IN); finish() }
                     // The service said no (signed out, plan, network): Add torrent explains it and offers this phone.
                     else -> openMaglev(null)
