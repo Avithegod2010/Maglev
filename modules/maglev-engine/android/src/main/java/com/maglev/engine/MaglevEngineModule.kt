@@ -1139,7 +1139,8 @@ class MaglevEngineModule : Module() {
             if (c == null) {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
-                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, appVersion).toMap() }) }
+                // The installed versionName, not the JS app version: a dev build adds -dev.<run>, which the unsigned list reader must see.
+                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() }) }
             }
         }
         // Settings > Updates > "Check for updates another way": tags and GitHub's digests, after a warning.
@@ -1150,7 +1151,7 @@ class MaglevEngineModule : Module() {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
                 EngineHost.ioScope.launch {
-                    val r = try { UpdatePicker.checkUnsigned(c, appVersion, UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
+                    val r = try { UpdatePicker.checkUnsigned(c, UpdatePicker.versionName(c), UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
                     promise.resolve(with(UpdatePicker) { r.toMap() })
                 }
             }
