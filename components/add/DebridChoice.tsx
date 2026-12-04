@@ -10,13 +10,13 @@ import { ChipGroup } from '../settings/SettingsParts';
 import { PixelIcon } from '../PixelIcon';
 
 /** The line under the chips. Plain text: no spinner and no pulsing dot while it waits. */
-export type DebridStatus = 'checking' | 'ready' | 'checkFailed' | 'willCheck' | 'chooseFirst' | null;
+export type DebridStatus = 'checking' | 'ready' | 'checkFailed' | 'willCheck' | 'fileOnly' | null;
 
 interface Props {
   /** The services that can be chosen. Empty hides the whole group (nothing is connected). */
   services: readonly DebridService[];
   value: DownloadChoice;
-  onChange: (next: Exclude<DownloadChoice, null>) => void;
+  onChange: (next: DownloadChoice) => void;
   status: DebridStatus;
   /** The service the status is about. */
   service: DebridService | null;
@@ -44,8 +44,8 @@ export function DebridChoice({ services, value, onChange, status, service }: Pro
           ? copy.checkFailed(name)
           : status === 'willCheck'
             ? copy.willCheck(name)
-            : status === 'chooseFirst'
-              ? copy.chooseFirst
+            : status === 'fileOnly' && service
+              ? copy.fileOnly(name)
               : null;
   return (
     <View style={s.wrap}>

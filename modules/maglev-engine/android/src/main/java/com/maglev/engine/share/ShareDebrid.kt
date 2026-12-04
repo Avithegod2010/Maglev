@@ -32,7 +32,7 @@ object ShareDebrid {
     private fun shown(s: DebridService) = s != DebridService.ALLDEBRID || ALLDEBRID_SHOWN
 
     /**
-     * The route for a shared magnet. "Ask" opens Add torrent. A default service that is connected sends (with Add without
+     * The route for a shared magnet. A default service that is connected sends (with Add without
      * asking) or opens Add torrent (with the card); one that is marked signed out always opens Add torrent, where the chips
      * explain it. A default service that is not connected any more is this phone.
      */
@@ -41,7 +41,6 @@ object ShareDebrid {
         val connected = accounts.filter { it["connected"] == true }
         if (connected.isEmpty()) return Route.Maglev
         val pref = QuickSharePrefs.debridDefault(c)
-        if (pref == "ask") return Route.OpenAdd
         val service = DebridService.fromWire(pref) ?: return Route.Maglev
         val account = connected.firstOrNull { it["service"] == service.wire } ?: return Route.Maglev
         return if (account["state"] == "ok" && addWithoutAsking) Route.Send(service) else Route.OpenAdd

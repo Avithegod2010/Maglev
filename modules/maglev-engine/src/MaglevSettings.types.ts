@@ -156,11 +156,11 @@ export interface SubtitleSettings {
 export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
 
 /** The "Download torrents with" setting. */
-export type DebridDownloadWith = 'ask' | 'maglev' | 'torbox' | 'alldebrid';
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid';
 
 /** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
 export interface DebridSettings {
-  /** Where Add torrent starts: `ask` (the user picks each time), `maglev` (this phone), or a connected service. UI and Quick Share only. */
+  /** Where Add torrent starts: `maglev`, or a connected service. UI and Quick Share only. */
   downloadWith: DebridDownloadWith;
   /** `ask`: stop and ask. `fetch`: have the service fetch it. `maglev`: download it with Maglev instead. */
   notCached: DebridNotCached;

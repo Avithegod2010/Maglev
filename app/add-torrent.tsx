@@ -48,7 +48,7 @@ type Phase = 'input' | 'validating' | 'invalid' | 'resolving' | 'timeout' | 'err
 /** What a debrid service said about the magnet on this screen. `ready` with a file list shows the usual preview. */
 interface DebridView {
   service: DebridService;
-  state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck';
+  state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck' | 'fileOnly';
 }
 
 const RESOLVE_TIMEOUT_MS = 60_000;
@@ -117,10 +117,8 @@ export default function AddTorrentScreen() {
   /** True while the file list is the service's: its sizes may be missing. */
   const [sizesKnown, setSizesKnown] = useState(true);
   const [sending, setSending] = useState(false);
-  /** A magnet is waiting for the user to pick where it downloads; picking starts it. */
-  const waitingForChoice = useRef(false);
-  // A choice that is no longer possible (signed out, disconnected) reads as this phone; no service means no choice at all.
-  const effChoice: DownloadChoice = usable.length === 0 || (choice && choice !== 'maglev' && !usable.includes(choice)) ? 'maglev' : choice;
+  // A choice that is no longer possible (signed out, disconnected) reads as Maglev.
+  const effChoice: DownloadChoice = choice !== 'maglev' && !usable.includes(choice) ? 'maglev' : choice;
   const chosenService: DebridService | null = effChoice && effChoice !== 'maglev' ? effChoice : null;
   useEffect(() => {
     void reloadAccounts();
@@ -328,34 +326,31 @@ export default function AddTorrentScreen() {
       const service = as && as !== 'maglev' ? as : null;
       setDebridView(null);
       setSending(false);
-      // A magnet is never read from peers before the user says where it downloads: with nothing chosen it waits here.
-      if (!fromFile && as === null && parseSource(input)?.kind === 'magnet') {
-        waitingForChoice.current = true;
-        setPhase('input');
-        return;
-      }
       setPhase('validating');
-      // A .torrent file or a web address of one is read on this phone; a service only takes magnets for now.
-      const refuseFile = () => {
+      // A .torrent file is read on this phone, but the engine only sends magnets to a service for now: the chip stays,
+      // a line says why, Send is off, and Maglev can download the file instead.
+      const fileOnly = (source: string) => {
         if (!service) return false;
-        setMessage(debridCopy.magnetOnly(DEBRID_NAMES[service]));
-        setPhase('invalid');
+        sourceRef.current = source;
+        fromFileRef.current = true;
+        setMessage(null);
+        setDebridView({ service, state: 'fileOnly' });
+        setPhase('debrid');
         return true;
       };
       if (fromFile) {
-        if (refuseFile()) return;
-        if (as === null) setChoice('maglev');
+        if (fileOnly(input)) return;
         fromFileRef.current = true;
         void resolve(input);
         return;
       }
       fromFileRef.current = false;
       if (LOCAL_SOURCE.test(input) || BARE_TORRENT_PATH.test(input)) {
-        if (refuseFile()) return;
-        if (as === null) setChoice('maglev');
+        const local = BARE_TORRENT_PATH.test(input) ? `file://${input}` : input;
+        if (fileOnly(local)) return;
         // A .torrent handed over by another app. The engine reads the path or content URI itself.
         fromFileRef.current = true;
-        void resolve(BARE_TORRENT_PATH.test(input) ? `file://${input}` : input);
+        void resolve(local);
         return;
       }
       // A plain web link (not a .torrent) is a download from a link: hand it to that flow. The marker lets that
@@ -374,8 +369,7 @@ export default function AddTorrentScreen() {
         showDuplicate(parsed.infoHash);
         return;
       }
-      if (parsed.kind !== 'magnet' && refuseFile()) return;
-      if (parsed.kind !== 'magnet' && as === null) setChoice('maglev');
+      if (parsed.kind !== 'magnet' && fileOnly(input)) return;
       // A bare info hash goes to the engine as the magnet it means.
       const source = infoHashToMagnet(input) ?? input;
       if (service && parsed.kind === 'magnet') {
@@ -435,22 +429,18 @@ export default function AddTorrentScreen() {
     setMessage(null);
     setMeta(null);
     setDebridView(null);
-    waitingForChoice.current = false;
     setFileQuery('');
     setPhase('input');
   };
 
   /** The chips. Picking again on a screen that already has an answer starts over for the new choice. */
-  const pickChoice = (next: Exclude<DownloadChoice, null>) => {
+  const pickChoice = (next: DownloadChoice) => {
     haptic('select');
     setChoice(next);
     setAddError(null);
     const again = phase === 'preview' || phase === 'debrid' || phase === 'timeout' || phase === 'error';
     if (again && sourceRef.current && !sending) {
       submit(sourceRef.current, fromFileRef.current, next);
-    } else if (waitingForChoice.current && text.trim() && (phase === 'input' || phase === 'invalid')) {
-      waitingForChoice.current = false;
-      submit(text, false, next);
     }
   };
 
@@ -737,10 +727,8 @@ export default function AddTorrentScreen() {
 
   // The "Download with" chips and the line under them, for every screen that shows them.
   const debridStatus: DebridStatus = debridView
-    ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null }[debridView.state] as DebridStatus
-    : effChoice === null
-      ? 'chooseFirst'
-      : null;
+    ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly' }[debridView.state] as DebridStatus
+    : null;
   const choiceNode =
     usable.length > 0 ? (
       <DebridChoice
@@ -966,8 +954,16 @@ export default function AddTorrentScreen() {
     return (
       <Screen title="Add torrent" onBack={close} scroll contentStyle={styles.inputContent}>
         {riskyBanner}
-        <Text style={styles.name} numberOfLines={3}>{magnetName(sourceRef.current)}</Text>
+        <Text style={styles.name} numberOfLines={3}>
+          {view.state === 'fileOnly' ? text || 'Torrent file' : magnetName(sourceRef.current)}
+        </Text>
         {choiceNode}
+        {view.state === 'fileOnly' ? (
+          <>
+            <Button label={debridCopy.sendTo(name)} size="lg" fullWidth disabled />
+            <Button label={debridCopy.downloadWithMaglev} variant="secondary" onPress={() => pickChoice('maglev')} />
+          </>
+        ) : null}
         {view.state === 'notThere' ? (
           <Card>
             <View style={styles.askCard}>

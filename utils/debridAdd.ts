@@ -5,24 +5,20 @@
 import type { DebridCheck, DebridDownloadWith, DebridService, Metadata } from 'maglev-engine';
 import { DEBRID_NAMES } from './debridCopy.ts';
 
-/** What the user picked: this phone, a service, or nothing yet (the "Ask" setting). */
-export type DownloadChoice = 'maglev' | DebridService | null;
+/** What the user picked: Maglev or a service. */
+export type DownloadChoice = 'maglev' | DebridService;
 
 /**
- * The choice a screen starts on. With no usable service there is no choice to make: this phone. "Ask" starts on
- * nothing, so a magnet is not looked up through peers before the user picks. A saved service that is not usable now
- * (signed out, disconnected) starts on this phone, because Add torrent still opens and the chips show why.
+ * The choice a screen starts on. With no usable service there is no choice to make. A saved service that is not usable
+ * now (signed out, disconnected) starts on Maglev, because Add torrent still opens and the chips show why.
  */
 export function startingChoice(setting: DebridDownloadWith, usable: readonly DebridService[]): DownloadChoice {
-  if (usable.length === 0) return 'maglev';
-  if (setting === 'ask') return null;
-  if (setting === 'maglev') return 'maglev';
-  return usable.includes(setting) ? setting : 'maglev';
+  return setting !== 'maglev' && usable.includes(setting) ? setting : 'maglev';
 }
 
 /**
- * True when the app may ask peers about a magnet before the user chose where it downloads. False while a service is
- * connected and the setting is not "This phone": Search's background read and a shared magnet must wait for the choice.
+ * True when the app may ask peers about a magnet before the user picked a service. False while the setting names a
+ * connected service: Search's background read and a shared magnet must wait for Add torrent.
  */
 export function peerReadAllowed(setting: DebridDownloadWith, usable: readonly DebridService[]): boolean {
   return startingChoice(setting, usable) === 'maglev';

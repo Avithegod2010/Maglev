@@ -104,7 +104,7 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
   const o = isPlainObject(v) ? v : {};
   return {
     downloadWith:
-      o.downloadWith === 'ask' || o.downloadWith === 'maglev' || o.downloadWith === 'torbox' || o.downloadWith === 'alldebrid'
+      o.downloadWith === 'maglev' || o.downloadWith === 'torbox' || o.downloadWith === 'alldebrid'
         ? o.downloadWith
         : d.downloadWith,
     notCached: o.notCached === 'fetch' || o.notCached === 'maglev' || o.notCached === 'ask' ? o.notCached : d.notCached,

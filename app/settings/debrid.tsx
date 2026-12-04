@@ -47,10 +47,9 @@ export default function DebridSettings() {
   const setDebrid = (patch: Partial<typeof d>) => updateSettings((prev) => ({ debrid: { ...prev.debrid, ...patch } }));
   const torbox = subtitleOf('torbox');
   const alldebrid = subtitleOf('alldebrid');
-  // Where Add torrent starts: Ask, this phone, or a connected service.
+  // Where Add torrent starts: Maglev, or a connected service.
   const downloadWith = [
-    { value: 'ask', label: copy.downloadWithAsk },
-    { value: 'maglev', label: copy.downloadWithPhone },
+    { value: 'maglev', label: copy.downloadWithMaglev },
     ...DEBRID_SERVICES.filter((service) => by(service)?.connected).map((service) => ({ value: service, label: DEBRID_NAMES[service] })),
   ] as const;
 

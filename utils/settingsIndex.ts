@@ -73,7 +73,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Download torrents with",
     "debrid",
     "Debrid services",
-    ["default", "debrid", "torbox", "maglev", "this phone", "ask", "service", "peers", "send to"],
+    ["default", "debrid", "torbox", "maglev", "service", "peers", "send to"],
     "Adding torrents",
   ),
   e(

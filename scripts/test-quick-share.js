@@ -65,14 +65,14 @@ async function main() {
   // --- debrid: where a shared magnet goes (no peers before the user chose) ---
   console.log('debrid default');
   const { startingChoice, peerReadAllowed } = await import('../utils/debridAdd.ts');
-  check('default setting is this phone', DEFAULT_SETTINGS.debrid.downloadWith === 'maglev');
+  check('default setting is Maglev', DEFAULT_SETTINGS.debrid.downloadWith === 'maglev');
   check('migrate keeps a stored choice and drops a wrong one', migrateSettings({ settings: { debrid: { downloadWith: 'torbox' } } }).debrid.downloadWith === 'torbox' && migrateSettings({ settings: { debrid: { downloadWith: 'x' } } }).debrid.downloadWith === 'maglev');
   check('governance carries it to Kotlin', toGovernance(DEFAULT_SETTINGS).debridDefault === 'maglev');
   check('Kotlin saves and reads the key', /"debridDefault"/.test(prefs) && /debrid_default/.test(prefs));
-  check('no service: this phone, whatever the setting says', startingChoice('ask', []) === 'maglev' && startingChoice('torbox', []) === 'maglev');
-  check('ask starts on nothing, so peers wait', startingChoice('ask', ['torbox']) === null);
+  check('no service: Maglev, whatever the setting says', startingChoice('torbox', []) === 'maglev');
+  check('an old saved Ask reads as Maglev', migrateSettings({ settings: { debrid: { downloadWith: 'ask' } } }).debrid.downloadWith === 'maglev');
   check('a service starts on it only while usable', startingChoice('torbox', ['torbox']) === 'torbox' && startingChoice('torbox', []) === 'maglev');
-  check('peers are read first only for this phone', peerReadAllowed('maglev', ['torbox']) && !peerReadAllowed('ask', ['torbox']) && !peerReadAllowed('torbox', ['torbox']) && peerReadAllowed('ask', []));
+  check('peers are read first only for Maglev', peerReadAllowed('maglev', ['torbox']) && !peerReadAllowed('torbox', ['torbox']) && peerReadAllowed('torbox', []));
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
