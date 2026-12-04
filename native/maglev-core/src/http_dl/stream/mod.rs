@@ -28,9 +28,32 @@ pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
 /// More segments than this in one track is refused.
 pub const MAX_SEGMENTS: usize = 20_000;
 /// Segments fetched at once; they are written strictly in order.
-pub const MAX_IN_FLIGHT: usize = 3;
+pub const MAX_IN_FLIGHT: usize = 6;
 /// One segment is held in memory while it is fetched. A bigger one is refused (`STREAM_UNSUPPORTED`).
 pub const MAX_SEGMENT_BYTES: u64 = 48 * 1024 * 1024;
+/// Every in-flight segment is a whole `Vec` in memory (and a finished one waits there for the ones before it), so
+/// six at the 48 MiB cap would be 288 MiB. The bytes of the segments being fetched together stay under this; one
+/// segment always runs, however big.
+pub const MAX_IN_FLIGHT_BYTES: u64 = 96 * 1024 * 1024;
+/// What a segment of unannounced size is assumed to weigh until a real one has been seen in its track.
+pub const UNKNOWN_SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// How much memory a segment about to be fetched may take: its announced range, else the biggest segment seen so far
+/// in the track (at least `UNKNOWN_SEGMENT_BYTES`).
+pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
+    match range {
+        Some((_, len)) => len.min(MAX_SEGMENT_BYTES),
+        None => biggest_seen.clamp(UNKNOWN_SEGMENT_BYTES, MAX_SEGMENT_BYTES),
+    }
+}
+
+/// True when another segment of `next` bytes may start beside the ones in flight (`weights`).
+pub fn may_start(weights: &[u64], next: u64) -> bool {
+    if weights.is_empty() {
+        return true;
+    }
+    weights.len() < MAX_IN_FLIGHT && weights.iter().sum::<u64>().saturating_add(next) <= MAX_IN_FLIGHT_BYTES
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -405,6 +428,29 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_flight_segments_stay_under_the_count_and_the_byte_cap() {
+        let small = UNKNOWN_SEGMENT_BYTES;
+        let mut w: Vec<u64> = Vec::new();
+        while may_start(&w, small) {
+            w.push(small);
+        }
+        assert_eq!(w.len(), MAX_IN_FLIGHT, "small segments fill the count");
+        // Huge segments: the byte cap stops them well before six, but one always runs.
+        let mut w: Vec<u64> = Vec::new();
+        while may_start(&w, MAX_SEGMENT_BYTES) {
+            w.push(MAX_SEGMENT_BYTES);
+        }
+        assert_eq!(w.len(), 2);
+        assert!(w.iter().sum::<u64>() <= MAX_IN_FLIGHT_BYTES);
+        assert!(may_start(&[], MAX_SEGMENT_BYTES));
+        // An announced range is the weight; an unannounced one follows the biggest seen.
+        assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
+        assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
+        assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
+        assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
 
     #[test]
     fn detects_the_two_kinds() {

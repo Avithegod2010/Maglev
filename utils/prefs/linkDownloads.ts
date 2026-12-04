@@ -1,18 +1,22 @@
 /**
  * Link download prefs: how many parts (connections) a plain-file link download uses.
- * The engine accepts 1 to 8 and falls back to 1 when a server does not support ranges.
+ * The engine accepts 1 to 16 and falls back to 1 when a server does not support ranges.
  * Persisted in the kv store and read through a hook, like utils/prefs/lists.ts.
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 
-export const PART_CHOICES = [1, 2, 4, 8] as const;
+export const PART_CHOICES = [1, 2, 4, 8, 16] as const;
 export type DownloadParts = (typeof PART_CHOICES)[number];
 
-export const DEFAULT_DOWNLOAD_PARTS: DownloadParts = 4;
+/**
+ * Eight for anyone who never picked a count. Only an explicit choice is stored, so an absent value reads as this
+ * default and a stored 4 stays 4.
+ */
+export const DEFAULT_DOWNLOAD_PARTS: DownloadParts = 8;
 
 export interface LinkDownloadPrefs {
-  /** Parts per link download: 1, 2, 4 or 8. */
+  /** Parts per download (links, video sites, the browser, playlists): 1, 2, 4, 8 or 16. */
   downloadParts: DownloadParts;
 }
 
@@ -30,6 +34,11 @@ function normalizeLinkDownloadPrefs(raw: unknown): LinkDownloadPrefs {
 }
 
 let cache: LinkDownloadPrefs | null = null;
+
+/** The `segments` option every plain-file add carries, read at the moment of the add. */
+export function partsSegments(): { segments: DownloadParts } {
+  return { segments: getLinkDownloadPrefs().downloadParts };
+}
 const listeners = new Set<() => void>();
 
 export function getLinkDownloadPrefs(): LinkDownloadPrefs {
@@ -66,6 +75,9 @@ function subscribe(l: () => void): () => void {
     listeners.delete(l);
   };
 }
+
+/** Calls `l` after every change to the prefs. Returns the unsubscribe. */
+export const subscribeLinkDownloadPrefs = subscribe;
 
 /** Reactive prefs plus the updater. */
 export function useLinkDownloadPrefs(): [LinkDownloadPrefs, typeof updateLinkDownloadPrefs] {

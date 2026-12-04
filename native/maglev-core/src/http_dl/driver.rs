@@ -222,8 +222,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=8).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 8 connections"));
+        if !(1..=16).contains(&s) {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 16 connections"));
         }
     }
     if o.expected_hash.is_some() {
@@ -1333,7 +1333,7 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (8) buffers, 8 MiB in the worst case, 1 MiB for a single connection.
+/// connection count: at most `MAX_PARTS` (16) buffers, 16 MiB in the worst case, 1 MiB for a single connection.
 pub(super) const WRITE_BUF_BYTES: usize = 1024 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.
@@ -4220,7 +4220,7 @@ mod tests {
     #[test]
     fn options_reject_bad_segments_and_unsupported_hash() {
         assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-        assert_eq!(parse_options(r#"{"segments":9}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(parse_options(r#"{"segments":17}"#).unwrap_err().code, ErrorCode::InvalidArgument);
         assert_eq!(
             parse_options(r#"{"expected_hash":{"alg":"sha256","hex":"ab"}}"#).unwrap_err().code,
             ErrorCode::Unsupported

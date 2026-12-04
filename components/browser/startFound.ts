@@ -5,6 +5,7 @@
  */
 import type { DownloadOptions, EngineResult, UrlProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
 import { pageUrlOption } from './pageUrlOption';
+import { partsSegments } from '../../utils/prefs/linkDownloads';
 
 export interface StartDeps {
   headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null }) => Promise<NonNullable<DownloadOptions['headers']>>;
@@ -20,6 +21,6 @@ export async function startFound(
   const headers = await deps.headersFor(t);
   const probe = await deps.probeUrl(t.url, { headers });
   if (!probe.ok) return { ok: false, code: probe.code, debugMessage: probe.debugMessage };
-  const res = await deps.startDownload(t.url, { headers, ...pageUrlOption(t.pageUrl), ...extra });
+  const res = await deps.startDownload(t.url, { headers, ...partsSegments(), ...pageUrlOption(t.pageUrl), ...extra });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };
 }

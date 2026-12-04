@@ -224,6 +224,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private lastSettings: MaglevSettings | null = null;
   /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
   private videoPrefs: VideoSitePrefs | null = null;
+  private downloadParts: number | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -1117,7 +1118,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return res && res.ok === false ? res : { ok: true };
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
-    return this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
+    const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
+    return this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
   }
 
   /**
@@ -1152,6 +1154,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       return;
     }
     this.videoPrefs = next;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Parts setting changed (or the app started). Kotlin keeps it and gives it to every download added without a
+   * `segments` of its own: the Quick card, the playlist queue, feeds and the rest that run with no JS.
+   */
+  public async setDownloadParts(parts: number): Promise<void> {
+    if (this.downloadParts === parts) return;
+    this.downloadParts = parts;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }
 
