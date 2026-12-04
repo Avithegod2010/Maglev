@@ -1665,6 +1665,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return scheme != "http" && scheme != "https" && uri.toString() != "about:blank"
             }
             redirectInFlight = request.isRedirect
+            // A server redirect never reaches shouldInterceptRequest, so the page's current address is taken here too:
+            // a certificate error on the redirect's target must still show the refusal.
+            mainRequestUrl = uri.toString()
             // A link the user tapped (or a navigation with a gesture) is theirs; a script's jump is not.
             if (!request.isRedirect) {
                 pendingUserNav = request.hasGesture() || (recentTap() && entryTapUses++ == 0)
@@ -1766,6 +1769,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (destroyed) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            if (url != null) mainRequestUrl = url
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
             // Start the lookups for this site's remembered names now, so the first request finds them answered.

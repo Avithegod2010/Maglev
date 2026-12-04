@@ -232,6 +232,7 @@ async function main() {
       check('wiring: a catalog list\'s first download may have a wider share of unreadable lines (uBO URL tracking list is 6.7%), later copies are held to the copy in use', /FIRST_CATALOG_UNREADABLE = 0\.25/.test(kt('filters/FilterStore.kt')) && /firstCatalog = old == null && list\.pinnedFirst/.test(kt('filters/FilterStore.kt')));
       check('wiring: a frame the blocker hid gets its own display back when its src changes to an allowed address', /data-maglev-hid/.test(kt('filters/CosmeticScripts.kt')) && /removeAttribute\('data-maglev-hid'\)/.test(kt('filters/CosmeticScripts.kt')));
       const view = kt('MaglevBrowserView.kt');
+      check('wiring: a redirect target is the page address a certificate error is matched against', /redirectInFlight = request\.isRedirect\n[\s\S]{0,300}mainRequestUrl = uri\.toString\(\)/.test(view) && /if \(url != null\) mainRequestUrl = url/.test(view));
       check('wiring: a certificate error counts only for the main-frame load, and secure follows the refused address', /failed\.substringBefore\('#'\) != mainRequestUrl\?\.substringBefore\('#'\)\) return/.test(view) && /sslRefusedUrl != url/.test(view) && !/sslFailed/.test(view));
       check('wiring: the refused notice follows the view\'s own flag, not every loading event', /e\.sslRefused\) d\.refused = 'ssl'/.test(read('app/browser.tsx')));
       check('wiring: the screen toggles through toggleFilterList, which records the decision', /toggleFilterList\(id, on\)/.test(read('app/settings/browser-blocklists.tsx')) && /withToggle\(/.test(idx));
