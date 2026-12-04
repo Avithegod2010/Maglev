@@ -201,6 +201,26 @@ The view `MaglevBrowserView` has these for blocking:
 | Event | `onBlockedPage` | `{url, reason, list}`. `reason` is `list` (a `$document` rule matched a GET main-frame load; `list` is the id of the list that has the rule, or null when Maglev can't tell) or `couldntStart` (the first engine didn't come within two compile budgets). The page under it is empty. |
 | Event | `onPage` | Adds `visitExempt` (boolean): this tab's visit is exempt. |
 
+### Page script bridge (`MaglevFilters`, element hiding, phase 2)
+
+Element hiding reaches a page in two parts. Both are registered once per WebView (`browser/filters/CosmeticBridge.kt`) and need `androidx.webkit` 1.16 or later (the app uses 1.18.0, the newest stable on [Google Maven](https://dl.google.com/android/maven2/androidx/webkit/webkit/maven-metadata.xml)).
+
+| Part | What it is | Notes |
+|---|---|---|
+| Start script | `WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))` (feature `DOCUMENT_START_SCRIPT`), in the page's world, every frame, before the page's own scripts. | Calls `MaglevFilters.forUrl(location.href, top)` synchronously, puts `display:none!important` rules in a `<style>` and returns. WebView waits for it. Without the feature, the same script runs through `evaluateJavascript` in `onPageStarted` (main frame only, late). |
+| JavaScript interface | `addJavascriptInterface(MaglevFilters)`, visible to every frame's page script. | Pages can tell Maglev is there; it returns only public list data (accepted in the design). |
+| Isolated world | `addJavaScriptOnEvent(.., INJECTION_EVENT_DOCUMENT_START, setOf("*"), world)` and `addWebMessageListener("maglevHider", setOf("*"), world, listener)` with `world = getExecutionWorld(webView, "maglev")` (feature `JS_INJECTION_IN_FRAME_AND_WORLD`). | Holds the generic hider and the procedural runner, so the page can't tamper with them. It asks for its data through the message listener and gets the answer on the reply proxy. Without the feature, the same code runs in the page's world and calls `MaglevFilters` directly. |
+
+| Call | Arguments | Answer |
+|---|---|---|
+| `MaglevFilters.forUrl` | `url`, `top` (boolean) | JSON `{css: [selector...], procedural: [json...], exceptions: [...], generichide}`. The top frame is judged by its own address; any other frame by the page the WebView shows, so an ad iframe on a site you switched off gets `{}`. Blocking off for the page, no engine yet, or a cap hit: `{}`. |
+| `MaglevFilters.hiddenIds` | `classesJson`, `idsJson`, `exceptionsJson` | JSON `{selectors: [...]}`, or `{}` on the same conditions. |
+| message `{t:"init", url, top}` / `{t:"ids", classes, ids, exceptions}` | on `maglevHider` | Same answers as the two calls, posted back as a string. |
+
+Caps: a reply holds at most 4000 selectors and 2000 procedural filters and 256 KB of text; an argument over 64 KB, more than 200 `forUrl` calls or 120 `hiddenIds` calls in 10 seconds for one WebView, is answered `{}`. Replies for the top-level and frame addresses are cached per `origin + path` in an LRU of 64 entries, emptied each time a new engine goes live. An empty "no engine" reply is never cached.
+
+A page's switch decides: the main switch, Allowed sites and "Reload without blocking" all go through the same `blockingOn` the network check uses. `$generichide` is honoured by the engine (`generichide`). adblock-rust 0.13.6 doesn't parse `$elemhide` or `$specifichide` (the options aren't in `NetworkFilterOption`), so those rules count as bad lines and do nothing.
+
 Removed in 1.4: `updateBlocklist`, `getBlocklistInfo` and `resetBlocklist` (the StevenBlack-only list). The signed `sources.json` field `blocklistUrls` is still accepted by the schema but no longer read.
 
 ### Subtitles
@@ -313,13 +333,15 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeOpusFinish` | `handle`. Writes the last page (end of stream) and closes the file. Same codes. The handle is gone either way. |
 | `nativeOpusAbort` | `handle`. Drops the writer; Kotlin deletes the half file. Safe to call twice. |
 | `nativeSortPreview` | `requestJson` (`{name?, content_type?, files?}`). Returns plain JSON `{folder, known}`. |
-| `nativeFiltersCompile` | `epoch`, `listsJson` (`[{id, path, format}]`, `format` is `standard` or `hosts`), `outPath`. Reads each text, evaluates `!#if` for Android Chromium, parses network rules only (cosmetic and scriptlet rules are dropped; `$redirect` blocks without a resource), builds the engine, writes it to `outPath` (temp file, fsync, rename), reads it back, deserializes it and runs the canaries for the lists in it. The verified engine is kept, not used, until `nativeFiltersLoad` with the same epoch. Answers `{epoch, bytes, ms}`. Errors `FILTERS_UNREADABLE`, `FILTERS_WRITE`, `FILTERS_CANARY`. Blocking; never on a request thread. |
+| `nativeFiltersCompile` | `epoch`, `listsJson` (`[{id, path, format}]`, `format` is `standard` or `hosts`), `outPath`. Reads each text, evaluates `!#if` for Android Chromium, parses network and cosmetic rules (`RuleTypes::All`; scriptlet rules are parsed too but nothing injects them before phase 3; `$redirect` blocks without a resource), builds the engine, writes it to `outPath` (temp file, fsync, rename), reads it back, deserializes it and runs the canaries for the lists in it. The verified engine is kept, not used, until `nativeFiltersLoad` with the same epoch. Answers `{epoch, bytes, ms}`. Errors `FILTERS_UNREADABLE`, `FILTERS_WRITE`, `FILTERS_CANARY`. Blocking; never on a request thread. |
 | `nativeFiltersLoad` | `path`, `epoch`. Puts an engine in use with one pointer swap: the one the compile of `epoch` kept, or else the file at `path`, after checking Maglev's header, the adblock-rust version and the file's checksum. Checks in flight finish on the engine they started with. Kotlin calls it under the swap lock, only for the current epoch. Answers `{bytes}`. Error `FILTERS_FORMAT`. |
 | `nativeFiltersCheck` | `url`, `sourceUrl` (the top page), `type` (`document`, `subdocument`, `script`, `stylesheet`, `image`, `font`, `media`, `xmlhttprequest`, `other`), `method`. Returns an `Int`, not JSON, because it runs for every request: `1` block, `0` allow, `-1` no engine in use, `-2` an address the engine can't read (allowed). |
 | `nativeFiltersInspect` | `path`, `format`, `oldPath` (`""` for none). Counts one list text after `!#if`: `{rules, bad_lines, added, removed}`, where `added` and `removed` compare its rules with the text at `oldPath`. Used by the update checks. Error `FILTERS_UNREADABLE`. |
 | `nativeFiltersDrop` | `epoch`. Frees the engine a compile of `epoch` kept, when that job was given up. |
+| `nativeFiltersCosmetic` | `url` (the frame's address). Answers `{ok, ready, hide, procedural, exceptions, generichide}` from adblock-rust's `Engine::url_cosmetic_resources`. `hide`: CSS selectors to hide on this address (hostname-specific, plus the generic ones too complex for `hidden_class_id_selectors`); `procedural`: JSON strings, each `{selector: [{type, arg}], action?: {type, arg?}}`; `exceptions`: class and id selectors the page must pass back to `nativeFiltersHiddenIds`; `generichide`: a `$generichide` exception matches, so the generic hider stays off. `ready: false` with empty lists when no engine is in use yet (the caller must not cache that answer). Pure read of the engine in use; safe on any thread. |
+| `nativeFiltersHiddenIds` | `classesJson` and `idsJson` (JSON arrays of strings), `exceptionsJson` (JSON array, as `nativeFiltersCosmetic` answered). Answers `{ok, selectors}` from `Engine::hidden_class_id_selectors`: the generic selectors whose class or id the page now has. Same engine and thread rules as above. |
 
-60 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+62 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 

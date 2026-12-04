@@ -1,5 +1,7 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.browser.filters.CosmeticBridge
+import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.filters.RequestType
 import android.annotation.SuppressLint
@@ -194,6 +196,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // Per page load.
     @Volatile private var pageHost: String? = null
+    // Element hiding for this view. It reads the same switch the network check does (`blockingOn`), and the page the view shows.
+    private val cosmetic = CosmeticBridge(blockingFor = { host -> blockingOn(host) }, pageHost = { pageHost })
     @Volatile private var curUrl: String = ""
     // URL of the current document, kept to tell a same-document navigation (pushState) from a fragment change.
     // Also the source the filter lists judge a request by, read on WebView's request threads.
@@ -970,6 +974,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
 
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
+        // Element hiding: the start script and its bridge, before the first load so every frame gets them.
+        cosmetic.install(w)
         w.webViewClient = browserClient()
         w.webChromeClient = chromeClient()
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
@@ -1146,7 +1152,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val n = nonce.ifEmpty { newNonce() }
         view.evaluateJavascript(PageScan.scanScript(n), null)
         if (mediaHitJs.isNotEmpty()) view.evaluateJavascript(mediaHitJs, null)
-        if (blockingOn(pageHost)) view.evaluateJavascript(PageScan.cosmeticScript, null)
+        // A WebView without document-start scripts gets the same script late (main frame only), once per document.
+        if (!cosmetic.startScriptActive && blockingOn(pageHost)) {
+            view.evaluateJavascript(CosmeticScripts.start(withHider = true, once = true), null)
+        }
     }
 
     private fun onScanReport(json: String) {

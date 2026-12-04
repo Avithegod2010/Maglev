@@ -22,7 +22,7 @@ node scripts/check-models.js specs/filter-lists
 Today the browser blocks whole domains from one hosts list. Two of the rejected designs below are today's code:
 
 - **The first page can load with no blocking.** `BlocklistStore.matcher()` waits at most 3 seconds for the first load, then returns the empty set. On a slow phone at a cold start, the first page loads unfiltered. `NeverEmpty` breaks in 3 steps in `Today.cfg`.
-- **The element-hiding CSS comes late, and only in the top frame.** `PageScan.COSMETIC_JS` goes in with `evaluateJavascript` from `onPageStarted`. The page's scripts may run first, and ad iframes never get it. `ScriptletsFirst` breaks in 3 steps in `OnPageStarted.cfg`. Phase 1 of the code keeps this; document-start injection is phase 2.
+- **The element-hiding CSS comes late, and only in the top frame.** `PageScan.COSMETIC_JS` goes in with `evaluateJavascript` from `onPageStarted`. The page's scripts may run first, and ad iframes never get it. `ScriptletsFirst` breaks in 3 steps in `OnPageStarted.cfg`. Phase 2 of the code replaces it: `CosmeticBridge` registers a document-start script (`startScript`), and `PageScan` no longer carries the fixed CSS.
 
 The list update itself (`ListUpdate.tla` in `specs/self-updating-parts/`) already keeps the last good list and a real "Updated" time. This model keeps those rules for the new engine, where an update ends in a compile.
 

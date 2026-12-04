@@ -106,4 +106,7 @@ object NativeCore {
     @JvmStatic external fun nativeFiltersCheck(url: String, sourceUrl: String, type: String, method: String): Int
     @JvmStatic external fun nativeFiltersInspect(path: String, format: String, oldPath: String): String
     @JvmStatic external fun nativeFiltersDrop(epoch: Long): String
+    // Element hiding (phase 2). Pure reads of the engine in use, safe on any thread.
+    @JvmStatic external fun nativeFiltersCosmetic(url: String): String
+    @JvmStatic external fun nativeFiltersHiddenIds(classesJson: String, idsJson: String, exceptionsJson: String): String
 }

@@ -1,13 +1,14 @@
-//! The browser's ad blocker: Brave's adblock-rust, network rules only (phase 1).
+//! The browser's ad blocker: Brave's adblock-rust, network and cosmetic rules.
 //!
 //! Kotlin (`FilterStore`) owns the lists, the generations on disk, the epoch and the swap lock. This module
 //! compiles list texts into an engine, writes and reads the engine file, runs the canaries, and holds the
 //! engine pages read. That engine sits behind one `ArcSwapOption`: a swap is one pointer store, a check in
 //! flight finishes on the engine it started with, and the next check sees the new engine whole.
 //!
-//! Only network rules are parsed. Cosmetic and scriptlet rules are dropped at parse time, which cuts compile
-//! time, memory and the engine file; the stored texts stay whole, so a later version compiles them again with
-//! cosmetics on. A `$redirect` or `$redirect-rule` match is a plain block: no redirect resources are loaded,
+//! Network and cosmetic rules are parsed (`RuleTypes::All`), so the engine can answer `cosmetic` (the CSS selectors,
+//! procedural filters and `$generichide` state for one address) and `hidden_selectors` (the generic selectors for
+//! the classes and ids a page has). Scriptlet rules are parsed too, but no resources are loaded yet, so the engine
+//! returns no script. A `$redirect` or `$redirect-rule` match is a plain block: no redirect resources are loaded,
 //! so the engine blocks the request and has no body to put in its place.
 //!
 //! Pure apart from file I/O: no JVM, so it is unit tested on any host. The JNI exports are in `jni.rs`.
@@ -39,7 +40,9 @@ use serde_json::json;
 pub const ADBLOCK_VERSION: &str = "0.13.6";
 
 /// The first bytes of Maglev's engine file, before the version line and adblock-rust's own bytes.
-const MAGIC: &[u8; 8] = b"MGLVFLT1";
+/// Version 2: the engine holds cosmetic rules. A version 1 file (network rules only) is refused and the engine
+/// is compiled again from the stored texts.
+const MAGIC: &[u8; 8] = b"MGLVFLT2";
 
 /// WebView calls `shouldInterceptRequest` on several threads at once, so the engine must be shareable.
 /// adblock's `single-thread` feature would make it neither `Send` nor `Sync`; this fails the build if a
@@ -87,11 +90,11 @@ fn format_of(name: &str) -> FilterFormat {
     }
 }
 
-fn network_options(format: FilterFormat) -> ParseOptions {
-    // Permissions stay at the default (none): phase 1 runs no scriptlets, so no list is trusted with any.
+fn parse_options(format: FilterFormat) -> ParseOptions {
+    // Permissions stay at the default (none): no list is trusted with a privileged scriptlet before phase 3.
     ParseOptions {
         format,
-        rule_types: RuleTypes::NetworkOnly,
+        rule_types: RuleTypes::All,
         ..ParseOptions::default()
     }
 }
@@ -112,7 +115,7 @@ pub fn compile_texts(lists: &[(&str, &str, &str)]) -> Engine {
     let mut set = FilterSet::new(false);
     for (_, text, format) in lists {
         let f = format_of(format);
-        set.add_filter_list(preprocess::preprocess(text), network_options(f));
+        set.add_filter_list(preprocess::preprocess(text), parse_options(f));
     }
     Engine::new_with_filter_set(set)
 }
@@ -288,6 +291,67 @@ pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
     match ACTIVE.load_full() {
         Some(engine) => check_with(&engine, url, source, kind, method),
         None => NO_ENGINE,
+    }
+}
+
+/// What a frame needs to hide things: the answer to `nativeFiltersCosmetic`.
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Cosmetic {
+    /// False when no engine is in use yet. The caller must not remember such an answer.
+    pub ready: bool,
+    /// CSS selectors to hide with `display:none!important`.
+    pub hide: Vec<String>,
+    /// JSON strings, each `{"selector":[{"type","arg"}],"action":{"type","arg"}?}`, for the procedural runner.
+    pub procedural: Vec<String>,
+    /// Class and id selectors the generic hider must hand back to `hidden_selectors`.
+    pub exceptions: Vec<String>,
+    /// A `$generichide` exception matches: the page asks for no generic selectors.
+    pub generichide: bool,
+}
+
+fn sorted(set: HashSet<String>) -> Vec<String> {
+    let mut v: Vec<String> = set.into_iter().collect();
+    v.sort();
+    v
+}
+
+/// The cosmetic resources of one address against an engine. Scriptlets (`injected_script`) are left out until the
+/// resources that make them work are shipped.
+pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
+    let r = engine.url_cosmetic_resources(url);
+    Cosmetic {
+        ready: true,
+        hide: sorted(r.hide_selectors),
+        procedural: sorted(r.procedural_actions),
+        exceptions: sorted(r.exceptions),
+        generichide: r.generichide,
+    }
+}
+
+/// The cosmetic resources of one address against the engine in use.
+pub fn cosmetic(url: &str) -> Cosmetic {
+    match ACTIVE.load_full() {
+        Some(engine) => cosmetic_with(&engine, url),
+        None => Cosmetic::default(),
+    }
+}
+
+/// The generic selectors for the classes and ids a page has, minus the page's exceptions.
+pub fn hidden_selectors_with(
+    engine: &Engine,
+    classes: &[String],
+    ids: &[String],
+    exceptions: &[String],
+) -> Vec<String> {
+    let ex: HashSet<String> = exceptions.iter().cloned().collect();
+    engine.hidden_class_id_selectors(classes, ids, &ex)
+}
+
+/// Same, against the engine in use. No engine: nothing to hide.
+pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &[String]) -> Vec<String> {
+    match ACTIVE.load_full() {
+        Some(engine) => hidden_selectors_with(&engine, classes, ids, exceptions),
+        None => Vec::new(),
     }
 }
 

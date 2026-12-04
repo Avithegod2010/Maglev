@@ -135,3 +135,44 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersDrop(
     });
     reply(&mut env, &out)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersCosmetic(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &url) {
+        Some(u) => guarded(|| ok_envelope(&super::cosmetic(&u))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersHiddenIds(
+    mut env: JNIEnv,
+    _class: JClass,
+    classes_json: JString,
+    ids_json: JString,
+    exceptions_json: JString,
+) -> jstring {
+    let args = (
+        read_str(&mut env, &classes_json),
+        read_str(&mut env, &ids_json),
+        read_str(&mut env, &exceptions_json),
+    );
+    let out = match args {
+        (Some(c), Some(i), Some(x)) => guarded(|| {
+            let parse = |s: &str| serde_json::from_str::<Vec<String>>(s);
+            match (parse(&c), parse(&i), parse(&x)) {
+                (Ok(c), Ok(i), Ok(x)) => ok_envelope(&serde_json::json!({
+                    "selectors": super::hidden_selectors(&c, &i, &x)
+                })),
+                _ => bad_argument(),
+            }
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
