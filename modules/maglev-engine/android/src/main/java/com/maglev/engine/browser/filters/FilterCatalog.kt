@@ -42,9 +42,12 @@ object FilterCatalog {
     )
 
     /**
-     * The lists whose rules may inject a scriptlet that needs the trusted permission (cookie and storage access): the five
-     * uBlock Origin lists Maglev ships, by id. A list the user adds, or any list under another id, never gets it, so a
-     * hijacked list host can't reach those scriptlets (design: "Risks").
+     * The lists whose rules may inject a scriptlet that needs the trusted permission: the five uBlock Origin lists Maglev
+     * ships, by id. A list the user adds, or any list under another id, never gets it. These five are fetched at run time
+     * from uBO's own hosts over HTTPS and are not pinned, so whoever controls those hosts controls their rules. What
+     * limits the damage is the build: it converts only a reviewed allowlist of privileged scriptlets (cookies, storage
+     * items, JSON constants, clicks), none of which can add markup or script or rewrite a response
+     * (`TRUSTED_ALLOWED` in scripts/build-filter-resources.js).
      */
     val trustedIds: Set<String> = setOf("ubo-filters", "ubo-privacy", "ubo-badware", "ubo-unbreak", "ubo-quick-fixes")
 
