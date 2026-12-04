@@ -82,7 +82,8 @@ async function main() {
   check('download options pass segments for a single file', /partsSegments\(\)/.test(opts) && /from '\.\.\/utils\/prefs\/linkDownloads'/.test(opts));
   check('download options keep joined pairs and streams without segments', /joined \? \{ parts: joined \}/.test(opts));
   check('browser found file passes segments', /\.\.\.partsSegments\(\)/.test(read('components/browser/FoundDownload.tsx')));
-  check('browser batch (startFound) passes segments', /partsSegments\(\)/.test(read('components/browser/startFound.ts')));
+  // The batch helper names no count, so the Kotlin funnel below gives it the setting (it stays free of app imports).
+  check('browser batch (startFound) leaves the count to Kotlin', !/segments/.test(read('components/browser/startFound.ts')));
   check('the setting is pushed to Kotlin for adds with no JS', /setDownloadParts\(getLinkDownloadPrefs\(\)\.downloadParts\)/.test(read('context/SettingsContext.tsx')));
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   check('Kotlin gives every add with no count the setting (Quick card, playlists, feeds)', /!opts\.containsKey\("segments"\)[\s\S]{0,120}QuickSharePrefs\.downloadParts\(c\)/.test(host));
