@@ -122,10 +122,15 @@ jobs:
       - name: Fetch the filter lists the APK carries
         run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
 
+      - name: Build the filter resources the APK carries
+        run: node scripts/build-filter-resources.js "$RUNNER_TEMP/filter-resources.json"
+
       - name: Run tests
         # MAGLEV_FILTER_LISTS: the bundled lists compile with this adblock-rust and pass the canaries (filters::tests).
+        # MAGLEV_FILTER_RESOURCES: every built resource loads and uBO's scriptlets come out as calls.
         env:
           MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
+          MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
 
       - name: Run TLS verifier shim tests

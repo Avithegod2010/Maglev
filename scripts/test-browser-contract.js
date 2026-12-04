@@ -199,6 +199,46 @@ check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s 
   assert(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`).includes('"trusted", id in FilterCatalog.trustedIds'), 'compile marks them');
 });
 
+check("uBO's scriptlets become adblock-rust resources, pinned file by file", () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  const files = Object.entries(lock.ubo.scriptlets || {});
+  assert(files.some(([f]) => f === 'js/resources/scriptlets.js'), 'the lock pins the module graph root');
+  assert(files.length >= 30 && files.every(([f, h]) => /^js\//.test(f) && /^[0-9a-f]{64}$/.test(h)), 'each scriptlet file has a SHA-256');
+  // The trusted bit the build writes is the one the engine checks.
+  assert(/pub const TRUSTED: PermissionMask = PermissionMask::from_bits\(1\);/.test(read('native/maglev-core/src/filters/mod.rs')), 'TRUSTED is bit 1');
+  const { scriptletResources, importsOf, functionName } = require('./build-filter-resources.js');
+  assert.deepStrictEqual(importsOf("import './a.js';\nimport {\n  b,\n  c,\n} from '../d.js';\nexport { e } from './e.js';\nconst f = 1;"), ['./a.js', '../d.js', './e.js']);
+  assert.strictEqual(functionName('function setConstant(\n  ...args\n) {}'), 'setConstant');
+  assert.strictEqual(functionName('class JSONPath {}'), null);
+  const e = (name, code, more = {}) => ({ name, aliases: [], dependencies: [], world: 'MAIN', requiresTrust: false, code, ...more });
+  const out = scriptletResources([
+    e('safe-self.fn', 'function safeSelf() {}'),
+    e('jsonpath.fn', 'class JSONPath {}'),
+    e('set-constant.js', 'function setConstant(a, b) { safeSelf(); }', { aliases: ['set.js'], dependencies: ['safe-self.fn'] }),
+    e('trusted-set-constant.js', 'function trustedSetConstant() {}', { requiresTrust: true }),
+    e('prevent-clipboard-write.js', 'function preventClipboardWrite() {}', { requiresTrust: true }),
+    e('remove-class.js', 'function removeClass() {}', { world: 'ISOLATED' }),
+    e('talks-to-extension.js', 'function x() { vAPI.messaging.send(); }'),
+    e('needs-it.js', 'function y() {}', { dependencies: ['talks-to-extension.js'] }),
+    e('needs-nothing-there.js', 'function z() {}', { dependencies: ['gone.fn'] }),
+    e('arrow.js', '(a) => a'),
+  ]);
+  const by = Object.fromEntries(out.resources.map((r) => [r.name, r]));
+  assert.deepStrictEqual(by['set-constant.js'].kind, 'template', 'a scriptlet is a template: callable, never a redirect body');
+  assert.deepStrictEqual(by['set-constant.js'].aliases, ['set.js']);
+  assert.deepStrictEqual(by['set-constant.js'].dependencies, ['safe-self.fn']);
+  assert.strictEqual(Buffer.from(by['set-constant.js'].content, 'base64').toString(), 'function setConstant(a, b) { safeSelf(); }');
+  assert.strictEqual(by['set-constant.js'].permission, undefined, 'an ordinary scriptlet needs no permission');
+  assert.deepStrictEqual(by['safe-self.fn'].kind, { mime: 'fn/javascript' }, 'a helper is fn/javascript');
+  assert.deepStrictEqual(by['jsonpath.fn'].kind, { mime: 'fn/javascript' }, 'a class helper is kept as it is');
+  assert.strictEqual(by['trusted-set-constant.js'].permission, 1);
+  assert.strictEqual(by['prevent-clipboard-write.js'].permission, 1, 'trust comes from requiresTrust, not the name');
+  assert.deepStrictEqual(out.trusted.sort(), ['prevent-clipboard-write.js', 'trusted-set-constant.js']);
+  assert(by['remove-class.js'] && out.isolated.includes('remove-class.js'), "uBO's isolated-world scriptlets run in the page's world");
+  assert.deepStrictEqual(out.skipped.map((s) => s.name).sort(), ['arrow.js', 'needs-it.js', 'needs-nothing-there.js', 'talks-to-extension.js']);
+  assert(!by['arrow.js'] && !by['talks-to-extension.js'] && !by['needs-it.js'], 'skipped ones are not written');
+});
+
 check('Kotlin unit tests exist for the pure files', () => {
   for (const t of ['BlocklistTest', 'FoundClassifierTest', 'LocalHostTest']) {
     assert(fs.existsSync(path.join(ROOT, `${ENGINE}/android/src/test/java/com/maglev/engine/browser/${t}.kt`)), t);

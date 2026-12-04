@@ -49,9 +49,10 @@ rows.push({ name: 'adblock-rust', version: adblock, license: 'MPL-2.0', url: 'ht
 rows.push({ name: 'EasyList and EasyPrivacy', version: 'daily', license: 'GPL-3.0-or-later', url: 'https://easylist.to/' });
 rows.push({ name: "uBlock Origin's filter lists", version: 'daily', license: 'GPL-3.0', url: 'https://github.com/uBlockOrigin/uAssets' });
 // The redirect resources and scriptlets the APK carries (scripts/build-filter-resources.js, pinned in
-// scripts/filter-resources.lock.json): uBlock Origin's web accessible resources (GPL-3.0) and Brave's adblock-resources (MPL-2.0).
+// scripts/filter-resources.lock.json): uBlock Origin's scriptlets and web accessible resources (GPL-3.0) and Brave's
+// adblock-resources (MPL-2.0).
 const resLock = JSON.parse(fs.readFileSync(path.join(root, 'scripts/filter-resources.lock.json'), 'utf8'));
-rows.push({ name: "uBlock Origin's redirect resources", version: resLock.ubo.tag, license: 'GPL-3.0', url: 'https://github.com/gorhill/uBlock' });
+rows.push({ name: "uBlock Origin's scriptlets and redirect resources", version: resLock.ubo.tag, license: 'GPL-3.0', url: 'https://github.com/gorhill/uBlock' });
 rows.push({ name: 'adblock-resources (Brave)', version: resLock.brave.commit.slice(0, 7), license: 'MPL-2.0', url: 'https://github.com/brave/adblock-resources' });
 rows.push({ name: 'StevenBlack hosts', version: 'daily', license: 'MIT', url: 'https://github.com/StevenBlack/hosts' });
 // LAME is compiled into the native library through the `mp3lame-sys` crate (pinned in native/maglev-core/Cargo.toml, which

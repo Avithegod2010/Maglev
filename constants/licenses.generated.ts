@@ -49,5 +49,5 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "react-native-worklets", version: "0.13.1", license: "MIT", url: "https://github.com/software-mansion/react-native-reanimated/tree/HEAD/packages/react-native-worklets" },
   { name: "StevenBlack hosts", version: "daily", license: "MIT", url: "https://github.com/StevenBlack/hosts" },
   { name: "uBlock Origin's filter lists", version: "daily", license: "GPL-3.0", url: "https://github.com/uBlockOrigin/uAssets" },
-  { name: "uBlock Origin's redirect resources", version: "1.77.4", license: "GPL-3.0", url: "https://github.com/gorhill/uBlock" },
+  { name: "uBlock Origin's scriptlets and redirect resources", version: "1.77.4", license: "GPL-3.0", url: "https://github.com/gorhill/uBlock" },
 ];
