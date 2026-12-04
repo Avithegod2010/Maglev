@@ -47,6 +47,9 @@ object FilterStore {
     private const val MAX_TRIES = 2
     /** A list may add or remove at most this share of its rules in one update (more as its copy ages)... */
     private const val CHANGE_CAP = 0.05
+
+    /** The share of unreadable lines a catalog list's first download may have. */
+    private const val FIRST_CATALOG_UNREADABLE = 0.25
     /** ...unless its own host has served such a change for this long. */
     private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
     private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -988,7 +991,11 @@ object FilterStore {
         // unreadable lines is compared with the copy in use, not with a fixed 5%.
         val share = bad.toDouble() / (rules + bad).coerceAtLeast(1)
         val oldShare = old?.let { it.bad.toDouble() / (it.rules + it.bad).coerceAtLeast(1) } ?: 0.0
-        if (share > maxOf(0.05, oldShare + 0.05)) {
+        // A catalog list's first download has no copy to compare with. uBlock Origin's URL tracking list alone has 6.7%
+        // lines this engine can't read (`$removeparam` with no value, regex values) and its privacy list 15.7%, yet both
+        // are sound, so that first copy gets a wider allowance; later copies are held to the one in use.
+        val firstCatalog = old == null && list.pinnedFirst
+        if (share > (if (firstCatalog) FIRST_CATALOG_UNREADABLE else maxOf(0.05, oldShare + 0.05))) {
             Log.w(TAG, "${list.id}: refused, ${"%.1f".format(share * 100)}% unreadable lines")
             return Checked.Refused
         }

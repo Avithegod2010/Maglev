@@ -156,11 +156,15 @@ export function startFilters(): () => void {
 export const catalogFeed: FeedFetch = limitedFeed(((url, init) => fetch(url, init as RequestInit)) as FeedFetch);
 
 /**
- * Update now. The catalog of lists refreshes at the same time as the lists (a failure there leaves the copy in use and
- * never fails the update). Resolves with the result native reports, or the failure.
+ * Update now. The catalog of lists refreshes after the lists, and only when the update was allowed to start (a failure
+ * there leaves the copy in use and never fails the update). Resolves with the result native reports, or the failure.
  */
 export async function updateFiltersNow(): Promise<FilterResult<{ result: FilterUpdateResult }>> {
-  const [, res] = await Promise.all([refreshUboCatalog(catalogFeed).catch(() => false), filtersUpdateNow()]);
+  // The update asks native first: native holds the Wi-Fi-only and VPN-only rules, and when one forbids the request
+  // (BLOCKED) the catalog request must not go out either.
+  const res = await filtersUpdateNow();
+  if (!res.ok && res.code === 'BLOCKED') return res;
+  await refreshUboCatalog(catalogFeed).catch(() => false);
   return res;
 }
 

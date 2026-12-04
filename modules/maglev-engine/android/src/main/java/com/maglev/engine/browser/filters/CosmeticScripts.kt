@@ -277,14 +277,32 @@ object CosmeticScripts {
     try {
       if (typeof b.blockFrame === 'function') {
         var checkedFrames = new WeakMap();
+        // A frame this script hid keeps the inline display it had (and its priority) in data-maglev-hid, so a page that
+        // later points the frame at an allowed address, or drops its src, gets the frame back as the page had it.
         var collapseFrame = function (f) {
           var s = f.getAttribute('src');
-          if (!s || checkedFrames.get(f) === s) return;
+          if (checkedFrames.get(f) === s) return;
           checkedFrames.set(f, s);
+          var refused = false;
           try {
-            var u = String(new URL(s, document.baseURI));
-            if (/^https?:/i.test(u) && b.blockFrame(u)) f.style.setProperty('display', 'none', 'important');
+            if (s) {
+              var u = String(new URL(s, document.baseURI));
+              refused = /^https?:/i.test(u) && b.blockFrame(u);
+            }
           } catch (e) {}
+          var kept = f.getAttribute('data-maglev-hid');
+          if (refused) {
+            if (kept === null) {
+              f.setAttribute('data-maglev-hid', f.style.getPropertyValue('display') + '|' + f.style.getPropertyPriority('display'));
+              f.style.setProperty('display', 'none', 'important');
+            }
+          } else if (kept !== null) {
+            var cut = kept.lastIndexOf('|');
+            var was = kept.slice(0, cut);
+            f.removeAttribute('data-maglev-hid');
+            if (was) f.style.setProperty('display', was, kept.slice(cut + 1));
+            else f.style.removeProperty('display');
+          }
         };
         var sweepFrames = function (root) {
           if (root.nodeType !== 1) return;

@@ -415,8 +415,16 @@ function fakePage({ blockSocket = () => false, blockBeacon = () => false, blockF
   const element = (tag, attrs) => {
     const style = {};
     return {
-      nodeType: 1, localName: tag, style: { setProperty: (k, v, p) => { style[k] = `${v}${p ? ' !' + p : ''}`; }, got: style },
+      nodeType: 1, localName: tag,
+      style: {
+        setProperty: (k, v, p) => { style[k] = `${v}${p ? ' !' + p : ''}`; },
+        getPropertyValue: (k) => (style[k] || '').replace(/ !.*$/, ''),
+        getPropertyPriority: (k) => ((style[k] || '').includes(' !') ? (style[k] || '').split(' !')[1] : ''),
+        removeProperty: (k) => { delete style[k]; },
+        got: style,
+      },
       getAttribute: (k) => (k in attrs ? attrs[k] : null), querySelectorAll: () => [],
+      setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, attrs,
     };
   };
   const made = frames.map((f) => element(f.tag || 'iframe', { src: f.src }));
@@ -495,6 +503,25 @@ check('injected frame script: blocked iframes are hidden, existing ones swept, b
   const moved = p.element('iframe', { src: 'https://fine.test/' });
   p.log.observers[0].cb([{ type: 'attributes', addedNodes: [], target: moved }]);
   assert.strictEqual(moved.style.got.display, undefined);
+});
+
+check('injected frame script: a frame it hid is shown again, with the page\'s own display, once its src is allowed', () => {
+  const p = fakePage({ blockFrame: (u) => u === 'https://ads.test/frame' });
+  p.run('FRAMES');
+  const f = p.element('iframe', { src: 'https://ads.test/frame' });
+  f.style.setProperty('display', 'block');
+  p.log.observers[0].cb([{ type: 'childList', addedNodes: [f], target: null }]);
+  assert.strictEqual(f.style.got.display, 'none !important');
+  f.attrs.src = 'https://fine.test/';
+  p.log.observers[0].cb([{ type: 'attributes', addedNodes: [], target: f }]);
+  assert.strictEqual(f.style.got.display, 'block', 'the page\'s own value is back');
+  assert.strictEqual(f.attrs['data-maglev-hid'], undefined);
+  // A frame with no inline display of its own goes back to none set at all.
+  const g = p.element('iframe', { src: 'https://ads.test/frame' });
+  p.log.observers[0].cb([{ type: 'childList', addedNodes: [g], target: null }]);
+  delete g.attrs.src;
+  p.log.observers[0].cb([{ type: 'attributes', addedNodes: [], target: g }]);
+  assert.strictEqual(g.style.got.display, undefined);
 });
 
 check('injected scripts do nothing without the bridge methods', () => {
