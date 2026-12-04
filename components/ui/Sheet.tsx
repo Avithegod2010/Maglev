@@ -315,7 +315,6 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
                 showsVerticalScrollIndicator
-                persistentScrollbar
               >
                 {children}
               </ScrollView>
