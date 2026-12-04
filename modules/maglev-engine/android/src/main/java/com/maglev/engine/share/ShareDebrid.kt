@@ -31,7 +31,8 @@ object ShareDebrid {
      */
     fun routeFor(c: Context, addWithoutAsking: Boolean): Route {
         val accounts = DebridAccounts.accounts(c).filter { a -> DebridService.fromWire(a["service"] as? String ?: "") != null }
-        val connected = accounts.filter { it["connected"] == true }
+        // A Free TorBox account is refused every app call, so it is never a place to send to.
+        val connected = accounts.filter { it["connected"] == true && !(it["service"] == "torbox" && it["plan"] == "free") }
         if (connected.isEmpty()) return Route.Maglev
         val pref = QuickSharePrefs.debridDefault(c)
         val service = DebridService.fromWire(pref) ?: return Route.Maglev

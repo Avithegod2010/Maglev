@@ -10,7 +10,7 @@ import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
 import { DEBRID_NAMES, isExperimentalService } from '../../utils/debridCopy';
-import { DEBRID_SERVICES, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
+import { DEBRID_SERVICES, isFreeTorBox, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
 import { DebridChoiceLine } from '../../components/add/DebridChoice';
 import { debridOn } from '../../utils/debridAdd';
 
@@ -40,7 +40,8 @@ export default function DebridSettings() {
     const a = by(service);
     return a ? serviceSubtitle(a) : { text: loaded ? copy.notConnected : '', danger: false };
   };
-  const anyConnected = accounts.some((a) => a.connected);
+  const torboxAccount = by('torbox');
+  const torboxFree = !!torboxAccount && isFreeTorBox(torboxAccount);
   const signedOut = DEBRID_SERVICES.find((service) => {
     const a = by(service);
     return !!a?.connected && a.state === 'sign_in';
@@ -48,7 +49,11 @@ export default function DebridSettings() {
   const setDebrid = (patch: Partial<typeof d>) => updateSettings((prev) => ({ debrid: { ...prev.debrid, ...patch } }));
   const enabled = debridOn(d);
   // Where Add torrent starts: Direct, or a connected service.
-  const connectedServices = DEBRID_SERVICES.filter((service) => by(service)?.connected);
+  // A Free TorBox account can't be picked: Maglev can't use it, so Add torrent would never offer it.
+  const connectedServices = DEBRID_SERVICES.filter((service) => {
+    const a = by(service);
+    return !!a?.connected && !isFreeTorBox(a);
+  });
   const sheetSubs: Partial<Record<DebridService, string>> = {};
   for (const service of connectedServices) {
     const a = by(service);
@@ -99,11 +104,12 @@ export default function DebridSettings() {
               );
             })}
           </Card>
+          {torboxFree ? <Text style={s.muted}>{copy.torboxFreeNote}</Text> : null}
           {DEBRID_SERVICES.some(isExperimentalService) ? <Text style={s.muted}>{copy.experimentalNote}</Text> : null}
         </>
       ) : null}
 
-      {enabled && anyConnected ? (
+      {enabled && connectedServices.length > 0 ? (
         <>
           <SectionHeader title={copy.addingHeader} />
           <Card>

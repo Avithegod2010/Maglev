@@ -253,6 +253,7 @@ impl MaglevEngine {
             Polled::Expired => json!({ "state": "expired" }),
             Polled::Connected { key, account } => {
                 self.debrid.note_account(svc, &account.account_id);
+                self.debrid.note_plan(svc, account.plan);
                 let mut v = account_json(&account);
                 v["state"] = json!("connected");
                 v["key"] = json!(key);
@@ -269,7 +270,10 @@ impl MaglevEngine {
     /// A pasted key. Not saved here; the answer holds no key.
     pub fn debrid_check_key(&self, service: &str, key: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        Ok(account_json(&self.debrid_call(40, self.debrid_signin.check_key(svc, key))?))
+        let a = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
+        // The key is saved right after by the app; the plan it reported is what the next add is judged by.
+        self.debrid.note_plan(svc, a.plan);
+        Ok(account_json(&a))
     }
 
     /// The saved key's account, for the Settings page.
@@ -279,6 +283,7 @@ impl MaglevEngine {
         match self.run(Duration::from_secs(40), self.debrid.client().account(svc, &tok))? {
             Ok(a) => {
                 self.debrid.note_account(svc, &a.account_id);
+                self.debrid.note_plan(svc, a.plan);
                 Ok(account_json(&a))
             }
             Err(e) => {

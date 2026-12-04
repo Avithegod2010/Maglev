@@ -28,15 +28,15 @@ export const DEBRID_NAMES: Record<DebridService, string> = {
 };
 
 /**
- * Services built from their public docs only. Nobody on the team has an account to try them, so Settings and the
- * service list mark them Experimental. TorBox has been used with a real account.
+ * Every service is marked Experimental: each needs a paid plan with that service, and none has been proven across
+ * account types. TorBox's Free plan is refused every app call, which only a real account showed.
  */
-export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['alldebrid', 'realdebrid', 'offcloud']);
+export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'alldebrid', 'realdebrid', 'offcloud']);
 
 export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
 
 const CODES: ReadonlySet<string> = new Set<DebridCode>([
-  'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
+  'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_PLAN_NO_APPS', 'DEBRID_TOO_LARGE', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
   'DEBRID_FAILED', 'DEBRID_REFUSED', 'DEBRID_NETWORK_REFUSED', 'DEBRID_GONE', 'DEBRID_OTHER_ACCOUNT', 'DEBRID_UNKNOWN',
 ]);
 
@@ -44,8 +44,11 @@ export function isDebridCode(code: string): code is DebridCode {
   return CODES.has(code);
 }
 
-/** `vpnOnly`: the user's VPN only setting is on, which changes what a refused network should try. */
-export function debridErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean } = {}): DebridErrorCopy {
+/**
+ * `vpnOnly`: the user's VPN only setting is on, which changes what a refused network should try. `freePlan`: the
+ * service's account is on its Free plan, which is when the size cap is worth naming.
+ */
+export function debridErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean; freePlan?: boolean } = {}): DebridErrorCopy {
   const n = DEBRID_NAMES[service];
   const c: DebridCode = isDebridCode(code) ? code : 'DEBRID_UNKNOWN';
   switch (c) {
@@ -61,6 +64,20 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
       return { title: `${n} has closed this account`, body: 'Disconnect it, or download it directly instead.', actions: ['disconnect', 'downloadWithMaglev'] };
     case 'DEBRID_PLAN':
       return { title: `Your ${n} plan doesn't allow this`, body: 'Download it directly instead.', actions: ['downloadWithMaglev', 'remove'] };
+    case 'DEBRID_PLAN_NO_APPS':
+      return {
+        title: `Your ${n} plan can't be used from apps`,
+        body: `Download it directly, or switch to a paid ${n} plan.`,
+        actions: ['downloadWithMaglev', 'remove'],
+      };
+    case 'DEBRID_TOO_LARGE':
+      return {
+        title: `Too big for your ${n} plan`,
+        body: opts.freePlan
+          ? `${n} Free accounts take torrents up to 10 GB. Download it directly, or use a paid ${n} plan.`
+          : `This torrent is over your ${n} plan's size limit. Download it directly instead.`,
+        actions: ['downloadWithMaglev', 'remove'],
+      };
     case 'DEBRID_LIMIT':
       return {
         title: `Your ${n} account is full`,

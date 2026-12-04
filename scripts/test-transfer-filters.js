@@ -92,6 +92,7 @@ async function main() {
   check('downloading shows time left, percent and the speed', flowing.lead === '3 min left' && flowing.pct === '25%' && flowing.slot === 'speed' && /via TorBox/.test(flowing.amount));
   check('sign_in and limit read from the table', st(job('x', 'sign_in')).lead === 'Sign in to TorBox again' && st(job('x', 'limit')).lead === 'Your TorBox account is full');
   check('failed reads the error code', st(job('x', 'failed', { error: { code: 'DEBRID_PLAN', message: '' } })).lead === "Your TorBox plan doesn't allow this");
+  check('a TorBox plan that apps cannot use has its own title, and the size cap its own', st(job('x', 'failed', { error: { code: 'DEBRID_PLAN_NO_APPS', message: '' } })).lead === "Your TorBox plan can't be used from apps" && st(job('x', 'failed', { error: { code: 'DEBRID_TOO_LARGE', message: '' } })).lead === 'Too big for your TorBox plan');
   check('a busy service says when it tries again', st(job('x', 'cloud', { error: { code: 'DEBRID_UNAVAILABLE', message: '' }, retryAtMs: 120_000 })).lead === "TorBox isn't answering. Trying again in 2 min.");
   check('done says Downloaded', st(job('x', 'done')).lead === 'Downloaded');
   check('the line never pulses or trails dots', ['checking', 'adding', 'cloud', 'ready', 'removing'].every((p) => !/…|\.\.\./.test(st(job('x', p)).text)));
@@ -104,6 +105,7 @@ async function main() {
   check('downloading offers pause, then resume once every file is paused', acts(job('x', 'downloading'), [kid('1', 'x')]) === 'pause,remove' && acts(job('x', 'downloading'), [kid('1', 'x', { state: 'paused' })]) === 'resume,remove');
   check('sign_in offers sign in and maglev', acts(job('x', 'sign_in')).startsWith('signIn,maglev'));
   check('a gone torrent offers send again', acts(job('x', 'failed', { error: { code: 'DEBRID_GONE', message: '' } })) === 'resend,maglev,remove');
+  check('both new plan errors still offer Download directly', ['DEBRID_PLAN_NO_APPS', 'DEBRID_TOO_LARGE'].every((c) => acts(job('x', 'failed', { error: { code: c, message: '' } })) === 'maglev,remove'));
   check('a bad magnet only offers remove', acts(job('x', 'failed', { error: { code: 'INVALID_SOURCE', message: '' } })) === 'remove');
   check('done offers open and share for one file, Open folder for several, then remove', acts(job('x', 'done'), [kid('1', 'x', { state: 'finished' })]) === 'open,share,remove' && acts(job('x', 'done'), [kid('1', 'x', { state: 'finished' }), kid('2', 'x', { state: 'finished' })]) === 'openFolder,remove');
   const btn = (j, kids = []) => m.debridRowButton({ job: j, children: kids })?.kind ?? null;
@@ -114,6 +116,9 @@ async function main() {
   const dc = await import('../utils/debridCopy.ts');
   check('the Remove note says whether the service keeps its copy', dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: false }) === 'It stays on TorBox, because it was there before you sent it.' && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud', addedByMaglev: true }) === "It's also removed from TorBox." && dc.debridRemoveNote({ service: 'torbox', phase: 'cloud' }) === null);
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
+  check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
+  check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
+  check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud'].every((s) => dc.isExperimentalService(s)));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
 
