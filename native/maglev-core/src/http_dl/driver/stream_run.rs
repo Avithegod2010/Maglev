@@ -20,7 +20,7 @@ use crate::http_dl::redirect::SendError;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
 use crate::http_dl::stream::{
-    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_IN_FLIGHT, MAX_SEGMENT_BYTES,
+    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_SEGMENT_BYTES,
 };
 
 const TS_PACKET_LEN: usize = 188;
@@ -104,7 +104,7 @@ fn end_of_fail(f: FetchFail) -> TrackEnd {
 }
 
 /// The segments being fetched. Dropping it cancels them.
-struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>);
+struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>, VecDeque<u64>);
 
 impl Drop for Window {
     fn drop(&mut self) {
@@ -634,7 +634,7 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to `MAX_IN_FLIGHT` segments at once, written strictly in order.
+    /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
@@ -697,8 +697,12 @@ impl Downloads {
             };
         }
 
+        let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
         let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new());
+        let mut window = Window(VecDeque::new(), VecDeque::new());
+        let mut biggest_seen: u64 = 0;
+        // The estimates above only decide how many requests to open; this counts the real bytes of every body.
+        let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
         let started = Instant::now();
         let start_bytes = runs[ti].bytes;
@@ -712,12 +716,21 @@ impl Downloads {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
-            while window.0.len() < MAX_IN_FLIGHT && next < total {
+            while next < total {
+                let weight = stream::segment_weight(items[next].range, biggest_seen);
+                let flying: Vec<u64> = window.1.iter().copied().collect();
+                if !stream::may_start(&flying, weight, chunks) {
+                    break;
+                }
                 let seg = items[next].clone();
                 let cx = c.ctx.clone();
-                window.0.push_back(
-                    self.handle.spawn(async move { fetch::fetch_vec(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES).await }),
-                );
+                let b = budget.clone();
+                let seq = next;
+                b.open(seq, seg.range.map(|(_, len)| len));
+                window.1.push_back(weight);
+                window.0.push_back(self.handle.spawn(async move {
+                    fetch::fetch_segment(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES, &b, seq).await
+                }));
                 next += 1;
             }
             let Some(front) = window.0.front_mut() else { break };
@@ -725,6 +738,7 @@ impl Downloads {
             let joined = match waited {
                 Ok(j) => {
                     window.0.pop_front();
+                    window.1.pop_front();
                     j
                 }
                 Err(_) => {
@@ -741,6 +755,7 @@ impl Downloads {
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
+            biggest_seen = biggest_seen.max(bytes.len() as u64);
 
             // Decrypt (HLS AES-128). The key is fetched once per link and kept in memory only.
             let idx = runs[ti].done;
@@ -794,6 +809,9 @@ impl Downloads {
             }
             runs[ti].bytes += len;
             runs[ti].done += 1;
+            // Written: its memory goes back to the segments waiting behind it.
+            drop(data);
+            budget.release(idx);
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
@@ -910,6 +928,7 @@ mod tests {
                 audio_id: None,
                 segments_done: 9,
                 segments_total: 9,
+                chunks: 6,
             }),
             ..DlRecord::default()
         }

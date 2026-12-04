@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -46,6 +46,26 @@ export default function ChooseVideosScreen() {
 }
 
 // ---------- Picker ----------
+
+// A row's picture. A link that fails is remembered here, in the row, so one bad picture never re-renders the list; the
+// plain block stays while it loads, when there is no link, and after an error.
+const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | null; style: object }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!uri || failed === uri) return <View style={style} importantForAccessibility="no" accessibilityElementsHidden />;
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      resizeMode="cover"
+      // Android decodes at full size by default; resize keeps a big source from filling memory across many rows.
+      resizeMethod="resize"
+      onError={() => setFailed(uri)}
+      accessibilityIgnoresInvertColors
+      importantForAccessibility="no"
+      accessibilityElementsHidden
+    />
+  );
+});
 
 function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const { colors } = useTheme();
@@ -236,7 +256,11 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     startingRef.current = true;
     setStarting(true);
     setStartError('');
-    const list = entries.filter((e) => picked.has(e.url)).map((e) => ({ id: e.id, title: e.title, url: e.url }));
+    // One add takes at most `addLimit` videos; the screen says so before the tap (`capNote`).
+    const list = entries
+      .filter((e) => picked.has(e.url))
+      .slice(0, C.addLimit)
+      .map((e) => ({ id: e.id, title: e.title, url: e.url }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
@@ -338,14 +362,17 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
             <View style={styles.row}>
               <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={`${index + 1}. ${item.title}`} />
               <Pressable
-                style={styles.rowText}
+                style={styles.rowPress}
                 onPress={() => toggle(item, !on)}
                 disabled={item.unavailable}
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-                {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
+                <RowThumb uri={item.thumbnail} style={styles.thumb} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
+                  {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
+                </View>
               </Pressable>
             </View>
           );
@@ -365,9 +392,10 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
             {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
           </>
         ) : null}
+        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
         <Button
-          label={count === 0 ? C.pickAtLeastOne : C.download(count)}
+          label={count === 0 ? C.pickAtLeastOne : C.download(Math.min(count, C.addLimit))}
           size="lg"
           fullWidth
           loading={starting}
@@ -484,7 +512,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
   const retry = async () => {
     if (!queue || busy) return;
-    const again = retryableEntries(queue.entries).map((e) => ({ id: e.id, title: e.title, url: e.url }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
@@ -528,7 +556,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const added = addedCount(queue.entries);
   const needAccount = needAccountCount(queue);
   const stoppedLine = listStoppedLine(queue);
-  const retryable = retryableEntries(queue.entries).length;
+  const retryable = retryableEntries(queue.entries, queue.state).length;
   const headline = running
     ? C.adding(Math.min(queue.done + 1, queue.total), queue.total)
     : queue.state === 'full'
@@ -584,7 +612,9 @@ const makeStyles = (c: ThemeColors) =>
     count: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, minHeight: touch.min },
-    rowText: { flex: 1, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min, justifyContent: 'center' },
+    rowPress: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min },
+    rowText: { flex: 1, justifyContent: 'center' },
+    thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     rowTitle: { ...type.mono, fontSize: type.size.md, color: c.text },
     rowMuted: { color: c.textMuted },
     rowMeta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },

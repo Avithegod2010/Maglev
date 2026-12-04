@@ -59,4 +59,21 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     note: 'Plus many smaller improvements and fixes. Read the release notes to see everything.',
     notesLabel: 'See everything new',
   },
+  '1.4': {
+    title: 'A new ad blocker, and debrid',
+    body: "Maglev's browser blocks ads like the best blockers do, and torrents can download through TorBox:",
+    icon: 'shield',
+    tryRoute: '/settings/browser-blocklists',
+    tryLabel: 'See filter lists',
+    experimental: true,
+    points: [
+      "Built on Brave's blocking engine, with uBlock Origin's lists",
+      'Hides leftover ad boxes and fixes sites that fight blockers',
+      'Download torrents through TorBox, a debrid service',
+      'Pictures on every video in a playlist',
+      'More tips in Settings › Tips',
+    ],
+    note: "Debrid is experimental and needs a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services.",
+    notesLabel: 'See everything new',
+  },
 };

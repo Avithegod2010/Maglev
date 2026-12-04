@@ -81,7 +81,7 @@ export interface BandwidthSettings {
   uploadPreset: SpeedPreset;
   maxActiveDownloads: number;
   maxActiveUploads: number;
-  maxConnectionsPerTorrent: number; // default 40
+  maxConnectionsPerTorrent: number; // default 60 (40 before schema 4)
   globalPeerCeiling: number;
   seedingRatioLimit: SeedingRatioLimit;
   seedingDurationLimitSeconds: SeedingDurationLimit;
@@ -152,6 +152,28 @@ export interface SubtitleSettings {
   autoNewVideos: boolean;
 }
 
+/** What Maglev does with a torrent the debrid service doesn't have yet. Sent to Rust as `debrid_not_cached`. */
+export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
+
+/** The "Default for new torrents" setting. `maglev` is the stored word for Direct: it is also what Kotlin and old backups hold. */
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+
+/** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
+export interface DebridSettings {
+  /**
+   * The "Use debrid" switch. Off hides every debrid choice (Add torrent, Quick Share, Search act as direct) while jobs
+   * already running stay visible. `null` means not decided yet: a build before the switch existed may already have an
+   * account connected, so the app sets it once it has read the accounts. Until then it counts as off.
+   */
+  enabled: boolean | null;
+  /** Where Add torrent starts: `maglev`, or a connected service. UI and Quick Share only. */
+  downloadWith: DebridDownloadWith;
+  /** `ask`: stop and ask. `fetch`: have the service fetch it. `maglev`: download it with Maglev instead. */
+  notCached: DebridNotCached;
+  /** Take the finished torrent off the service once its files are saved. Only for a copy Maglev added. */
+  removeDone: boolean;
+}
+
 export type DownloadFolderMode = 'direct' | 'staging';
 
 export interface DownloadFolder {
@@ -161,7 +183,7 @@ export interface DownloadFolder {
 }
 
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const SETTINGS_SCHEMA_VERSION = 4;
 
 export interface MaglevSettings {
   /** True once the first-run onboarding has been completed. */
@@ -175,6 +197,7 @@ export interface MaglevSettings {
   power: PowerSettings;
   /** UI only. */
   subtitles: SubtitleSettings;
+  debrid: DebridSettings;
 }
 
 export const SPEED_PRESET_MAP: Record<SpeedPreset, number> = {
@@ -216,7 +239,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     uploadPreset: 'UNLIMITED',
     maxActiveDownloads: 3,
     maxActiveUploads: 3,
-    maxConnectionsPerTorrent: 40,
+    maxConnectionsPerTorrent: 60,
     globalPeerCeiling: 200,
     seedingRatioLimit: 1.5,
     seedingDurationLimitSeconds: 21600, // 6 hours
@@ -268,6 +291,12 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     sourceEnabled: {},
     privacyAck: false,
     autoNewVideos: false,
+  },
+  debrid: {
+    enabled: null,
+    downloadWith: 'maglev',
+    notCached: 'ask',
+    removeDone: true,
   },
 };
 

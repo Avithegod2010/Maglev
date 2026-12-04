@@ -64,11 +64,11 @@
     {
       "id": "transfers",
       "title": "Files and torrents in one list",
-      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 8 connections, and pause, resume and auto-retry survive an app or phone restart.",
+      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 32 connections, and pause, resume and auto-retry survive an app or phone restart.",
       "specs": [
         "One + button to paste a link, pick a .torrent file, search or open the browser",
         "Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first",
-        "Multi-part link downloads (1 to 8 parts), stepping down automatically when a server limits connections",
+        "Multi-part link downloads (1 to 32 parts), stepping down automatically when a server limits connections",
         "Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule",
         "Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish",
         "Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting",
@@ -367,7 +367,8 @@
         "heading": "Torrents",
         "body": [
           "BitTorrent connects your phone to other people sharing the same file. Those peers, the trackers and the DHT network can see your IP address and which torrent you are downloading or sharing. Every torrent app works this way.",
-          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected."
+          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected.",
+          "Debrid services are off until you turn one on in Settings → Debrid services. Then a torrent you send to your TorBox, AllDebrid, Real-Debrid or Offcloud account goes to that service, which downloads it and sees the torrent and your account. Maglev then saves the files from the service, so the peers see the service's address, not yours."
         ]
       },
       {

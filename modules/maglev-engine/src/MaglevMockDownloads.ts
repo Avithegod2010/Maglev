@@ -151,13 +151,27 @@ export class MockDownloads {
         sessionBytes: i.sessionBytes ?? 0,
         bytesWifi: i.bytesWifi ?? 0,
         bytesMobile: i.bytesMobile ?? 0,
+        ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null, secretLink: true } : {}),
       }));
+  }
+
+  /** Marks a download as one file of a debrid job (the mock's stand-in for Rust's `debrid_job_id` and `file_key`). */
+  tagForDebrid(id: string, jobId: string, fileKey: string): void {
+    const i = this.items.get(id);
+    if (i) {
+      i.debridJobId = jobId;
+      i.fileKey = fileKey;
+    }
+  }
+
+  stateOf(id: string): DownloadSnapshot['state'] | null {
+    return this.items.get(id)?.state ?? null;
   }
 
   private checkOptions(options: DownloadOptions | undefined): EngineResult<any> | null {
     const o = options ?? {};
-    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 8)) {
-      return fail('INVALID_ARGUMENT', 'Use 1 to 8 connections');
+    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 32)) {
+      return fail('INVALID_ARGUMENT', 'Use 1 to 32 connections');
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");

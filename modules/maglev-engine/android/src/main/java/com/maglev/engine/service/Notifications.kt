@@ -363,6 +363,8 @@ object Notifications {
     const val ID_SD_REMOVED = 4105
     const val ID_CONTINUE = 4106
     const val ID_NEEDS_LINK = 4107
+    /** The debrid wait worker while it holds a round or its downloads in the foreground. */
+    const val ID_DEBRID_WORK = 4108
     const val GROUP_ERRORS = "maglev_errors"
     const val ID_ERRORS_SUMMARY = 4998
 
@@ -452,6 +454,32 @@ object Notifications {
         }
     }
 
+    /**
+     * Notification id of a debrid job's stop, stable per job so it updates in place and can be cleared. Its own band,
+     * far above the others (the fixed 4xxx ids and the hashed ones from 5000 up to 8000 + 0xFFFF), so a debrid alert
+     * never replaces a finished download, a feed match, a torrent error, a watch or a video-site notice.
+     */
+    fun debridId(jobId: String): Int = DEBRID_ID_BASE + (jobId.hashCode() and 0xFFFF)
+    private const val DEBRID_ID_BASE = 0x0100_0000
+
+    /**
+     * "TorBox: {name}" with the status line, when a debrid job stops and needs you (choose files, account full, signed
+     * out, couldn't fetch). Same channel as the other alerts. Tap opens the job's page.
+     */
+    fun notifyDebridStopped(context: Context, jobId: String, title: String, text: String): Boolean =
+        post(
+            context, debridId(jobId),
+            NotificationCompat.Builder(context, CH_COMPLETED)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setContentIntent(contentIntent(context, route = "debrid/" + Uri.encode(jobId)))
+                .build(),
+        )
+
     fun cancel(context: Context, id: Int) {
         try {
             NotificationManagerCompat.from(context).cancel(id)
@@ -459,15 +487,24 @@ object Notifications {
         }
     }
 
-    fun update(context: Context, notification: Notification) = post(context, ID_ONGOING, notification)
+    fun update(context: Context, notification: Notification) {
+        post(context, ID_ONGOING, notification)
+    }
 
-    private fun post(context: Context, id: Int, n: Notification) {
-        try {
+    /** True when the notification was handed to the system (notifications allowed, permission granted). */
+    private fun post(context: Context, id: Int, n: Notification): Boolean {
+        return try {
             ensureChannels(context)
             val nm = NotificationManagerCompat.from(context)
-            if (nm.areNotificationsEnabled()) nm.notify(id, n)
+            if (nm.areNotificationsEnabled()) {
+                nm.notify(id, n)
+                true
+            } else {
+                false
+            }
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted
+            false
         }
     }
 }

@@ -10,6 +10,8 @@ import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reas
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
 import { audioCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { debridRowCopy } from './debridCopy.ts';
+import type { DebridService } from 'maglev-engine';
 
 export type DownloadTone = 'muted' | 'accent' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -264,7 +266,14 @@ export function downloadStatus(
   d: DownloadSnapshot,
   etaLabel?: string,
   ctx: BlockContext = {},
-  opts: { speedHold?: boolean; shortAmount?: boolean | ((fullChars: number) => boolean); quietMs?: number; rootName?: string } = {},
+  opts: {
+    speedHold?: boolean;
+    shortAmount?: boolean | ((fullChars: number) => boolean);
+    quietMs?: number;
+    rootName?: string;
+    /** The job that owns a debrid child: its service for "Getting a fresh link from TorBox", and the title of the stop when it stopped. */
+    debrid?: { service: DebridService; stoppedTitle?: string | null } | null;
+  } = {},
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
   const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
@@ -320,6 +329,8 @@ export function downloadStatus(
       }
       return d.size ? mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null, formatBytes(d.size), 'size') : mk(doneLead(d.activeSecs, d.finishedAt), 'accent', null);
     case 'needs_link':
+      // A debrid link is renewed by its job, so there is never a link to paste: the job's own words, or the job's stop.
+      if (d.debridJobId) return held(opts.debrid?.stoppedTitle || debridRowCopy.freshLink(opts.debrid?.service ?? null), opts.debrid?.stoppedTitle ? 'danger' : 'muted');
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
       return held(
         d.error?.code === 'AUTH_REQUIRED'
@@ -403,6 +414,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
+  if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
   if (d.state === 'needs_link' && d.error?.code === 'LINK_REFUSED') return offersFreshLink(d) ? VIDEO_SITES_UPDATE_TEXT : LINK_REFUSED_TEXT;
   if (d.state === 'error') {
@@ -427,6 +439,7 @@ const A = {
   open: { kind: 'open', icon: 'external', label: 'Open' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
+  debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
   pickFolder: { kind: 'pickFolder', icon: 'folder', label: 'Pick folder again' },
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
@@ -435,6 +448,8 @@ const A = {
 
 /** Every action that makes sense now, the most useful first. The card shows the first; the sheet shows all. */
 export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): DownloadAction[] {
+  // A debrid file never takes a pasted link: its job gets a fresh one from the service.
+  if (d.debridJobId && needsFreshDebridLink(d)) return [A.debridFresh];
   switch (d.state) {
     case 'downloading':
     case 'queued':
@@ -491,8 +506,14 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
   }
 }
 
-/** True when the sheet should ask for a new link (the link expired, or the site wants a sign-in again). */
+/** A debrid file whose link stopped working: waiting for one, or refused after the job gave up on it. */
+function needsFreshDebridLink(d: DownloadSnapshot): boolean {
+  return d.state === 'needs_link' || (d.state === 'error' && ['authRequired', 'linkRefused'].includes(errorKind(d.error?.code, d.error?.httpStatus)));
+}
+
+/** True when the sheet should ask for a new link (the link expired, or the site wants a sign-in again). A debrid file never does. */
 export function needsNewLink(d: DownloadSnapshot): boolean {
+  if (d.debridJobId) return false;
   return d.state === 'needs_link' || (d.state === 'error' && ['authRequired', 'linkRefused'].includes(errorKind(d.error?.code, d.error?.httpStatus)));
 }
 
@@ -577,6 +598,8 @@ export const SHARE_FAILED_TEXT = "Couldn't share this file.";
 
 /** What the page says when a tap copies the link. */
 export const LINK_COPIED_TEXT = 'Link copied';
+/** A debrid link belongs to the user's account and expires, so Source has nothing to copy. */
+export const LINK_PRIVATE_TEXT = 'This link is private to your account';
 /** The one-line hint under the progress card while a download that can't resume is running. */
 export const CANT_RESUME_HINT = "This server can't resume. Pausing starts over.";
 
@@ -604,6 +627,12 @@ export const whyCopy = {
   waitingTitle: 'Why it stopped',
   torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
   torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
+  /** Peers are known but none has answered yet. */
+  torrentNoneReached: (found: number) =>
+    `Maglev found ${found.toLocaleString('en-US')} ${found === 1 ? 'peer' : 'peers'} but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.`,
+  /** Peers are connected but none has sent anything yet. */
+  torrentConnectedNoData: (n: number) =>
+    `Connected to ${n} ${n === 1 ? 'peer' : 'peers'}, waiting for one to send data. Peers often make a newcomer wait a little.`,
   torrentWaiting: (quiet: string) => `No data for ${quiet}. The peers it had stopped sending. Maglev keeps looking.`,
   stopsWaiting: (limit: string) => ` After ${limit} with no one sharing, it stops waiting.`,
   /** A torrent that has no file list yet. */
@@ -681,6 +710,12 @@ export interface TorrentWhyInput {
   peerTimeoutMins: number;
 }
 
+/** After a minute with nobody reached, "connecting to them" is no longer the honest sentence. */
+const NONE_REACHED_AFTER_MS = 60_000;
+function quietLong(ms: number): boolean {
+  return ms >= NONE_REACHED_AFTER_MS;
+}
+
 /** The torrent page's block. */
 export function torrentWhy(i: TorrentWhyInput): WhyModel {
   const L = whyCopy.labels;
@@ -694,7 +729,14 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
     return {
       kind: 'connecting',
       title: whyCopy.connectingTitle,
-      sentence: i.peersTotal === 0 ? whyCopy.torrentNoPeers : whyCopy.torrentConnecting,
+      sentence:
+        i.peersTotal === 0
+          ? whyCopy.torrentNoPeers
+          : i.peersConnected > 0
+            ? whyCopy.torrentConnectedNoData(i.peersConnected)
+            : i.peersTotal != null && quietLong(i.quietMs)
+              ? whyCopy.torrentNoneReached(i.peersTotal)
+              : whyCopy.torrentConnecting,
       stats,
       askTrackers: true,
     };

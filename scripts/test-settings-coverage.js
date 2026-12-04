@@ -21,6 +21,8 @@ const ALLOW = {
   "feeds: Waiting to be added": "feed status, read-only",
   "updates: Updates": "info line shown when another app manages updates",
   "about: Release notes": "link to the What's new page, which is indexed there",
+  "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud)",
+  "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
   // Per-item or computed titles (no fixed text to look up).
   "about: updateCopy.available(version)": "status row built from the new version number",
   "updates: updateCopy.available((info?.version ?? newerManaged?.version) as string)": "status row built from the new version number",
@@ -32,6 +34,7 @@ const ALLOW = {
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
   "subtitle-languages: Name": "one row per language in the add list, indexed as 'All languages'",
   "network: name": "one row per saved Wi-Fi name",
+  "browser-blocklists: c.regions.count(regions.length)": "the Regions row that opens the regional lists, indexed as 'Regions'",
   "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
   "feeds: r.name || 'Untitled rule'": "one row per feed rule",
   "watch: w.paused ? `${w.query} · ${watchCopy.paused}` : w.query": "one row per watched title",
@@ -42,6 +45,7 @@ const ALLOW = {
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
   "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
+  "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };

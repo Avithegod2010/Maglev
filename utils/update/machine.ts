@@ -33,14 +33,14 @@ export type UpdateState =
   | { kind: 'waiting'; info: UpdateInfo }
   | { kind: 'waitingForWifi'; info: UpdateInfo }
   | { kind: 'downloading'; info: UpdateInfo; bytes: number; total: number }
-  | { kind: 'downloadFailed'; info: UpdateInfo; code: string }
+  | { kind: 'downloadFailed'; info: UpdateInfo; code: string; reason?: string }
   | { kind: 'ready'; info: UpdateInfo; path: string }
   | { kind: 'readyAsk'; info: UpdateInfo; path: string }
   | { kind: 'installing'; info: UpdateInfo; path: string; silent: boolean; retried: boolean }
   | { kind: 'needsPermission'; info: UpdateInfo; path: string; retried: boolean }
   | { kind: 'needsUser'; info: UpdateInfo; path: string }
   | { kind: 'done'; info: UpdateInfo }
-  | { kind: 'installFailed'; info: UpdateInfo; path: string; code: string }
+  | { kind: 'installFailed'; info: UpdateInfo; path: string; code: string; reason?: string }
   | { kind: 'skipped'; version: string }
   | { kind: 'managed'; by: ManagedBy }
   /** This copy is signed with another key than the releases, so Android would refuse every update over it. Final. */
@@ -69,7 +69,7 @@ export type UpdateEvent =
   /** Installing with no live Android session and no result: back to asking. */
   | { type: 'installStalled' }
   | { type: 'downloaded'; path: string }
-  | { type: 'downloadFailed'; code: string }
+  | { type: 'downloadFailed'; code: string; reason?: string }
   /** DownloadFailed returns to Available. */
   | { type: 'dismissFailure' }
   | { type: 'readyRoute'; mode: UpdateMode; safe: boolean }
@@ -78,7 +78,7 @@ export type UpdateEvent =
   | { type: 'installStatus'; status: 'started' | 'needs_permission' | 'needs_user' }
   | { type: 'permissionReturned' }
   | { type: 'installed' }
-  | { type: 'installFailed'; code: string }
+  | { type: 'installFailed'; code: string; reason?: string }
   | { type: 'skip' };
 
 export const initialState: UpdateState = { kind: 'idle' };
@@ -132,7 +132,7 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
     case 'downloaded':
       return s.kind === 'downloading' ? { kind: 'ready', info: s.info, path: e.path } : s;
     case 'downloadFailed':
-      return s.kind === 'downloading' ? { kind: 'downloadFailed', info: s.info, code: e.code } : s;
+      return s.kind === 'downloading' ? { kind: 'downloadFailed', info: s.info, code: e.code, ...(e.reason ? { reason: e.reason } : {}) } : s;
     case 'dismissFailure':
       // A failure that dropped the find has nothing left to offer: back to Idle, where Check for updates shows.
       if ((s.kind === 'downloadFailed' || s.kind === 'installFailed') && dropsFind(s.code)) return { kind: 'idle' };
@@ -162,7 +162,7 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
     case 'installed':
       return s.kind === 'installing' || s.kind === 'needsUser' ? { kind: 'done', info: s.info } : s;
     case 'installFailed':
-      return s.kind === 'installing' || s.kind === 'needsUser' ? { kind: 'installFailed', info: s.info, path: s.path, code: e.code } : s;
+      return s.kind === 'installing' || s.kind === 'needsUser' ? { kind: 'installFailed', info: s.info, path: s.path, code: e.code, ...(e.reason ? { reason: e.reason } : {}) } : s;
     case 'skip': {
       const info = infoOf(s);
       // Every state whose card shows "Skip this version", so none of them is a dead end.

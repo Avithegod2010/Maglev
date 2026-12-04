@@ -32,6 +32,7 @@ import { TabSwitcher } from '../components/browser/TabSwitcher';
 import { AddressSwipe } from '../components/browser/AddressSwipe';
 import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
+import { BlockedPage } from '../components/browser/BlockedPage';
 import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
 import { isMainSignInTab, signInForTab, useTabs } from '../components/browser/useTabs';
@@ -169,10 +170,23 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const page = data.page;
   const hasPage = !!tab && !isBlank(tab);
   const view = useCallback((id?: string) => viewRefs.current.get(id ?? activeIdRef.current)?.current ?? null, []);
+  // "Blocking on this site" reloads the page once the new Allowed sites have reached the view, so the reload runs
+  // with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
+  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean } | null>(null);
+  useEffect(() => {
+    const r = reloadAfterSiteSwitch.current;
+    if (!r) return;
+    reloadAfterSiteSwitch.current = null;
+    if (r.exempt) view(r.id)?.setVisitExempt(false);
+    else view(r.id)?.reload();
+  }, [prefs.allowAdsHosts, view]);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [selection, setSelection] = useState<{ start: number; end: number } | undefined>(undefined);
+  // What the clipboard held when the bar opened. Read once per open, only on that tap, and never stored or logged.
+  const [copied, setCopied] = useState('');
+  const clipSeq = useRef(0);
   const fullUrlRef = useRef('');
   fullUrlRef.current = page?.url || tab?.url || '';
   // The address TextInput is mounted only while editing, so Android can never hand it focus on its own.
@@ -182,6 +196,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     setSelection({ start: 0, end: full.length });
     setEditing(true);
     setTimeout(() => setSelection(undefined), 100);
+    // Only an empty field or the page's own address offers the copied text; a caller that seeds other text does not.
+    setCopied('');
+    const mine = ++clipSeq.current;
+    if (full.trim() !== '' && full !== fullUrlRef.current) return;
+    void (async () => {
+      try {
+        if (!(await Clipboard.hasStringAsync())) return;
+        const clip = (await Clipboard.getStringAsync()).trim();
+        if (mine === clipSeq.current && clip && clip.length <= 2000 && clip !== fullUrlRef.current.trim()) setCopied(clip);
+      } catch {
+        // No clipboard access: show nothing.
+      }
+    })();
   }, []);
   // Editing ends only on Back, the Back arrow, submit, picking a row or a tab switch. Blur alone does not end it.
   const leaveEditing = useCallback(() => {
@@ -414,12 +441,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   const go = useCallback(
     (text: string) => {
-      const t = toBrowserUrl(text, prefs.searchEngine);
+      const t = toBrowserUrl(text, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst);
       if (t.kind === 'empty') return;
       if (t.kind === 'magnet') return toAddTorrent(t.uri);
       open(t.url);
     },
-    [prefs.searchEngine, open, toAddTorrent],
+    [prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, toAddTorrent],
   );
 
   // `url` opens in a new active tab (the active one when it is blank). It comes from a deep link or the card
@@ -433,7 +460,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const key = `${params.url}|${params.open ?? ''}`;
     if (key === handled.current) return;
     handled.current = key;
-    const t = toBrowserUrl(params.url, prefs.searchEngine);
+    const t = toBrowserUrl(params.url, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst);
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
     // The sign-in tab: its own tab for the site (never the blank one, never private), at the page the caller chose.
@@ -456,7 +483,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({
@@ -721,9 +748,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.page = e;
         if (e.loading) {
           d.crashed = false;
-          d.refused = null;
+          // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
+          // the view's own flag below instead of clearing here.
+          if (d.refused !== 'ssl') d.refused = null;
         }
-        skipRecord = d.crashed || d.refused != null;
+        if (e.sslRefused) d.refused = 'ssl';
+        else if (e.sslRefused === false && d.refused === 'ssl') d.refused = null;
+        // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
+        if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
+        // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
+        skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
           newDocument = true;
           d.lastUrl = e.url;
@@ -759,6 +793,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items)));
     },
     onBlockedCount: (id, e) => patch(id, (d) => void (d.blocked = e.page)),
+    onBlockedPage: (id, e) => patch(id, (d) => void (d.blockedPage = e)),
     onDownloadRequest: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
@@ -995,16 +1030,45 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     } else view()?.reload();
   };
 
+  // "Reload without blocking" for this visit only; the view ends it when the tab goes to another site.
+  const visitExempt = !!page?.visitExempt;
+  const setVisitExempt = (on: boolean) => {
+    haptic('select');
+    setMenuOpen(false);
+    view()?.setVisitExempt(on);
+  };
+
+  // The blocked page's ways out. Go back returns to the page before, or to the start page when there is none.
+  const blockedPage = data.blockedPage;
+  const leaveBlockedPage = () => {
+    haptic('tap');
+    const id = activeIdRef.current;
+    patch(id, (d) => void (d.blockedPage = null));
+    if (page?.canGoBack) view()?.goBack();
+    else tabs.update(id, { url: '', title: '' });
+  };
+  const openBlockedAnyway = () => {
+    if (!blockedPage) return;
+    haptic('tap');
+    patch(activeIdRef.current, (d) => void (d.blockedPage = null));
+    view()?.openAnyway(blockedPage.url);
+  };
+  const retryBlockedPage = () => {
+    haptic('tap');
+    patch(activeIdRef.current, (d) => void (d.blockedPage = null));
+    view()?.reload();
+  };
+
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
+    reloadAfterSiteSwitch.current = { id: activeIdRef.current, exempt: visitExempt };
     beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
     setMenuOpen(false);
     setSiteOpen(false);
     showNotice({ message: nowAllowed ? notices.browser.adsAllowed(key) : notices.browser.adsBlocked(key) }, 3000);
-    view()?.reload();
   };
 
   // The site's pop-up choice. A site is in at most one of the two lists.
@@ -1016,7 +1080,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // The Site settings row's live summary: "Ads blocked · Pop-ups: Ask · 3 blocked here".
   const blockedHereTotal = blocked + popupsBlockedHere;
   const siteSummary = [
-    prefs.adBlock ? (allowedHere ? pageMenuCopy.adsAllowed : pageMenuCopy.adsBlocked) : null,
+    prefs.adBlock ? (allowedHere || visitExempt ? pageMenuCopy.adsAllowed : pageMenuCopy.adsBlocked) : null,
     pageMenuCopy.popupsSummary(popupSiteMode === 'allow' ? 'Allow' : popupSiteMode === 'block' ? 'Block' : 'Ask'),
     blockedHereTotal > 0 ? pageMenuCopy.blockedHere(blockedHereTotal) : null,
   ]
@@ -1226,6 +1290,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
+                    globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
@@ -1265,7 +1330,23 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
               body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
               onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
             />
+          </View>
+        ) : null}
+        {blockedPage && hasPage ? (
+          <BlockedPage
+            url={blockedPage.url}
+            reason={blockedPage.reason}
+            list={blockedPage.list}
+            onGoBack={leaveBlockedPage}
+            onOpenAnyway={openBlockedAnyway}
+            onTryAgain={retryBlockedPage}
+          />
+        ) : null}
+        {visitExempt && hasPage && !blockedPage ? (
+          <View style={styles.visitNote}>
+            <Banner tone="neutral" title={pageMenuCopy.visitOff} actionLabel={pageMenuCopy.visitOn} onAction={() => setVisitExempt(false)} />
           </View>
         ) : null}
         {data.crashed ? (
@@ -1326,6 +1407,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             skip={page?.url || tab?.url || ''}
             pageTitle={page?.title}
             pageUrl={hasPage ? page?.url || tab?.url || '' : ''}
+            copied={copied}
             onPick={(u) => {
               haptic('tap');
               leaveEditing();
@@ -1446,9 +1528,17 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               title={pageMenuCopy.desktopSite}
               accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
             />
-            {pageHost ? (
+            {pageHost && isWebPage && prefs.adBlock && !allowedHere ? (
               <ListRow
                 icon="shield"
+                title={visitExempt ? pageMenuCopy.reloadWith : pageMenuCopy.reloadWithout}
+                subtitle={visitExempt ? pageMenuCopy.reloadWithLine : pageMenuCopy.reloadWithoutLine}
+                onPress={() => setVisitExempt(!visitExempt)}
+              />
+            ) : null}
+            {pageHost ? (
+              <ListRow
+                icon="lock"
                 title={pageMenuCopy.siteSettings}
                 subtitle={siteSummary}
                 onPress={() => {
@@ -1483,6 +1573,17 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             router.push('/settings/browser');
           }}
         />
+        {/* Opened on top of the tabs, the browser has no tab bar to leave by; in the Browser tab another tab does it. */}
+        {inTab ? null : (
+          <ListRow
+            icon="close"
+            title={pageMenuCopy.closeBrowser}
+            onPress={() => {
+              setMenuOpen(false);
+              leave();
+            }}
+          />
+        )}
       </Sheet>
 
       <SiteSettingsSheet
@@ -1584,6 +1685,8 @@ const makeStyles = (c: ThemeColors) =>
     body: { flex: 1 },
     web: { flex: 1 },
     floating: { position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md },
+    // "Blocking is off for this visit": above the Files button, which sits at the bottom right.
+    visitNote: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md + touch.min + spacing.sm },
     crashed: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, justifyContent: 'center' },
     // Floats over the page, bottom-right. The body already ends at the tab bar and the safe area, so 12 px from the edges is enough.
     overlay: {

@@ -496,7 +496,7 @@ contract('C-SEARCH-1', 'P1', 'Search engine files exist and the search contract 
 contract('C-W3-1', 'P1', 'File priority, reannounce, free space, Live Updates', () => {
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
-  const add = read('app/add-torrent.tsx') + read('components/add/SpaceStrip.tsx');
+  const add = read('app/add-torrent.tsx') + read('components/add/SelectionCard.tsx');
   const detail = read('app/torrent/[id].tsx') + read('components/detail/TorrentMoreSheet.tsx') + read('components/detail/PrioritySheet.tsx');
   const iface = read('app/settings/notifications.tsx');
   for (const m of ['setFilePriorities', 'reannounce', 'getFreeSpace', 'openLiveUpdateSettings']) {
@@ -528,7 +528,8 @@ contract('C-PORT-1', 'P1', 'A busy listening port falls back to a free port with
   assert(src.includes(msg), 'engine.rs holds the exact warning text');
   assert(/cfg\.listen_port\s*!=\s*0\s*&&\s*is_addr_in_use\(/.test(src), 'retry only when a fixed port was busy');
   assert(/free_port_config\(&cfg\)/.test(src) && /listen_port\s*=\s*0/.test(src), 'retry config sets listen_port = 0');
-  assert(/build_options\(&retry_cfg,/.test(src), 'the retry builds options from the retry config');
+  // `start` is the session-start closure; it calls build_options with the config it gets.
+  assert(/build_options\(&retry_cfg,/.test(src) || (/\bstart\(&retry_cfg,/.test(src) && /build_options\(c, &session_dir/.test(src)), 'the retry builds options from the retry config');
   assert(/busy_port_warning\(cfg\.listen_port\)/.test(src), 'the warning names the user port');
   assert(/Pick another port in Settings/.test(src), 'the old error stays for when the retry also fails');
   // The service usually starts the engine before JS (headless start at launch), so JS init takes the

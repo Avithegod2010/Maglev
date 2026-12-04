@@ -43,7 +43,7 @@ check('log file lives in cache/debug and replaces older ones', /File\(c\.cacheDi
 check('file holds version, device, Android, settings and 2,000 logcat lines',
   /info\.versionName/.test(log) && /Build\.MANUFACTURER/.test(log) && /Build\.MODEL/.test(log) && /Build\.VERSION\.SDK_INT/.test(log)
   && /MAX_LOGCAT_LINES = 2000/.test(log) && /"logcat", "-d", "-v", "threadtime", "--pid"/.test(log));
-check('size is capped near 2 MB and the text is redacted', /MAX_BYTES = 2 \* 1024 \* 1024/.test(log) && /capBytes\(DebugLogRedactor\.redact\(logcat\(\)\)/.test(log));
+check('size is capped near 2 MB and the text is redacted', /MAX_BYTES = 2 \* 1024 \* 1024/.test(log) && /capBytes\(DebugLogRedactor\.redact\(logcat\(\)(, secrets)?\)/.test(log));
 check('redactor covers query, Cookie, Authorization and sk- keys', /\\\?\[\^\\s"'<>\]\*/.test(log) && /Cookie/.test(log) && /Authorization/.test(log) && /sk-/.test(log));
 check('config secrets are removed by key name', /password\|passwd\|cookie\|api_\?key/.test(log));
 check('FileProvider has a cache-path for debug/', /<cache-path name="debug_log" path="debug\/" \/>/.test(paths));

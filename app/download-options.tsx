@@ -38,6 +38,7 @@ import {
   videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, type SoundQuality, type VideoSiteErrorDetails, type VideoSiteOption,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
+import { partsSegments } from '../utils/prefs/linkDownloads';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
 type Phase = 'ask' | 'reading' | 'open' | 'error';
@@ -449,7 +450,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
           : await startDownload(picked.video.url, {
               ...base,
-              ...(joined ? { parts: joined } : picked.extractAudio && !convertTo ? { extractAudio: true } : {}),
+              // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
+              ...(joined ? { parts: joined } : picked.extractAudio && !convertTo ? { extractAudio: true, ...partsSegments() } : partsSegments()),
               ...withMp3,
             });
       } finally {

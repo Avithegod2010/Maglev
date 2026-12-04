@@ -4,7 +4,7 @@
  * search index matches (utils/settingsIndex.ts).
  */
 import type { BrowserPrefs, PopupPolicy } from '../utils/prefs/browser';
-import type { SearchEngine } from '../utils/browserUrl';
+import type { CustomEngine, SearchEngine } from '../utils/browserUrl';
 
 export type HubSection = 'general' | 'startPage' | 'privacy' | 'blocking' | 'more';
 
@@ -15,6 +15,14 @@ export const searchEngineNames: Record<SearchEngine, string> = {
   brave: 'Brave',
 };
 
+/** The name shown for the selected engine: a preset's, or the saved name of a custom one. */
+export function engineName(id: string, customs: readonly CustomEngine[]): string {
+  // No runtime import of utils/browserUrl here: the settings checks load this file on its own.
+  const custom = customs.find((c) => `custom:${c.id}` === id);
+  if (custom) return custom.name;
+  return searchEngineNames[id as SearchEngine] ?? searchEngineNames.duckduckgo;
+}
+
 const popupShort: Record<PopupPolicy, string> = { ask: 'Ask', block: 'Block', allow: 'Allow' };
 
 export const browserSettingsCopy = {
@@ -24,7 +32,7 @@ export const browserSettingsCopy = {
     startPage: 'Start page',
     privacy: 'Privacy and site data',
     blocking: 'Ads and pop-ups',
-    blocklists: 'Block lists',
+    blocklists: 'Filter lists',
     extras: 'More',
   },
   /** Hub group headers, then the section headers on each screen. */
@@ -53,6 +61,8 @@ export const browserSettingsCopy = {
   privacy: {
     blockCookies: 'Block cookies from other sites',
     blockCookiesSubtitle: 'Stops other sites from following you across pages.',
+    gpc: 'Ask sites not to sell or share my data',
+    gpcSubtitle: 'Tells every site you visit, through Global Privacy Control. Sites that read it on their server only see it when you open an address yourself.',
   },
   advanced: {
     httpsFirst: 'Try https first',
@@ -62,6 +72,20 @@ export const browserSettingsCopy = {
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',
+    addEngine: 'Add search engine',
+    addEngineSubtitle: 'Use a site such as SearXNG or Kagi.',
+    editEngine: 'Edit search engine',
+    nameField: 'Name',
+    namePlaceholder: 'SearXNG',
+    addressField: 'Search address',
+    addressHelper: 'Use %s where the search words go, like https://example.com/search?q=%s',
+    save: 'Save',
+    full: (max: number) => `You can add up to ${max} search engines. Remove one to add another.`,
+    editLabel: (name: string) => `Edit ${name}`,
+    deleteLabel: (name: string) => `Delete ${name}`,
+    deleted: (name: string) => `Removed ${name}.`,
+    deletedFallback: (name: string) => `Removed ${name}. Searching with DuckDuckGo now.`,
+    undo: 'Undo',
   },
   startPage: {
     showFrequent: 'Show often visited sites',
@@ -72,13 +96,21 @@ export const browserSettingsCopy = {
     allHidden: { title: 'Start page is empty', body: 'Turn a section back on under Start page in Browser settings.' },
   },
   blocking: {
-    blocklists: 'Block lists',
-    blocklistsSubtitle: 'Where the ad and tracker lists come from, and when they were updated.',
-    adSites: 'Sites allowed to show ads',
+    adBlock: 'Ad blocking',
+    adBlockSubtitle: 'Blocks ads and trackers on the pages you open.',
+    blocklists: 'Filter lists',
+    blocklistsSubtitle: 'The lists of ads and trackers Maglev blocks.',
+    /** "7 lists on, updated 3 h ago". */
+    listsSummary: (n: number, when: string | null) => `${n} ${n === 1 ? 'list' : 'lists'} on${when ? `, updated ${when}` : ''}`,
+    offSummary: 'Off while Ad blocking is off',
+    adSites: 'Allowed sites',
+    adSitesCaption: 'Sites where "Blocking on this site" is off. Turn it off from a page\'s ⋮ menu, in Site settings. Remove a site to block on it again.',
+    sitesCount: (n: number) => (n === 0 ? 'None' : n === 1 ? '1 site' : `${n} sites`),
+    hint: "Turn blocking off for one site from the page's ⋮ menu.",
+    offHint: 'Pages load with ads and trackers. Lists still update, so they are ready when you turn it back on.',
   },
   blocklists: {
-    unavailable: "The block list isn't available in this build.",
-    addressesCaption: 'Lists load over https and merge into one. Press Refresh the list to fetch them.',
+    unavailable: "Filter lists aren't available in this build.",
   },
   media: {
     hideSmall: 'Hide small files in Find videos',
@@ -133,7 +165,7 @@ export const browserSettingsCopy = {
 export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
   const start = [p.showFrequentSites && 'Often visited sites', p.showBookmarksOnStart && 'Bookmarks'].filter(Boolean);
   return {
-    general: `${searchEngineNames[p.searchEngine]} · Text ${p.browserTextZoom}% · ${p.darkPages ? 'Dark pages on' : 'Dark pages off'}`,
+    general: `${engineName(p.searchEngine, p.customEngines)} · Text ${p.browserTextZoom}% · ${p.darkPages ? 'Dark pages on' : 'Dark pages off'}`,
     startPage: start.length ? start.join(' · ') : 'Nothing shown',
     privacy: `${p.privateBrowsing ? 'Private browsing on' : 'Private browsing off'} · ${p.saveHistory ? 'History saved' : 'History not saved'}`,
     blocking: `${p.adBlock ? 'Ads blocked' : 'Ads allowed'} · Pop-ups: ${popupShort[p.popupPolicy]}`,

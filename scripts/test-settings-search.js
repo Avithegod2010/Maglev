@@ -475,6 +475,7 @@ async function main() {
     "Hide from gallery",
     "Offer to download copied links",
     "Parts per download",
+    "Video stream chunks at once",
     "Retry failed downloads",
     "Keep trying",
     "Read the licence",

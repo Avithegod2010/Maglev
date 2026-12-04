@@ -27,10 +27,139 @@ use crate::error::{
 pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
 /// More segments than this in one track is refused.
 pub const MAX_SEGMENTS: usize = 20_000;
-/// Segments fetched at once; they are written strictly in order.
-pub const MAX_IN_FLIGHT: usize = 3;
+/// The most segments the Video stream chunks setting may ask for at once; they are written strictly in order.
+pub const MAX_IN_FLIGHT: usize = 12;
+/// Segments fetched at once when the setting was never changed.
+pub const DEFAULT_IN_FLIGHT: usize = 6;
 /// One segment is held in memory while it is fetched. A bigger one is refused (`STREAM_UNSUPPORTED`).
 pub const MAX_SEGMENT_BYTES: u64 = 48 * 1024 * 1024;
+/// Every in-flight segment is a whole `Vec` in memory (and a finished one waits there for the ones before it), so
+/// twelve at the 48 MiB cap would be 576 MiB. Each chunk of the count brings this much to the byte budget. A segment
+/// is usually 2 to 8 MiB (a joined pair's chunk is `PART_CHUNK`, 8 MiB), so 16 MiB per chunk leaves room for all of
+/// them at their usual size, and the default of six gets the 96 MiB this fetcher always had.
+pub const IN_FLIGHT_BYTES_PER_CHUNK: u64 = 16 * 1024 * 1024;
+/// The hard cap on the bytes of the segments being fetched together, whatever the count: twelve chunks get 192 MiB.
+/// That is the most one stream may hold, and it only fills when the segments are large: at 8 MiB each, twelve in
+/// flight weigh 96 MiB. The cap stays far under what the 48 MiB per-segment limit would allow (576 MiB).
+pub const MAX_IN_FLIGHT_BYTES: u64 = 192 * 1024 * 1024;
+
+/// The byte budget for `chunks` segments in flight.
+pub fn in_flight_bytes_cap(chunks: u32) -> u64 {
+    (u64::from(chunks.clamp(1, MAX_IN_FLIGHT as u32)) * IN_FLIGHT_BYTES_PER_CHUNK).min(MAX_IN_FLIGHT_BYTES)
+}
+/// What a segment of unannounced size is assumed to weigh until a real one has been seen in its track.
+pub const UNKNOWN_SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// How much memory a segment about to be fetched is expected to take: its announced range, else the biggest segment
+/// seen so far in the track (at least `UNKNOWN_SEGMENT_BYTES`). Only an estimate, used to decide how many requests to
+/// open; `ByteBudget` counts the real bodies and holds the cap.
+pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
+    match range {
+        Some((_, len)) => len.min(MAX_SEGMENT_BYTES),
+        None => biggest_seen.clamp(UNKNOWN_SEGMENT_BYTES, MAX_SEGMENT_BYTES),
+    }
+}
+
+/// True when another segment of `next` bytes may start beside the ones in flight (`weights`), with `chunks` the
+/// stream's setting (pulled into 1 to 12).
+pub fn may_start(weights: &[u64], next: u64, chunks: u32) -> bool {
+    if weights.is_empty() {
+        return true;
+    }
+    let chunks = chunks.clamp(1, MAX_IN_FLIGHT as u32);
+    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= in_flight_bytes_cap(chunks)
+}
+
+/// The bytes the segments of one track hold in memory, counted from what each body really is, not from estimates.
+///
+/// `may_start` decides from estimates how many requests to open, and an estimate can be wrong: a segment with no byte
+/// range is guessed at 8 MiB until one is seen, yet may be up to `MAX_SEGMENT_BYTES`. Before a body is read, its
+/// segment takes its whole size here (the size its range or `Content-Length` states, else the 48 MiB limit) and keeps
+/// it until it is written. A segment that would pass the cap waits, its connection open.
+///
+/// Segments are written strictly in order, so a waiting front segment could never be let through by the later ones
+/// it waits behind. The front never waits; instead, a later segment takes its bytes only if, for every earlier
+/// segment k, k's size plus what the segments after k hold stays within the cap. Whichever segment is front next
+/// then has room to finish, so the total never passes the cap (or one segment alone, when the cap is smaller than a
+/// segment may be) and the fetch never deadlocks.
+pub struct ByteBudget {
+    cap: u64,
+    segs: parking_lot::Mutex<std::collections::BTreeMap<usize, BudgetSeg>>,
+    freed: tokio::sync::Notify,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BudgetSeg {
+    /// Its size once known (a byte range, or the reply's `Content-Length`); unknown counts as `MAX_SEGMENT_BYTES`.
+    size: Option<u64>,
+    /// What it took; 0 until its body may be read.
+    held: u64,
+}
+
+impl BudgetSeg {
+    fn worst(&self) -> u64 {
+        if self.held > 0 {
+            self.held
+        } else {
+            self.size.unwrap_or(MAX_SEGMENT_BYTES)
+        }
+    }
+}
+
+impl ByteBudget {
+    pub fn new(cap: u64) -> ByteBudget {
+        ByteBudget { cap, segs: parking_lot::Mutex::new(Default::default()), freed: tokio::sync::Notify::new() }
+    }
+
+    /// Segment `seq` is about to be requested; `size` when its range states it. Segments are opened in order.
+    pub fn open(&self, seq: usize, size: Option<u64>) {
+        self.segs.lock().insert(seq, BudgetSeg { size, held: 0 });
+    }
+
+    /// Takes `bytes` for segment `seq` if the rule above allows it now.
+    pub fn try_take(&self, seq: usize, bytes: u64) -> bool {
+        let mut segs = self.segs.lock();
+        let ok = {
+            let earlier: Vec<(usize, u64)> = segs.range(..seq).map(|(k, s)| (*k, s.worst())).collect();
+            earlier.iter().all(|(k, worst)| {
+                let after: u64 = segs.range(k + 1..).filter(|(i, _)| **i != seq).map(|(_, s)| s.held).sum();
+                worst.saturating_add(after).saturating_add(bytes) <= self.cap
+            })
+        };
+        let seg = segs.entry(seq).or_default();
+        if ok {
+            seg.held = bytes;
+        } else {
+            // Known now: the earlier segments' checks use the real size instead of the worst case.
+            seg.size = Some(bytes);
+        }
+        ok
+    }
+
+    /// Waits until segment `seq` may hold `bytes`.
+    pub async fn take(&self, seq: usize, bytes: u64) {
+        loop {
+            let freed = self.freed.notified();
+            tokio::pin!(freed);
+            freed.as_mut().enable();
+            if self.try_take(seq, bytes) {
+                return;
+            }
+            freed.await;
+        }
+    }
+
+    /// Segment `seq` was written (or dropped): its bytes are free.
+    pub fn release(&self, seq: usize) {
+        self.segs.lock().remove(&seq);
+        self.freed.notify_waiters();
+    }
+
+    /// What the segments hold now.
+    pub fn held(&self) -> u64 {
+        self.segs.lock().values().map(|s| s.held).sum()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +208,13 @@ pub struct StreamRec {
     pub segments_done: usize,
     #[serde(default)]
     pub segments_total: usize,
+    /// Segments fetched at once for this stream (the Video stream chunks setting when it was added).
+    #[serde(default = "default_chunks")]
+    pub chunks: u32,
+}
+
+fn default_chunks() -> u32 {
+    DEFAULT_IN_FLIGHT as u32
 }
 
 impl StreamRec {
@@ -405,6 +541,101 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_stream_record_with_no_chunk_count_reads_six() {
+        let r: StreamRec = serde_json::from_str(r#"{"kind":"hls","variant_id":"v1","audio_id":null}"#).unwrap();
+        assert_eq!(r.chunks, 6);
+    }
+
+    #[test]
+    fn in_flight_segments_stay_under_the_count_and_the_byte_cap() {
+        let small = UNKNOWN_SEGMENT_BYTES;
+        for chunks in [1u32, 3, 6, 9, 12] {
+            let mut w: Vec<u64> = Vec::new();
+            while may_start(&w, small, chunks) {
+                w.push(small);
+            }
+            assert_eq!(w.len(), chunks as usize, "small segments fill the count of {chunks}");
+            // Huge segments: the byte cap stops them before the count, but one always runs.
+            let mut w: Vec<u64> = Vec::new();
+            while may_start(&w, MAX_SEGMENT_BYTES, chunks) {
+                w.push(MAX_SEGMENT_BYTES);
+            }
+            assert_eq!(w.len() as u64, (in_flight_bytes_cap(chunks) / MAX_SEGMENT_BYTES).clamp(1, u64::from(chunks)));
+            assert!(w.len() == 1 || w.iter().sum::<u64>() <= in_flight_bytes_cap(chunks));
+        }
+        assert_eq!(in_flight_bytes_cap(6), 96 * 1024 * 1024, "the default keeps today's 96 MiB");
+        assert_eq!(in_flight_bytes_cap(12), MAX_IN_FLIGHT_BYTES);
+        assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
+        assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
+        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1));
+        // An announced range is the weight; an unannounced one follows the biggest seen.
+        assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
+        assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
+        assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
+        assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
+
+    // Twelve segments with no byte range, each as big as a segment may be: the estimates would let all twelve start
+    // (8 MiB each), but the bytes they hold never pass the 192 MiB cap, and they all finish in order.
+    #[tokio::test]
+    async fn twelve_unknown_size_segments_never_pass_the_cap() {
+        let cap = in_flight_bytes_cap(12);
+        assert_eq!(cap, MAX_IN_FLIGHT_BYTES);
+        let mut w: Vec<u64> = Vec::new();
+        while may_start(&w, segment_weight(None, 0), 12) {
+            w.push(segment_weight(None, 0));
+        }
+        assert_eq!(w.len(), 12, "the estimates alone open all twelve");
+
+        let b = std::sync::Arc::new(ByteBudget::new(cap));
+        for seq in 0..12 {
+            b.open(seq, None);
+        }
+        // Every later segment asks first, the front last: the front must still get through.
+        let mut tasks = Vec::new();
+        for seq in (0..12).rev() {
+            let mine = b.clone();
+            tasks.push((seq, tokio::spawn(async move { mine.take(seq, MAX_SEGMENT_BYTES).await })));
+            tokio::task::yield_now().await;
+            assert!(b.held() <= cap, "{} held after segment {seq} asked", b.held());
+        }
+        let mut written = 0;
+        while written < 12 {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            assert!(b.held() <= cap, "{} held", b.held());
+            let front = tasks.iter().position(|(s, _)| *s == written).unwrap();
+            let (_, t) = tasks.remove(front);
+            tokio::time::timeout(std::time::Duration::from_secs(5), t).await.expect("the front never waits").unwrap();
+            b.release(written);
+            written += 1;
+        }
+        assert_eq!(b.held(), 0);
+    }
+
+    // At the default of six, segments of a usual size all read at once: the real-byte budget costs nothing there.
+    #[test]
+    fn six_usual_segments_all_read_at_once() {
+        let b = ByteBudget::new(in_flight_bytes_cap(DEFAULT_IN_FLIGHT as u32));
+        for seq in 0..6 {
+            b.open(seq, None);
+        }
+        for seq in (0..6).rev() {
+            assert!(b.try_take(seq, 8 * 1024 * 1024), "segment {seq}");
+        }
+        assert_eq!(b.held(), 48 * 1024 * 1024);
+        // With sizes the replies do not state, the cap holds: the front plus one more at 48 MiB each.
+        let b = ByteBudget::new(in_flight_bytes_cap(DEFAULT_IN_FLIGHT as u32));
+        for seq in 0..6 {
+            b.open(seq, None);
+        }
+        let took: Vec<bool> = (0..6).map(|seq| b.try_take(seq, MAX_SEGMENT_BYTES)).collect();
+        assert_eq!(took, vec![true, true, false, false, false, false]);
+        assert!(b.held() <= in_flight_bytes_cap(DEFAULT_IN_FLIGHT as u32));
+    }
 
     #[test]
     fn detects_the_two_kinds() {

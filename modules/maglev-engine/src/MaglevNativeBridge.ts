@@ -1,7 +1,16 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
 import type {
   ActiveBlock,
+  AddDebridOptions,
   AddTorrentOptions,
+  DebridAccount,
+  DebridAccountState,
+  DebridCheck,
+  DebridConnectStart,
+  DebridConnectState,
+  DebridJob,
+  DebridJobAction,
+  DebridService,
   Detail,
   DownloadOptions,
   StreamProbe,
@@ -180,6 +189,9 @@ const USER_ACTION_METHODS: readonly string[] = [
   // Link downloads
   'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
+  // Debrid: sign-in, lookups and everything that changes a job
+  'debridConnectStart', 'debridConnectPoll', 'debridSaveKey', 'debridCheck', 'addDebridTorrent', 'debridJobAction',
+  'debridChooseFiles', 'debridToTorrent', 'debridRefreshLink',
   // Feeds: "Check now" adds torrents
   'runFeedCheckNow',
 ];
@@ -187,8 +199,10 @@ export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
+  // Debrid: account reads, and the calls that only forget or cancel
+  'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
@@ -210,6 +224,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   private lastSettings: MaglevSettings | null = null;
   /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
   private videoPrefs: VideoSitePrefs | null = null;
+  private downloadParts: number | null = null;
+  private streamChunks: number | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -397,7 +413,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       sub('onTelemetry', (p) => {
         const torrents: Snapshot[] = Array.isArray(p) ? p : (p?.torrents ?? []);
         const downloads: DownloadSnapshot[] = Array.isArray(p?.downloads) ? p.downloads : [];
-        this.telemetryListeners.forEach((l) => l({ torrents, downloads }));
+        const debridJobs: DebridJob[] = Array.isArray(p?.debridJobs) ? p.debridJobs : [];
+        const debridAccounts: DebridAccountState[] = Array.isArray(p?.debridAccounts) ? p.debridAccounts : [];
+        this.telemetryListeners.forEach((l) => l({ torrents, downloads, debridJobs, debridAccounts }));
       }, false);
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
@@ -519,10 +537,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
-    return this.route<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>('listTorrents');
+    return this.route<
+      EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+    >('listTorrents');
   }
   public getDetail(id: string): Promise<EngineResult<Detail>> {
     return this.route('getDetail', id);
@@ -640,8 +660,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async useDefaultDownloadFolder(): Promise<void> {
     await this.route<any>('useDefaultDownloadFolder');
   }
-  public async pickFolder(): Promise<PickFolderResult> {
-    const res = await this.route<any>('pickFolder');
+  public async pickFolder(initialPath: string | null = null): Promise<PickFolderResult> {
+    // Always passed, null included, so the native function never sees a missing argument.
+    const res = await this.route<any>('pickFolder', initialPath);
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
@@ -669,6 +690,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public openFolder(id: string): Promise<EngineResult> {
     return this.route('openFolder', id);
+  }
+  public openOldFolder(id: string): Promise<EngineResult> {
+    return this.route('openOldFolder', id);
   }
   public openDownloadFolder(id: string): Promise<EngineResult> {
     return this.route('openDownloadFolder', id);
@@ -877,6 +901,49 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.route('refreshDownloadUrl', id, url, options);
   }
+  // Debrid services. Keys stay in Kotlin: the only one that passes here is a pasted one, on its way in.
+  public debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>> {
+    return this.route('debridAccounts');
+  }
+  public debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>> {
+    return this.route('debridConnectStart', service);
+  }
+  public debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>> {
+    return this.route('debridConnectPoll', service);
+  }
+  public debridConnectCancel(service: DebridService): Promise<EngineResult> {
+    return this.route('debridConnectCancel', service);
+  }
+  public debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>> {
+    return this.route('debridSaveKey', service, key);
+  }
+  public debridDisconnect(service: DebridService): Promise<EngineResult> {
+    return this.route('debridDisconnect', service);
+  }
+  public debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>> {
+    return this.route('debridRefreshAccount', service);
+  }
+  public debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>> {
+    return this.route('debridCheck', service, source);
+  }
+  public addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>> {
+    // The module forwards options to Rust as JSON, so they keep their snake_case keys.
+    const wire = this.usingNative ? snakeizeKeys(options) : options;
+    return this.route('addDebridTorrent', source, wire);
+  }
+  public debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>> {
+    return this.route('debridJobAction', jobId, action);
+  }
+  public debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult> {
+    // One JSON string, so the module takes the same argument for "all" and for a list.
+    return this.route('debridChooseFiles', jobId, this.usingNative ? JSON.stringify(files) : files);
+  }
+  public debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>> {
+    return this.route('debridToTorrent', jobId);
+  }
+  public debridRefreshLink(jobId: string): Promise<EngineResult> {
+    return this.route('debridRefreshLink', jobId);
+  }
   public setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult> {
     return this.route('setDownloadLimits', id, limits);
   }
@@ -1056,7 +1123,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return res && res.ok === false ? res : { ok: true };
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
-    return this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
+    const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
+    const withParts = this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    return this.streamChunks ? { ...withParts, streamChunks: this.streamChunks } : withParts;
   }
 
   /**
@@ -1091,6 +1160,26 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       return;
     }
     this.videoPrefs = next;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Parts setting changed (or the app started). Kotlin keeps it and gives it to every download added without a
+   * `segments` of its own: the Quick card, the playlist queue, feeds and the rest that run with no JS.
+   */
+  public async setDownloadParts(parts: number): Promise<void> {
+    if (this.downloadParts === parts) return;
+    this.downloadParts = parts;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Video stream chunks setting changed (or the app started). Kotlin keeps it and gives it to every stream or joined
+   * pair added without a `streamChunks` of its own.
+   */
+  public async setStreamChunks(chunks: number): Promise<void> {
+    if (this.streamChunks === chunks) return;
+    this.streamChunks = chunks;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }
 

@@ -2,6 +2,7 @@
 // settings and provider lists only, nothing is fetched.
 import type { SubtitleProvider } from './types.ts';
 import { SUBTITLE_PROVIDERS, listTurnedOff, providerEnabled, type ListOverrides } from './providers/index.ts';
+import { getRegisteredOpenSubtitlesStore } from './providers/opensubtitles.ts';
 import { effectiveLanguages } from './prefs.ts';
 import { parseName } from './parseName.ts';
 import type { SubtitleSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
@@ -40,8 +41,13 @@ export function subtitleOffSources(
 ): OffSources {
   if (!prefs.enabled) return NO_OFF_SOURCES;
   const languages = effectiveLanguages(prefs, opts.locale);
+  const osConfigured = Boolean(getRegisteredOpenSubtitlesStore()?.get().hasKey);
   const off = (opts.providers ?? SUBTITLE_PROVIDERS).filter(
-    (p) => !providerEnabled(p, prefs, overrides) && !listTurnedOff(p.id, overrides) && coversLanguages(p, languages),
+    (p) =>
+      (p.id !== 'opensubtitles' || osConfigured) &&
+      !providerEnabled(p, prefs, overrides) &&
+      !listTurnedOff(p.id, overrides) &&
+      coversLanguages(p, languages),
   );
   if (opts.anime) off.sort((a, b) => Number(b.focus === 'anime') - Number(a.focus === 'anime'));
   const first = off[0];

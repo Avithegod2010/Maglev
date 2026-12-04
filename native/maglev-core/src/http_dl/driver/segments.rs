@@ -33,8 +33,12 @@ use crate::http_dl::sidecar::{contiguous_prefix, held_of, Segment};
 
 /// Below this size a download is never split.
 pub(super) const MIN_SPLIT_BYTES: u64 = 8 * 1024 * 1024;
-/// The most connections one download may use (the options accept 1 to 8).
-pub(super) const MAX_PARTS: u32 = 8;
+/// A part is never smaller than this, so a file just over `MIN_SPLIT_BYTES` is not cut into slivers whose
+/// request overhead outweighs the gain.
+pub(super) const MIN_PART_BYTES: u64 = 1024 * 1024;
+/// The most connections one download may use (the options accept 1 to 32). `MIN_PART_BYTES` still applies, so a
+/// small file never gets 32 slivers.
+pub(super) const MAX_PARTS: u32 = 32;
 
 // ---- pure decisions ---------------------------------------------------------------------------------------------
 
@@ -59,7 +63,8 @@ pub(super) fn split_count(f: &SplitFacts) -> Option<u32> {
     }
     // Only a validator we can put in `If-Range` proves that every segment is the same file.
     f.validator.filter(|v| !v.trim().is_empty())?;
-    Some(f.requested.min(MAX_PARTS))
+    let by_size = u32::try_from(size / MIN_PART_BYTES).unwrap_or(u32::MAX);
+    Some(f.requested.min(MAX_PARTS).min(by_size).max(2))
 }
 
 /// The probe allows segments: it got a 206 and either the server says it counts in bytes, or the 206 itself
@@ -361,7 +366,7 @@ impl Downloads {
                 r.name.clone(),
                 r.size,
                 r.validator.clone(),
-                r.final_url.clone().unwrap_or_else(|| r.url.clone()),
+                sidecar_url(r),
                 r.down_limit_bps,
             )
         }) else {
@@ -880,7 +885,7 @@ mod tests {
         let even = plan_split(80, 8);
         assert!(even.iter().all(|s| s.end - s.start + 1 == 10));
         // More parts than the cap are cut to the cap; more parts than bytes to one byte each.
-        assert_eq!(plan_split(1000, 20).len(), 8);
+        assert_eq!(plan_split(1000, 40).len(), 32);
         assert_eq!(plan_split(3, 8).len(), 3);
     }
 
@@ -916,10 +921,37 @@ mod tests {
         let mut f = facts(Some("\"v\""));
         f.split_off = true;
         assert_eq!(split_count(&f), None);
-        // Eight is the most.
+        // Thirty-two is the most.
         let mut f = facts(Some("\"v\""));
         f.requested = 8;
         assert_eq!(split_count(&f), Some(8));
+        f.size = Some(100 * 1024 * 1024);
+        f.requested = 16;
+        assert_eq!(split_count(&f), Some(16));
+        f.requested = 32;
+        assert_eq!(split_count(&f), Some(32));
+        f.requested = 33;
+        assert_eq!(split_count(&f), Some(32));
+    }
+
+    #[test]
+    fn thirty_two_parts_tile_a_big_file_and_a_small_one_gets_parts_no_smaller_than_a_mebibyte() {
+        let big = 128 * 1024 * 1024;
+        let plan = plan_split(big, 32);
+        assert_eq!(plan.len(), 32);
+        assert!(plan.iter().all(|s| s.end - s.start + 1 == big / 32));
+        assert!(valid_layout(&plan, big));
+        assert_eq!(plan_split(big, 33).len(), 32, "33 is clamped to 32");
+
+        let small = 9 * 1024 * 1024;
+        let mut f = facts(Some("\"v\""));
+        f.requested = 32;
+        f.size = Some(small);
+        let n = split_count(&f).unwrap();
+        assert_eq!(n, 9, "nine mebibytes make nine parts, not thirty-two slivers");
+        let plan = plan_split(small, n);
+        assert!(plan.iter().all(|s| s.end - s.start + 1 >= MIN_PART_BYTES));
+        assert!(valid_layout(&plan, small));
     }
 
     #[test]

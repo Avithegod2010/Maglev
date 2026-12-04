@@ -1,6 +1,7 @@
 package com.maglev.engine.share
 
 import android.content.Context
+import com.maglev.engine.debrid.DebridService
 
 /**
  * Settings the quick share card reads in its own activity, with no JS running.
@@ -9,6 +10,7 @@ import android.content.Context
 object QuickSharePrefs {
     const val PREFS = "maglev_quickshare"
     const val KEY_ADD_WITHOUT_ASKING = "add_without_asking"
+    const val KEY_DEBRID_DEFAULT = "debrid_default"
     const val KEY_APPEARANCE_MODE = "appearance_mode"
     const val KEY_VIDEO_QUALITY = "video_quality"
     const val KEY_VIDEO_TYPE = "video_type"
@@ -16,6 +18,16 @@ object QuickSharePrefs {
     const val KEY_AUDIO_QUALITY = "audio_quality"
     const val KEY_AUDIO_FORMAT = "audio_format"
     const val KEY_MP3_BITRATE = "mp3_bitrate"
+    const val KEY_DOWNLOAD_PARTS = "download_parts"
+    const val KEY_STREAM_CHUNKS = "stream_chunks"
+
+    /** The Parts setting before the app ever pushed one. */
+    const val DEFAULT_DOWNLOAD_PARTS = 8
+    val DOWNLOAD_PARTS_RANGE = 1..32
+
+    /** The Video stream chunks setting before the app ever pushed one. */
+    const val DEFAULT_STREAM_CHUNKS = 6
+    val STREAM_CHUNKS_RANGE = 1..12
 
     /** What the Audio settings say: the format to save, the sound quality to take, and the MP3 bitrate. */
     data class AudioPrefs(val format: String, val quality: String, val mp3: String)
@@ -31,6 +43,7 @@ object QuickSharePrefs {
     fun save(c: Context, rules: Map<String, Any?>) {
         val e = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         if (rules.containsKey("quickAdd")) e.putBoolean(KEY_ADD_WITHOUT_ASKING, rules["quickAdd"] == true)
+        (rules["debridDefault"] as? String)?.let { if (it in DEBRID_DEFAULTS) e.putString(KEY_DEBRID_DEFAULT, it) }
         (rules["appearanceMode"] as? String)?.let { if (it in MODES) e.putString(KEY_APPEARANCE_MODE, it) }
         (rules["videoQuality"] as? String)?.let { if (it in VIDEO_QUALITIES) e.putString(KEY_VIDEO_QUALITY, it) }
         (rules["videoType"] as? String)?.let { if (it in VIDEO_TYPES) e.putString(KEY_VIDEO_TYPE, it) }
@@ -38,11 +51,35 @@ object QuickSharePrefs {
         (rules["audioQuality"] as? String)?.let { if (it in AUDIO_QUALITIES) e.putString(KEY_AUDIO_QUALITY, it) }
         (rules["audioFormat"] as? String)?.let { if (it in AUDIO_FORMATS) e.putString(KEY_AUDIO_FORMAT, it) }
         (rules["mp3Bitrate"] as? String)?.let { if (it in MP3_BITRATES) e.putString(KEY_MP3_BITRATE, it) }
+        (rules["downloadParts"] as? Number)?.toInt()?.let { if (it in DOWNLOAD_PARTS_RANGE) e.putInt(KEY_DOWNLOAD_PARTS, it) }
+        (rules["streamChunks"] as? Number)?.toInt()?.let { if (it in STREAM_CHUNKS_RANGE) e.putInt(KEY_STREAM_CHUNKS, it) }
         e.apply()
+    }
+
+    /**
+     * The Parts setting: connections for a download added with no count of its own. Before the app ever pushed one, or
+     * for a saved value outside 1 to 32: 8.
+     */
+    fun downloadParts(c: Context): Int {
+        val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_DOWNLOAD_PARTS, DEFAULT_DOWNLOAD_PARTS)
+        return if (v in DOWNLOAD_PARTS_RANGE) v else DEFAULT_DOWNLOAD_PARTS
+    }
+
+    /**
+     * The Video stream chunks setting: how many chunks of a stream (or of a joined pair) are fetched at once. Before the
+     * app ever pushed one, or for a saved value outside 1 to 12: 6.
+     */
+    fun streamChunks(c: Context): Int {
+        val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_STREAM_CHUNKS, DEFAULT_STREAM_CHUNKS)
+        return if (v in STREAM_CHUNKS_RANGE) v else DEFAULT_STREAM_CHUNKS
     }
 
     fun addWithoutAsking(c: Context): Boolean =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ADD_WITHOUT_ASKING, false)
+
+    /** "Download torrents with": "maglev" or a service's wire name. Before the app ever pushed one: "maglev". */
+    fun debridDefault(c: Context): String =
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEBRID_DEFAULT, "maglev") ?: "maglev"
 
     /** "oled", "dim", "light" or "system". Before the app ever pushed one: "oled" (the app default). */
     fun appearanceMode(c: Context): String =
@@ -87,6 +124,7 @@ object QuickSharePrefs {
 
     private const val DEFAULT_QUALITY = "1080p"
 
+    private val DEBRID_DEFAULTS = setOf("maglev") + DebridService.values().map { it.wire }
     private val MODES = setOf("oled", "dim", "light", "system")
     private val VIDEO_QUALITIES = setOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "ask")
     private val VIDEO_TYPES = setOf("video", "audio")

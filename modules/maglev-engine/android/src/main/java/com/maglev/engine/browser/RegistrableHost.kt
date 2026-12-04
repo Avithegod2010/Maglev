@@ -24,6 +24,31 @@ object RegistrableHost {
         return labels.takeLast(take).joinToString(".")
     }
 
+    /**
+     * Domains whose subdomains belong to different people (a site's own page host, a hosting service's customers).
+     * [of] counts `alice.github.io` and `bob.github.io` as one site, which suits cookies and pop-ups; for "this site
+     * only" choices ([siteOf]) each name under one of these is its own site.
+     */
+    private val SHARED_SUFFIXES = setOf(
+        "github.io", "gitlab.io", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "herokuapp.com",
+        "web.app", "firebaseapp.com", "blogspot.com", "wordpress.com", "tumblr.com", "azurewebsites.net",
+        "onrender.com", "fly.dev", "glitch.me", "repl.co", "surge.sh", "neocities.org", "bitbucket.io",
+    )
+
+    /** [of], except that a name under a shared suffix (`alice.github.io`) is its own site. */
+    fun siteOf(host: String?): String {
+        val base = of(host)
+        if (base !in SHARED_SUFFIXES) return base
+        val labels = host?.trim()?.lowercase()?.trimEnd('.')?.split('.')?.filter { it.isNotEmpty() } ?: return base
+        return labels.takeLast(base.count { it == '.' } + 2).joinToString(".")
+    }
+
+    /** True when both hosts are the same [siteOf]. */
+    fun sameSite(a: String?, b: String?): Boolean {
+        val x = siteOf(a)
+        return x.isNotEmpty() && x == siteOf(b)
+    }
+
     /** True when both hosts share the same registrable part. */
     fun same(a: String?, b: String?): Boolean {
         val x = of(a)

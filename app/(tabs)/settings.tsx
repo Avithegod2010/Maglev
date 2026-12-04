@@ -16,14 +16,16 @@ import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { Card, formatLimit, friendlyPath } from '../../components/settings/SettingsParts';
 import { spacing } from '../../constants/theme';
-import { banners, watchCopy } from '../../constants/copy';
+import { audioCopy, banners, watchCopy } from '../../constants/copy';
 import { useWatches } from '../../utils/watch/store';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useStatsPrefs } from '../../utils/stats/prefs';
 import { useLinkDownloadPrefs } from '../../utils/prefs/linkDownloads';
 import { useSubtitleSettings } from '../../components/subtitles-settings/useSubtitleSettings';
 import { tipsCopy } from '../../constants/tipsCopy';
-import { visibleTips } from '../../components/tips/tipsLogic';
+import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
+import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
+import { debridOn } from '../../utils/debridAdd';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
 const ACCENT_LABEL = {
@@ -58,6 +60,18 @@ function StatsRow() {
   const router = useRouter();
   const onPress = useCallback(() => router.push('/stats' as never), [router]);
   return <ListRow icon="grid" title="Stats" value={keep ? 'Your downloads, by day' : 'Off'} onPress={onPress} />;
+}
+
+/** Debrid row: what Kotlin saved about the accounts, read again each time Settings comes into view. It makes no call to a service. */
+function DebridRow() {
+  const { settings } = useSettings();
+  const { accounts, reload } = useDebridAccounts();
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+  return <SettingsRow icon="cloud" title={debridSettingsCopy.rowTitle} value={hubValue(accounts, debridOn(settings.debrid))} route="debrid" />;
 }
 
 /** Storage row: the only row that reads the engine, kept apart so the rest of the list stays still. */
@@ -210,7 +224,10 @@ export default function SettingsIndex() {
   const videoSitesRow: RowSpec = {
     icon: 'file-video',
     title: 'Video sites',
-    value: `${browserPrefs.videoType === 'audio' ? 'Audio' : 'Video'} · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
+    value:
+      browserPrefs.videoType === 'audio'
+        ? `Audio · ${audioCopy.qualities[browserPrefs.audioQuality]} · ${audioCopy.formats[browserPrefs.audioFormat]}`
+        : `Video · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
     route: 'video-sites',
   };
   const scheduleRow: RowSpec = { icon: 'schedule', title: 'Scheduling', value: scheduling, route: 'scheduling' };
@@ -219,7 +236,7 @@ export default function SettingsIndex() {
     { icon: 'network', title: 'Network', value: network, route: 'network' },
     { icon: 'power', title: 'Power', value: power, route: 'power' },
   ];
-  const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue(visibleTips().length), route: 'tips' };
+  const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue, route: 'tips' };
   const appRows: RowSpec[] = [
     { icon: 'about', title: 'About', value: APP_VERSION, route: 'about' },
     { icon: 'download', title: 'Updates', value: updatePrefs.updateAutoCheck ? 'Checks daily' : 'Manual', route: 'updates' },
@@ -310,6 +327,7 @@ export default function SettingsIndex() {
               <Card>
                 <SettingsRow {...downloadsRow} />
                 <SettingsRow {...videoSitesRow} />
+                <DebridRow />
                 <SettingsRow {...speedRow} />
                 <StorageRow />
                 <SettingsRow {...scheduleRow} />

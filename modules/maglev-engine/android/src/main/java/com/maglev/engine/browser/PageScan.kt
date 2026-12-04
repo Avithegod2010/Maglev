@@ -114,20 +114,7 @@ object PageScan {
 })();
 """
 
-    /** Hides common ad containers. Injected only when ad blocking is on for the site. */
-    private val COSMETIC_JS = """
-(function(){
-  var id = '__mg_cosmetic';
-  if (document.getElementById(id)) return;
-  var s = document.createElement('style'); s.id = id;
-  s.textContent = 'ins.adsbygoogle,.adsbygoogle,[id^="google_ads_iframe"],[id^="div-gpt-ad"],iframe[src*="doubleclick.net"],iframe[src*="googlesyndication.com"],.ad-banner,.ad-slot,.ad-container,.advertisement,#ad-banner,.adsbox{display:none!important}';
-  (document.head || document.documentElement).appendChild(s);
-})();
-"""
-
     fun scanScript(nonce: String): String = SCAN_JS.replace("%NONCE%", nonce)
-
-    val cosmeticScript: String get() = COSMETIC_JS
 
     /** Runs the scan again and resends everything (new items only reach JS; the tracker dedupes). */
     const val RESCAN_JS = "if (window.__maglevScanNow) window.__maglevScanNow(true);"

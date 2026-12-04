@@ -7,15 +7,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
-import com.maglev.engine.browser.BlocklistException
-import com.maglev.engine.browser.BlocklistInfo
-import com.maglev.engine.browser.BlocklistStore
+import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
+import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
 import com.maglev.engine.permissions.PermissionHelper
@@ -99,25 +98,6 @@ class MaglevEngineModule : Module() {
     }
 
     private fun native(promise: Promise, block: () -> String) = engine(promise) { EngineHost.call(block) }
-
-    /** Runs a block list call off the main thread. Failures resolve as the usual `{ ok: false, code, message }`. */
-    private fun blocklist(promise: Promise, block: (Context) -> Map<String, Any?>) {
-        val c = context
-        if (c == null) {
-            promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
-            return
-        }
-        EngineHost.ioScope.launch {
-            val result = try {
-                block(c)
-            } catch (e: BlocklistException) {
-                Json.failure(e.code, e.message ?: "The block list call failed")
-            } catch (t: Throwable) {
-                Json.failure("INTERNAL", t.message ?: "The block list call failed")
-            }
-            promise.resolve(Json.camelize(result))
-        }
-    }
 
     /**
      * Runs a subtitle call off the main thread. The result resolves; a [SubtitleException]
@@ -232,20 +212,10 @@ class MaglevEngineModule : Module() {
 
     private fun requireContext(): Context = context ?: throw SubtitleException("IO", "Module is not attached")
 
-    private fun BlocklistInfo.toResult(): Map<String, Any?> = linkedMapOf(
-        "ok" to true,
-        "domains" to domains,
-        "bytes" to bytes.toDouble(),
-        "updatedAt" to updatedAt?.toDouble(),
-        "source" to source,
-        "urls" to urls,
-        "changed" to changed,
-    )
-
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -262,12 +232,15 @@ class MaglevEngineModule : Module() {
                 FeedScheduler.apply(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
+            FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
+            context?.let { FilterStore.warm(it) }
         }
 
         OnDestroy {
             networkWatcher?.stop()
             context?.let { AppIconManager.applyPending(it) }
             EngineHost.emitter = null
+            FilterStore.listener = null
             pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
             pendingPick = null
         }
@@ -367,6 +340,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shareDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.shareDownload(id) }
         }
+        debridFunctions { context }
         AsyncFunction("getNetworkState") { promise: Promise ->
             engine(promise) { EngineHost.networkState() }
         }
@@ -529,8 +503,9 @@ class MaglevEngineModule : Module() {
             }
             Unit
         }
-        AsyncFunction("pickFolder") { promise: Promise ->
-            startFolderPicker(promise, saveAsDefault = false)
+        // initialPath: the folder the picker opens at (the torrent's own folder), or null for Android's default.
+        AsyncFunction("pickFolder") { initialPath: String?, promise: Promise ->
+            startFolderPicker(promise, saveAsDefault = false, initialPath = initialPath)
         }
         AsyncFunction("getStorageStatus") { promise: Promise ->
             engine(promise) { EngineHost.storageStatus() }
@@ -546,6 +521,9 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openFolder(id) }
+        }
+        AsyncFunction("openOldFolder") { id: String, promise: Promise ->
+            engine(promise) { EngineHost.openOldFolder(id) }
         }
         AsyncFunction("openDownloadFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openDownloadFolder(id) }
@@ -608,6 +586,7 @@ class MaglevEngineModule : Module() {
         videoSitesFunctions()
         signInFunctions()
         selfUpdatingFunctions { context }
+        filterFunctions { context }
 
         // endregion
 
@@ -707,23 +686,9 @@ class MaglevEngineModule : Module() {
 
         // region Browser
 
-        // `options.conditional` sends If-None-Match / If-Modified-Since. The result carries `changed`.
-        AsyncFunction("updateBlocklist") { urls: List<String>, options: Map<String, Any?>, promise: Promise ->
-            val conditional = options["conditional"] == true
-            blocklist(promise) { c -> BlocklistStore.update(c, urls, conditional).toResult() }
-        }
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
-        }
-        AsyncFunction("getBlocklistInfo") { promise: Promise ->
-            blocklist(promise) { c -> BlocklistStore.info(c).toResult() }
-        }
-        AsyncFunction("resetBlocklist") { promise: Promise ->
-            blocklist(promise) { c ->
-                BlocklistStore.reset(c)
-                BlocklistStore.info(c).toResult()
-            }
         }
         // Cookies and web storage (`cookies`), cache and form data (`cache`). History is cleared by the JS store.
         // Works without the view mounted.
@@ -768,7 +733,7 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState")
+                "onReloadState", "onBlockedPage")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
@@ -785,6 +750,7 @@ class MaglevEngineModule : Module() {
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
             Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
+            Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
             Prop("refreshBackground") { view: MaglevBrowserView, value: String -> view.setRefreshBackground(value) }
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
@@ -795,6 +761,8 @@ class MaglevEngineModule : Module() {
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }
             AsyncFunction("stop") { view: MaglevBrowserView -> view.stop() }
             AsyncFunction("loadUrl") { view: MaglevBrowserView, url: String -> view.loadTyped(url) }
+            AsyncFunction("setVisitExempt") { view: MaglevBrowserView, on: Boolean -> view.setVisitExempt(on) }
+            AsyncFunction("openAnyway") { view: MaglevBrowserView, url: String -> view.openAnyway(url) }
             AsyncFunction("scan") { view: MaglevBrowserView -> view.scan() }
             AsyncFunction("resetFound") { view: MaglevBrowserView, promise: Promise -> view.resetFound(promise) }
             AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->
@@ -1172,7 +1140,8 @@ class MaglevEngineModule : Module() {
             if (c == null) {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
-                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, appVersion).toMap() }) }
+                // The installed versionName, not the JS app version: a dev build adds -dev.<run>, which the unsigned list reader must see.
+                EngineHost.ioScope.launch { promise.resolve(with(UpdatePicker) { check(c, versionName(c)).toMap() }) }
             }
         }
         // Settings > Updates > "Check for updates another way": tags and GitHub's digests, after a warning.
@@ -1183,7 +1152,7 @@ class MaglevEngineModule : Module() {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
                 EngineHost.ioScope.launch {
-                    val r = try { UpdatePicker.checkUnsigned(c, appVersion, UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
+                    val r = try { UpdatePicker.checkUnsigned(c, UpdatePicker.versionName(c), UpdatePicker.MODE_MANUAL) } catch (t: Throwable) { UpdatePicker.Result.Failed("NETWORK") }
                     promise.resolve(with(UpdatePicker) { r.toMap() })
                 }
             }
@@ -1257,7 +1226,7 @@ class MaglevEngineModule : Module() {
         perms.askForPermissions(PermissionsResponseListener { promise.resolve(PermissionHelper.status(c)) }, permission)
     }
 
-    private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean) {
+    private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean, initialPath: String? = null) {
         if (pendingPick != null) {
             promise.resolve(Json.failure("INTERNAL", "A folder picker is already open"))
             return
@@ -1273,6 +1242,11 @@ class MaglevEngineModule : Module() {
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                 Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
         )
+        // A document URI, not a tree URI: the picker ignores a tree URI as the starting folder.
+        val initial = initialPath?.let { SafStorageManager.documentUriForPath(it) }
+        if (initial != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, initial)
+        }
         pendingPick = promise
         pendingPickSaves = saveAsDefault
         try {

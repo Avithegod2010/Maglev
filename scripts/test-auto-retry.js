@@ -31,6 +31,12 @@ async function main() {
   check('bad values fall back', bad.autoRetry === 'after' && bad.autoRetryDelayMin === 5);
   const kept = migrateSettings({ settings: { bandwidth: { autoRetry: 'off', autoRetryDelayMin: 60, autoRetryAlways: true } } }).bandwidth;
   check('good values survive', kept.autoRetry === 'off' && kept.autoRetryDelayMin === 60 && kept.autoRetryAlways === true);
+  console.log('connections per torrent');
+  check('default is 60', b.maxConnectionsPerTorrent === 60);
+  const conns = (version, n) => migrateSettings({ version, settings: { bandwidth: { maxConnectionsPerTorrent: n } } }).bandwidth.maxConnectionsPerTorrent;
+  check('a saved 40 from before schema 4 (the old default) becomes 60', conns(3, 40) === 60 && conns(undefined, 40) === 60);
+  check('another saved value from before is kept', conns(3, 100) === 100 && conns(3, 20) === 20);
+  check('a 40 saved on schema 4 is a choice and is kept', conns(4, 40) === 40);
   const s = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
   s.bandwidth.autoRetry = 'off';
   s.bandwidth.autoRetryDelayMin = 15;

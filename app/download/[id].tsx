@@ -13,6 +13,7 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import {
   CANT_RESUME_HINT,
   LINK_COPIED_TEXT,
+  LINK_PRIVATE_TEXT,
   WIFI_ANYWAY_NOTE,
   downloadActions,
   downloadCaption,
@@ -56,6 +57,7 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
+import { debridErrorCopy } from '../../utils/debridCopy';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 
@@ -86,7 +88,7 @@ export default function DownloadScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { downloads } = useEngineTelemetry();
+  const { downloads, debridJobs } = useEngineTelemetry();
   const { showNotice, pauseDownload, resumeDownload } = useEngineActions();
   const actions = useDownloadActions();
   const blockCtx = useLiveBlockContext();
@@ -298,6 +300,10 @@ export default function DownloadScreen() {
   // Copy link: the address goes to the clipboard and the app's one notice toast says so, as the browser does.
   const copyLink = useCallback(async () => {
     if (!d) return;
+    if (d.secretLink || d.debridJobId) {
+      showNotice({ message: LINK_PRIVATE_TEXT }, 2500);
+      return;
+    }
     try {
       dismissClip(d.urlDisplay);
       await Clipboard.setStringAsync(d.urlDisplay);
@@ -335,7 +341,10 @@ export default function DownloadScreen() {
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const caption = downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
-  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf });
+  // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
+  const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
+  const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'
@@ -359,7 +368,9 @@ export default function DownloadScreen() {
   // The Link row: Change for a plain file that can take a new link, Copy for everything else. A Wi-Fi-only or VPN-only
   // rule holds the engine off the network, so it can't check a link then: Change stays, off, with the reason under it.
   const heldReason = changeHeldReason(d);
-  const canChange = !problem && canUpdateLink(d);
+  // A debrid link is a secret the service hands out and renews itself, so there is nothing for the user to paste.
+  const privateLink = !!(d.secretLink || d.debridJobId);
+  const canChange = !problem && !privateLink && canUpdateLink(d);
   const showSlow = slow && d.state === 'downloading' && canChange;
   const fromPage = canOpenPageForLink(d);
   const host = sourceHost(d.urlDisplay);
@@ -531,7 +542,13 @@ export default function DownloadScreen() {
             icon="link"
             disabled={canChange && heldReason != null}
             onPress={canChange ? () => void startChangeLink() : () => void copyLink()}
-            accessibilityLabel={canChange ? `Link, ${host}. Change the link.` : `Link, ${host}. Copies the link.`}
+            accessibilityLabel={
+              canChange
+                ? `Link, ${host}. Change the link.`
+                : privateLink
+                  ? `Link, ${host}. The link is private.`
+                  : `Link, ${host}. Copies the link.`
+            }
             testID="download-link"
           />
         )}

@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 
-/** Small text badge: the Assistant is experimental. Plain, no icon. */
+/** Small text badge for a feature that is experimental (the Assistant, a debrid service). Plain, no icon. */
 export function ExperimentalTag() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);

@@ -9,8 +9,9 @@ import { BATCH_2 } from './batch2.ts';
 import { BATCH_3 } from './batch3.ts';
 import { BATCH_4 } from './batch4.ts';
 import { BATCH_5 } from './batch5.ts';
+import { getRegisteredOpenSubtitlesStore, openSubtitlesProvider } from './opensubtitles.ts';
 
-export const SUBTITLE_PROVIDERS: SubtitleProvider[] = [...BATCH_1, ...BATCH_2, ...BATCH_3, ...BATCH_4, ...BATCH_5];
+export const SUBTITLE_PROVIDERS: SubtitleProvider[] = [...BATCH_1, ...BATCH_2, ...BATCH_3, ...BATCH_4, ...BATCH_5, openSubtitlesProvider];
 
 export type ListOverrides = Record<string, SourceEntry> | null | undefined;
 
@@ -45,5 +46,11 @@ export function enabledProviders(
   providers: readonly SubtitleProvider[] = SUBTITLE_PROVIDERS,
 ): SubtitleProvider[] {
   if (!prefs.enabled) return [];
-  return providers.filter((p) => providerEnabled(p, prefs, overrides)).map((p) => withListMirrors(p, overrides));
+  const osStore = getRegisteredOpenSubtitlesStore();
+  return providers
+    .filter((p) => {
+      if (p.id === 'opensubtitles' && osStore?.get().keyState !== 'working') return false;
+      return providerEnabled(p, prefs, overrides);
+    })
+    .map((p) => withListMirrors(p, overrides));
 }

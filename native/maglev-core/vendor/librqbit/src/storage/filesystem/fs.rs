@@ -162,6 +162,12 @@ impl TorrentStorage for FilesystemStorage {
                 files.push(OpenedFile::new_lazy(full_path));
                 continue;
             }
+            // MAGLEV PATCH (hunk 27): a file deleted while the app was closed stays deleted until the user
+            // chooses what to do. Reads of it fail, which the initial check counts as missing pieces.
+            if shared.options.keep_missing_files && !full_path.exists() {
+                files.push(OpenedFile::new_lazy(full_path));
+                continue;
+            }
             std::fs::create_dir_all(full_path.parent().context("bug: no parent")?)?;
             let f = if shared.options.allow_overwrite {
                 OpenOptions::new()

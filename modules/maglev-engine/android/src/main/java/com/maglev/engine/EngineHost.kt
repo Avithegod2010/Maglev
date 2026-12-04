@@ -16,6 +16,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.maglev.engine.service.TileModel
+import com.maglev.engine.debrid.DebridAccounts
+import com.maglev.engine.debrid.DebridAlerts
+import com.maglev.engine.debrid.DebridWait
 import com.maglev.engine.network.NetworkGovernanceManager
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.storage.DownloadFileCheck
@@ -58,6 +61,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** User-visible governance rules. */
@@ -114,6 +118,11 @@ object EngineHost {
      */
     private const val DOWNLOAD_CHECK_POLLS = 30
     private const val FEED_RESOLVE_MS = 20_000L
+    /** How long a wait round lets Rust's poller ask the service before the result is read. A call may take up to 30 s. */
+    private const val DEBRID_ROUND_MS = 35_000L
+    /** A job still mid-step after this long is left for the next round. */
+    private const val DEBRID_ROUND_MAX_MS = 120_000L
+    private const val DEBRID_ROUND_STEP_MS = 5_000L
     private const val INIT_GIVE_UP_MS = 10 * 60_000L
     /** Poll period while something is busy, and the floor for any poll. */
     private const val BUSY_POLL_MS = 1000L
@@ -121,6 +130,11 @@ object EngineHost {
     private const val IDLE_POLL_MS = 5000L
     /** With the app out of sight, telemetry goes to JS at most this often. Coming back emits at once. */
     private const val BACKGROUND_EMIT_MS = 5000L
+    /**
+     * While Maglev is on screen its torrents' files are scanned this often, so a file deleted in split screen or while
+     * Maglev stays open shows up within a minute, alongside the pass Rust runs every 30 ticks.
+     */
+    private const val FOREGROUND_SCAN_MS = 45_000L
 
     @Volatile private var ctx: Context? = null
 
@@ -147,7 +161,11 @@ object EngineHost {
     private var pollJob: Job? = null
     /** Wakes the poll loop out of its idle sleep so it re-reads the summary (something was added or resumed). */
     private val pollWake = Channel<Unit>(Channel.CONFLATED)
-    @Volatile private var appInForeground = true
+    /**
+     * False until an Activity comes to the front ([onForeground]). A process started with no screen (the service after a
+     * kill, a worker, the alarm) never sees one, and must count as "in the background" so alerts are posted.
+     */
+    @Volatile private var appInForeground = false
     /** Set when the app comes to the front: the next poll emits telemetry whatever the background throttle says. */
     @Volatile private var forceEmit = false
     @Volatile private var lastEmitAt = 0L
@@ -157,6 +175,12 @@ object EngineHost {
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
     private val pollLock = Any()
+    /** The repeating on-screen file scan ([startForegroundScans]); null while the app is in the background. */
+    private var foregroundScanJob: Job? = null
+    private val foregroundScanLock = Any()
+    /** File scans and Needs your choice answers running now; the repeating scan skips a pass while either runs. */
+    private val scansInFlight = AtomicInteger(0)
+    private val resolvesInFlight = AtomicInteger(0)
 
     /**
      * Serializes init, ensureStarted, headlessStart and shutdownEngine. Without it an init that runs while a shutdown is in flight
@@ -335,6 +359,8 @@ object EngineHost {
         val res = call { NativeCore.nativeInit(configJson, session, target.path) }
         if (!isOk(res)) return res
         networkOffApplied = networkOff
+        // Rust holds debrid keys in memory only: hand over the saved ones at every start, app or headless.
+        DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
@@ -375,6 +401,8 @@ object EngineHost {
         try {
             com.maglev.engine.videosites.signin.SignInFiles.sweep(c)
             com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
+            com.maglev.engine.videosites.signin.SignInStore.sweepTmp(c)
+            com.maglev.engine.videosites.VideoWork.sweepTmp(c)
         } catch (t: Throwable) {
             Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
         }
@@ -684,6 +712,7 @@ object EngineHost {
     /** The activity left the screen: telemetry to JS slows to [BACKGROUND_EMIT_MS]. The service and governance are unaffected. */
     fun onBackground() {
         appInForeground = false
+        stopForegroundScans()
     }
 
     fun onForeground() {
@@ -692,7 +721,10 @@ object EngineHost {
         if (initialized) pollNow()
         holdForPaused = false
         val c = ctx ?: return
+        // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
+        DebridWait.onAppOpened(c)
         onForegroundHealth()
+        startForegroundScans()
         val p = prefs(c)
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
             scope.launch {
@@ -775,6 +807,7 @@ object EngineHost {
         }
         lastPollAt = SystemClock.elapsedRealtime()
         ctx?.let { heartbeat(it) }
+        ctx?.let { DebridAccounts.syncBadMarks(it, res) }
         val torrents = Json.list(res["torrents"])
         val downloads = Json.list(res["downloads"])
         detectCompletions(torrents)
@@ -783,6 +816,14 @@ object EngineHost {
         val transfers = allTransfers(torrents, downloads)
         notifyNeedsLink(downloads)
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
+        // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
+        // wait work or clear alerts already told.
+        if (res.containsKey("debrid_jobs")) {
+            val debridJobs = Json.list(res["debrid_jobs"])
+            val serviceHolds = MaglevTorrentService.instance?.isForeground == true
+            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
+            notifyDebridStops(debridJobs)
+        }
         val summary = summarize(transfers, res["streaming"] == true)
         lastSummary = summary
         refreshTile(summary)
@@ -1300,14 +1341,15 @@ object EngineHost {
      * A torrent paused by a rule or the schedule (Wi-Fi only, battery, metered seeding, ...). Rust resumes it by
      * itself once the rule clears, so Pause all marks it paused by the user: nothing restarts until Resume all, and
      * the poll stops counting it as work that keeps the service wanted (which would clear user_paused_all).
-     * A seed limit and the health tags that wait for the user (changed or missing files, no peers) never resume by
+     * A seed limit and the health tags that wait for the user (changed, missing or foreign files, no peers) never resume by
      * themselves, so they keep their tag. Health tags show up in `paused_by` under their own name, so the
      * `health` field is what tells them apart from a rule.
      */
     private fun heldByRule(t: Map<String, Any?>): Boolean {
         if (t["state"] != "PAUSED") return false
         val by = t["paused_by"] as? String ?: return false
-        return by != "user" && by != "seed_limit" && (t["health"] as? String) !in setOf("files_changed", "files_missing", "no_peers")
+        return by != "user" && by != "seed_limit" &&
+            (t["health"] as? String) !in setOf("files_changed", "files_missing", "files_foreign", "no_peers")
     }
 
     /**
@@ -1330,7 +1372,7 @@ object EngineHost {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
-            val heldByFiles = health == "files_changed" || health == "files_missing"
+            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
                 val folder = t["output_folder"] as? String
@@ -2052,12 +2094,17 @@ object EngineHost {
 
     /** One scan of every torrent's files now. The result carries `changed`, the number of torrents whose tag changed. */
     fun scanFileHealth(): Map<String, Any?> {
-        val res = call { NativeCore.nativeScanFileHealth() }
-        // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
-        val list = call { NativeCore.nativeListTorrents() }
-        if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
-        pollNow()
-        return res
+        scansInFlight.incrementAndGet()
+        try {
+            val res = call { NativeCore.nativeScanFileHealth() }
+            // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
+            val list = call { NativeCore.nativeListTorrents() }
+            if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
+            pollNow()
+            return res
+        } finally {
+            scansInFlight.decrementAndGet()
+        }
     }
 
     /** `{files: [{index, state: "ok"|"missing"|"changed"}]}` for the included files. */
@@ -2074,7 +2121,12 @@ object EngineHost {
             target = SafStorageManager.treeToPosixPath(uri)
                 ?: return Json.failure("FILES_MISSING", "Maglev can't read that folder directly. Pick a folder on this phone.")
         }
-        val res = call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+        resolvesInFlight.incrementAndGet()
+        val res = try {
+            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+        } finally {
+            resolvesInFlight.decrementAndGet()
+        }
         pollNow()
         return res
     }
@@ -2356,6 +2408,17 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
+        // A link download that names no count (the Quick card, playlists, the browser batch, feeds) uses the Parts
+        // setting. Only link downloads read `segments` (torrents ignore it), so the default belongs here.
+        // A stream or a joined pair is fetched in chunks by the stream code, which takes no count of connections.
+        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
+            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+        }
+        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
+        // setting says how many at once.
+        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+            opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
+        }
         // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
         var ownCover: String? = null
@@ -2502,7 +2565,8 @@ object EngineHost {
      */
     private fun notifyNeedsLink(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
-        val count = downloads.count { it["state"] == "needs_link" }
+        // A debrid file gets its link again from its job, so it never asks the user for one.
+        val count = downloads.count { it["state"] == "needs_link" && it["debrid_job_id"] == null }
         if (count == needsLinkShown) return
         needsLinkShown = count
         if (count > 0) Notifications.notifyNeedsLink(c, count) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
@@ -2946,6 +3010,18 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
+    /** Opens the folder a "Pick a folder" answer left a torrent's old files in (`old_folder` in the snapshot). */
+    fun openOldFolder(id: String): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val d = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(d)) return d
+        @Suppress("UNCHECKED_CAST")
+        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("old_folder") as? String
+            ?: return Json.failure("NOT_FOUND", "The old folder isn't there any more")
+        val err = FileActions.openFolder(c, folder)
+        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+    }
+
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
     fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -2975,8 +3051,126 @@ object EngineHost {
     private fun onForegroundHealth() {
         val c = ctx ?: return
         if (RestartEntry.onAppOpen(c)) emit("onNotificationAction", mapOf("action" to "stopped_by_android", "message" to RestartEntry.STOPPED_NOTICE))
-        if (initialized) scope.launch { scanFileHealth() }
+        // On the IO pool: a scan looks at every file on disk and must not hold up user actions on the control thread.
+        if (initialized) ioScope.launch { scanFileHealth() }
     }
+
+    /**
+     * Scans every [FOREGROUND_SCAN_MS] while the app is on screen. The loop runs on the IO pool, not the control thread:
+     * a scan is a long run of blocking disk checks, and user actions on the control thread would wait behind it. One
+     * loop runs its scans one after another, and a pass is skipped while another scan or a Needs your choice answer is
+     * running (Rust also skips a scan that starts while another runs). A pass with the engine not initialized does
+     * nothing and the loop waits for the next one. Stopped by [onBackground].
+     */
+    private fun startForegroundScans() = synchronized(foregroundScanLock) {
+        if (foregroundScanJob?.isActive == true) return@synchronized
+        foregroundScanJob = ioScope.launch {
+            while (isActive) {
+                delay(FOREGROUND_SCAN_MS)
+                if (!appInForeground) break
+                if (!initialized || scansInFlight.get() > 0 || resolvesInFlight.get() > 0) continue
+                scanFileHealth()
+            }
+        }
+    }
+
+    private fun stopForegroundScans() = synchronized(foregroundScanLock) {
+        foregroundScanJob?.cancel()
+        foregroundScanJob = null
+    }
+
+    private val debridAlerted = HashMap<String, String>()
+    private var debridAlertedLoaded = false
+
+    /**
+     * Tells the user once when a debrid job stops and needs them (see [DebridAlerts]), only while the app is in the
+     * background. What was told is kept in SharedPreferences, so a restart does not tell it again.
+     */
+    private fun notifyDebridStops(jobs: List<Map<String, Any?>>) {
+        val c = ctx ?: return
+        val p = c.getSharedPreferences("maglev_debrid_alerts", Context.MODE_PRIVATE)
+        synchronized(debridAlerted) {
+            if (!debridAlertedLoaded) {
+                for ((k, v) in p.all) if (v is String) debridAlerted[k] = v
+                debridAlertedLoaded = true
+            }
+            val plan = DebridAlerts.plan(debridAlerted, jobs, announce = !appInForeground)
+            if (plan.next == debridAlerted) return
+            val next = LinkedHashMap(plan.next)
+            for (a in plan.post) {
+                // Not posted (notifications off, permission missing): not told, so the next look tries again.
+                if (!Notifications.notifyDebridStopped(c, a.jobId, a.title, a.text)) {
+                    val before = debridAlerted[a.jobId]
+                    if (before != null) next[a.jobId] = before else next.remove(a.jobId)
+                }
+            }
+            for (id in plan.clear) Notifications.cancel(c, Notifications.debridId(id))
+            if (next == debridAlerted) return
+            debridAlerted.clear()
+            debridAlerted.putAll(next)
+            p.edit().clear().apply { for ((k, v) in next) putString(k, v) }.apply()
+        }
+    }
+
+    /** True while the Rust engine runs in this process. */
+    fun engineRunning(): Boolean = initialized
+
+    /**
+     * One round for the torrents a debrid service is still fetching, started by the service ([MaglevTorrentService]
+     * with ACTION_DEBRID_WAIT). See [awaitDebridRound]; with nothing running at its end the service stops by itself.
+     */
+    fun debridWaitRound() {
+        scope.launch {
+            if (awaitDebridRound() == null) stopService()
+        }
+    }
+
+    /**
+     * One round for the debrid jobs, run to its end: the wait worker awaits it, so the process is not let go halfway.
+     * Rust's own poller asks the service about each job every few seconds once the engine runs, so this starts the
+     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going while a job is mid-step (being checked, added or
+     * getting its links, up to [DEBRID_ROUND_MAX_MS]), then polls once: a job that became ready has started its
+     * downloads, and the poll hands them to the service as for any download. Waiting alone never keeps it on.
+     *
+     * Null when the round could not run (the restart rule says stay stopped, or the engine would not start); else
+     * whether transfers are running at its end.
+     */
+    suspend fun awaitDebridRound(): Boolean? {
+        val c = ctx ?: return null
+        if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = RestartPolicy.UNKNOWN_COUNT)) == RestartDecision.StayStopped) return null
+        if (!isOk(ensureStarted())) return null
+        val started = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(DEBRID_ROUND_STEP_MS)
+            val elapsed = SystemClock.elapsedRealtime() - started
+            if (elapsed >= DEBRID_ROUND_MAX_MS) break
+            if (elapsed < DEBRID_ROUND_MS) continue
+            val res = call { NativeCore.nativeListTorrents() }
+            if (!isOk(res)) break
+            if (Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
+        }
+        try {
+            pollOnce()
+        } catch (t: Throwable) {
+            Log.w(TAG, "poll failed", t)
+        }
+        return (lastSummary?.busy ?: 0) > 0
+    }
+
+    /** Polls once and says whether transfers run now. For a worker holding downloads with no service polling. */
+    fun pollTransfersBusy(): Boolean {
+        if (!initialized) return false
+        try {
+            pollOnce()
+        } catch (t: Throwable) {
+            Log.w(TAG, "poll failed", t)
+        }
+        return (lastSummary?.busy ?: 0) > 0
+    }
+
+    /** The ongoing notification for the transfers running now, for a worker that must hold them in the foreground. */
+    fun ongoingNotification(c: Context): android.app.Notification? =
+        lastSummary?.let { Notifications.ongoing(c, it) }
 
     /** Clears every no_peers tag so the 10 minute resolve window starts again. Starts the engine if needed. */
     fun resolveRetry() {

@@ -111,6 +111,7 @@ impl ReqCtx {
             host_cookies: self.host_cookies.clone(),
             link_cookie: self.cookie.clone(),
             link_host: self.origin_host.clone(),
+            origin: None,
         };
         send_following(&self.client, self.request(url, range), &picker).await
     }
@@ -182,12 +183,45 @@ async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqw
 
 /// The whole body in memory, at most `cap` bytes.
 pub async fn fetch_vec(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>, cap: u64) -> Result<Vec<u8>, FetchFail> {
+    fetch_vec_in(ctx, url, range, cap, None).await
+}
+
+/// One segment of a track, its memory counted in the track's `budget` as `seq`. The body is read only once the
+/// budget has room for all of it: the size the reply states, else `cap`, the most it may be. The caller releases
+/// `seq` once the bytes are written.
+pub async fn fetch_segment(
+    ctx: &ReqCtx,
+    url: &str,
+    range: Option<(u64, u64)>,
+    cap: u64,
+    budget: &super::ByteBudget,
+    seq: usize,
+) -> Result<Vec<u8>, FetchFail> {
+    fetch_vec_in(ctx, url, range, cap, Some((budget, seq))).await
+}
+
+async fn fetch_vec_in(
+    ctx: &ReqCtx,
+    url: &str,
+    range: Option<(u64, u64)>,
+    cap: u64,
+    budget: Option<(&super::ByteBudget, usize)>,
+) -> Result<Vec<u8>, FetchFail> {
     let mut resp = open(ctx, url, range).await?;
     let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(FetchFail::TooBig);
     }
-    let mut out: Vec<u8> = Vec::with_capacity(promised.unwrap_or(0).min(cap) as usize);
+    // With no stated size the whole `cap` is taken and allocated at once: the bytes counted are then the most the
+    // body can grow to, and the buffer is never reallocated (a doubling `Vec` could hold more than it counts). Pages
+    // never written are not resident.
+    let size = promised.unwrap_or(cap);
+    let cap = if budget.is_some() { size } else { cap };
+    if let Some((b, seq)) = budget {
+        b.take(seq, size).await;
+    }
+    let reserve = if budget.is_some() { size } else { promised.unwrap_or(0).min(cap) };
+    let mut out: Vec<u8> = Vec::with_capacity(reserve as usize);
     while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
         if (out.len() + chunk.len()) as u64 > cap {
             return Err(FetchFail::TooBig);

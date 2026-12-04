@@ -54,14 +54,14 @@
 
 ## Download
 
-Requires Android 7.0 or later. Direct downloads for `v1.3` (or browse [all releases](https://github.com/Kaos599/Maglev/releases) or use the device picker on [harshdayal.dev/maglev](https://harshdayal.dev/maglev)):
+Requires Android 7.0 or later. Direct downloads for `v1.4` (or browse [all releases](https://github.com/Kaos599/Maglev/releases) or use the device picker on [harshdayal.dev/maglev](https://harshdayal.dev/maglev)):
 
-| APK (`v1.3`) | Device | Download |
+| APK (`v1.4`) | Device | Download |
 | --- | --- | --- |
-| `Maglev-v1.3-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-arm64-v8a.apk) |
-| `Maglev-v1.3-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-armeabi-v7a.apk) |
-| `Maglev-v1.3-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-x86_64.apk) |
-| `Maglev-v1.3-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.3/Maglev-v1.3-universal.apk) |
+| `Maglev-v1.4-arm64-v8a.apk` | Most phones from the last six years (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.4/Maglev-v1.4-arm64-v8a.apk) |
+| `Maglev-v1.4-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.4/Maglev-v1.4-armeabi-v7a.apk) |
+| `Maglev-v1.4-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.4/Maglev-v1.4-x86_64.apk) |
+| `Maglev-v1.4-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.4/Maglev-v1.4-universal.apk) |
 
 <details>
 <summary>Verify APK signature and SHA-256 checksums</summary>
@@ -72,7 +72,7 @@ Every release APK is built by GitHub Actions and signed with the same key. Its S
 c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
 ```
 
-Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.3/SHA256SUMS) file:
+Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.4/SHA256SUMS) file:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
@@ -257,7 +257,10 @@ Maglev does not host, store, or distribute any content. Search queries third-par
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) for video site extraction
 - [Bazarr+](https://github.com/LavX/bazarr-provider-catalog) (MIT) for subtitle provider ports
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
-- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) for the built-in block list (`node scripts/build-blocklist.js`)
+- [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
+- [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
+- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
+- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list
 
 ## License
 

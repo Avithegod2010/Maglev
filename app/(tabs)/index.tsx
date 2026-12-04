@@ -7,6 +7,9 @@ import { HeaderBar } from '../../components/HeaderBar';
 import { FilterPills } from '../../components/FilterPills';
 import { CARD_GAP, TransferCard } from '../../components/TransferCard';
 import { DownloadCard } from '../../components/transfers/DownloadCard';
+import { DebridCard } from '../../components/transfers/DebridCard';
+import { useDebridActions } from '../../components/debrid/useDebridActions';
+import { debridRemoveNote, type DebridRowActionKind } from '../../utils/debridCopy';
 import { closeOpenSwipe } from '../../components/transfers/SwipeRow';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
 import { FloatingActionButton } from '../../components/FloatingActionButton';
@@ -24,7 +27,7 @@ import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { playTorrentById } from '../../components/detail/playActions';
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
-import { FILTERS, TransferFilter, countByFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, type TransferItem } from '../../components/transfers/model';
+import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
 import { Banner, Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
@@ -97,7 +100,7 @@ export default function TransfersScreen() {
   const router = useRouter();
   const { settings } = useSettings();
   const [searchPrefs] = useSearchPrefs();
-  const { telemetry: liveTelemetry, downloads: liveDownloads } = useEngineTelemetry();
+  const { telemetry: liveTelemetry, downloads: liveDownloads, debridJobs: liveJobs } = useEngineTelemetry();
   const { clipboardMagnet } = useEngineState();
   const {
     pauseTorrent,
@@ -134,6 +137,13 @@ export default function TransfersScreen() {
   );
   const telemetry = useHeldWhileBlurred(liveTelemetry, focused);
   const downloads = useHeldWhileBlurred(liveDownloads, focused);
+  const jobs = useHeldWhileBlurred(liveJobs, focused);
+  const debrid = useDebridActions();
+  // A debrid job is one row: the link downloads it started are folded into it, and only the rest stay rows of their own.
+  const { rows: debridRows, plain: plainDownloads } = useMemo(() => splitDebridChildren(jobs, downloads), [jobs, downloads]);
+  // The debrid row whose Remove sheet is open (from a swipe or its Remove button).
+  const [removeJobId, setRemoveJobId] = useState<string | null>(null);
+  const removeRow = useMemo(() => debridRows.find((r) => r.job.id === removeJobId) ?? null, [debridRows, removeJobId]);
 
   const [sort, setSort] = useState<TransferSort>(loadTransferSort);
   const [filter, setFilter] = useState<TransferFilter>('all');
@@ -158,15 +168,19 @@ export default function TransfersScreen() {
   // Link downloads obey the same filters and name filter as torrents, and share one sorted list with them.
   const shownDownloads = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return downloads.filter((d) => downloadMatchesFilter(d, filter) && (!q || d.name.toLowerCase().includes(q)));
-  }, [downloads, filter, query]);
+    return plainDownloads.filter((d) => downloadMatchesFilter(d, filter) && (!q || d.name.toLowerCase().includes(q)));
+  }, [plainDownloads, filter, query]);
+  const shownDebrid = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return debridRows.filter((r) => debridMatchesFilter(r, filter) && (!q || r.job.name.toLowerCase().includes(q)));
+  }, [debridRows, filter, query]);
   // The card buttons run the same handlers as the download page. "Paste new link" opens the page.
   const onDownloadAction = useCallback((d: DownloadSnapshot, action: DownloadAction) => downloadActions.run(d, action), [downloadActions]);
   const selectionMode = selectedIds.size > 0;
-  const finished = useMemo(() => finishedTransfers(all, downloads), [all, downloads]);
-  const finishedCount = finished.torrents.length + finished.downloads.length;
+  const finished = useMemo(() => finishedTransfers(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
+  const finishedCount = finished.torrents.length + finished.downloads.length + finished.debrid.length;
 
-  const counts = useMemo(() => countByFilter(all, downloads), [all, downloads]);
+  const counts = useMemo(() => countByFilter(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = all.filter((t) => matchesFilter(t, filter) && (!q || t.name.toLowerCase().includes(q)));
@@ -183,13 +197,16 @@ export default function TransfersScreen() {
     () => all.some((t) => t.state === 'PAUSED') || downloads.some((d) => d.state === 'paused'),
     [all, downloads],
   );
-  const nothingHere = all.length === 0 && downloads.length === 0;
+  const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
 
   // Why transfers are held: one list for the banner and every card's line.
   const activeBlocks = useActiveBlocks();
   const queueLimit = queueLimitOf(settings.bandwidth.maxActiveDownloads);
   const blockCtx = useMemo(() => ({ blocks: activeBlocks, queueLimit }), [activeBlocks, queueLimit]);
-  const hasUnfinished = useMemo(() => all.some((t) => !t.finished) || downloads.some((d) => d.state !== 'finished'), [all, downloads]);
+  const hasUnfinished = useMemo(
+    () => all.some((t) => !t.finished) || downloads.some((d) => d.state !== 'finished') || debridRows.some((r) => r.job.phase !== 'done'),
+    [all, downloads, debridRows],
+  );
   const hasSeedEligible = useMemo(() => all.some((t) => t.finished || t.state === 'SEEDING' || t.state === 'COMPLETED'), [all]);
 
   // Low-space banner. Free space and what unfinished downloads still need are read at the same
@@ -236,10 +253,10 @@ export default function TransfersScreen() {
   // Drop selections that no longer exist (deleted or removed elsewhere).
   useEffect(() => {
     if (selectedIds.size === 0) return;
-    const live = new Set([...all.map((t) => selectionKey('t', t.id)), ...downloads.map((d) => selectionKey('d', d.id))]);
+    const live = new Set([...all.map((t) => selectionKey('t', t.id)), ...plainDownloads.map((d) => selectionKey('d', d.id)), ...debridRows.map((r) => selectionKey('b', r.job.id))]);
     const next = new Set([...selectedIds].filter((key) => live.has(key)));
     if (next.size !== selectedIds.size) setSelectedIds(next);
-  }, [all, downloads, selectedIds]);
+  }, [all, plainDownloads, debridRows, selectedIds]);
 
   // The tab bar stays mounted and visible during selection. The bulk bar sits above it (the screen
   // ends where the tab bar begins), so no hide/show happens under the finger while a tap lands.
@@ -274,14 +291,22 @@ export default function TransfersScreen() {
     haptic('select');
     setSelectedIds((prev) => (prev.has(selectionKey('d', id)) ? prev : new Set(prev).add(selectionKey('d', id))));
   }, []);
-  const selectableCount = visible.length + shownDownloads.length;
+  const startDebridSelection = useCallback((id: string) => {
+    haptic('select');
+    setSelectedIds((prev) => (prev.has(selectionKey('b', id)) ? prev : new Set(prev).add(selectionKey('b', id))));
+  }, []);
+  const selectableCount = visible.length + shownDownloads.length + shownDebrid.length;
   const selectAll = useCallback(() => {
     setSelectedIds((prev) =>
       prev.size === selectableCount
         ? new Set()
-        : new Set([...visible.map((t) => selectionKey('t', t.id)), ...shownDownloads.map((d) => selectionKey('d', d.id))]),
+        : new Set([
+            ...visible.map((t) => selectionKey('t', t.id)),
+            ...shownDownloads.map((d) => selectionKey('d', d.id)),
+            ...shownDebrid.map((r) => selectionKey('b', r.job.id)),
+          ]),
     );
-  }, [visible, shownDownloads, selectableCount]);
+  }, [visible, shownDownloads, shownDebrid, selectableCount]);
 
   const onCardPress = useCallback(
     (id: string) => {
@@ -297,6 +322,19 @@ export default function TransfersScreen() {
       else router.push({ pathname: '/download/[id]', params: { id } });
     },
     [selectionMode, toggleSelected, router],
+  );
+  const onDebridPress = useCallback(
+    (id: string) => {
+      if (selectionMode) toggleSelected(selectionKey('b', id));
+      else debrid.openJob(id);
+    },
+    [selectionMode, toggleSelected, debrid],
+  );
+  const onDebridAction = useCallback(
+    (row: DebridRow, kind: DebridRowActionKind) => {
+      void debrid.run(row, kind);
+    },
+    [debrid],
   );
   const onResumeAnyway = useCallback(
     (id: string) => {
@@ -366,34 +404,42 @@ export default function TransfersScreen() {
       torrentFn: (id: string) => Promise<boolean>,
       downloadFn: (id: string) => Promise<boolean>,
       skipTorrent?: (id: string) => boolean,
+      debridFn?: (row: DebridRow) => Promise<boolean>,
     ) => {
-      const { torrents: allTIds, downloads: dIds } = splitSelection(selectedIds);
+      const { torrents: allTIds, downloads: dIds, debrid: bIds } = splitSelection(selectedIds);
+      // Pause and resume reach only a job's files: a job with none still open (it waits on the service) is left out,
+      // so it neither counts as done nor as failed.
+      const touches = (r: DebridRow) => verb === 'Deleted' || r.children.some((d) => d.state !== 'finished');
+      const bRows = debridFn ? debridRows.filter((r) => bIds.includes(r.job.id) && touches(r)) : [];
       const tIds = skipTorrent ? allTIds.filter((id) => !skipTorrent(id)) : allTIds;
       // Leave selection after the press has fully finished, never inside the onPress frame.
       setTimeout(exitSelection, 0);
       const results = await Promise.all([
         ...tIds.map((id) => torrentFn(id).catch(() => false)),
         ...dIds.map((id) => downloadFn(id).catch(() => false)),
+        ...bRows.map((r) => debridFn!(r).catch(() => false)),
       ]);
       // One notice for the whole action. It replaces the per-row "Couldn't pause X" notices.
       const summary = bulkSummary(verb, results);
       if (summary) showNotice({ message: summary });
     },
-    [selectedIds, exitSelection, showNotice],
+    [selectedIds, exitSelection, showNotice, debridRows],
   );
   const selectedBytes = useMemo(
     () =>
       all.reduce((sum, t) => (selectedIds.has(selectionKey('t', t.id)) ? sum + (t.heldBytes ?? t.downloadedBytes) : sum), 0) +
-      downloads.reduce((sum, d) => (selectedIds.has(selectionKey('d', d.id)) ? sum + d.downloaded : sum), 0),
-    [all, downloads, selectedIds],
+      plainDownloads.reduce((sum, d) => (selectedIds.has(selectionKey('d', d.id)) ? sum + d.downloaded : sum), 0) +
+      debridRows.reduce((sum, r) => (selectedIds.has(selectionKey('b', r.job.id)) ? sum + r.children.reduce((n, d) => n + d.downloaded, 0) : sum), 0),
+    [all, plainDownloads, debridRows, selectedIds],
   );
   // With exactly one card selected, the bar above Pause, Resume and Delete shows its whole name.
   const selectedName = useMemo(() => {
     if (selectedIds.size !== 1) return null;
-    const { torrents: [tId], downloads: [dId] } = splitSelection(selectedIds);
-    const name = tId !== undefined ? all.find((t) => t.id === tId)?.name : downloads.find((d) => d.id === dId)?.name;
+    const { torrents: [tId], downloads: [dId], debrid: [bId] } = splitSelection(selectedIds);
+    const name =
+      tId !== undefined ? all.find((t) => t.id === tId)?.name : dId !== undefined ? plainDownloads.find((d) => d.id === dId)?.name : debridRows.find((r) => r.job.id === bId)?.job.name;
     return name || null;
-  }, [selectedIds, all, downloads]);
+  }, [selectedIds, all, plainDownloads, debridRows]);
   // The bar floats over the list and grows with that name, so the list's end clears whatever height it has.
   const [bulkBarHeight, setBulkBarHeight] = useState(0);
   const listContentStyle = useMemo(
@@ -404,15 +450,17 @@ export default function TransfersScreen() {
     (deleteFiles: boolean) => {
       setDeleteOpen(false);
       if (deleteFiles) {
-        void bulk('Deleted', (id) => deleteTorrent(id, true), (id) => removeDownload(id, true));
+        void bulk('Deleted', (id) => deleteTorrent(id, true), (id) => removeDownload(id, true), undefined, (r) => debrid.remove(r, true));
       } else {
         // Keep files: rows leave now and the notice offers Undo for 5 seconds, torrents and links alike.
-        const { torrents: tIds, downloads: dIds } = splitSelection(selectedIds);
+        // A debrid job can't be brought back (its copy comes off the service), so it goes at once with no Undo.
+        const { torrents: tIds, downloads: dIds, debrid: bIds } = splitSelection(selectedIds);
         exitSelection();
         removeTransfers(tIds, dIds);
+        void Promise.all(debridRows.filter((r) => bIds.includes(r.job.id)).map((r) => debrid.remove(r, false)));
       }
     },
-    [bulk, deleteTorrent, removeTransfers, removeDownload, selectedIds, exitSelection],
+    [bulk, deleteTorrent, removeTransfers, removeDownload, selectedIds, exitSelection, debrid, debridRows],
   );
 
   // Files shared together: when this screen is focused again (the add flow closed), open the next one.
@@ -491,11 +539,24 @@ export default function TransfersScreen() {
     [selectionMode, selectedIds, onCardPress, startSelection, onPause, onResume, onKeepTrying, onOpenTorrent, onResumeAnyway, onPlay, onSwipeRemove, swipeEnabled, subtitleIcon, onTorrentSubtitles, showFileIcons, nameLines],
   );
   // One list: torrents and link downloads, ordered by the current sort.
-  const items = useMemo(() => mergeTransfers(visible, shownDownloads, sort), [visible, shownDownloads, sort]);
+  const items = useMemo(() => mergeTransfers(visible, shownDownloads, sort, shownDebrid), [visible, shownDownloads, sort, shownDebrid]);
   const renderItem = useCallback(
     ({ item }: { item: TransferItem<TransferTelemetry> }) =>
       item.kind === 'torrent' ? (
         renderTorrent(item)
+      ) : item.kind === 'debrid' ? (
+        <DebridCard
+          row={item.row}
+          onPress={onDebridPress}
+          onAction={onDebridAction}
+          selectionMode={selectionMode}
+          selected={selectedIds.has(selectionKey('b', item.row.job.id))}
+          onLongPress={startDebridSelection}
+          onRemove={setRemoveJobId}
+          swipeEnabled={swipeEnabled}
+          showFileIcon={showFileIcons}
+          nameLines={nameLines}
+        />
       ) : (
         <DownloadCard
           download={item.download}
@@ -513,7 +574,7 @@ export default function TransfersScreen() {
         />
       ),
     // A new nameLines re-renders the list, so FlashList measures the new card heights in the same pass.
-    [renderTorrent, onDownloadPress, onDownloadAction, selectionMode, selectedIds, startDownloadSelection, onSwipeRemoveDownload, swipeEnabled, subtitleIcon, onDownloadSubtitles, showFileIcons, nameLines],
+    [renderTorrent, onDownloadPress, onDownloadAction, onDebridPress, onDebridAction, startDebridSelection, selectionMode, selectedIds, startDownloadSelection, onSwipeRemoveDownload, swipeEnabled, subtitleIcon, onDownloadSubtitles, showFileIcons, nameLines],
   );
   const progressMotion = useMemo<ProgressMotion>(() => ({ active: focused, sweeps: null }), [focused]);
 
@@ -612,7 +673,7 @@ export default function TransfersScreen() {
               <Button label="Clear finished" icon="trash" variant="secondary" fullWidth onPress={() => setClearOpen(true)} />
             </View>
           ) : null}
-          {visible.length === 0 && shownDownloads.length === 0 ? (
+          {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 ? (
             <View style={styles.noMatch}>
               <EmptyBlock
                 icon="filter"
@@ -653,13 +714,13 @@ export default function TransfersScreen() {
           disabled={false}
           name={selectedName}
           onHeight={setBulkBarHeight}
-          onPause={() => void bulk('Paused', pauseTorrent, pauseDownload)}
+          onPause={() => void bulk('Paused', pauseTorrent, pauseDownload, undefined, (r) => debrid.setPaused(r, true))}
           onResume={() =>
             // A torrent held by a file health tag needs Recheck, so Resume skips it.
             void bulk('Resumed', resumeTorrent, resumeDownload, (id) => {
               const t = all.find((x) => x.id === id);
               return !!t && isHeldByFiles(t);
-            })
+            }, (r) => debrid.setPaused(r, false))
           }
           onDelete={() => setDeleteOpen(true)}
         />
@@ -683,11 +744,12 @@ export default function TransfersScreen() {
       <SubtitleSheet target={subtitleTarget} onClose={() => setSubtitleTarget(null)} />
       <ClearFinishedSheet
         visible={clearOpen}
-        count={finished.torrents.length + finished.downloads.length}
+        count={finishedCount}
         onClose={() => setClearOpen(false)}
         onConfirm={() => {
           setClearOpen(false);
           removeTransfers(finished.torrents, finished.downloads);
+          void debrid.clearFinished(debridRows.filter((r) => finished.debrid.includes(r.job.id)));
         }}
       />
       <SortSheet
@@ -702,6 +764,18 @@ export default function TransfersScreen() {
         }}
       />
       <DeleteSheet visible={deleteOpen} count={selectedIds.size} bytes={selectedBytes} onClose={() => setDeleteOpen(false)} onConfirm={confirmDelete} />
+      <DeleteSheet
+        visible={!!removeRow}
+        count={1}
+        bytes={removeRow ? removeRow.children.reduce((n, d) => n + d.downloaded, 0) : 0}
+        note={removeRow ? debridRemoveNote(removeRow.job) : null}
+        onClose={() => setRemoveJobId(null)}
+        onConfirm={(deleteFiles) => {
+          const row = removeRow;
+          setRemoveJobId(null);
+          if (row) void debrid.remove(row, deleteFiles);
+        }}
+      />
     </View>
     </BlockContextProvider>
   );

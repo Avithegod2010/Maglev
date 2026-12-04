@@ -19,6 +19,11 @@ object VideoWork {
 
     private fun dir(c: Context) = File(c.filesDir, DIR).also { it.mkdirs() }
 
+    /** Engine start: a kill mid-save leaves `<id>.json.tmp`; delete those a day old. */
+    fun sweepTmp(c: Context) {
+        com.maglev.engine.util.StaleTmp.sweep(dir(c), listOf(".json.tmp"))
+    }
+
     /** [busy]'s answer until the next write: the service asks on every poll, and the files change far less often. */
     @Volatile private var busyCache: Boolean? = null
 

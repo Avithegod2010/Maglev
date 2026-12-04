@@ -119,7 +119,18 @@ jobs:
           # Same rule as the Gradle cache: only dev and main pushes write it.
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
+
+      - name: Build the filter resources the APK carries
+        run: node scripts/build-filter-resources.js "$RUNNER_TEMP/filter-resources.json"
+
       - name: Run tests
+        # MAGLEV_FILTER_LISTS: the bundled lists compile with this adblock-rust and pass the canaries (filters::tests).
+        # MAGLEV_FILTER_RESOURCES: every built resource loads and uBO's scriptlets come out as calls.
+        env:
+          MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
+          MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
 
       - name: Run TLS verifier shim tests
@@ -263,6 +274,11 @@ jobs:
       # "release" (com.maglev) for pushes to main and dev, which the job `sign` re-signs, and for pull requests into
       # main, which main re-signs. "pr" (com.maglev.pr) for everything else.
       MAGLEV_APP_VARIANT: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || (github.event_name == 'pull_request' && github.base_ref == 'main')) && 'release' || 'pr' }}
+      # Only main, and pull requests into main (which main re-signs), carry the real release versionCode and version
+      # name. Every other build is labelled dev.<run> (pushes to dev) or pr.<run>: its versionName gets that suffix and
+      # its base versionCode is one below the release's (plugins/withAbiSplits.js), so a phone running one is always
+      # offered the real release by the updater. The sign job below sets the same label for dev.
+      MAGLEV_BUILD_LABEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev' && format('dev.{0}', github.run_number)) || (!((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && format('pr.{0}', github.run_number)) || '' }}
       # The public test key (android-test-key/). It is not a secret: it only signs builds that are either re-signed
       # with the release key before anyone gets them, or that install as com.maglev.pr.
       MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
@@ -362,6 +378,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
+
+      - name: Build the scriptlet and redirect resources the APK carries
+        run: node scripts/build-filter-resources.js
+
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
@@ -409,6 +431,17 @@ jobs:
       - name: List APKs
         run: ls -lh android/app/build/outputs/apk/release/*.apk
 
+      - name: Verify every APK carries the nine filter lists
+        # Without them the first launch has nothing to compile and the browser shows "Blocking couldn't start".
+        shell: bash
+        run: |
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for id in easylist ubo-filters easyprivacy ubo-privacy ubo-badware ubo-unbreak ubo-quick-fixes hagezi-pro maglev-fixes; do
+              SIZE=$(unzip -l "$apk" "assets/filters/$id.txt" | awk '$4 == "assets/filters/'"$id"'.txt" {print $1}')
+              [ "${SIZE:-0}" -gt 1000 ] || { echo "::error::$(basename "$apk") has no usable assets/filters/$id.txt"; exit 1; }
+            done
+          done
+
       - name: Verify versionCodes (base*10 + ABI digit; universal is base*10)
         shell: bash
         run: |
@@ -419,7 +452,8 @@ jobs:
           [ "$(echo "$WANT" | sort)" = "$(echo "$GOT_SET" | sort)" ] \
             || { echo "::error::Expected $(echo $WANT), built $(echo $GOT_SET)"; exit 1; }
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
-          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
+          # A dev or pull request build (MAGLEV_BUILD_LABEL set) is one base below the release.
+          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
           for apk in android/app/build/outputs/apk/release/*.apk; do
             NAME=$(basename "$apk" -release.apk); ABI=${NAME#app-}
@@ -427,7 +461,33 @@ jobs:
             WANT=$((BASE * 10 + ${DIGIT[$ABI]}))
             echo "$NAME: versionCode $GOT (want $WANT)"
             [ "$GOT" = "$WANT" ] || { echo "::error::$NAME has versionCode $GOT, expected $WANT"; exit 1; }
+            NAME_GOT=$("$AAPT2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+            NAME_WANT=$(node -p "(require('./app.json').expo).version + (process.env.MAGLEV_BUILD_LABEL ? '-' + process.env.MAGLEV_BUILD_LABEL : '')")
+            [ "$NAME_GOT" = "$NAME_WANT" ] || { echo "::error::$NAME has versionName $NAME_GOT, expected $NAME_WANT"; exit 1; }
           done
+
+      - name: Verify the bundled Python runtime was slimmed
+        # lib/<abi>/libpython.zip.so (youtubedl-android's Python for yt-dlp) is rewritten at build time by
+        # scripts/slim-python-runtime.py. Every copy in every APK must be free of the removed entries, still hold what
+        # yt-dlp needs, and the arm64 one must be well under the 14.3 MB the unslimmed zip is.
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for entry in $(unzip -Z1 "$apk" 'lib/*/libpython.zip.so'); do
+              ABI=$(echo "$entry" | cut -d/ -f2)
+              OUT="$WORK/$(basename "$apk" .apk)-$ABI.zip"
+              unzip -p "$apk" "$entry" > "$OUT"
+              SIZE=$(stat -c %s "$OUT")
+              echo "$(basename "$apk") $ABI: libpython.zip.so is $SIZE bytes"
+              python3 -I scripts/slim-python-runtime.py check "$OUT"
+              if [ "$ABI" = arm64-v8a ] && [ "$SIZE" -gt 12000000 ]; then
+                echo "::error::$(basename "$apk") $ABI libpython.zip.so is $SIZE bytes; slimmed it is about 11.3 MB"; exit 1
+              fi
+            done
+          done
+          ls "$WORK" | grep -q . || { echo "::error::no libpython.zip.so found in any APK"; exit 1; }
 
       # com.maglev.pr builds are final: `apks` is what a tester installs.
       - name: Upload APKs
@@ -562,6 +622,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
+
+      - name: Build the scriptlet and redirect resources the APK carries
+        run: node scripts/build-filter-resources.js
+
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
@@ -617,6 +683,8 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       REUSED: ${{ needs.reuse.outputs.found == 'true' }}
+      # Pushes to dev are built with this label (job apk); main's carry none.
+      MAGLEV_BUILD_LABEL: ${{ github.ref == 'refs/heads/dev' && format('dev.{0}', github.run_number) || '' }}
     steps:
       - name: Checkout the files the checks read
         uses: actions/checkout@v7
@@ -657,7 +725,8 @@ jobs:
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
           TEST_CERT=$(keytool -exportcert -keystore android-test-key/maglev-test.jks -storepass maglev-test -alias maglev-test | sha256sum | cut -d' ' -f1)
-          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode")
+          # A dev or pull request build (MAGLEV_BUILD_LABEL set) is one base below the release.
+          BASE=$(node -p "const a=require('./app.json');(a.expo||a).android.versionCode - (process.env.MAGLEV_BUILD_LABEL ? 1 : 0)")
           declare -A DIGIT=([universal]=0 [armeabi-v7a]=1 [x86_64]=3 [arm64-v8a]=4)
           # dev and main both build every ABI and the universal APK.
           for abi in universal arm64-v8a armeabi-v7a x86_64; do

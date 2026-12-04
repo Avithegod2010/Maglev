@@ -12,10 +12,12 @@ export interface DeleteSheetProps {
   onClose: () => void;
   /** `false` removes from the list and keeps the files (undoable). `true` deletes the files. */
   onConfirm: (deleteFiles: boolean) => void;
+  /** One more sentence under the first question, such as what else the removal does. */
+  note?: string | null;
 }
 
 /** Remove keeps files and acts at once (the screen offers Undo). Deleting files asks again, with the size. */
-export function DeleteSheet({ visible, count, bytes, onClose, onConfirm }: DeleteSheetProps) {
+export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = null }: DeleteSheetProps) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!visible) setConfirming(false);
@@ -41,7 +43,7 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm }: Delet
   }
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle="Downloaded files can stay on your device or be deleted too.">
+    <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Downloaded files can stay on your device or be deleted too. ${note}` : 'Downloaded files can stay on your device or be deleted too.'}>
       <View style={styles.stack}>
         <Button label="Remove (keep files)" variant="secondary" fullWidth onPress={() => onConfirm(false)} />
         <Button label="Remove and delete files" variant="danger" icon="trash" fullWidth onPress={() => setConfirming(true)} />

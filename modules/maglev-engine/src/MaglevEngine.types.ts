@@ -17,10 +17,11 @@ export * from './MaglevSettings.types.ts';
  * Why a torrent is stopped by its own condition. While set the engine keeps
  * the torrent paused; `paused_by` carries the same tag unless the user paused it first.
  */
-export type HealthTag = 'files_missing' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTag = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 
 export const HEALTH_TAGS: readonly HealthTag[] = [
   'files_missing',
+  'files_foreign',
   'files_changed',
   'storage_full',
   'storage_unavailable',
@@ -187,7 +188,29 @@ export interface SubtitleZipEntry {
   base64: string;
 }
 
+/**
+ * What a debrid service said no to, as Rust names it (`debrid/errors.rs`). A code this app does not know is read as
+ * `DEBRID_UNKNOWN`. `DEBRID_UNAVAILABLE` is retried by itself.
+ */
+export type DebridCode =
+  | 'DEBRID_SIGN_IN'
+  | 'DEBRID_CONFIRM'
+  | 'DEBRID_ACCOUNT_CLOSED'
+  | 'DEBRID_PLAN'
+  | 'DEBRID_PLAN_NO_APPS'
+  | 'DEBRID_TOO_LARGE'
+  | 'DEBRID_LIMIT'
+  | 'DEBRID_QUOTA'
+  | 'DEBRID_UNAVAILABLE'
+  | 'DEBRID_FAILED'
+  | 'DEBRID_REFUSED'
+  | 'DEBRID_NETWORK_REFUSED'
+  | 'DEBRID_GONE'
+  | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_UNKNOWN';
+
 export type EngineErrorCode =
+  | DebridCode
   | 'INVALID_SOURCE'
   | 'DUPLICATE'
   | 'METADATA_TIMEOUT'
@@ -316,6 +339,8 @@ export type EngineResult<T = object> =
       httpStatus?: number;
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
+      /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
+      reason?: string;
     };
 
 export type NativeEncryption = 'prefer' | 'require' | 'disable';
@@ -343,6 +368,10 @@ export interface NativeConfig {
   peer_timeout_secs: number;
   proxy_url: string | null;
   ip_filter_path: string | null;
+  /** What to do with a torrent the debrid service doesn't have yet. Live, no restart. */
+  debrid_not_cached: 'ask' | 'fetch' | 'maglev';
+  /** Remove a finished torrent from the service. Live, no restart. */
+  debrid_remove_done: boolean;
   sort_by_type: NativeSortByType;
 }
 
@@ -413,8 +442,10 @@ export interface Snapshot {
   upLimitBps: number;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
-  /** Why the torrent is stopped by its own condition. Null when healthy. */
+  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing` and `files_foreign` mean it needs your choice. */
   health: HealthTag | null;
+  /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
+  oldFolder?: string | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -584,6 +615,8 @@ export interface GovernanceConfig {
   seedOnMobileData: boolean;
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
+  /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
+  debridDefault?: 'maglev' | DebridService;
   /** Quick share card theme: the saved Appearance mode. */
   appearanceMode?: 'oled' | 'dim' | 'light' | 'system';
   /** Video quality: the default for video links (the Quick card, its background job, the playlist queue). Saved for Kotlin. */
@@ -598,6 +631,10 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  downloadParts?: number;
+  /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
+  streamChunks?: number;
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -606,6 +643,10 @@ export interface TelemetryEvent {
   torrents: Snapshot[];
   /** Downloads from http(s) links. Missing from an older engine. */
   downloads?: DownloadSnapshot[];
+  /** Torrents sent to a debrid service. Missing from an older engine, empty with no account. */
+  debridJobs?: DebridJob[];
+  /** Services Rust holds a key for, and whether it was refused. */
+  debridAccounts?: DebridAccountState[];
 }
 
 // ---------------------------------------------------------------------------
@@ -633,8 +674,12 @@ export interface DownloadError {
 
 export interface DownloadSnapshot {
   id: string;
-  /** Scheme, host and path only. Never a user name, password or query. */
+  /** Scheme, host and path only. Never a user name, password or query. A secret link shows its host only. */
   urlDisplay: string;
+  /** The link is private to the user's debrid account: never copy, show or save it. Absent means false. */
+  secretLink?: boolean;
+  /** The debrid job that owns this download. Absent or null for an ordinary download. */
+  debridJobId?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
@@ -692,6 +737,129 @@ export interface DownloadSnapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** The file's key inside its debrid job (`debridJobId`). Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". It is the file path in the torrent. */
+  fileKey?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
+// ---------------------------------------------------------------------------
+
+/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+
+/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
+export type DebridAccountStatus = 'ok' | 'sign_in';
+
+/** One entry of `debridAccounts()`. Never holds a key. */
+export interface DebridAccount {
+  service: DebridService;
+  connected: boolean;
+  state: DebridAccountStatus;
+  /** The account's user name, or null when not connected or the service did not say. */
+  name: string | null;
+  plan: 'free' | 'paid' | 'unknown';
+  /** Unix seconds when premium ends, or null when unknown or not applicable. */
+  premiumUntil: number | null;
+  isTrial: boolean;
+}
+
+/** The snapshot's `debridAccounts`: what Rust knows, which is how Kotlin learns a key was refused. */
+export interface DebridAccountState {
+  service: DebridService;
+  state: DebridAccountStatus;
+}
+
+/** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
+export interface DebridConnectStart {
+  userCode: string;
+  verifyUrl: string;
+  expiresInSec: number;
+  intervalSec: number;
+}
+
+export type DebridConnectState = 'waiting' | 'connected' | 'expired' | 'denied';
+
+export type DebridCached = 'yes' | 'no' | 'unknown';
+
+export interface DebridCheck {
+  cached: DebridCached;
+  /** The files the service lists for a cached torrent, or null when it did not say. */
+  files: { path: string; size: number | null }[] | null;
+}
+
+export type DebridPhase =
+  | 'checking'
+  | 'adding'
+  | 'ask'
+  | 'limit'
+  | 'cloud'
+  | 'choose'
+  | 'ready'
+  | 'downloading'
+  | 'sign_in'
+  | 'failed'
+  | 'removing'
+  | 'done'
+  /** A job that was removed or disconnected. */
+  | 'cancelled';
+
+export interface DebridJobFile {
+  /** The file's path in the torrent; the key `debridChooseFiles` takes. */
+  key: string;
+  path: string;
+  size: number | null;
+  chosen: boolean;
+  /** The link download for this file, once one started. */
+  downloadId: string | null;
+}
+
+export interface DebridJobError {
+  /**
+   * A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`.
+   * A `cloud` job can also carry `DEBRID_CHOOSE_ON_SERVICE`: a Real-Debrid torrent that was already on the account
+   * waits for its owner to pick the files there.
+   */
+  code: string;
+  message: string;
+}
+
+/** One torrent sent to a service. */
+export interface DebridJob {
+  id: string;
+  service: DebridService;
+  name: string;
+  phase: DebridPhase;
+  /** 0..1 while the service fetches the torrent; null when unknown. */
+  cloudProgress: number | null;
+  /** The service reports that nobody shares it. */
+  noPeers: boolean;
+  files: DebridJobFile[];
+  totalSize: number | null;
+  error: DebridJobError | null;
+  /** Epoch ms of the next automatic try, or null. */
+  retryAtMs: number | null;
+  /** A copy Maglev could not remove from the service. */
+  stillOnService: boolean;
+  /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
+  addedByMaglev?: boolean;
+  /** Unix seconds. */
+  addedAt: number;
+}
+
+/**
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
+ */
+export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';
+
+export interface AddDebridOptions {
+  service: DebridService;
+  /** Keys of the files to take; omitted means all of them (or a choice later when there are several). */
+  onlyFiles?: string[];
+  folder?: string;
+  /** The user already agreed to have the service fetch an uncached torrent. */
+  approved?: boolean;
 }
 
 /** The adaptive stream format of a saved link. */
@@ -742,7 +910,7 @@ export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
-  /** 1 to 8. The engine downloads on one connection today. */
+  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -750,6 +918,8 @@ export interface DownloadOptions {
     'User-Agent'?: string;
     /** The page's origin ("https://host"). Streams send it on every request. */
     Origin?: string;
+    /** The page's origin for a direct file. Not sent on the first request; the engine adds it once after a 400, 401 or 403. */
+    RetryOrigin?: string;
     /** WebView jar cookies per host. Streams send each host its own. */
     Cookies?: { host: string; cookie: string }[];
   };
@@ -776,6 +946,8 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /** 1 to 12 chunks of a stream (or of a joined pair) fetched at once. Left out, the engine uses the Video stream chunks setting Kotlin was last given (6 before the first push). */
+  streamChunks?: number;
   /**
    * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
    * downloads from 0 on the new link, whatever file it points at.
@@ -934,8 +1106,14 @@ export interface MaglevEngineApi {
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;
   /** The pending `resolveMetadata` then returns CANCELLED. */
   cancelResolve(infoHash: string): Promise<EngineResult>;
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string }>>;
-  listTorrents(): Promise<EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>>;
+  /**
+   * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
+   * or created, and the torrent waits in Needs your choice.
+   */
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
+  listTorrents(): Promise<
+    EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
+  >;
   getDetail(id: string): Promise<EngineResult<Detail>>;
   pause(id: string): Promise<EngineResult>;
   resume(id: string): Promise<EngineResult>;
@@ -1014,12 +1192,17 @@ export interface MaglevEngineApi {
   pickDownloadFolder(): Promise<PickFolderResult>;
   /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
   useDefaultDownloadFolder(): Promise<void>;
-  /** Same picker, but the choice does not become the default download folder (used by Move). */
-  pickFolder(): Promise<PickFolderResult>;
+  /**
+   * Same picker, but the choice does not become the default download folder (Move, Pick a folder). `initialPath` opens
+   * the picker at that folder (Pick a folder starts at the torrent's own folder); the person can still choose another one.
+   */
+  pickFolder(initialPath?: string | null): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;
   openFile(id: string, fileIndex: number): Promise<EngineResult>;
   shareFile(id: string, fileIndex: number): Promise<EngineResult>;
   openFolder(id: string): Promise<EngineResult>;
+  /** Opens the folder a "Pick a folder" answer left the torrent's old files in (`oldFolder`). NOT_FOUND when it is gone. */
+  openOldFolder(id: string): Promise<EngineResult>;
   /** Opens a link download's folder in any state (downloading, paused, finished). Same result as `openFolder`. NOT_FOUND when the id or folder is unknown or no file manager can open it. */
   openDownloadFolder(id: string): Promise<EngineResult>;
   // Scheduler and feeds
@@ -1218,6 +1401,31 @@ export interface MaglevEngineApi {
    */
   refreshDownloadUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult>;
   setDownloadLimits(id: string, limits: { downLimitBps: number }): Promise<EngineResult>;
+  // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
+  /** Every service, connected or not. */
+  debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
+  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  /** Kotlin saves the key when the user approved; the answer never holds it. */
+  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
+  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  /** Forgets the key and stops that service's jobs. */
+  debridDisconnect(service: DebridService): Promise<EngineResult>;
+  /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
+  debridRefreshAccount(service: DebridService): Promise<EngineResult<{ account: DebridAccount }>>;
+  /** Does the service have it? Only TorBox can say; the others always answer `unknown` without a call. DEBRID_SIGN_IN with no key. */
+  debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
+  /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
+  addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;
+  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>>;
+  /** `'all'` or the keys of the files to take. */
+  debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult>;
+  /** Gives up on the service for this job and starts the torrent engine on the same source. */
+  debridToTorrent(jobId: string): Promise<EngineResult<{ torrentId: string }>>;
+  /** For a download that waits for a link: get one now. INVALID_STATE when the job is not at that point. */
+  debridRefreshLink(jobId: string): Promise<EngineResult>;
   // Events
   onTelemetry(listener: (event: TelemetryEvent) => void): Unsubscribe;
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;

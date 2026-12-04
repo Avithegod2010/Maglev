@@ -48,7 +48,7 @@ export const glossary = {
 export const ACRONYMS = ['VPN', 'URL', 'RSS', 'SD', 'DHT', 'IP', 'ID', 'USB', 'UI', 'OK', 'API', 'VLC', 'HTTP', 'HTTPS', 'UPnP'] as const;
 
 /** Capitalised words that may appear mid-sentence. */
-export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install'] as const;
+export const PROPER_WORDS = ['Maglev', "Maglev's", 'Android', 'Transfers', 'Wi-Fi', 'Atom', 'Settings', 'Search', 'Feeds', 'Undo', 'Retry', 'Install', 'Remove'] as const;
 
 const toName = (s: string | number) => String(s);
 
@@ -113,10 +113,8 @@ export const notices = {
       if (a === 0 && d === 0) return `Couldn't add ${f} ${f === 1 ? 'file' : 'files'}.`;
       return [a > 0 ? `Added ${a}.` : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
     },
-    adsAllowed: (site: string | number) => `Ads allowed on ${toName(site)}.`,
-    adsBlocked: (site: string | number) => `Blocking ads on ${toName(site)}.`,
-    listUpdated: (domains: string | number) => `Block list updated. ${toName(domains)} domains.`,
-    listReset: 'Back to the built-in list.',
+    adsAllowed: (site: string | number) => `Blocking off on ${toName(site)}.`,
+    adsBlocked: (site: string | number) => `Blocking on for ${toName(site)}.`,
     listAddressAdded: 'List address added.',
     dataCleared: 'Browsing data cleared.',
     dataClearFailed: "Couldn't clear browsing data.",
@@ -127,15 +125,11 @@ export const notices = {
       `Removed ${toName(count)} ${Number(count) === 1 ? 'page' : 'pages'} from ${toName(host)}.`,
     historyRemoveFailed: "Couldn't remove that page.",
     historyRestoreFailed: "Couldn't bring it back.",
-    /** Block list update errors, keyed by the native error code. */
+    /** Filter list update errors, keyed by the native error code. Blocking always keeps the lists in use. */
     listError: {
-      NETWORK: "Couldn't reach the list. Check your connection.",
-      HTTP_STATUS: 'The list server returned an error.',
-      LIST_TOO_LARGE: 'That list is too big.',
-      LIST_INVALID: "That list doesn't look like a block list.",
       BLOCKED: 'Blocked by your network settings.',
-      INVALID_ARGUMENT: "That list address isn't valid.",
-      OTHER: "Couldn't update the list.",
+      INVALID_STATE: 'Blocking is busy. Try again in a moment.',
+      OTHER: "Couldn't update the lists. Blocking still uses the copies on your phone.",
     },
   },
   addDownload: {
@@ -149,6 +143,8 @@ export const notices = {
   },
   detail: {
     keepOneFile: 'Keep at least one file.',
+    skippedSome: (n: number | string) => `Skipped ${n} ${Number(n) === 1 ? 'file' : 'files'}. Finished files can't be skipped. Use Remove.`,
+    finishedCantSkip: "Finished files can't be skipped. Use Remove to delete them.",
     priorityFailed: "Couldn't change the file priority.",
     lookingForPeers: 'Looking for more peers.',
     retryIn: (seconds: string | number) => `Try again in ${toName(seconds)} s.`,
@@ -284,7 +280,7 @@ export const empty = {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
     crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
     noFiles: { title: 'No files found yet', body: 'Play a video or open a page with files. Maglev lists what it finds here.' },
-    noAllowedSites: { title: 'No sites allowed', body: 'Sites you allow ads on show up here.' },
+    noAllowedSites: { title: 'No allowed sites', body: 'Sites where you turn blocking off show up here.' },
     historyEmpty: { title: 'No history yet', body: 'Pages you open in the browser show up here.' },
     historyOff: { title: 'History is off', body: 'Turn it on in the browser settings to keep pages you open.' },
     historyNoResults: { title: 'No matches', body: 'Try another word or part of an address.' },
@@ -319,6 +315,26 @@ export const addTorrentFilterCopy = {
   selectThese: 'Select these',
 } as const;
 
+/** The selection card on Add torrent: how many files are ticked and whether they fit on the phone. */
+export const addTorrentSpaceCopy = {
+  selected: (n: number, of: number) => `${n} of ${of} selected`,
+  fits: (leaves: string, afterOthers: boolean) => `Fits. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  tight: (leaves: string, afterOthers: boolean) => `Tight fit. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
+  over: (over: string, othersUseRest: boolean) =>
+    `${over} over the line. Untick files to fit.${othersUseRest ? ' Your other downloads are using the rest.' : ''}`,
+  picked: (size: string) => `${size} picked`,
+  roomFor: (size: string) => `Room for ${size}`,
+  biggestFirst: 'Biggest first',
+  biggestFirstHint: 'Untick the largest files until the rest fits',
+  skipToFit: 'Untick this and it fits',
+  stagingMaglev: 'Maglev storage',
+  stagingTarget: 'Target folder',
+  stagingFree: (size: string) => `${size} free`,
+  stagingNote: 'Files wait in Maglev storage before they move, so room there counts twice.',
+  barLabel: (picked: string, room: string, over: boolean) =>
+    `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
+} as const;
+
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
 /** The full-screen address surface while the address bar is being edited. */
 export const addressCopy = {
@@ -334,6 +350,9 @@ export const addressCopy = {
   searchFor: (engine: string, text: string) => `Search ${engine} for \u201c${text}\u201d`,
   goTo: (address: string) => `Go to ${address}`,
   addMagnet: 'Add this magnet link',
+  copiedLink: 'Link you copied',
+  copiedMagnet: 'Magnet link you copied',
+  copiedText: 'Search for text you copied',
   fill: (title: string) => `Put ${title} in the address bar`,
 } as const;
 
@@ -793,6 +812,9 @@ export const quickShareCopy = {
   added: 'Added to Maglev',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
+  /** A magnet sent to the default debrid service without the card. The service gets it a few seconds later, so this
+   * says it is on its way, not that it arrived. Mirrored in share/QuickShareText.kt sendingTo. */
+  sendingTo: (service: string) => `Sending to ${service}`,
   engineFailed: "Maglev couldn't start. Open the app and try again.",
   /** The low-space line. Same wording as freeUpLine in utils/admissionCopy.ts; mirrored in QuickShareText.kt notEnoughSpace. */
   notEnoughSpace: (shortfall: string, othersPending: boolean) =>
@@ -962,6 +984,27 @@ export const updateCopy = {
     wifi: 'Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.',
     vpn: 'VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network.',
   },
+  /** Why a file failed its checks, one short line under the notice. The keys are the engine's reason strings. */
+  refusals: {
+    'missing file': 'The download was damaged.',
+    'size mismatch': 'The download was damaged.',
+    'sha256 mismatch': 'The download was damaged.',
+    'unreadable package': 'The download was damaged.',
+    'installed app unreadable': "Maglev couldn't read the installed app.",
+    'installed signer unreadable': "Maglev couldn't read the installed app.",
+    'not a release copy': "This copy of Maglev can't update itself. Install the release from GitHub.",
+    'wrong package': "It isn't a Maglev update.",
+    'different signer': "It wasn't signed by Maglev.",
+    'signer unreadable': "It wasn't signed by Maglev.",
+    "versionCode not the manifest's": "It doesn't match the release that was announced.",
+    "versionCode not the tag's": "It doesn't match the release that was announced.",
+    pulled: 'This release was withdrawn.',
+    'not newer': "It isn't newer than this version.",
+    'needs a newer Android': 'It needs a newer version of Android.',
+    "no code for this phone's ABI": "It isn't built for this phone.",
+    'too large': "It's too large.",
+    'unexpected address': 'It came from an unexpected address.',
+  } as Record<string, string>,
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
@@ -1000,9 +1043,8 @@ export const listsCopy = {
   checkNow: 'Check now',
   checking: 'Checking',
   adList: {
-    title: 'Ad block list',
-    info: (domains: number | string, when: string) => `${domains} domains · updated ${when}`,
-    builtIn: (domains: number | string) => `${domains} domains · built in`,
+    title: 'Filter lists',
+    updated: (when: string) => `Updated ${when}`,
   },
   sources: {
     title: 'Search sources and trackers',
@@ -1018,7 +1060,7 @@ export const listsCopy = {
   },
   /** Sentences shown under a row. */
   hints: {
-    autoUpdateSubtitle: 'Ad block list, search sources and trackers, once a day.',
+    autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
   },
@@ -1110,6 +1152,54 @@ export const subtitleSettingsCopy = {
     title: 'OpenSubtitles account',
     subtitle: 'Sign in to raise your daily limit',
   },
+  opensubtitles: {
+    addTitle: 'Add OpenSubtitles',
+    addSubtitle: 'Needs a free API key',
+    title: 'OpenSubtitles',
+    pageTitle: 'OpenSubtitles',
+    enableTitle: 'Use OpenSubtitles',
+    enableSubtitle: 'Searches by file fingerprint and title',
+    enableNeedKey: 'Add an API key below first',
+    keySection: 'API key',
+    keyHelp: 'Create a free key under API Consumers on opensubtitles.com. Kept in secure storage.',
+    testAndSave: 'Test & save key',
+    recheck: 'Re-check',
+    removeKey: 'Remove key',
+    testing: 'Testing',
+    accountSection: 'Account',
+    modeKeyOnly: 'Key only · 5/day',
+    modeAccount: 'Free account · 20/day',
+    anonNote: 'Without signing in, OpenSubtitles allows 5 downloads every 24 hours per IP.',
+    passwordNote: 'Exchanged once for a 24-hour token. Your password is never saved.',
+    signIn: 'Sign in',
+    signingIn: 'Signing in',
+    signOut: 'Sign out',
+    quotaSection: "Today's allowance",
+    useForAutoTitle: 'Use for automatic subtitles',
+    useForAutoSubtitle: 'Downloads exact matches up to your daily limit.',
+    privacyCaption:
+      'Searching sends file names and a 64 KB fingerprint of finished videos to OpenSubtitles. Typed names never send a fingerprint.',
+    banners: {
+      rejectedTitle: "OpenSubtitles didn't accept this key",
+      rejectedBody: 'Paste it again or make a new consumer key on opensubtitles.com.',
+      badCredentialsTitle: "Couldn't sign in",
+      badCredentialsBody: 'Check your OpenSubtitles username and password and try again.',
+      exhaustedTitle: "You've used today's OpenSubtitles downloads",
+      exhaustedBody: (time: string) => `More at ${time}. Search still works without downloading.`,
+      offlineTitle: "Couldn't reach OpenSubtitles",
+      offlineBody: 'Check your connection, then test again.',
+      tokenExpiredTitle: 'OpenSubtitles sign-in expired',
+      tokenExpiredBody: 'Sign in again to use your 20 daily downloads.',
+      saveFailedTitle: "Couldn't save the key on this phone",
+      saveFailedBody: 'Try again.',
+    },
+    sheet: {
+      rejectedTitle: "OpenSubtitles didn't accept this key",
+      quotaUsedUp: (time: string) => `You've used today's OpenSubtitles downloads. More at ${time}.`,
+      openSettings: 'Open settings',
+      quotaLeft: (remaining: number, limit: number) => `OpenSubtitles · ${remaining} of ${limit} left today`,
+    },
+  },
 } as const;
 // endregion subtitle settings
 
@@ -1151,8 +1241,17 @@ export const pageMenuCopy = {
   desktopSite: 'Desktop site',
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
-  adsBlocked: 'Ads blocked',
-  adsAllowed: 'Ads allowed',
+  closeBrowser: 'Close browser',
+  adsBlocked: 'Blocking on',
+  adsAllowed: 'Blocking off',
+  /** "Reload without blocking": this visit only. */
+  reloadWithout: 'Reload without blocking',
+  reloadWithoutLine: 'For when this page looks broken.',
+  reloadWith: 'Reload with blocking',
+  reloadWithLine: 'Blocking is off for this visit.',
+  /** The note at the bottom of an exempt page. */
+  visitOff: 'Blocking is off for this visit',
+  visitOn: 'Turn it back on',
   popupsSummary: (mode: 'Ask' | 'Allow' | 'Block') => `Pop-ups: ${mode}`,
   blockedHere: (n: number | string) => `${n} blocked here`,
 } as const;
@@ -1162,8 +1261,9 @@ export const siteSheetCopy = {
   title: 'Site settings',
   secure: 'Secure connection',
   notSecure: 'Not secure',
-  adsSection: 'Ads',
-  adsToggle: 'Block ads on this site',
+  adsSection: 'Ads and trackers',
+  adsToggle: 'Blocking on this site',
+  adsOff: 'Off. Ads and trackers load here.',
   popupsSection: 'Pop-ups and redirects',
   blockedOnPage: (n: number | string) => `${n} blocked on this page`,
   ask: 'Ask',
@@ -1174,6 +1274,26 @@ export const siteSheetCopy = {
   blockHint: 'Pop-ups from this site never open.',
   clear: 'Clear data for this site',
   padlockLabel: 'Site settings',
+} as const;
+
+/**
+ * The browser's blocked page: a filter list blocks the whole address (a scam site, a tracking redirect), or the first
+ * filter engine never came. What was stopped, why in one plain sentence, and two ways out.
+ */
+export const blockedPageCopy = {
+  siteTitle: 'Maglev stopped this site',
+  linkTitle: 'Maglev stopped this link',
+  /** Lists of trackers: the page is a tracking link on the way somewhere else. */
+  trackerBody: (host: string, list: string) => `This link goes through ${host}, which is on ${list}, a list of sites that track you.`,
+  scamBody: (host: string, list: string) => `${host} is on ${list}, a list of sites known for scams and malware.`,
+  adBody: (host: string, list: string) => `${host} is on ${list}, a list of ad and tracker addresses.`,
+  unknownBody: (host: string) => `${host} is on one of your filter lists.`,
+  openOnce: "If you know it's safe, you can open it this once.",
+  goBack: 'Go back',
+  openAnyway: 'Open anyway',
+  couldntStartTitle: "Blocking couldn't start",
+  couldntStartBody: "Maglev couldn't get ad blocking ready, so it didn't open this page without it.",
+  tryAgain: 'Try again',
 } as const;
 
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
@@ -1231,6 +1351,11 @@ export const PLAYLIST_COPY = {
   unavailable: "Can't be downloaded",
   pickAtLeastOne: 'Pick at least one video',
   download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  /** One add takes this many videos (the engine keeps the same cap), so a long playlist goes in several adds. */
+  addLimit: 500,
+  /** Shown under the picks when more than `addLimit` are picked: the first ones go in, the rest wait for another add. */
+  capNote: (limit: number, picked: number) =>
+    `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} videos are added at once. Pick the rest again afterwards.`,
   starting: 'Starting…',
   startFailed: "Couldn't start the list. Try again.",
   /** A queue that is running: `at` is the video being added. */

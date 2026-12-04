@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
-import { getBlocklistInfo, type BlocklistInfo } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
@@ -41,7 +40,7 @@ import {
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { checkListsNow, setListsAutoCheck, useListsState } from '../../utils/lists';
-import { adListTimeCopy } from '../../constants/selfUpdateCopy';
+import { newestUpdate, useFilterStatus } from '../../utils/filters';
 import { adBusy, sourcesBusy, type AdState, type SourcesState } from '../../utils/lists/machine';
 import { relativeTime } from '../../utils/feeds';
 import type { PixelIconName } from '../../components/PixelIcon';
@@ -132,27 +131,12 @@ export default function UpdatesSettings() {
   const foreign = !managedBy && (update.kind === 'foreignBuild' || isForeignBuild());
   const lists = useListsState();
   const [listPrefs] = useListPrefs();
-  const [adInfo, setAdInfo] = useState<BlocklistInfo | null>(null);
+  const filterStatus = useFilterStatus();
   const listsChecking = sourcesBusy(lists) || adBusy(lists);
 
-  // The ad list facts come from native; read them again after each check.
-  useEffect(() => {
-    let alive = true;
-    void getBlocklistInfo().then((r) => {
-      if (alive && r.ok) setAdInfo(r);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [lists.ad]);
-
-  const adLine = adInfo
-    ? adInfo.updatedAt != null
-      ? listsCopy.adList.info(adInfo.domains.toLocaleString(), relativeTime(adInfo.updatedAt))
-      : adInfo.source === 'downloaded'
-        ? adListTimeCopy.unknown(adInfo.domains.toLocaleString())
-        : listsCopy.adList.builtIn(adInfo.domains.toLocaleString())
-    : null;
+  // The filter lists' "Updated" line: the newest list in use, from native's status (it moves only when one goes live).
+  const newestFilters = newestUpdate(filterStatus);
+  const adLine = newestFilters != null ? listsCopy.adList.updated(relativeTime(newestFilters)) : null;
   const sourcesStamp = listPrefs.sourcesFile ? Date.parse(listPrefs.sourcesFile.generatedAt) || listPrefs.lastListCheckAt : null;
   const sourcesLine =
     listPrefs.appliedSerial > 0 && sourcesStamp ? listsCopy.sources.updated(relativeTime(sourcesStamp)) : listsCopy.sources.builtIn;
@@ -412,6 +396,9 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
     }
   })();
   const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
+  // Unknown reasons show nothing extra.
+  const refusalReason = failed ? state.reason : undefined;
+  const refusalLine = refusalReason ? updateCopy.refusals[refusalReason] ?? null : null;
   const canInstall =
     state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
   // While Wi-Fi only holds the wait, Download would only wait again: the way out is the setting.
@@ -439,6 +426,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         <Text style={s.notesText}>{text || c.noNotes}</Text>
       </ScrollView>
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
+      {failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? <Caption>{refusalLine}</Caption> : null}
       {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
