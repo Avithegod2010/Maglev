@@ -713,6 +713,8 @@ export interface DownloadSnapshot {
   muxNeeded?: boolean;
   /** True when the download's post-step extracts the audio track from the downloaded file into `<name>`. */
   extractAudio?: boolean;
+  /** A stream of one MPEG-TS track that the engine rewraps into the MP4 `<name>` once it is in. If that can't be done it finishes as a `.ts` instead, with no error. */
+  remuxToMp4?: boolean;
   /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
   audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
   /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
@@ -876,8 +878,6 @@ export interface StreamSelection {
   kind: StreamKind;
   variantId: string;
   audioId?: string | null;
-  /** Remux a combined MPEG-TS HLS stream to MP4 after downloading. */
-  remuxToMp4?: boolean;
 }
 
 export interface StreamVariant {

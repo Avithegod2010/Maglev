@@ -74,20 +74,10 @@ export function defaultAudio(tracks: readonly StreamAudioTrack[], pickedId?: str
   return tracks.find((t) => t.id === pickedId)?.id ?? tracks[0]?.id ?? null;
 }
 
-/** Combined HLS can be remuxed. When codecs are known, limit this choice to H.264/AAC. */
-export function canSaveAsMp4(kind: StreamKind, v: StreamVariant | null | undefined): boolean {
-  if (kind !== 'hls' || !v || v.audio === 'separate' || isAudioOnly(v)) return false;
-  if (!v.codecs?.trim()) return true;
-  const codecs = v.codecs.split(',').map((codec) => codec.trim());
-  const h264 = (codec: string) => /^avc[1-4](?:\.[a-f\d]+)?$/i.test(codec);
-  return codecs.some(h264) && codecs.every((codec) => h264(codec) || /^mp4a\.40\.2$/i.test(codec));
-}
-
-/** What startDownload receives as `stream`. MP4 is an explicit choice for eligible combined HLS only. */
-export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audioTracks'>, v: StreamVariant, pickedAudio?: string | null, saveAsMp4 = false): StreamSelection {
+/** What startDownload receives as `stream`. Audio is sent only for a variant whose audio is separate. */
+export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audioTracks'>, v: StreamVariant, pickedAudio?: string | null): StreamSelection {
   const sel: StreamSelection = { kind, variantId: v.id };
   if (v.audio === 'separate') sel.audioId = defaultAudio(probe.audioTracks, pickedAudio);
-  if (saveAsMp4 && canSaveAsMp4(kind, v)) sel.remuxToMp4 = true;
   return sel;
 }
 

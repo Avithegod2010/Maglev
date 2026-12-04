@@ -520,8 +520,6 @@ export const streamSheet = {
   reading: 'Reading the stream',
   quality: 'Quality',
   audio: 'Audio',
-  mp4: 'Save as MP4',
-  mp4Detail: 'For H.264 video and AAC audio. Keeps the original quality.',
   name: 'Name',
 } as const;
 
