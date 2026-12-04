@@ -274,7 +274,6 @@ struct MoveEntry {
 struct MoveJob {
     id: String,
     hash: Id20,
-    handle: Handle20,
     torrent_bytes: Bytes,
     only_files: Option<Vec<usize>>,
     old_folder: PathBuf,
@@ -725,6 +724,7 @@ impl MaglevEngine {
             blocked.clone(),
         );
         downloads.set_max_active(cfg.max_active_downloads);
+        downloads.set_sort_config(cfg.sort_by_type.clone());
 
         let engine = Arc::new(MaglevEngine {
             runtime: Mutex::new(Some(runtime)),
@@ -928,6 +928,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -982,6 +984,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -1039,6 +1043,8 @@ impl MaglevEngine {
             session_bytes: m.timing.session_bytes,
             bytes_wifi: m.timing.bytes_wifi,
             bytes_mobile: m.timing.bytes_mobile,
+            sorted_into: m.sorted_into.clone(),
+            sort_fallback: m.sort_fallback,
         }
     }
 
@@ -1459,26 +1465,7 @@ impl MaglevEngine {
         }
     }
 
-    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<(), EngineError> {
-        let output_folder = match opts.output_folder.as_deref().map(str::trim) {
-            Some(f) if !f.is_empty() => {
-                let base = PathBuf::from(f);
-                let (dir, name) = match subfolder_for(&r.name, r.file_count) {
-                    Some(s) => (base.join(&s), s),
-                    None => (base.clone(), r.name.trim().to_string()),
-                };
-                // Files left by an earlier install belong to another UID (Android 11+) and cannot be
-                // opened for writing. Download into a free "<name> (n)" folder instead of failing.
-                let rel: Vec<String> = r.files.iter().map(|f| f.path.clone()).collect();
-                let dir = if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-                    dir
-                } else {
-                    pick_writable_folder(&dir, &base, &name, &rel, &can_open_for_write)
-                };
-                Some(dir.to_string_lossy().into_owned())
-            }
-            _ => None,
-        };
+    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<(Option<String>, bool), EngineError> {
         // Per-file choices replace `only_files` when both are given.
         let planned: Option<PriorityPlan> = match &opts.file_priorities {
             Some(entries) => {
@@ -1494,6 +1481,57 @@ impl MaglevEngine {
                 .as_ref()
                 .map(|v| v.iter().map(|i| *i as usize).collect()),
         };
+        let sort_cfg = self.config.lock().sort_by_type.clone();
+        let should_sort = opts.sort.unwrap_or(sort_cfg.enabled);
+        // Names frozen at Add win over the current config, so a rename in between changes nothing.
+        let sort_folders = opts.sort_folders.clone().unwrap_or_else(|| sort_cfg.folders.clone());
+        let explicit_root = opts.output_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
+        let (base_dir, sorted_into, sort_fallback) = if should_sort {
+            let root = explicit_root.map(PathBuf::from).unwrap_or_else(|| self.default_dir.clone());
+            let included_files: Vec<crate::sort::PreviewFile> = r
+                .files
+                .iter()
+                .filter(|f| {
+                    only_files
+                        .as_ref()
+                        .map(|inc| inc.contains(&(f.index as usize)))
+                        .unwrap_or(true)
+                })
+                .map(|f| crate::sort::PreviewFile {
+                    name: f.path.clone(),
+                    size: f.length,
+                })
+                .collect();
+            let chosen_type = pick_type_folder(&sort_folders, opts.category.as_deref(), &included_files);
+            match chosen_type {
+                Some(ref folder_name) => {
+                    let (dir, into, fb) = crate::relocate::resolve_type_subfolder(&root, folder_name)
+                        .map_err(|e| {
+                            let (code, msg) = classify_runtime_error(&format!("{e:#}"));
+                            EngineError::new(code, msg)
+                        })?;
+                    (Some(dir), into, fb)
+                }
+                None => (explicit_root.map(PathBuf::from), None, false),
+            }
+        } else {
+            (explicit_root.map(PathBuf::from), None, false)
+        };
+        let output_folder = base_dir.map(|base| {
+            let (dir, name) = match subfolder_for(&r.name, r.file_count) {
+                Some(s) => (base.join(&s), s),
+                None => (base.clone(), r.name.trim().to_string()),
+            };
+            // Files left by an earlier install belong to another UID (Android 11+) and cannot be
+            // opened for writing. Download into a free "<name> (n)" folder instead of failing.
+            let rel: Vec<String> = r.files.iter().map(|f| f.path.clone()).collect();
+            let dir = if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+                dir
+            } else {
+                pick_writable_folder(&dir, &base, &name, &rel, &can_open_for_write)
+            };
+            dir.to_string_lossy().into_owned()
+        });
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -1524,7 +1562,7 @@ impl MaglevEngine {
                 }
                 // Covers limits given with the add and limits stored while a magnet was still resolving.
                 self.apply_saved_limits(&r.info_hash, &handle);
-                Ok(())
+                Ok((sorted_into, sort_fallback))
             }
             Ok(AddTorrentResponse::AlreadyManaged(_, _)) => {
                 Err(EngineError::duplicate(r.info_hash.clone()))
@@ -1545,12 +1583,15 @@ impl MaglevEngine {
         source: &str,
         options_json: &str,
     ) -> Result<AddResult, EngineError> {
-        let opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
+        let mut opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
             AddOptions::default()
         } else {
             serde_json::from_str(options_json)
                 .map_err(|_| EngineError::internal("The download options couldn't be read"))?
         };
+        if opts.sort.is_none() {
+            opts.sort = Some(self.config.lock().sort_by_type.enabled);
+        }
         let src = parse_source(source)?;
         let now = now_secs();
 
@@ -1585,6 +1626,10 @@ impl MaglevEngine {
                     sequential: opts.sequential,
                     file_priorities: opts.file_priorities.clone(),
                     error: None,
+                    sort: opts.sort,
+                    category: opts.category.clone(),
+                    sort_folders: (opts.sort == Some(true))
+                        .then(|| self.config.lock().sort_by_type.folders.clone()),
                 };
                 self.meta.lock().insert(&id, initial_meta(Some(pending.clone())));
                 self.save_meta();
@@ -1619,10 +1664,19 @@ impl MaglevEngine {
                 let added = self
                     .run(Duration::from_secs(60), self.add_resolved(&resolved, &opts))
                     .and_then(|r| r);
-                if let Err(e) = added {
-                    self.meta.lock().remove(&id);
-                    self.save_meta();
-                    return Err(e);
+                match added {
+                    Ok((sorted_into, sort_fallback)) => {
+                        self.meta.lock().update(&id, |m| {
+                            m.sorted_into = sorted_into;
+                            m.sort_fallback = sort_fallback;
+                        });
+                        self.save_meta();
+                    }
+                    Err(e) => {
+                        self.meta.lock().remove(&id);
+                        self.save_meta();
+                        return Err(e);
+                    }
                 }
                 let _ = self.run(OP_TIMEOUT, self.tick_soon());
                 Ok(AddResult {
@@ -1643,7 +1697,7 @@ impl MaglevEngine {
     }
 
     async fn run_pending(self: Arc<Self>, id: String, pending: PendingAdd) {
-        let outcome: Result<(), EngineError> = async {
+        let outcome: Result<(Option<String>, bool), EngineError> = async {
             let src = parse_source(&pending.source)?;
             // Counts the peers the DHT returns, so the pending row can say how many it has found.
             // Dropped when the lookup ends or the task is aborted. Keyed by the pending id (the normalised hex
@@ -1663,6 +1717,9 @@ impl MaglevEngine {
                 // Limits for a magnet were saved to the sidecar when it was added.
                 down_limit_bps: None,
                 up_limit_bps: None,
+                sort: pending.sort,
+                category: pending.category.clone(),
+                sort_folders: pending.sort_folders.clone(),
             };
             self.add_resolved(&resolved, &opts).await
         }
@@ -1670,11 +1727,13 @@ impl MaglevEngine {
         {
             let mut meta = self.meta.lock();
             match outcome {
-                Ok(()) => {
+                Ok((sorted_into, sort_fallback)) => {
                     meta.update(&id, |m| {
                         m.pending = None;
                         m.resolving_since_ms = None;
                         m.health = None;
+                        m.sorted_into = sorted_into;
+                        m.sort_fallback = sort_fallback;
                     });
                 }
                 Err(e) if e.code == ErrorCode::Duplicate => {
@@ -1805,6 +1864,9 @@ impl MaglevEngine {
             }
             _ => None,
         };
+        if restart_lock.is_some() {
+            self.reject_if_moving(&id)?;
+        }
         // A health tag keeps a torrent stopped. Resume does not override it, except a
         // full disk: the user freed space, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
@@ -1931,6 +1993,11 @@ impl MaglevEngine {
     }
 
     /// User actions are refused while a torrent's files are moving.
+    ///
+    /// A move holds the tick lock only to pause the torrent and to swap it to the new folder; the copy in
+    /// between runs without it. So a caller that takes the tick lock and then touches a torrent's handle must
+    /// call this again after the lock is taken: a check made before the wait can be stale by then, and an
+    /// unpause or re-add during the copy would start the torrent writing to files that are being moved.
     fn reject_if_moving(&self, id: &str) -> Result<(), EngineError> {
         if self.moves.lock().contains_key(id) {
             return Err(EngineError::new(
@@ -1941,13 +2008,9 @@ impl MaglevEngine {
         Ok(())
     }
 
-    /// A governance pass for callers that just changed something. Skipped while a move holds the
-    /// tick lock, so the caller is not blocked for the whole move; the loop's next pass catches up.
+    /// A governance pass for callers that just changed something.
     async fn tick_soon(&self) {
-        let idle = self.moves.lock().is_empty();
-        if idle {
-            self.tick().await;
-        }
+        self.tick().await;
     }
 
     pub fn recheck(&self, id: &str) -> Result<(), EngineError> {
@@ -1979,6 +2042,7 @@ impl MaglevEngine {
             // Holding the tick lock keeps the governance pass (and its stale-entry sweep) away from
             // this torrent between the delete and the re-add, so its Maglev metadata survives.
             let _tick = self.tick_lock.lock().await;
+            self.reject_if_moving(id)?;
             self.session
                 .delete(TorrentIdOrHash::Hash(hash), false)
                 .await
@@ -2232,6 +2296,7 @@ impl MaglevEngine {
         let freed = self.run(DELETE_TIMEOUT, async {
             let _tick = self.tick_lock.lock().await;
             // The state may have changed while this call waited for the lock.
+            self.reject_if_moving(&id)?;
             let was_live = match h.stats().state {
                 TorrentStatsState::Live => true,
                 TorrentStatsState::Paused => false,
@@ -2335,6 +2400,7 @@ impl MaglevEngine {
         };
         let _tick = self.tick_lock.lock().await;
         // The state may have changed while this call waited for the lock.
+        self.reject_if_moving(id)?;
         if !self.is_active_transfer(id, h) {
             return Err(not_running());
         }
@@ -2771,7 +2837,6 @@ impl MaglevEngine {
             id: id.clone(),
             hash,
             only_files: h.only_files(),
-            handle: h,
             torrent_bytes,
             old_folder,
             new_folder,
@@ -2803,6 +2868,8 @@ impl MaglevEngine {
                         m.last_error = None;
                         m.max_progress_bytes = 0;
                         m.queued = m.paused_by.is_none();
+                        m.sorted_into = None;
+                        m.sort_fallback = false;
                     });
                 }
                 Err(e) => {
@@ -2830,13 +2897,22 @@ impl MaglevEngine {
     }
 
     /// Moves the torrent's files and re-adds it at the new folder: pause, rename each file (copy and remove across
-    /// volumes), forget and re-add, then check. A failure moves the files back. Holds the tick lock for the whole move.
+    /// volumes), forget and re-add, then check. A failure moves the files back. `tick_lock` is held only around
+    /// the initial pause and the session delete/re-add swap — never across the blocking copy or rollback — so
+    /// rule changes keep reaching other torrents right away.
     async fn do_move(&self, job: &MoveJob) -> Result<(), EngineError> {
-        let _tick = self.tick_lock.lock().await;
         let old = job.old_folder.to_string_lossy().into_owned();
         let new = job.new_folder.to_string_lossy().into_owned();
-        // The user-visible state (paused_by, queued) stays in the metadata; only the handle is stopped.
-        self.ensure_paused(&job.handle).await;
+        {
+            let _tick = self.tick_lock.lock().await;
+            // The user-visible state (paused_by, queued) stays in the metadata; only the handle is stopped.
+            // A Recheck between the start of the move and this lock replaces the handle, so pause the one
+            // the session holds now, not the one saved when the move started.
+            match self.find(job.hash) {
+                Some(h) => self.ensure_paused(&h).await,
+                None => return Err(EngineError::not_found()),
+            }
+        }
         let only_files = job.only_files.clone();
 
         let done = match execute_moves(&job.moves, &job.progress) {
@@ -2851,31 +2927,39 @@ impl MaglevEngine {
         };
 
         // Same path as Recheck: forget the torrent, then add it back at the new folder.
-        let forgotten = self
-            .session
-            .delete(TorrentIdOrHash::Hash(job.hash), false)
-            .await;
-        if let Err(e) = forgotten {
-            rollback(&done);
-            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-            let (code, message) = classify_runtime_error(&format!("{e:#}"));
-            return Err(EngineError::new(code, message));
-        }
-        if let Err(e) = self
-            .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new)
-            .await
-        {
-            // Put the files and the torrent back where they were.
-            rollback(&done);
-            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-            if let Err(back) = self
-                .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old)
-                .await
-            {
-                warn!("could not add the torrent back after a failed move: {back}");
+        let swap_err = {
+            let _tick = self.tick_lock.lock().await;
+            match self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
+                Err(e) => {
+                    let (code, message) = classify_runtime_error(&format!("{e:#}"));
+                    Some((true, EngineError::new(code, message)))
+                }
+                Ok(()) => match self
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new)
+                    .await
+                {
+                    Ok(()) => None,
+                    Err(e) => Some((false, e)),
+                },
             }
-            let (code, message) = match e.code {
-                ErrorCode::DiskFull | ErrorCode::Permission => (e.code, e.message),
+        };
+        if let Some((delete_failed, err)) = swap_err {
+            rollback(&done);
+            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
+            if delete_failed {
+                return Err(err);
+            }
+            {
+                let _tick = self.tick_lock.lock().await;
+                if let Err(back) = self
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old)
+                    .await
+                {
+                    warn!("could not add the torrent back after a failed move: {back}");
+                }
+            }
+            let (code, message) = match err.code {
+                ErrorCode::DiskFull | ErrorCode::Permission => (err.code, err.message),
                 _ => (
                     ErrorCode::Internal,
                     "Couldn't move the files. Try again.".to_string(),
@@ -2918,6 +3002,7 @@ impl MaglevEngine {
         self.apply_limits(new.download_limit_bps, new.upload_limit_bps);
         self.downloads.set_proxy(new.proxy_url.clone());
         self.downloads.set_max_active(new.max_active_downloads);
+        self.downloads.set_sort_config(new.sort_by_type.clone());
         *self.config.lock() = new.clone();
         {
             let mut m = self.meta.lock();
@@ -2950,6 +3035,10 @@ impl MaglevEngine {
         let restart_pending = self.session_config.restart_required(&config);
         let blocklist = self.blocklist_status_for(&config);
         EffectiveConfig { config, restart_pending, blocklist }
+    }
+
+    pub fn sort_folders(&self) -> crate::config::SortByTypeFolders {
+        self.config.lock().sort_by_type.folders.clone()
     }
 
     /// The running session knows how many rules it loaded; a file chosen after the session
@@ -3705,6 +3794,9 @@ impl MaglevEngine {
     /// `nativeSetHealth`: `tag` is a health tag, or `""` to clear it.
     pub fn set_health(self: &Arc<Self>, id: &str, tag: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        // A moving torrent is paused by the move and its files are being copied. Clearing a full disk
+        // here would restart it in the middle of the copy (the copy frees space on the source).
+        self.reject_if_moving(&id)?;
         let tag = tag.trim();
         if !tag.is_empty() && !is_health_tag(tag) {
             return Err(EngineError::new(
@@ -3731,6 +3823,9 @@ impl MaglevEngine {
             }
             _ => None,
         };
+        if restart_lock.is_some() {
+            self.reject_if_moving(&id)?;
+        }
         let previous: Option<String> = self
             .meta
             .lock()
@@ -3836,7 +3931,9 @@ impl MaglevEngine {
             .get(id)
             .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
             .unwrap_or(false);
-        if rq_state(&h.stats()) != RqState::Error || user_paused {
+        // A move owns the torrent until it ends; the move's re-add starts it again.
+        let moving = self.moves.lock().contains_key(id);
+        if rq_state(&h.stats()) != RqState::Error || user_paused || moving {
             return Ok(());
         }
         let restarted = self.run(OP_TIMEOUT, async {
@@ -3870,6 +3967,7 @@ impl MaglevEngine {
         op: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, EngineError> {
         let _tick = self.tick_lock.lock().await;
+        self.reject_if_moving(id)?;
         let was_live = match h.stats().state {
             TorrentStatsState::Live => true,
             TorrentStatsState::Paused => false,
@@ -4103,6 +4201,11 @@ impl MaglevEngine {
         self.downloads.finish_mux(id, ok, if message.is_empty() { None } else { Some(message) })
     }
 
+    /// Kotlin's progress of a sound conversion, in thousandths (negative = unknown).
+    pub fn set_mux_progress(&self, id: &str, permille: i32) -> Result<(), EngineError> {
+        self.downloads.set_mux_progress(id, permille)
+    }
+
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
         match self.downloads.add(url, options_json) {
             // The same link pasted again while that download waits for a new link (after a restart the saved link
@@ -4261,6 +4364,206 @@ mod tests {
         assert_eq!(m.paused_by.as_deref(), Some("wifi_only"));
         assert!(!m.queued);
     }
+
+    #[test]
+    fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
+        let base = std::env::temp_dir().join(format!("maglev-move-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+
+        // Single-file local torrents with no trackers, so no network traffic runs.
+        let add = |file: &str, bencoded: &[u8], queued: bool| -> String {
+            let tpath = base.join(file);
+            std::fs::write(&tpath, bencoded).unwrap();
+            let resolved = engine
+                .run(
+                    Duration::from_secs(10),
+                    engine.resolve_source(&Source::File(tpath.to_string_lossy().into_owned()), "", None),
+                )
+                .unwrap()
+                .unwrap();
+            let id = resolved.info_hash.clone();
+            // Like a real add, stamp `added_at`. With the default 0 a governance tick that lands between this
+            // insert and the add taking effect treats the entry as an orphan, sweeps it, and then rebuilds it
+            // from the paused handle as a user pause.
+            engine.meta.lock().insert(
+                &id,
+                TorrentMeta { added_at: now_secs(), timing: Timing::new(), queued, ..Default::default() },
+            );
+            engine
+                .run(Duration::from_secs(10), engine.add_resolved(&resolved, &AddOptions::default()))
+                .unwrap()
+                .unwrap();
+            id
+        };
+        let tid = add(
+            "a.torrent",
+            b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee",
+            true,
+        );
+        let mid = add(
+            "b.torrent",
+            b"d4:infod6:lengthi16384e4:name5:b.bin12:piece lengthi16384e6:pieces20:abcdefghijabcdefghijee",
+            false,
+        );
+        assert_ne!(tid, mid);
+        assert_eq!(engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()), None);
+
+        // The state a real move holds while it copies: the torrent is marked MOVING, its handle was paused
+        // under the tick lock, and the tick lock has been let go (do_move's first locked step, then the copy).
+        let (_, mhash) = MaglevEngine::parse_id(&mid).unwrap();
+        let mh = engine.find(mhash).unwrap();
+        engine.moves.lock().insert(
+            mid.clone(),
+            Arc::new(MoveEntry {
+                progress: Arc::new(MoveProgress::new(16384)),
+                name: "b.bin".to_string(),
+                total_bytes: 16384,
+                progress_bytes: 0,
+                finished: false,
+                folder: dl.to_string_lossy().into_owned(),
+            }),
+        );
+        engine
+            .run(OP_TIMEOUT, async {
+                let _tick = engine.tick_lock.lock().await;
+                engine.ensure_paused(&mh).await;
+            })
+            .unwrap();
+        engine.meta.lock().update(&mid, |m| m.health = Some(HEALTH_STORAGE_FULL.to_string()));
+
+        // Rules reach the other torrent at once, not after the copy (OP_TIMEOUT is 20 s).
+        let quick = Duration::from_secs(5);
+        let started = Instant::now();
+        engine.set_transfers_allowed(false, "vpn_required").unwrap();
+        assert!(started.elapsed() < quick, "a rule waited {:?}", started.elapsed());
+        assert_eq!(
+            engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()),
+            Some("vpn_required"),
+        );
+
+        let started = Instant::now();
+        engine.set_transfers_allowed(true, "vpn_required").unwrap();
+        assert!(started.elapsed() < quick, "a rule waited {:?}", started.elapsed());
+        assert_eq!(
+            engine.meta.lock().get(&tid).and_then(|m| m.paused_by.as_deref()),
+            None,
+        );
+
+        // The copy frees space on the old folder, so the free-space poll may try to clear storage_full.
+        // That must not restart the torrent mid-copy: it is refused and the tag stays.
+        let busy = |r: Result<(), EngineError>| matches!(r, Err(e) if e.code == ErrorCode::Unsupported);
+        assert!(busy(engine.set_health(&mid, "")));
+        assert_eq!(
+            engine.meta.lock().get(&mid).and_then(|m| m.health.clone()).as_deref(),
+            Some(HEALTH_STORAGE_FULL),
+        );
+        // Every path that takes the tick lock and then touches the handle checks for the move after the lock.
+        // The file scan's recheck (files came back) is one of them.
+        assert!(busy(engine.run(OP_TIMEOUT, engine.recheck_async(&mid, mhash, &mh, None)).unwrap()));
+        assert!(busy(engine.run(OP_TIMEOUT, engine.restart_peer_sources(&mid, &mh)).unwrap()));
+        assert!(busy(
+            engine
+                .run(OP_TIMEOUT, engine.with_paused(&mid, &mh, || Ok::<(), String>(())))
+                .unwrap()
+        ));
+        assert!(engine.find(mhash).is_some(), "the moving torrent was forgotten");
+
+        engine.moves.lock().clear();
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn magnet_pending_captures_sort_setting_at_add_time() {
+        let base = std::env::temp_dir().join(format!("maglev-magnet-sort-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true}}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let added = engine
+            .add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", r#"{"paused":true}"#)
+            .unwrap();
+        let off_cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":false}}"#;
+        engine.apply_config(off_cfg).unwrap();
+        let pending_sort = engine
+            .meta
+            .lock()
+            .get(&added.id)
+            .and_then(|m| m.pending.as_ref().and_then(|p| p.sort));
+        assert_eq!(pending_sort, Some(true));
+
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn magnet_keeps_type_folder_name_from_add_time() {
+        let base = std::env::temp_dir().join(format!("maglev-magnet-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true}}"#;
+        let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        let added = engine
+            .add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", r#"{"paused":true}"#)
+            .unwrap();
+        let renamed = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"sort_by_type":{"enabled":true,"folders":{"videos":"Films"}}}"#;
+        engine.apply_config(renamed).unwrap();
+        assert_eq!(engine.config.lock().sort_by_type.folders.videos, "Films");
+
+        let frozen = engine
+            .meta
+            .lock()
+            .get(&added.id)
+            .and_then(|m| m.pending.as_ref().and_then(|p| p.sort_folders.clone()))
+            .expect("folder names are kept with the pending add");
+        let files = vec![crate::sort::PreviewFile { name: "clip.mp4".into(), size: 1 << 30 }];
+        assert_eq!(pick_type_folder(&frozen, None, &files).as_deref(), Some("Videos"));
+        assert_eq!(pick_type_folder(&frozen, Some("videos"), &files).as_deref(), Some("Videos"));
+        let live = engine.config.lock().sort_by_type.folders.clone();
+        assert_eq!(pick_type_folder(&live, None, &files).as_deref(), Some("Films"));
+
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The type folder name for a torrent: the category chosen at Add (an id or an already cleaned
+/// name), else the category its files point to. Names come from `folders`, which the caller passes
+/// as the set frozen at Add, so a later rename in Settings cannot change the result.
+fn pick_type_folder(
+    folders: &crate::config::SortByTypeFolders,
+    category: Option<&str>,
+    files: &[crate::sort::PreviewFile],
+) -> Option<String> {
+    category
+        .and_then(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else if let Some(cat) = crate::sort::Category::from_id(trimmed) {
+                Some(folders.folder_for(cat).to_string())
+            } else {
+                let c = crate::config::clean_folder_name(trimmed);
+                (!c.is_empty()).then_some(c)
+            }
+        })
+        .or_else(|| crate::sort::torrent_category(files).map(|c| folders.folder_for(c).to_string()))
 }
 
 /// Applies a scheduler action to a torrent's metadata only if no user pause/resume bumped `user_gen`

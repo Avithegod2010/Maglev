@@ -64,6 +64,7 @@ test-onboarding-layout|ui|Onboarding step columns keep their width, so no step r
 test-service-downloads|engine,downloads|The foreground service stays up for link-only downloads after a restart.
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
 test-add-flow|downloads,ui|Search and Browser are always-shown tiles on the add screens.
+test-add-file-filter|downloads,ui|Add-torrent file filter: path matching, scoped All/None selection, and screen wiring.
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
@@ -227,6 +228,7 @@ test-sources-feeds|search,feeds|ShowRSS, DistroWatch and the trusted-uploader fi
 test-sources-anime-adult-games|search|acgrip and u3c3 providers.
 test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which runs Get info once.
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
+test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
   m[name] = { areas: areas.split(','), desc };

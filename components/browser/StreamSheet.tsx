@@ -14,9 +14,11 @@ import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { downloadHeaders } from './FoundDownload';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
-import { SaveToRow } from './SaveToRow';
+import { SaveToChoice, useSaveRoot } from './SaveToChoice';
+import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
-import { audioLabel, buildSelection, defaultAudio, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
@@ -51,6 +53,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   if (item) last.current = item;
   const it = item ?? last.current;
 
+  // null = the default folder. Else the subfolder name typed for this download only.
+  const [sub, setSub] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -60,6 +64,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const [canRetry, setCanRetry] = useState(false);
   const [tries, setTries] = useState(0);
   const token = useRef(0);
+  const editedRef = useRef(false);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
 
@@ -68,12 +73,20 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   useEffect(() => {
     if (!url || !item) return;
     const mine = ++token.current;
+    editedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
     setVariantId(null);
     setAudioId(null);
-    setName(sanitizeFileName((pageTitle || item.name || '').trim()));
+    const initial = preferredStreamName({
+      pageTitle,
+      itemPageTitle: item.pageTitle,
+      itemName: item.name,
+      pageUrl,
+      itemPageUrl: item.pageUrl,
+    });
+    setName(initial ? sanitizeFileName(initial) : '');
     accepted.current = null;
     void (async () => {
       const outcome = await probeStreamWithAgents(
@@ -88,16 +101,26 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         setProbe(res);
         setVariantId(pickStreamVariant(res.variants, getBrowserPrefs().streamQuality)?.id ?? null);
         setAudioId(defaultAudio(res.audioTracks));
-        setName((n) => n || sanitizeFileName((res.title || '').trim()));
+        if (!editedRef.current) {
+          const next = preferredStreamName({
+            pageTitle,
+            itemPageTitle: item.pageTitle,
+            probeTitle: res.title,
+            itemName: item.name,
+            pageUrl,
+            itemPageUrl: item.pageUrl,
+          });
+          setName(next ? sanitizeFileName(next) : '');
+        }
         setPhase('ready');
         return;
       }
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (known) {
-        setMessage(res.message || known);
+        setMessage(res.debugMessage || known);
         setCanRetry(false);
       } else {
-        setMessage(res.message || probeErrorView(res.code, res.message, res.httpStatus).body);
+        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
         setCanRetry(true);
       }
       setPhase('error');
@@ -106,12 +129,32 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, referer, tries, probeStream, resolveFreshStreamLink]);
 
+  useEffect(() => {
+    if (!item || editedRef.current) return;
+    const next = preferredStreamName({
+      pageTitle,
+      itemPageTitle: item.pageTitle,
+      probeTitle: probe?.title,
+      itemName: item.name,
+      pageUrl,
+      itemPageUrl: item.pageUrl,
+    });
+    if (next) setName(sanitizeFileName(next));
+  }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
+
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
+  const sortEnabled = settings.storage.sortByType.enabled;
+  const sortFolders = settings.storage.sortByType.folders;
+  const previewFolder = sortEnabled ? (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
+
+  const root = useSaveRoot();
+  const folder = sub != null && root ? saveFolder(root, sub) : null;
+  const folderMissing = sub != null && folder == null;
 
   if (!it) return null;
   const adding = phase === 'adding';
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   const start = async () => {
@@ -127,6 +170,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),
       ...(clean ? { name: clean } : {}),
+      ...(folder ? { folder } : {}),
+      sort: !folder && sortEnabled,
       stream: buildSelection(probe.kind, probe, variant, audioId),
     });
     if (res.ok) {
@@ -141,7 +186,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
       return;
     }
     haptic('fail');
-    setMessage(res.message || notices.inline.startDownloadFailed);
+    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
     setPhase('ready');
   };
 
@@ -197,7 +242,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               onSurface
               label={streamSheet.name}
               value={name}
-              onChangeText={setName}
+              onChangeText={(text) => {
+                editedRef.current = true;
+                setName(text);
+              }}
               mono
               multiline
               minLines={1}
@@ -205,7 +253,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
               editable={!adding}
               accessibilityLabel="File name"
             />
-            <SaveToRow disabled={adding} onError={setMessage} />
+            <SaveToChoice value={sub} onChange={setSub} root={root} previewFolder={previewFolder} disabled={adding} />
           </>
         ) : null}
 
@@ -218,7 +266,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
           {phase === 'error' ? (
             canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={onClose} />
           ) : (
-            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit} onPress={() => void start()} />
+            <Button label="Start" loading={adding} disabled={phase !== 'ready' || !variant || doesntFit || folderMissing} onPress={() => void start()} />
           )}
         </View>
       </View>

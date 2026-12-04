@@ -177,6 +177,38 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const kt2 = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('native clearCookies expires host-only and Domain forms with Max-Age=0 and path variants', /Max-Age=0; Path=\$path; Secure/.test(kt2) && /Domain=\.\$host; Max-Age=0; Path=\$path/.test(kt2));
 
+  // Site choices made in a private tab go back as they were when the session ends, unless the owner keeps them.
+  {
+    const sc = require(path.join(root, 'utils/browser/privateSiteChoices.ts'));
+    const before = { popupAllowHosts: ['a.com'], popupBlockHosts: [], allowAdsHosts: ['keep.org'] };
+    const rec = sc.noteBefore({}, 'm.example.com', before);
+    const again = sc.noteBefore(rec, 'm.example.com', { ...before, popupAllowHosts: ['a.com', 'example.com'] });
+    check('the first state of a site is the one kept', again === rec);
+    const during = { popupAllowHosts: ['a.com', 'example.com'], popupBlockHosts: [], allowAdsHosts: ['keep.org', 'm.example.com'] };
+    const after = sc.restoreLists(rec, during);
+    check('ending the session removes the private choices for that site', !after.popupAllowHosts.includes('example.com') && !after.allowAdsHosts.includes('m.example.com'));
+    check('other sites keep their choices', after.popupAllowHosts.includes('a.com') && after.allowAdsHosts.includes('keep.org'));
+    const blocked = sc.noteBefore({}, 'b.net', { popupAllowHosts: ['b.net'], popupBlockHosts: [], allowAdsHosts: [] });
+    const back = sc.restoreLists(blocked, { popupAllowHosts: [], popupBlockHosts: ['b.net'], allowAdsHosts: [] });
+    check('a site that was allowed before is allowed again', back.popupAllowHosts.includes('b.net') && !back.popupBlockHosts.includes('b.net'));
+    // A subdomain then its parent: the second record must not keep the first private change as the "before" state.
+    const empty = { popupAllowHosts: [], popupBlockHosts: [], allowAdsHosts: [] };
+    let nested = sc.noteBefore({}, 'm.example.com', empty);
+    nested = sc.noteBefore(nested, 'example.com', { ...empty, allowAdsHosts: ['m.example.com'] });
+    const nestedBack = sc.restoreLists(nested, { ...empty, allowAdsHosts: ['m.example.com', 'example.com'] });
+    check('a subdomain then its parent both go back to the state before the session', nestedBack.allowAdsHosts.length === 0);
+    // The parent's other subdomains, untouched in the session, keep their choices.
+    let sib = sc.noteBefore({}, 'm.example.com', { ...empty, allowAdsHosts: ['shop.example.com'] });
+    sib = sc.noteBefore(sib, 'example.com', { ...empty, allowAdsHosts: ['shop.example.com', 'm.example.com'] });
+    const sibBack = sc.restoreLists(sib, { ...empty, allowAdsHosts: ['shop.example.com', 'm.example.com', 'example.com'] });
+    check('a choice from before the session on a related site stays', sibBack.allowAdsHosts.join() === 'shop.example.com');
+    const browserTsx = fs.readFileSync(path.join(root, 'app/browser.tsx'), 'utf8');
+    check('every site choice in the browser records first', (browserTsx.match(/beforeSiteChoice\(/g) || []).length === 4);
+    const always = /const popupAlways = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[/.exec(browserTsx);
+    check('Always allow on a pop-up records the site before changing the lists', !!always && /beforeSiteChoice\([\s\S]*updateBrowserPrefs/.test(always[0]));
+    check('the restore runs wherever the private wipe runs', (browserTsx.match(/endPrivateSiteChoices\(\)/g) || []).length === 2 && /endPrivateSiteChoices\(\)/.test(fs.readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8')));
+  }
+
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
   console.log('\nprivate browsing: all checks passed');
 })();

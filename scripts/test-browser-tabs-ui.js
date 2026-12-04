@@ -62,7 +62,7 @@ check('the helper goes to the Browse tab when shown, else the stack route', /vis
 
 check('a route url opens a new active tab, and a deep link is a link (not typed)', /params\.url/.test(scr) && /openTabChecked\(\{ url: t\.url \}\)/.test(scr) && /params\.source === 'link'/.test(scr) && /urlSource=\{linkTabs\.current\.has\(t\.id\) \? 'link' : 'typed'\}/.test(scr) && !/prefill/i.test(scr));
 check('the cap shows the notice and opens nothing', /r\.result === 'cap'/.test(scr) && /browserTabs\.capNotice/.test(scr));
-check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => void openTabChecked\(\{ url: e\.url, opener: id \}\)/.test(scr));
+check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id \}\)/.test(scr));
 
 console.log('tab button');
 check('beside the menu: count in a box, :D above 99', /tabCount > 99 \? browserTabs\.tabButtonMany : tabCount/.test(scr) && /browserTabs\.tabButtonLabel\(tabCount\)/.test(scr));
@@ -104,7 +104,7 @@ check('the card shows for the active tab', /promptFor\(popups, activeId\)/.test(
 
 console.log('back');
 check('back uses backTarget after the page cannot go back', /backTarget\(cur, activeId, !!page\?\.canGoBack\)/.test(scr));
-check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(scr) && /next === 'leave'\) return false/.test(scr) && /tabs\.close\(activeId\)/.test(scr));
+check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(scr) && /next === 'leave'\) \{[\s\S]*?return false/.test(scr) && /tabs\.close\(activeId\)/.test(scr));
 const back = scr.slice(scr.indexOf('const handleBack'), scr.indexOf('useFocusEffect('));
 check('order: address bar, switcher, menu, pop-up card, then the tab', ['editing', 'switcherOpen', 'linkTarget', 'prompt', 'backTarget'].map((k) => back.indexOf(k)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])));
 

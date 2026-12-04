@@ -1,47 +1,48 @@
 # Maglev
 
-> Maglev is a free, open source Android app that downloads almost any link. Paste or share a YouTube, X (Twitter) or Instagram video link, a file, a magnet link or a .torrent file, and Maglev gets it, with a quality picker for videos and pause and resume for everything. It also has a browser that finds videos on a page, search across torrent sources, feeds and subtitles. No ads, no tracking, no account. Android 7 and later. Version 1.2.
+> Maglev is a free, open source Android app that downloads almost any link. Paste, share or select a link from YouTube, X (Twitter), Instagram, Reddit, Vimeo or TikTok, a web file, a magnet link or a .torrent file, and Maglev downloads it with a quality picker (including Audio only) for videos, multi-part HTTP acceleration, pause, resume and auto-retry. It also has an ad-blocking browser that saves HLS and DASH streams, search across 40+ torrent sources, RSS feeds, watches, subtitles and an optional assistant. No ads, no tracking, no account. Android 7 and later. Version 1.3.
 
 Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599). License: GPL-3.0.
 
 ## Video sites
 
 - Maglev downloads YouTube videos and Shorts, Instagram Reels and videos, and X (Twitter) videos on Android.
-- Share or paste a YouTube, X or Instagram link. Reddit, Vimeo and TikTok links are recognised too. Maglev reads the video with yt-dlp on the phone and shows up to 6 qualities. You pick one, and it downloads with pause and resume into Download/Maglev.
-- In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download.
-- yt-dlp updates itself once a day on Wi-Fi. In Settings > Updates > Video sites you can turn this off or allow mobile data.
-- A video behind a sign-in (private accounts, many Instagram posts, age-gated videos) may not download. Maglev says "needs sign-in". Public Reels and posts are the ones that can work.
+- Share, paste or select a video page from YouTube, Instagram, X, TikTok and many more sites. Maglev reads the video with yt-dlp on the phone and shows up to 8 qualities, up to 4K, plus Audio only (best quality, Opus, M4A or MP3). You pick one, and it downloads with pause and resume into Download/Maglev.
+- In Maglev's browser, long-press a video on YouTube, X or Instagram and choose Download this video.
+- yt-dlp updates itself once a day on Wi-Fi with checksum verification and automatic rollback if a new build fails. In Settings > Video sites you can turn this off or allow mobile data.
+- Videos that need an account (age-restricted, members-only, many Instagram posts): sign in to the site in Maglev's browser, or import a cookies.txt file, and Maglev uses it for that site only.
 - Maglev never gets around DRM. Live streams and protected video can't be saved.
-- Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later. The arm64 APK is about 43 MB because Python and yt-dlp are bundled.
-- Install from GitHub releases or with Obtainium. Maglev is not on Google Play.
+- Maglev is free, open source (GPL-3.0), has no ads, no tracking and no account, and needs Android 7 or later.
+- Install from GitHub Releases, Obtainium or the Orion Store. Maglev is not on Google Play yet.
 - Download only what you have the right to.
-- [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android): Maglev is a free, open source YouTube downloader for Android. Share or paste a YouTube video or Shorts link, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads, with pause and resume, into Download/Maglev. No ads, no account.
-- [Instagram Reels downloader for Android](https://harshdayal.dev/maglev/instagram-reels-downloader): Maglev is a free, open source Instagram Reels downloader for Android. Share or paste the link of a public Reel or video, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads into Download/Maglev. Posts that need a sign-in may not download.
-- [X (Twitter) video downloader for Android](https://harshdayal.dev/maglev/twitter-video-downloader): Maglev is a free, open source X (Twitter) video downloader for Android. Share or paste the link of a post with a video, and Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. Pick one and it downloads into Download/Maglev. Videos that need a sign-in may not download.
+- [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android): Maglev is a free, open source YouTube downloader for Android. Share or paste a YouTube video or Shorts link, and a card opens right away, over the app you were in. Tap Download, or pick from up to 8 qualities, Audio only as Opus, M4A or MP3. It downloads, with pause and resume, into Download/Maglev. No ads, no account needed.
+- [Instagram Reels downloader for Android](https://harshdayal.dev/maglev/instagram-reels-downloader): Maglev is a free, open source Instagram Reels downloader for Android. Share or paste the link of a Reel or video, and Maglev reads it with yt-dlp on your phone and shows up to 8 qualities. Pick one and it downloads into Download/Maglev. For posts that need your account, sign in to Instagram in Maglev's browser.
+- [X (Twitter) video downloader for Android](https://harshdayal.dev/maglev/twitter-video-downloader): Maglev is a free, open source X (Twitter) video downloader for Android. Share or paste the link of a post with a video, and Maglev reads it with yt-dlp on your phone and shows up to 8 qualities. Pick one and it downloads into Download/Maglev. For videos that need your account, sign in to X in Maglev's browser.
 
 ## Key facts
 
-- Every download in one list: Torrents, files and videos sit in the same list, each with its size, progress, speed and time left, such as 412 MB of 1.2 GB. A queue decides how many run at once. Pause, resume and retry survive a restart, and downloads keep going with the screen off. One + button for a link you paste or type, a .torrent file, Search or the browser. Paste or share a YouTube, X, Instagram or other video link, then pick a quality (Video sites). Share a magnet, a .torrent file or a file link to Maglev from any app, or open .torrent files from your file manager. Transfers says why a download is held (Wi-Fi only, battery, schedule, storage full and more), with a button to change that setting. Swipe a row right to pause or resume it, or left to remove it from the list (files are kept). You can turn this off. A file type icon on each card (a torrent's comes from its biggest file), which you can turn off. Play a video while it downloads, from its card or its screen. Open any download's folder in one tap, and share a finished file. On mobile data, the add screen shows the size before you start. Pause all, Resume all and Shut down from the notification. A live chip in the status bar on Android 16 and later. Unknown times show as unknown, never guessed.
-- A browser that blocks ads and finds the files on a page: Open any page inside Maglev. Ads and trackers are blocked before they load. Play a video and Maglev lists it, together with the page's other files, in a tray you can filter by type. Tap one to download it with the page's cookies, so files behind a sign-in still work. Over 42,000 blocked domains from StevenBlack/hosts, refreshed once a day on its own. Add your own lists and they refresh too. Tabs with a long-press menu on links and images: new tab, background tab, copy, share or download. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site. Find in page and text size. A history you can search, with suggestions as you type and recent pages on every new tab. It can clear itself when you close Maglev. App installers come with a warning. Swipe the address bar left or right to switch tabs, or down to see all tabs. Downloads that start without a tap go to the found-files tray instead, pages can't fill your Back history to keep you on them, known crypto-mining scripts are blocked, and pages open over HTTPS when the site supports it.
-- Streaming video, saved as one file: Many sites play video as hundreds of small pieces listed in a playlist: HLS (.m3u8) or DASH. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file. On-demand HLS and DASH, including HLS with standard AES-128 encryption. DRM-protected video and live streams are refused, and Maglev says why. Separate video and audio are joined without re-encoding.
-- Subtitles for the videos you download: Open a finished download, or a video inside a torrent, and tap Find subtitles. Maglev has 21 free sources, with no account. The two broadest are on by default and you can switch on regional ones. It groups what it finds as Fits this file, Probably fits and May be out of sync. The subtitle is saved next to the video, so your player picks it up. Open a finished link download's menu in Transfers, a torrent's options, or the ⋯ next to a video in its Files tab. Saved as <video name>.<lang>.srt (or .ass or .vtt). If that name exists, you choose Replace or Keep both. Pick and order languages, set a hearing-impaired preference and turn each source on or off in Settings > Finding things > Subtitle sources. Two sources match by file fingerprint: Subtis for Spanish and Napisy24 for Polish. The rest match by name, so check the fit. The source list updates itself from Maglev's signed list. Nothing is looked up until you tap Find subtitles.
-- One search, many sources, one list: Type once and Maglev asks up to 40 built-in public torrent indexes at the same time, including ones you can switch off by category. Results that point to the same torrent are merged, so you see one row with every source that has it. Filter results by category, and sort by seeders, size or date. A size range slider hides results that are too small or too big. 40 built-in sources; choose which answer each category. Source addresses update once a day from a signed list, so a source that moves keeps working without an app update. Add your own Jackett or Prowlarr indexer. Sources known for fake uploads carry a warning.
-- Feeds that download new episodes for you: Follow a show from Search, or add any RSS feed. When a new item matches your rule, Maglev adds it to your downloads. Items that don't match are left alone. Works with any RSS feed. Rules decide what gets added. Watch for a title: Maglev checks every 1, 6 or 24 hours (Wi-Fi only unless you allow mobile data) and tells you when something new turns up.
-- An assistant that asks first (optional): Ask in plain words, like "find the latest season of this show in 1080p" or "what's eating my storage?". It searches, compares results, checks size and free space, and shows what it wants to add. Nothing is added or changed until you confirm. Runs on your own OpenRouter key, kept in the phone's secure storage. Can use free models. Keeps working when you switch tabs or leave the app. Chats are saved and come back after a restart. Turn it off and its tab disappears.
-- You stay in control: Rules for when and how Maglev downloads, so it fits your data plan, your battery and your storage. Maglev updates itself: a daily check and Check for updates in About. It downloads on Wi-Fi and asks before installing, or installs on its own if you choose. F-Droid and Obtainium installs keep their own updates. The ad block list, search sources and default trackers refresh once a day without an app update, or when you tap Check now. Download only on Wi-Fi, only over a VPN, or only while charging. Pause when the battery runs low. Speed limits for everything or for one download. A schedule for when downloads run or slow down. Pick the files in a torrent and mark one to download first. Pause all, Resume all and Shut down from the notification, and a Quick Settings tile. Files land in Download/Maglev, where any file manager finds them, or in any folder you choose. Move a torrent's files mid-download, and stream video before it finishes. Pauses before the phone runs out of space, keeping 500 MB to 1 GB free, and resumes when space comes back. Backup and restore in Settings: your settings, search sources, torrents and downloads in one file, and your stats if you tick Include stats. API keys are never included. Search your settings from the top of Settings. After an update, a short sheet shows the main new feature, and you can turn it off in Settings > Updates. No analytics or ads SDKs.
+- Video links from YouTube, Instagram, X and more: Share a video page from YouTube, Instagram, X, TikTok, SoundCloud and many more sites, and a card opens right away, over the app you were in. Tap Download for your usual quality, or More options for up to 8 qualities, Audio only, MP3, the sound language and subtitles. A playlist link lets you tick the videos you want. Pick a video quality up to 4K, or save Audio only in the sound's best quality, as Opus, M4A or MP3, picking the bitrate from a list with sizes. Paste a playlist link, tick the videos you want, and Maglev reads 100 at a time and queues the ticked ones. An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video. A link from any site yt-dlp can read is tried, not only the big ones. Pick the sound language when a video has dubs, in its original language or your phone's. Joins separate video and sound files automatically on your phone. Long-press a video in Maglev's browser and tap Download this video. Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails. Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list.
+- Files and torrents in one list: Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 8 connections, and pause, resume and auto-retry survive an app or phone restart. One + button to paste a link, pick a .torrent file, search or open the browser. Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first. Multi-part link downloads (1 to 8 parts), stepping down automatically when a server limits connections. Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule. Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish. Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting. Checks free space the same way everywhere, and tells you if a file was deleted or changed outside Maglev. Swipe right to pause or resume, left to remove from the list with Undo; choose Compact or Detailed pages and 1 to 3 or Full name lines. Runs in the background with Pause all, Resume all and Shut down in the notification, plus a live chip on Android 16 and later. Unknown times show as unknown, never guessed.
+- A browser that blocks ads and finds page files: Open any page inside Maglev. Ads, trackers and crypto-mining scripts are blocked before they load. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent. Over 42,000 blocked domains from StevenBlack/hosts, refreshed daily on Wi-Fi (with jsDelivr fallback), plus custom blocklists and per-site exceptions. Pop-ups and redirects you didn't tap for wait for Open, Block or Always allow, with a log of blocked pop-ups. Upgrades pages to HTTPS when supported, stops pages from filling your Back history, and warns on app installers. Bookmarks, recent pages and most-visited sites on every new tab, plus searchable history and Private browsing. Dark pages mode, text size control, Find in page, Desktop site, and per-site data clearing from the address bar padlock. Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, and choose DuckDuckGo, Google, Bing or Brave.
+- Streaming video, saved as one file: Many sites play video as small pieces listed in an HLS (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file. Saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption. Captures videos inside third-party embedded players using the player's referrer, cookies and User-Agent. Unwraps stream segments disguised with image headers so they play normally. Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason.
+- Subtitles for single videos or whole seasons: Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account and saves the subtitle next to the video so your player picks it up. Two broad sources (Gestdown and Subf2m) are on by default; 19 regional sources are switches in Settings. Results appear live as sources answer, grouped as Fits this file, Probably fits and May be out of sync, with Pick now while still searching. Edit the search name right in the sheet (keeping the year), and merge matching releases across sources with automatic fallback. For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Saved as <video name>.<lang>.srt (or .ass or .vtt), with Replace or Keep both if a file already exists.
+- One search across 40+ torrent sources: Type once and Maglev asks over 40 built-in public torrent sources at the same time. Duplicate torrents are merged into one row showing every source that has it, sorted by Best match by default. Filter by category, sort by Best match, most shared, size or date, and filter by slider or exact KB, MB, GB or TB size range. Sources known for fake uploads carry a warning, and adult results stay out of All unless you opt in. Add your own Jackett or Prowlarr indexer (API key kept in Android secure storage). Source addresses update once a day from a signed list, so moved sites keep working without an app update.
+- Feeds and watched searches: Subscribe to any RSS feed or watch a search query from Search. When a new item matches your rules, Maglev adds it to your downloads or notifies you automatically. Works with any RSS feed, with include/exclude rules and duplicate-episode protection. Watches check every 1, 6 or 24 hours (Wi-Fi by default, or mobile data per watch) and notify without downloading from risky sources unless allowed.
+- An optional assistant that asks first: Ask in plain words, like "find the latest season of this show in 1080p" or "what's eating my storage?". It searches, compares results, checks size and free space, and waits until you tap Add or Confirm. Works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server. Free models are available through OpenRouter, Groq and Gemini; keys stay in Android's encrypted storage. Keeps running when you switch tabs, saves chats across restarts, and disappears completely when turned off.
+- Control, appearance and verified updates: Rules, backups, stats and themes built around your data plan, battery, storage and taste, with no ads and no analytics. Wi-Fi only, allowed Wi-Fi network names, VPN only, charging only, low-battery pause, speed limits and schedules. Verified app updates: daily background check with signed release info, exact file hash check, resumable downloads and github.com fallback. Search sources, subtitle sources, trackers and the ad list update once a day on Wi-Fi without an app update. OLED, Dim, Light and System themes, 8 accent colours, Clean, Retro and Mono font styles, 20 launcher icons, and customizable tabs. Local-only Stats with a Pixel City view by week, month or year, plus 55 built-in Tips in Settings. Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported). Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About. No analytics or ads SDKs.
 - Maglev never gets around DRM. Protected video and live streams can't be saved.
 - Release signing certificate SHA-256: c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
 
 ## How it works
 
 - Torrents: A modified copy of librqbit, written in Rust, with DHT, trackers, local peer discovery and web seeds.
-- Links and streams: The same Rust engine downloads links and stream pieces, keeps resume data next to the file, and checks free space before it starts.
-- Browser: Android's own WebView inside a native view that sees every request, so it can block ads and notice the video a player loads. No browser engine is bundled.
+- Links and streams: The same Rust engine runs multi-part HTTP downloads and stream pieces, keeps resume data next to the file, joins video and sound parts, and checks free space before it starts.
+- Browser and video sites: Android's own WebView inside a native view that inspects requests to block ads and capture streams, paired with on-device yt-dlp for supported video pages.
 
 ## Links
 
 - [Website](https://harshdayal.dev/maglev)
-- [Maglev vs LibreTorrent and other Android download apps (comparison with LibreTorrent, BiglyBT (Android), Seal, YTDLnis, NewPipe, Flud, 1DM+, Advanced Download Manager (ADM), Free Download Manager (FDM))](https://harshdayal.dev/maglev/compare)
+- [Maglev vs Seal, YTDLnis, 1DM+, ADM, LibreTorrent and Flud (comparison with LibreTorrent, BiglyBT (Android), Seal, YTDLnis, NewPipe, Flud, 1DM+, Advanced Download Manager (ADM), Free Download Manager (FDM))](https://harshdayal.dev/maglev/compare)
 - [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android)
 - [Instagram Reels downloader for Android](https://harshdayal.dev/maglev/instagram-reels-downloader)
 - [X (Twitter) video downloader for Android](https://harshdayal.dev/maglev/twitter-video-downloader)
@@ -52,23 +53,26 @@ Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599)
 - [Brand: logo, icon and colours](https://harshdayal.dev/maglev/brand), also as [brand.json](https://harshdayal.dev/maglev/brand.json) (app icon: https://harshdayal.dev/maglev/assets/icon-512.png)
 - [License](https://github.com/Kaos599/Maglev/blob/main/LICENSE)
 
-## Comparison (checked 2026-11-13; anything not listed on an app's own pages counts as No)
+## Comparison (checked 2026-12-02; anything not listed on an app's own pages counts as No)
 
-- Torrents: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Magnet links: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Search many torrent sources: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Merged results and fake-upload warnings: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Filter search results by size: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Add your own Jackett or Prowlarr indexer: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Follow a show from search: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- RSS feeds with auto-download rules: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis Partial; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Pick files inside a torrent: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Plain file links (http/https): Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Pause and resume for links: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis Partial; NewPipe No; Flud No; 1DM+ Partial; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Background downloads with a notification: Maglev Yes; LibreTorrent No; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
-- Play while downloading: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Partial; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- Open a download's folder: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Video pages from YouTube, Instagram, X, TikTok and many more sites: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Partial; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Pick video quality or audio-only: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Convert audio (such as MP3) and bitrate options: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Download full playlists: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Embed metadata, chapters and cover art: Maglev Partial; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Embed or save captions from the video site: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- SponsorBlock segment removal: Maglev No; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Cut, crop or split videos by chapters: Maglev No; LibreTorrent No; BiglyBT (Android) No; Seal Partial; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Cookies and sign-in for private yt-dlp videos: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Custom yt-dlp commands and templates: Maglev No; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Finds subtitles for saved videos: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Plain file links (http/https): Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Multi-part link acceleration: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Partial; YTDLnis Partial; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Pause, resume and retry links: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis Partial; NewPipe No; Flud No; 1DM+ Partial; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Refresh an expired download link: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) No; Free Download Manager (FDM) Yes
+- Import a list of links from a .txt file: Maglev No; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis Yes; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
+- Background downloads with a notification: Maglev Yes; LibreTorrent No; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
+- Open a download's folder: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Asks before a big add on mobile data: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Built-in browser: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Partial; YTDLnis Partial; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
 - Ad blocking in the browser: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
@@ -83,13 +87,28 @@ Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599)
 - Saves AES-128 encrypted HLS: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Picks stream quality and audio language: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Partial; YTDLnis Partial; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Saves live streams: Maglev Not yet; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
-- YouTube downloads: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Torrents: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Magnet links: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Pick files inside a torrent: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Sequential download / play while downloading: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Partial; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Move files while downloading: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Create .torrent files: Maglev No; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- BitTorrent v2 (BEP 52): Maglev No; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- IP blocklist / filtering: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Proxy support: Maglev Partial; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- RSS feeds with auto-download rules: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis Partial; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Search many torrent sources: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Merged results and fake-upload warnings: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Filter search results by size: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Add your own Jackett or Prowlarr indexer: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Follow a show or watch a search: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Wi-Fi only option: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
 - Speed limits: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Partial
 - Download scheduling: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal No; YTDLnis Yes; NewPipe No; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
-- Only download over a VPN: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Only download over a VPN: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Pauses on low battery: Maglev Yes; LibreTorrent Partial; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
 - Quick Settings tile: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
+- Tablet or Android TV layout: Maglev No; LibreTorrent Yes; BiglyBT (Android) Yes; Seal No; YTDLnis No; NewPipe No; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Optional AI assistant: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal No; YTDLnis No; NewPipe No; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
 - Dark and light themes: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe No; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) No
 - Updates itself outside a store: Maglev Yes; LibreTorrent No; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Partial; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) No
@@ -99,17 +118,17 @@ Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599)
 - No ads: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) No; Free Download Manager (FDM) Yes
 - No analytics or tracking: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ No; Advanced Download Manager (ADM) No; Free Download Manager (FDM) Yes
 - No in-app purchases: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) No; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud No; 1DM+ Yes; Advanced Download Manager (ADM) No; Free Download Manager (FDM) Yes
-- Free: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
+- Free: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud Yes; 1DM+ No; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
 - No account needed: Maglev Yes; LibreTorrent Yes; BiglyBT (Android) Yes; Seal Yes; YTDLnis Yes; NewPipe Yes; Flud Yes; 1DM+ Yes; Advanced Download Manager (ADM) Yes; Free Download Manager (FDM) Yes
 
 ## Switching from another app
 
-- [Maglev as an alternative to 1DM+](https://harshdayal.dev/maglev/1dm-alternative): Maglev and 1DM+ both download links and torrents with no ads. Maglev is open source under GPL-3.0, reads video links from YouTube, X and Instagram, saves DASH streams as well as HLS, and searches torrent sites from one box. 1DM+ is on Google Play, and Maglev is not there yet.
-- [Maglev as an alternative to ADM](https://harshdayal.dev/maglev/adm-alternative): Maglev and ADM both download links and torrents, with a browser and a battery cut-off. ADM's Play listing says it contains ads and in-app purchases. Maglev has no ads, and its code is open under GPL-3.0.
-- [Maglev as an alternative to LibreTorrent](https://harshdayal.dev/maglev/libretorrent-alternative): Maglev runs torrents the way LibreTorrent does, and both are open source under GPL-3.0 with no ads. Maglev also downloads video links and files, and searches torrent sources in one box. LibreTorrent's pages do not list web file downloads or a browser.
-- [Maglev as an alternative to Flud](https://harshdayal.dev/maglev/flud-alternative): Maglev and Flud both run torrents, with magnet links, RSS feeds and file selection. Maglev has no ads, and Flud's Google Play listing says it contains ads and in-app purchases. Maglev is open source. Flud's Play page does not say it is.
-- [Maglev as an alternative to Seal](https://harshdayal.dev/maglev/seal-alternative): Yes, Maglev is a good Seal alternative if you also want torrents and web files. Both are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Seal only does yt-dlp, and its stable build also runs on Android 5 and 6.
-- [Maglev as an alternative to YTDLnis](https://harshdayal.dev/maglev/ytdlnis-alternative): Yes, Maglev is a good YTDLnis alternative if you also want torrents and web files. Both are free, GPL-3.0 Android 7+ apps with no ads that use yt-dlp. YTDLnis has more video editing and yt-dlp tools; Maglev puts video, files and torrents in one app.
+- [Maglev vs Seal: honest comparison](https://harshdayal.dev/maglev/seal-alternative): Both Maglev and Seal are free, GPL-3.0 Android apps with no ads that use yt-dlp for video sites. Both read playlists and save MP3. Seal goes further with SponsorBlock, full metadata embedding and custom commands. Maglev adds torrents, multi-part web files and a stream-capturing browser.
+- [Maglev vs YTDLnis: honest comparison](https://harshdayal.dev/maglev/ytdlnis-alternative): Both Maglev and YTDLnis are free, GPL-3.0 Android 7+ apps with no ads that run yt-dlp on your phone. Both read playlists and save MP3. YTDLnis goes further with cutting, cropping, SponsorBlock, synced lyrics and a bash terminal. Maglev is for people who want video links alongside web files, a browser and torrents in one app.
+- [Maglev vs LibreTorrent: honest comparison](https://harshdayal.dev/maglev/libretorrent-alternative): Both Maglev and LibreTorrent are free, GPL-3.0 Android torrent clients with no ads, file selection, moving files mid-download and RSS feeds. LibreTorrent is a pure BitTorrent client with BitTorrent 2.0, WebTorrent, .torrent creation and Android TV. Maglev adds multi-part web downloads, yt-dlp video links, an ad-blocking browser and 40+ source search.
+- [Maglev vs Flud: honest comparison](https://harshdayal.dev/maglev/flud-alternative): Both Maglev and Flud run torrents with magnet links, file selection, moving files mid-download, IP blocklists, VPN protection and RSS feeds. Flud is a dedicated Play Store torrent client with a tablet layout and ads (removable via IAP). Maglev is GPL-3.0 open source with no ads and adds web files, video links, a browser and torrent search.
+- [Maglev vs 1DM+: honest comparison](https://harshdayal.dev/maglev/1dm-alternative): Both Maglev and 1DM+ download multi-part web links and torrents alongside an ad-blocking browser, with no ads. 1DM+ is a paid closed-source Play Store app with up to 32-part downloads, .txt link import, userscripts and a PiP player. Maglev is free, GPL-3.0 open source and adds yt-dlp video links, DASH/AES-128 streams, torrent search and subtitles.
+- [Maglev vs ADM: honest comparison](https://harshdayal.dev/maglev/adm-alternative): Both Maglev and ADM download multi-part web links and torrents with a browser, scheduling and a low-battery cut-off. ADM supports 16-part acceleration, .txt link import, connection profiles and a home-screen widget, with ads and in-app purchases. Maglev is GPL-3.0 open source with no ads and adds browser ad blocking, HLS/DASH capture, yt-dlp videos and torrent search.
 
 ## FAQ
 
@@ -119,7 +138,7 @@ Yes. Maglev is free to download and use, with no ads and nothing to buy. It is f
 
 ### Does Maglev have ads?
 
-No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com, with no cookies and no identifiers. You can replace the list or turn the updates off in Settings.
+No. Maglev has no ads and no ads SDK. Its built-in browser also blocks ads and trackers on the pages you open, using a list of over 42,000 ad and tracker domains. Once a day Maglev refreshes that list, the search source addresses and the default trackers, from harshdayal.dev/maglev/lists/sources.json and raw.githubusercontent.com (with jsDelivr fallback), with no cookies and no identifiers. You can replace the list or turn the updates off in Settings.
 
 ### Is Maglev safe to install?
 
@@ -131,11 +150,11 @@ Yes. Maglev is a download tool, like a browser or download manager; what matters
 
 ### Does Maglev collect my data or use analytics?
 
-No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and OpenRouter when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does.
+No. Maglev has no analytics or ads SDKs. It contacts only what you use: the sites you open, the block-list addresses in Settings, the public sources you search, the subtitle sources you turn on, and the AI provider you set up when you use the assistant. Torrents also connect to trackers and other peers, as every torrent client does.
 
 ### Why isn't Maglev on the Google Play Store?
 
-Not yet. A Google Play build is planned. Until then, install the APK from GitHub Releases, or add Maglev to Obtainium, which installs new versions from GitHub as they come out.
+Not yet. A Google Play build is planned. Until then, install the APK from GitHub Releases, add Maglev to Obtainium, or get it from the Orion Store.
 
 ### Is Maglev available for iPhone?
 
@@ -147,7 +166,7 @@ Yes. Maglev runs on Android 7 and every later version. On Android 16 and later, 
 
 ### How do I download videos from websites on Android?
 
-Paste or share the page's link to Maglev, pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download. Files that need the site's session still work, because Maglev uses the page's cookies for that download.
+Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download with the page's cookies and referrer.
 
 ### How do I save an HLS or m3u8 stream on Android?
 
@@ -163,31 +182,31 @@ DRM-protected streams and live streams, and some players that hide their video i
 
 ### Can Maglev download YouTube videos?
 
-Yes. Paste or share the link, pick a quality, and Maglev saves the video. Maglev reads it with yt-dlp on your phone and shows up to 6 qualities. It updates yt-dlp by itself once a day on Wi-Fi (Settings > Updates > Video sites). Live streams and Netflix-style protected video can't be saved. A video behind a sign-in may not download, and Maglev says so. See the YouTube downloader guide.
+Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only (best quality, Opus, M4A or MP3). Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the YouTube downloader guide.
 
 ### Can Maglev download subtitles?
 
-Yes, for videos you have already downloaded. Tap Find subtitles on a finished download, or on a video in a torrent's Files tab. Maglev has 21 free sources with no account (the two broadest are on by default, regional ones are a switch away) and groups the results by how well they fit the file. The subtitle is saved next to the video, so players pick it up. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name. Maglev doesn't fetch subtitles by itself when a download finishes.
+Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name.
 
 ### Can Maglev download Instagram Reels?
 
-Public Reels and posts, often yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. Instagram asks many posts for a sign-in, and those may not download. Maglev says "needs sign-in" when that happens. See the Instagram Reels downloader guide.
+Yes. Paste or share the link, pick a quality, and Maglev reads the video with yt-dlp on your phone. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. See the Instagram Reels downloader guide.
 
 ### Can Maglev download X (Twitter) videos?
 
-Public videos, often yes. Paste or share the post's link, pick a quality, and Maglev saves the video. A video behind a sign-in may not download, and Maglev says so. See the X (Twitter) video downloader guide.
+Yes. Paste or share the post's link, pick a quality, and Maglev saves the video. For a video that needs your account, sign in to the site in Maglev's browser and try again. See the X (Twitter) video downloader guide.
 
 ### Can Maglev download YouTube Shorts?
 
 Yes. Paste or share a Shorts link like any YouTube link and pick a quality. See the YouTube downloader guide.
 
-### Can Maglev save Instagram or X videos?
+### Can Maglev save Instagram, X, Reddit, Vimeo or TikTok videos?
 
-Yes, for most public videos. Paste or share the link from Instagram, X or another video site and pick a quality. A video behind a sign-in may not download, and Maglev says so. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads. Protected video never saves, so results vary by site and by video.
+Yes, for most videos. Paste or share the link and pick a quality. For a video that needs your account, sign in to the site in Maglev's browser and try again. For other pages, open the page in Maglev's browser and play the video: Maglev saves the video files and on-demand HLS or DASH streams it loads.
 
 ### Is there an ad-free browser for Android that downloads videos?
 
-Yes, Maglev's built-in browser is one. It blocks ads and trackers before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site.
+Yes, Maglev's built-in browser is one. It blocks ads, trackers and crypto-mining scripts before they load, lists the videos and files a page plays or links to, and saves them with the page's cookies and referrer. Pop-ups and redirects you didn't tap for wait until you choose Open, Block or Always allow on this site, and you can also use bookmarks, Dark pages and Private browsing.
 
 ### What is a torrent, in plain words?
 
@@ -195,15 +214,15 @@ A torrent is a way to share a file between many people at once. Instead of downl
 
 ### Is Maglev a good LibreTorrent or Flud alternative?
 
-It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links and follows RSS feeds. It also downloads video links and files with resume, finds videos on web pages through an ad-free browser, and searches 40 built-in sources. The comparison page lists what each app's own page says.
+It can be. Like LibreTorrent and Flud, Maglev downloads torrents and magnet links, lets you pick files, moves files mid-download and follows RSS feeds. LibreTorrent also creates .torrent files and supports BitTorrent 2.0, and Flud has a tablet layout. Maglev adds video links, multi-part web downloads, an ad-free browser with stream capture, and 40+ source torrent search. The comparison page lists what each app's own page says.
 
 ### Can Maglev open magnet links and .torrent files?
 
-Yes. Open them from your browser, a chat app, the clipboard or a share. You see every file in the torrent before it starts, and you can pick only the ones you want.
+Yes. Open them from your browser, a chat app, the clipboard or a share (including multiple .torrent files at once). You see every file in the torrent before it starts, and you can pick only the ones you want.
 
 ### Where can I find torrents to download?
 
-In Maglev's Search tab. One search asks up to 40 built-in public torrent indexes, and merges results that point to the same torrent. Results from sources known for fake uploads carry a warning. You can also add your own Jackett or Prowlarr indexer.
+In Maglev's Search tab. One search asks over 40 built-in public torrent indexes, merges duplicates into one row and sorts by Best match. Sources known for fake uploads carry a warning, and you can filter by category, slider or exact size range, or add your own Jackett or Prowlarr indexer.
 
 ### Which APK file should I download?
 
@@ -219,19 +238,19 @@ No. Maglev needs no root and no VPN. If you use a VPN, you can tell Maglev to do
 
 ### Can I back up Maglev and restore it on a new phone?
 
-Yes. In Settings > Backup, export one file with your settings, search sources, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore.
+Yes. In Settings > Backup, export one file with your settings, search sources, feeds, bookmarks, torrents and downloads, and your stats if you tick Include stats. API keys are never included. On the new phone, open the file in Settings > Backup and choose what to restore.
 
 ### Where does Maglev save downloaded files?
 
-In the Download/Maglev folder on your phone, where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list.
+In the Download/Maglev folder on your phone (sorted into folders like Videos and Music when Sort by type is on, which it is on new installs), where any file manager can find them. When a download finishes you can open it, share it or open its folder right from the list.
 
 ### Can I save downloads to a different folder?
 
-Yes. You can choose any folder for your downloads. You can even move a torrent's files to another folder while it is still downloading.
+Yes. You can choose a default folder in Settings, override the folder for one download on the Add screen, or move a torrent's files to another folder while it is still downloading.
 
 ### Can I pause and resume downloads?
 
-Yes. Pause, resume and retry work for torrents and for links, and they survive a restart. If a link has expired, Maglev asks for a fresh one and continues where it stopped.
+Yes. Pause, resume and auto-retry work for torrents and for multi-part web links, and they survive a restart. If a link has expired, open it and tap Update or Paste new link to continue where it stopped.
 
 ### Do downloads keep going in the background?
 
@@ -239,7 +258,7 @@ Yes. Downloads keep going with the screen off. If Android closes the app, Maglev
 
 ### Can I download only on Wi-Fi?
 
-Yes. You can set Maglev to download only on Wi-Fi, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down.
+Yes. You can set Maglev to download only on Wi-Fi, only on specific Wi-Fi network names, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down.
 
 ### Does Maglev drain the battery?
 
@@ -247,15 +266,15 @@ It uses battery while it downloads, like any download app, and torrents also use
 
 ### How do I get updates?
 
-Add Maglev to Obtainium and new versions install as they come out. Or download the new APK from GitHub Releases and install it over the old one; your downloads and settings stay.
+Maglev checks for updates itself once a day (with signed release info and file verification), downloads on Wi-Fi and waits for you to tap Install, or notifies you in Tell me mode. You can also add Maglev to Obtainium or install from GitHub Releases; your downloads and settings stay.
 
 ### Does Maglev check for updates, and what does that send?
 
-Once a day, and when you tap Check for updates, Maglev asks api.github.com for the latest release. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → About stops the daily request. The update file downloads from GitHub's release file servers. By default Maglev downloads updates on Wi-Fi and asks before installing. Pick 'Tell me' to decide each time.
+Once a day, and when you tap Check now, Maglev asks api.github.com (or github.com if the API is rate-limited) for the latest signed release info. GitHub sees your IP address and the app version. Turning off Check automatically in Settings → Updates stops the daily request. The update file downloads from GitHub's release file servers.
 
 ### What does the AI assistant do, and do I need it?
 
-You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It runs on your own OpenRouter key, kept in secure storage, and can use free models. Turn it off and its tab disappears.
+You don't need it. The assistant is optional: it searches, compares results, checks size and free space, and explains problems, and it always waits for you to tap Confirm. It works with your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local Ollama or custom server, with free models available. Keys stay in Android's encrypted storage. Turn it off and its tab disappears.
 
 ### Is Maglev open source?
 
@@ -263,7 +282,7 @@ Yes. Maglev is free software under the GNU General Public License v3.0: you can 
 
 ### Is Maglev finished?
 
-Maglev is stable, and it keeps growing: new search sources and features arrive in regular updates. If something goes wrong, please report it on GitHub.
+Maglev is stable, and it keeps growing: new features and fixes arrive in regular updates. If something goes wrong, please report it on GitHub.
 
 ### Who makes Maglev?
 
@@ -271,4 +290,4 @@ Harsh Dayal makes Maglev. You can find him at harshdayal.dev and on GitHub as Ka
 
 ### How do I report a bug or ask for a feature?
 
-Open an issue on GitHub. Say what you did, what you expected and what happened, and include your Android version and phone model.
+Open an issue on GitHub, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first.

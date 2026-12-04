@@ -19,13 +19,12 @@ check(/useEngineNotice/.test(host) && /<Banner/.test(host) && /dismissNotice/.te
   'NoticeHost reads the engine notice and renders a Banner with action and dismiss');
 check(/useSafeAreaInsets/.test(host), 'NoticeHost is safe-area aware');
 
-const saveTo = read('components/browser/SaveToRow.tsx');
-check(/pickDownloadFolder/.test(saveTo) && /Save to/.test(saveTo) && /Change/.test(saveTo), 'SaveToRow picks a folder with Save to / Change');
+check(!fs.existsSync(path.join(root, 'components/browser/SaveToRow.tsx')), 'the global-picker SaveToRow is gone');
 for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
   const s = read(f);
   check(/mobileDataLine/.test(s) && /onMeteredNetwork/.test(s) && /wifiOnly/.test(s), `${f} shows the mobile-data note`);
-  // The found-file sheet picks a folder for this download only (SaveToChoice, R5). The stream sheet still uses the global picker.
-  check(f.endsWith('FoundDownload.tsx') ? /<SaveToChoice/.test(s) : /<SaveToRow/.test(s), `${f} has a Save to / Change folder row`);
+  // Both browser sheets choose a folder for this download only (SaveToChoice); neither calls the global picker.
+  check(/<SaveToChoice/.test(s) && !/pickDownloadFolder/.test(s), `${f} has a one-download Save to choice`);
 }
 
 const add = read('app/add-download.tsx');

@@ -99,7 +99,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     running = false;
     initResult = { ok: false, code: 'STORAGE_UNAVAILABLE', message: 'Pick the folder again.' };
     const r = await b.addTorrent('x');
-    check('c: result is the init failure', !r.ok && r.code === 'STORAGE_UNAVAILABLE' && r.message === 'Pick the folder again.', r);
+    check('c: result is the init failure', !r.ok && r.code === 'STORAGE_UNAVAILABLE' && r.debugMessage === 'Pick the folder again.', r);
     check('c: one init, one add attempt', inits().length === 1 && count('addTorrent') === 1, { i: inits().length, a: count('addTorrent') });
     check('c: the failure is marked engineStopped for the UI', r.engineStopped === true, r);
     check('c: screens stay mounted (status unchanged)', b.engineStatus.kind === 'ready', b.engineStatus);
@@ -131,7 +131,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     running = false;
     initResult = { ok: false, code: 'STORAGE_UNAVAILABLE', message: 'The folder is not available.' };
     const failedAdd = await b.addTorrent('x');
-    const err = Object.assign(new Error(failedAdd.message), { code: failedAdd.code, engineStopped: failedAdd.engineStopped });
+    const err = Object.assign(new Error(failedAdd.debugMessage), { code: failedAdd.code, engineStopped: failedAdd.engineStopped });
     let retried = null;
     const { notice } = addErrorNotice(err, () => {
       retried = b.restart().then(async (r) => (r.ok ? b.addTorrent('x') : r));
@@ -147,7 +147,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     running = false;
     initResult = { ok: false, code: 'INTERNAL', message: 'boom' };
     const bad = await b.restart();
-    check('f: restart() failure carries the reason', !bad.ok && bad.message === 'boom', bad);
+    check('f: restart() failure carries the reason', !bad.ok && bad.debugMessage === 'boom', bad);
   }
 
   // (g) unavailable-screen action mapping

@@ -28,8 +28,8 @@ check('no loadUrl with the popup target anywhere (openPopupTarget removed)', !vi
 const nw = body('handleNewWindow');
 check('handleNewWindow drops empty and about:blank', /isEmpty\(\)/.test(nw) && /about:blank/.test(nw));
 check('handleNewWindow runs mainFrameRefusal then refuse', /mainFrameRefusal\(/.test(nw) && /refuse\(url, reason\)/.test(nw));
-check('handleNewWindow: a trusted tap emits onNewWindow gesture true', /if \(trustTap\(gesture,[^\n]*\{\s*onNewWindow\(mapOf\("url" to url, "gesture" to true\)\)/.test(nw));
-check('handleNewWindow: untapped follows the policy (open, ask, block)', /onNewWindow\(mapOf\("url" to url, "gesture" to false\)\)/.test(nw) && /emitRequest\(url, "window"\)/.test(nw) && /emitBlocked\(url, "window"\)/.test(nw));
+check('handleNewWindow: a trusted tap emits onNewWindow gesture true', /if \(trustTap\(gesture,[^\n]*\{\s*onNewWindow\(mapOf\("url" to url, "gesture" to true, "openerTabId" to tabId\)\)/.test(nw));
+check('handleNewWindow: untapped follows the policy (open, ask, block)', /onNewWindow\(mapOf\("url" to url, "gesture" to false, "openerTabId" to tabId\)\)/.test(nw) && /emitRequest\(url, "window", gesture\)/.test(nw) && /emitBlocked\(url, "window"\)/.test(nw));
 check('the capture handler calls handleNewWindow', /handleNewWindow\(url, isUserGesture\)/.test(create));
 
 console.log('redirects');

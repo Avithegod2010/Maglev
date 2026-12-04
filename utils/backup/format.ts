@@ -72,6 +72,8 @@ export interface Backup {
   downloads: BackupDownload[];
   /** Local stats. Present only when the user ticked it at backup time. */
   stats?: StatsSection;
+  /** Runtime parse note when custom type-folder names failed validation and reverted to defaults. Never exported. */
+  resetSortFolders?: import('../../modules/maglev-engine/src/MaglevSettings.types.ts').SortCategoryId[];
 }
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -87,6 +89,15 @@ const SECRET_PARAM = /^(api[-_]?key|apikey|key|token|access[-_]?token|auth|secre
 
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name);
+}
+
+/**
+ * True for a field that holds a secret: the name looks like one and the value can carry one. A boolean or a number
+ * is a preference even when its name contains "cookie" or "token" (`blockThirdPartyCookies`), and dropping it
+ * would reset the choice on restore.
+ */
+export function isSecretField(name: string, value: unknown): boolean {
+  return isSecretName(name) && typeof value !== 'boolean' && typeof value !== 'number' && value != null;
 }
 
 /** Removes a user name, a password and secret-looking query parameters from a URL. Not a URL: returned as is. */
@@ -119,7 +130,7 @@ export function scrubSecrets<T>(value: T, key = ''): T {
   if (isPlainObject(value)) {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(value)) {
-      if (isSecretName(k)) continue;
+      if (isSecretField(k, value[k])) continue;
       out[k] = scrubSecrets(value[k], k);
     }
     return out as T;

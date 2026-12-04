@@ -170,6 +170,27 @@ pub fn contiguous_prefix(segments: &[Segment]) -> u64 {
     prefix
 }
 
+/// The byte ranges `(start, end exclusive)` of the part file that are fully written, in file order, touching
+/// ranges merged. A split download has holes between its parts; only these ranges hold bytes of the file.
+pub fn complete_ranges(segments: &[Segment]) -> Vec<(u64, u64)> {
+    let mut v: Vec<(u64, u64)> = segments
+        .iter()
+        .filter_map(|s| {
+            let hi = s.pos.min(s.end.saturating_add(1));
+            (hi > s.start).then_some((s.start, hi))
+        })
+        .collect();
+    v.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(v.len());
+    for (lo, hi) in v {
+        match merged.last_mut() {
+            Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+            _ => merged.push((lo, hi)),
+        }
+    }
+    merged
+}
+
 pub fn part_path(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}{PART_SUFFIX}"))
 }
@@ -358,6 +379,21 @@ mod tests {
         assert_eq!(contiguous_prefix(&[Segment { start: 0, end: 9, pos: 10 }, Segment { start: 10, end: 19, pos: 20 }]), 20);
         // A layout that does not start at 0 has no prefix.
         assert_eq!(contiguous_prefix(&[Segment { start: 5, end: 9, pos: 8 }]), 0);
+    }
+
+    #[test]
+    fn complete_ranges_leave_out_the_holes_of_a_split_download() {
+        let segs = [
+            Segment { start: 0, end: 999, pos: 1000 },
+            Segment { start: 1000, end: 1999, pos: 1000 },
+            Segment { start: 2000, end: 2999, pos: 2500 },
+            Segment { start: 3000, end: 3999, pos: 3000 },
+        ];
+        assert_eq!(complete_ranges(&segs), vec![(0, 1000), (2000, 2500)]);
+        // Finished neighbours join into one run.
+        let joined = [Segment { start: 0, end: 9, pos: 10 }, Segment { start: 10, end: 19, pos: 15 }];
+        assert_eq!(complete_ranges(&joined), vec![(0, 15)]);
+        assert!(complete_ranges(&[Segment { start: 0, end: 9, pos: 0 }]).is_empty());
     }
 
     #[test]
