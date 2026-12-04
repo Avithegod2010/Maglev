@@ -100,6 +100,11 @@ export default function BrowserPrivacySettings() {
             accessory={<Toggle value={prefs.blockThirdPartyCookies} onValueChange={(blockThirdPartyCookies) => setPrefs({ blockThirdPartyCookies })} accessibilityLabel={browserSettingsCopy.privacy.blockCookies} />}
           />
           <ListRow
+            title={browserSettingsCopy.privacy.gpc}
+            subtitle={browserSettingsCopy.privacy.gpcSubtitle}
+            accessory={<Toggle value={prefs.globalPrivacyControl} onValueChange={(globalPrivacyControl) => setPrefs({ globalPrivacyControl })} accessibilityLabel={browserSettingsCopy.privacy.gpc} />}
+          />
+          <ListRow
             icon="trash"
             title="Clear browsing data"
             destructive

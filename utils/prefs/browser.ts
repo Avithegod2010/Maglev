@@ -90,6 +90,8 @@ export interface BrowserPrefs {
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
   httpsFirst: boolean;
+  /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
+  globalPrivacyControl: boolean;
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
@@ -154,6 +156,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     mp3Bitrate: 'variable',
     blockThirdPartyCookies: true,
     httpsFirst: true,
+    globalPrivacyControl: true,
   };
 }
 
@@ -209,6 +212,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
+    globalPrivacyControl: o.globalPrivacyControl !== false,
   };
 }
 

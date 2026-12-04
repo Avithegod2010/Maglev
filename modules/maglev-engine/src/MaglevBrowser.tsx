@@ -145,6 +145,8 @@ export type MaglevBrowserProps = {
   blockThirdPartyCookies?: boolean;
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   /** Spinner colours for pull to reload (hex). */
   refreshColor?: string;
   refreshBackground?: string;
@@ -220,6 +222,8 @@ type NativeProps = {
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   refreshColor?: string;
   refreshBackground?: string;
   darkPages?: boolean;
