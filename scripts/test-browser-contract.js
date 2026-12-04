@@ -118,11 +118,49 @@ check('permissions, dialogs and file chooser are denied', () => {
   for (const r of ['"permission"', '"popup"', '"scheme"', '"local"', '"ssl"']) assert(view.includes(r), `refusal reason ${r}`);
 });
 
-check('request interception blocks with an empty 204 response and counts per page', () => {
+check('request interception fails blocked loads as a network error and counts per page', () => {
   assert(view.includes('shouldInterceptRequest'), 'shouldInterceptRequest');
-  assert(/WebResourceResponse\("text\/plain", "utf-8", 204, "No Content", emptyMap\(\), ByteArrayInputStream\(ByteArray\(0\)\)\)/.test(view), '204 response');
+  // fetch() must reject for a blocked host (blocker tests count only that), so the body is a stream whose available() throws.
+  assert(/BLOCK_AS_NETWORK_ERROR\s*=\s*true/.test(view), 'network-error mode is on');
+  assert(/WebResourceResponse\(null, null, FailingStream\(\)\)/.test(view), 'blocked load gets the failing stream');
+  assert(/WebResourceResponse\("text\/plain", "utf-8", null\)/.test(view), 'the no-body 404 fallback stays one switch away');
+  const stream = /class FailingStream : InputStream\(\) \{[\s\S]*?\n\}/.exec(view);
+  assert(stream, 'FailingStream missing');
+  assert(/override fun available\(\): Int = throw IOException\(/.test(stream[0]), 'available() throws');
+  assert(/override fun read\(\): Int = -1/.test(stream[0]), 'read() is end of stream');
+  // Frames keep the empty 204: a failed frame would show WebView's error page inside the site.
+  assert(/WebResourceResponse\("text\/plain", "utf-8", 204, "No Content", emptyMap\(\), ByteArrayInputStream\(ByteArray\(0\)\)\)/.test(view), '204 for frames');
+  assert(/fun failedLoad[\s\S]*?"iframe"[\s\S]*?noContent\(\)/.test(view), 'frames are answered with noContent()');
+  // A $redirect stub is still served as a 200 the page can load.
+  assert(/RedirectResponse\.responseFor\(url, source, type, method\) \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
+  const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
+  assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
+  // The page counter moves once per blocked sub-resource, in the view's own check only.
+  const intercept = /override fun shouldInterceptRequest\(view: WebView[\s\S]*?\n        \}/.exec(view);
+  assert(intercept, 'browser shouldInterceptRequest missing');
+  assert(/val blocked = blockedAnswer\([\s\S]*?if \(blocked != null\) \{\s*blockedPage\.incrementAndGet\(\)\s*blockedTotal\.incrementAndGet\(\)/.test(intercept[0]), 'counted once per block');
+  assert.strictEqual((view.match(/blockedPage\.incrementAndGet\(\)/g) || []).length, 1, 'one place counts a blocked load');
   assert(view.includes('blockedPage.set(0)'), 'blocked count resets per page');
   assert(/FLUSH_MS\s*=\s*250L/.test(view), 'batch every 250 ms');
+});
+
+check('a failed sub-resource never counts as a failed page', () => {
+  const errs = view.match(/override fun onReceived(Http)?Error\([\s\S]*?\n        \}/g) || [];
+  assert(errs.length >= 1, 'onReceivedError missing');
+  for (const e of errs) assert(/if \(!request\.isForMainFrame\) return/.test(e), 'every error callback returns early for a sub-resource');
+});
+
+check('service workers go through the same block check, in every profile, without throwing', () => {
+  assert(/ServiceWorkerController\.getInstance\(\)/.test(view) && /profile\?\.serviceWorkerController/.test(view), 'default and private profiles');
+  assert(/setServiceWorkerClient\(serviceWorkerClient\)/.test(view), 'client registered');
+  assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view), 'once per profile');
+  assert(/watchServiceWorkers\(w\)/.test(view), 'registered from createWebView');
+  const client = /object : ServiceWorkerClient\(\) \{[\s\S]*?\n        \}/.exec(view);
+  assert(client && /try \{\s*serviceWorkerAnswer\(request\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
+  const answer = /private fun serviceWorkerAnswer[\s\S]*?\n        \}/.exec(view);
+  assert(answer && answer[0].includes('it.blockingOn('), 'respects each view\'s switch for the site');
+  assert(answer[0].includes('blockedAnswer('), 'same decision as the page');
+  assert(view.includes('liveViews.add(this)') && view.includes('liveViews.remove(this)'), 'views join and leave the set');
 });
 
 check('scheme, magnet and local-network rules', () => {
