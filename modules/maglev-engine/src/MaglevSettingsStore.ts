@@ -98,6 +98,20 @@ function sanitizeSubtitles(v: unknown): MaglevSettings['subtitles'] {
   };
 }
 
+/** Debrid settings: tolerant read; a value of the wrong type falls back to its default (this phone, ask, remove after download). */
+function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
+  const d = DEFAULT_SETTINGS.debrid;
+  const o = isPlainObject(v) ? v : {};
+  return {
+    downloadWith:
+      o.downloadWith === 'maglev' || o.downloadWith === 'torbox' || o.downloadWith === 'alldebrid'
+        ? o.downloadWith
+        : d.downloadWith,
+    notCached: o.notCached === 'fetch' || o.notCached === 'maglev' || o.notCached === 'ask' ? o.notCached : d.notCached,
+    removeDone: typeof o.removeDone === 'boolean' ? o.removeDone : d.removeDone,
+  };
+}
+
 /** Every accent the app knows; anything else saved falls back to lime. */
 const ACCENT_NAMES: readonly AccentName[] = ['lime', 'cyan', 'pink', 'orange', 'violet', 'blue', 'amber', 'mint'];
 
@@ -114,6 +128,7 @@ export function migrateSettings(raw: unknown): MaglevSettings {
   if (merged.bandwidth.autoRetry !== 'off' && merged.bandwidth.autoRetry !== 'after') merged.bandwidth.autoRetry = 'after';
   if (!AUTO_RETRY_DELAYS.includes(merged.bandwidth.autoRetryDelayMin)) merged.bandwidth.autoRetryDelayMin = 5;
   if (!PEER_TIMEOUT_OPTIONS.includes(merged.bandwidth.peerTimeoutMins)) merged.bandwidth.peerTimeoutMins = DEFAULT_PEER_TIMEOUT_MINS;
+  merged.debrid = sanitizeDebrid(isPlainObject(body) ? body.debrid : null);
   merged.subtitles = sanitizeSubtitles(isPlainObject(body) ? body.subtitles : null);
   merged.downloadFolder = sanitizeFolder(isPlainObject(body) ? body.downloadFolder : null);
   const rawStorage = isPlainObject(body) && isPlainObject(body.storage) ? body.storage : null;
@@ -178,6 +193,7 @@ export class MaglevSettingsStore {
       },
       power: { ...this.settings.power, ...(patch.power || {}) },
       subtitles: { ...this.settings.subtitles, ...(patch.subtitles || {}) },
+      debrid: { ...this.settings.debrid, ...(patch.debrid || {}) },
     };
 
     // Dispatch immediately to listeners

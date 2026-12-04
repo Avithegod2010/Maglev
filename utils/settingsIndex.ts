@@ -3,6 +3,8 @@
  * Used by the search box on the Settings tab. Titles are the visible labels.
  */
 
+import { DEBRID_SHOW_ALLDEBRID } from "../constants/debridFlags.ts";
+
 export interface SettingEntry {
   id: string;
   /** Visible label of the row or control. */
@@ -41,7 +43,55 @@ const e = (
   ...extra,
 });
 
-export const SETTINGS_INDEX: SettingEntry[] = [
+const ALL_SETTINGS: SettingEntry[] = [
+  // Debrid services
+  e(
+    "debrid-services",
+    "Debrid services",
+    "debrid",
+    "Debrid services",
+    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "premium", "cloud", "cached", "cache", "debrid account"],
+  ),
+  e(
+    "debrid-torbox",
+    "TorBox",
+    "debrid",
+    "Debrid services",
+    ["torbox", "debrid", "connect", "sign in", "api key", "account", "disconnect", "code"],
+    "Services",
+  ),
+  e(
+    "debrid-alldebrid",
+    "AllDebrid",
+    "debrid",
+    "Debrid services",
+    ["alldebrid", "all debrid", "debrid", "pin", "connect", "sign in", "api key", "account", "disconnect"],
+    "Services",
+  ),
+  e(
+    "debrid-default",
+    "Download torrents with",
+    "debrid",
+    "Debrid services",
+    ["default", "debrid", "torbox", "maglev", "service", "peers", "send to"],
+    "Adding torrents",
+  ),
+  e(
+    "debrid-not-cached",
+    "If the service doesn't have it",
+    "debrid",
+    "Debrid services",
+    ["not cached", "uncached", "cache", "cached", "fetch", "slot", "wait", "fallback", "torbox", "alldebrid", "debrid", "real-debrid"],
+    "Adding torrents",
+  ),
+  e(
+    "debrid-remove-done",
+    "Remove from the service after download",
+    "debrid",
+    "Debrid services",
+    ["delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
+    "Adding torrents",
+  ),
   // About
   e(
     "updates-version",
@@ -2721,6 +2771,11 @@ export const SETTINGS_INDEX: SettingEntry[] = [
     undefined,
   ),
 ];
+
+/** What the search box can reach. AllDebrid has no row while it is hidden (constants/debridFlags.ts). */
+export const SETTINGS_INDEX: SettingEntry[] = DEBRID_SHOW_ALLDEBRID
+  ? ALL_SETTINGS
+  : ALL_SETTINGS.filter((entry) => entry.id !== "debrid-alldebrid");
 
 const MAX_RESULTS = 30;
 

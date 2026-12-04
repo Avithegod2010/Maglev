@@ -64,7 +64,8 @@ function ListRowBody({
         </View>
       ) : null}
       <View style={styles.text}>
-        <Text style={[styles.title, { color: tint }]} numberOfLines={1}>
+        {/* Two lines, like the subtitle: a long title, or any title at a large font size, would otherwise lose its end. */}
+        <Text style={[styles.title, { color: tint }]} numberOfLines={2}>
           {title}
         </Text>
         {subtitle ? (

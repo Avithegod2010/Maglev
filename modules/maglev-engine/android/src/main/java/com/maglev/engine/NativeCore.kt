@@ -33,6 +33,20 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
+    /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
+    @JvmStatic external fun nativeSetDebridToken(service: String, token: String): String
+    // Debrid jobs and sign-in. `nativeDebridSignInPoll` is the only answer that holds a key; Kotlin saves it and never forwards it.
+    @JvmStatic external fun nativeAddDebridTorrent(source: String, optionsJson: String): String
+    @JvmStatic external fun nativeDebridJobAction(id: String, action: String): String
+    @JvmStatic external fun nativeDebridChooseFiles(id: String, filesJson: String): String
+    @JvmStatic external fun nativeDebridToTorrent(id: String): String
+    @JvmStatic external fun nativeDebridRefreshLink(id: String): String
+    @JvmStatic external fun nativeDebridCheck(service: String, source: String): String
+    @JvmStatic external fun nativeDebridSignInStart(service: String): String
+    @JvmStatic external fun nativeDebridSignInPoll(service: String): String
+    @JvmStatic external fun nativeDebridSignInCancel(service: String): String
+    @JvmStatic external fun nativeDebridCheckKey(service: String, key: String): String
+    @JvmStatic external fun nativeDebridAccount(service: String): String
     @JvmStatic external fun nativeResolveMetadata(source: String, timeoutMs: Long): String
     @JvmStatic external fun nativeResolveActivity(infoHash: String): String
     @JvmStatic external fun nativeCancelResolve(infoHash: String): String

@@ -38,6 +38,7 @@ class MaglevTorrentService : Service() {
         const val ACTION_RESTART = "com.maglev.engine.action.RESTART"
         /** Hourly worker or network change: clear no_peers tags. */
         const val ACTION_RESOLVE_RETRY = "com.maglev.engine.action.RESOLVE_RETRY"
+        const val ACTION_DEBRID_WAIT = "com.maglev.engine.action.DEBRID_WAIT"
         /** The playlist queue notification's Stop adding. */
         const val ACTION_STOP_QUEUE = "com.maglev.engine.action.STOP_QUEUE"
         const val EXTRA_QUEUE_ID = "com.maglev.engine.extra.QUEUE_ID"
@@ -115,6 +116,7 @@ class MaglevTorrentService : Service() {
         when (intent.action) {
             ACTION_RESTART -> EngineHost.headlessStart(countKill = false)
             ACTION_RESOLVE_RETRY -> EngineHost.resolveRetry()
+            ACTION_DEBRID_WAIT -> EngineHost.debridWaitRound()
             ACTION_PAUSE_ALL -> EngineHost.pauseAllFromNotification()
             ACTION_RESUME_ALL -> EngineHost.resumeAllFromNotification()
             ACTION_SHUTDOWN -> EngineHost.shutdownFromNotification()

@@ -34,6 +34,10 @@ use tracing::warn;
 use crate::activity::{ActivitySnapshot, ResolveRegistry};
 use crate::config::{blocklist_status, count_plain_rules, BlocklistStatus, NativeConfig};
 use crate::error::{classify_add_error, classify_runtime_error, EngineError, ErrorCode};
+use crate::debrid::client::{Client as DebridClient, ReqwestTransport};
+use crate::debrid::host::EngineHost;
+use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settings as DebridSettings};
+use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
     classify_files, folder_scannable, health_change, refresh_mtimes, rollup, scan_owns, settle_recheck,
@@ -471,11 +475,22 @@ pub struct MaglevEngine {
     scanning: AtomicBool,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
     downloads: Arc<Downloads>,
+    /// Torrents sent to a debrid service, persisted in `maglev-debrid.json`.
+    pub(crate) debrid: Arc<DebridJobs>,
+    pub(crate) debrid_signin: SignIn,
+    debrid_task: Mutex<Option<JoinHandle<()>>>,
     /// The active network is metered (mobile data), as Kotlin last said. False when unknown.
     network_metered: AtomicBool,
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
+}
+
+fn debrid_settings(cfg: &NativeConfig) -> DebridSettings {
+    DebridSettings {
+        not_cached: NotCached::parse(&cfg.debrid_not_cached).unwrap_or(NotCached::Ask),
+        remove_done: cfg.debrid_remove_done,
+    }
 }
 
 /// Keeps a registry entry and its peer-counting task alive for one magnet resolve. Dropping it (any
@@ -726,6 +741,20 @@ impl MaglevEngine {
         downloads.set_max_active(cfg.max_active_downloads);
         downloads.set_sort_config(cfg.sort_by_type.clone());
 
+        let debrid_host = Arc::new(EngineHost::new(downloads.clone()));
+        let debrid_client = Arc::new(DebridClient::new(Arc::new(ReqwestTransport::new().map_err(|_| {
+            EngineError::new(ErrorCode::EngineUnavailable, "The download engine couldn't start")
+        })?)));
+        let debrid = DebridJobs::load(
+            &session_dir,
+            &default_dir,
+            debrid_host.clone(),
+            debrid_client.clone(),
+            &crate::debrid::tokens::TOKENS,
+            debrid_settings(&cfg),
+            now_secs(),
+        );
+
         let engine = Arc::new(MaglevEngine {
             runtime: Mutex::new(Some(runtime)),
             handle,
@@ -755,10 +784,15 @@ impl MaglevEngine {
             filehealth: Mutex::new(filehealth),
             scanning: AtomicBool::new(false),
             downloads,
+            debrid,
+            debrid_signin: SignIn::new(debrid_client),
+            debrid_task: Mutex::new(None),
             network_metered: AtomicBool::new(false),
             progress_seen: Mutex::new(HashMap::new()),
         });
 
+        let _ = debrid_host.engine.set(Arc::downgrade(&engine));
+        engine.start_debrid_loop();
         engine.restore_priorities();
         engine.restore_limits();
         engine.restore_trackers();
@@ -779,7 +813,7 @@ impl MaglevEngine {
 
     // ---- plumbing -------------------------------------------------------------------------------
 
-    fn run<T>(&self, limit: Duration, fut: impl Future<Output = T>) -> Result<T, EngineError> {
+    pub(crate) fn run<T>(&self, limit: Duration, fut: impl Future<Output = T>) -> Result<T, EngineError> {
         if self.shutting_down.load(Ordering::SeqCst) {
             return Err(EngineError::not_initialized());
         }
@@ -793,7 +827,7 @@ impl MaglevEngine {
             .with_torrents(|it| it.map(|(_, h)| h.clone()).collect())
     }
 
-    fn parse_id(id: &str) -> Result<(String, Id20), EngineError> {
+    pub(crate) fn parse_id(id: &str) -> Result<(String, Id20), EngineError> {
         let id = id.trim().to_ascii_lowercase();
         if id.len() != 40 {
             return Err(EngineError::not_found());
@@ -1049,6 +1083,10 @@ impl MaglevEngine {
     }
 
     pub fn list(&self) -> Result<serde_json::Value, EngineError> {
+        // The debrid part first, with no engine lock held: a hand-over to the torrent engine holds the job store while
+        // it waits for `meta`, so reading the jobs under `meta` would deadlock against it.
+        let debrid_jobs = self.debrid.snapshots(debrid_now_ms());
+        let debrid_accounts = self.debrid.account_states();
         let handles = self.handles();
         let meta = self.meta.lock();
         let now = now_secs();
@@ -1092,6 +1130,8 @@ impl MaglevEngine {
             "torrents": out,
             "streaming": stream_active(),
             "downloads": self.downloads.snapshots(),
+            "debrid_jobs": debrid_jobs,
+            "debrid_accounts": debrid_accounts,
         }))
     }
 
@@ -1574,14 +1614,38 @@ impl MaglevEngine {
         }
     }
 
-    fn is_known(&self, id: &str, hash: Id20) -> bool {
+    pub(crate) fn is_known(&self, id: &str, hash: Id20) -> bool {
         self.find(hash).is_some() || self.meta.lock().contains(id)
     }
 
+    /// Add from the app. A torrent a debrid job already fetches is refused: two copies of the same download would
+    /// fight for the same files.
     pub fn add_torrent(
         self: &Arc<Self>,
         source: &str,
         options_json: &str,
+    ) -> Result<AddResult, EngineError> {
+        crate::debrid::host::refuse_if_debrid_owns(&self.debrid, source)?;
+        self.add_torrent_with(source, options_json, true)
+    }
+
+    /// The add itself, without the debrid check: "Download with Maglev instead" hands a job's own torrent over while
+    /// that job still holds the hash.
+    pub(crate) fn add_torrent_unchecked(
+        self: &Arc<Self>,
+        source: &str,
+        options_json: &str,
+    ) -> Result<AddResult, EngineError> {
+        self.add_torrent_with(source, options_json, false)
+    }
+
+    /// `check_debrid`: a .torrent file or web address shows its hash only once read, so the debrid check for those
+    /// runs here, after the metainfo is parsed (a magnet's hash was checked before).
+    fn add_torrent_with(
+        self: &Arc<Self>,
+        source: &str,
+        options_json: &str,
+        check_debrid: bool,
     ) -> Result<AddResult, EngineError> {
         let mut opts: AddOptions = if options_json.trim().is_empty() || options_json.trim() == "null" {
             AddOptions::default()
@@ -1654,6 +1718,9 @@ impl MaglevEngine {
                     self.resolve_source(&src, source, Some(Duration::from_secs(45))),
                 )??;
                 let (id, hash) = Self::parse_id(&resolved.info_hash)?;
+                if check_debrid && self.debrid.has_hash(&id) {
+                    return Err(EngineError::duplicate_in_debrid(id));
+                }
                 if self.is_known(&id, hash) {
                     let urls = announce_urls_from_torrent(&resolved.torrent_bytes);
                     let merged = self.merge_duplicate_trackers(&id, &urls);
@@ -3002,6 +3069,7 @@ impl MaglevEngine {
         self.apply_limits(new.download_limit_bps, new.upload_limit_bps);
         self.downloads.set_proxy(new.proxy_url.clone());
         self.downloads.set_max_active(new.max_active_downloads);
+        self.debrid.set_settings(debrid_settings(&new));
         self.downloads.set_sort_config(new.sort_by_type.clone());
         *self.config.lock() = new.clone();
         {
@@ -3117,6 +3185,22 @@ impl MaglevEngine {
     }
 
     // ---- governance tick ------------------------------------------------------------------------
+
+    /// The debrid poller: every 5 seconds, one step for each job. A job waits for the network rules like a link probe.
+    fn start_debrid_loop(self: &Arc<Self>) {
+        let me = self.clone();
+        let jh = self.handle.spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_secs(5));
+            iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                iv.tick().await;
+                let e = me.clone();
+                // A panic in one round must not stop the poller.
+                let _ = tokio::spawn(async move { e.debrid.tick(debrid_now_ms()).await }).await;
+            }
+        });
+        *self.debrid_task.lock() = Some(jh);
+    }
 
     fn start_tick_loop(self: &Arc<Self>) {
         let me = self.clone();
@@ -4160,6 +4244,9 @@ impl MaglevEngine {
         if let Some(t) = self.tick_task.lock().take() {
             t.abort();
         }
+        if let Some(t) = self.debrid_task.lock().take() {
+            t.abort();
+        }
         for (_, t) in self.pending_tasks.lock().drain() {
             t.abort();
         }
@@ -4504,6 +4591,91 @@ mod tests {
             .and_then(|m| m.pending.as_ref().and_then(|p| p.sort));
         assert_eq!(pending_sort, Some(true));
 
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn debrid_test_engine(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("maglev-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let sess = base.join("session");
+        let dl = base.join("dl");
+        std::fs::create_dir_all(&sess).unwrap();
+        std::fs::create_dir_all(&dl).unwrap();
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        (MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap(), base)
+    }
+
+    fn debrid_job(n: u32, phase: crate::debrid::machine::Phase) -> crate::debrid::machine::Job {
+        let hash = format!("{n:040x}");
+        let mut j = crate::debrid::machine::Job::new(
+            format!("dj_test_{n}"),
+            crate::debrid::Service::TorBox,
+            format!("magnet:?xt=urn:btih:{hash}"),
+            hash,
+            now_secs(),
+        );
+        j.phase = phase;
+        j
+    }
+
+    // The snapshot (`list`) and "Download with Maglev instead" ran into each other: one held `meta` and waited for the
+    // job store, the other the reverse. Both run in a loop here; a deadlock fails on the timeout instead of hanging.
+    #[test]
+    fn list_and_a_debrid_hand_over_never_deadlock() {
+        let (engine, base) = debrid_test_engine("debrid-abba");
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lister = {
+            let (e, done) = (engine.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    e.list().unwrap();
+                }
+            })
+        };
+        let hander = {
+            let e = engine.clone();
+            std::thread::spawn(move || {
+                for n in 1..=150 {
+                    let j = debrid_job(n, crate::debrid::machine::Phase::Ask);
+                    let id = j.id.clone();
+                    e.debrid.insert_for_test(j);
+                    e.debrid.hand_to_torrent(&id).unwrap();
+                }
+                let _ = tx.send(());
+            })
+        };
+        let finished = rx.recv_timeout(Duration::from_secs(60));
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(finished.is_ok(), "list and hand_to_torrent deadlocked");
+        hander.join().unwrap();
+        lister.join().unwrap();
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // A .torrent file shows its hash only once read: one a debrid job already fetches is refused like its magnet.
+    #[test]
+    fn a_torrent_file_a_debrid_job_owns_is_refused() {
+        let (engine, base) = debrid_test_engine("debrid-file-dup");
+        let bytes: &[u8] = b"d4:infod6:lengthi16384e4:name5:a.bin12:piece lengthi16384e6:pieces20:01234567890123456789ee";
+        let tpath = base.join("a.torrent");
+        std::fs::write(&tpath, bytes).unwrap();
+        let resolved = engine
+            .run(Duration::from_secs(10), engine.resolve_source(&Source::File(tpath.to_string_lossy().into_owned()), "", None))
+            .unwrap()
+            .unwrap();
+        let mut j = debrid_job(1, crate::debrid::machine::Phase::Cloud);
+        j.infohash = resolved.info_hash.to_ascii_lowercase();
+        engine.debrid.insert_for_test(j);
+        let err = match engine.add_torrent(&tpath.to_string_lossy(), r#"{"paused":true}"#) {
+            Err(e) => e,
+            Ok(_) => panic!("the .torrent file was added beside its debrid job"),
+        };
+        assert_eq!(err.code, ErrorCode::Duplicate);
+        assert_eq!(err.message, EngineError::duplicate_in_debrid("x").message);
+        assert!(engine.meta.lock().get(&resolved.info_hash.to_ascii_lowercase()).is_none());
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }

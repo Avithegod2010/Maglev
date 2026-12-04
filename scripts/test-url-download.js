@@ -68,6 +68,15 @@ async function main() {
   check('governance pause with nothing to override or change has no button', copy.downloadAction(d({ state: 'paused', pausedBy: 'network_unvalidated' })) === null && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('a background stop offers a plain Resume', copy.downloadAction(d({ state: 'paused', pausedBy: 'fgs_timeout' }))?.kind === 'resume');
   check('needs link offers a new link', copy.downloadAction(d({ state: 'needs_link' }))?.kind === 'newLink');
+  // A file a debrid job started never offers a pasted link: its job gets a fresh one from the service.
+  const kid = (o) => d({ debridJobId: 'dj_1', ...o });
+  check('debrid child waiting for a link never says Paste new link', !/Paste new link/.test(copy.downloadStatus(kid({ state: 'needs_link' })).lead));
+  check('debrid child waiting says Getting a fresh link from TorBox', copy.downloadStatus(kid({ state: 'needs_link' }), undefined, {}, { debrid: { service: 'torbox' } }).lead === 'Getting a fresh link from TorBox');
+  check('debrid child says the job\'s stop when the job stopped', copy.downloadStatus(kid({ state: 'needs_link' }), undefined, {}, { debrid: { service: 'torbox', stoppedTitle: 'TorBox signed you out' } }).lead === 'TorBox signed you out');
+  check('debrid child offers a fresh link, never newLink', eq(copy.downloadActions(kid({ state: 'needs_link' })).map((a) => a.kind), ['freshLink']) && copy.downloadAction(kid({ state: 'needs_link' })).label === 'Get a fresh link');
+  check('debrid child refused as a site asks for a fresh link too', eq(copy.downloadActions(kid({ state: 'error', error: { code: 'LINK_REFUSED', message: '' } })).map((a) => a.kind), ['freshLink']));
+  check('debrid child never needsNewLink and has no caption', !copy.needsNewLink(kid({ state: 'needs_link' })) && copy.downloadCaption(kid({ state: 'needs_link', error: { code: 'AUTH_REQUIRED', message: '' } })) === null);
+  check('a debrid child that is running keeps its ordinary actions', copy.downloadAction(kid({ state: 'downloading' }))?.kind === 'pause');
   check('file changed offers restart', copy.downloadAction(d({ state: 'error', error: { code: 'FILE_CHANGED', message: '' } }))?.kind === 'restart');
   check('other errors offer retry', copy.downloadAction(d({ state: 'error', error: { code: 'NETWORK', message: '' } }))?.kind === 'retry');
   check('finished offers only Open', copy.downloadAction(d({ state: 'finished' }))?.kind === 'open');

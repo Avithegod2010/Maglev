@@ -14,6 +14,7 @@ import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
+import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
 import com.maglev.engine.permissions.PermissionHelper
@@ -339,6 +340,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shareDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.shareDownload(id) }
         }
+        debridFunctions { context }
         AsyncFunction("getNetworkState") { promise: Promise ->
             engine(promise) { EngineHost.networkState() }
         }

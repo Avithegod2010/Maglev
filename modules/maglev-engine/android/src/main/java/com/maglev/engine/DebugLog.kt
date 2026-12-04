@@ -27,14 +27,21 @@ object DebugLogRedactor {
         Regex("""\b($HEADER_NAMES)("?\s*[:=]\s*)(?!\s*\[removed\])[^\r\n]*""", RegexOption.IGNORE_CASE)
     private val bearer = Regex("""\bBearer\s+[A-Za-z0-9._~+/=\-]+""", RegexOption.IGNORE_CASE)
     private val apiKey = Regex("""\bsk-[A-Za-z0-9_\-]{16,}""")
+    // Debrid keys can appear as `token=`, `apikey=` or `check=` values outside a URL (a form body, a pasted line).
+    private val keyValue = Regex("""\b(apikey|token|check)=[^\s&"'<>]+""", RegexOption.IGNORE_CASE)
+    /** Shorter saved keys are not matched by text: too many false hits. Real keys are far longer. */
+    private const val MIN_SECRET_LEN = 8
     private val secretKeyName = Regex("password|passwd|cookie|api_?key|token|secret|authorization", RegexOption.IGNORE_CASE)
 
     /**
      * Removes URL userinfo, queries, fragments and passkey path segments, magnet links, Cookie/Authorization
      * values and API keys from [text].
      */
-    fun redact(text: String): String {
-        var out = urlUserInfo.replace(text) { it.groupValues[1] + "…@" }
+    fun redact(text: String, secrets: Collection<String> = emptyList()): String {
+        // The exact text of any saved key goes first, wherever it sits (a path segment, a header, a message).
+        var out = text
+        for (s in secrets) if (s.length >= MIN_SECRET_LEN) out = out.replace(s, "[key]")
+        out = urlUserInfo.replace(out) { it.groupValues[1] + "…@" }
         out = urlWithQuery.replace(out) { it.groupValues[1] + "?…" }
         out = magnet.replace(out, "magnet:?…")
         out = urlFragment.replace(out) { it.groupValues[1] + "#…" }
@@ -43,6 +50,7 @@ object DebugLogRedactor {
         out = headerValue.replace(out) { it.groupValues[1] + it.groupValues[2] + "[removed]" }
         out = bearer.replace(out, "Bearer [removed]")
         out = apiKey.replace(out, "[removed]")
+        out = keyValue.replace(out) { it.groupValues[1] + "=[key]" }
         return out
     }
 
@@ -94,10 +102,12 @@ object DebugLog {
         // The updater's last events (utils/update/audit.ts, update/UpdateAudit.kt): why an update did or didn't arrive.
         head.append("\n\n== Updates ==\n").append(updatesText(c))
         head.append("\n\n== Log (last ").append(MAX_LOGCAT_LINES).append(" lines) ==\n")
-        val headText = DebugLogRedactor.redact(head.toString())
+        // Saved debrid keys are removed by their exact text too, wherever they appear.
+        val secrets = com.maglev.engine.debrid.DebridTokenStore.usableKeys(c).values
+        val headText = DebugLogRedactor.redact(head.toString(), secrets)
         // Only the logcat part is trimmed, so the version, device and settings always stay at the top.
         val logBudget = maxOf(0, MAX_BYTES - headText.toByteArray(Charsets.UTF_8).size)
-        val text = headText + DebugLogRedactor.capBytes(DebugLogRedactor.redact(logcat()), logBudget)
+        val text = headText + DebugLogRedactor.capBytes(DebugLogRedactor.redact(logcat(), secrets), logBudget)
 
         val file = File(dir, "maglev-log-${System.currentTimeMillis()}.txt")
         try {

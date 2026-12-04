@@ -3,7 +3,13 @@ import type {
   SubtitleHashResult,
   SubtitleSaveResult,
   SubtitleZipEntry,
+  AddDebridOptions,
   AddTorrentOptions,
+  DebridAccount,
+  DebridAccountState,
+  DebridJob,
+  DebridJobAction,
+  DebridService,
   AggregatedTelemetry,
   Detail,
   DownloadOptions,
@@ -83,6 +89,7 @@ import { parseSource, pseudoHash } from './magnet.ts';
 import { checkTrackerLines, trackerKey } from './trackerUrl.ts';
 import { restartReasons, toNativeConfig } from './toNativeConfig.ts';
 import { MockDownloads } from './MaglevMockDownloads.ts';
+import { MockDebrid } from './MaglevMockDebrid.ts';
 
 const GOVERNANCE_TAGS: ReadonlySet<PausedBy | null> = new Set<PausedBy | null>(['wifi_only', 'battery', 'charging_only', 'network_unvalidated', 'vpn_required', 'seed_metered']);
 const DEFAULT_PAYLOAD_BYTES = 1_610_612_736; // 1.5 GiB when a magnet carries no xl=
@@ -358,6 +365,21 @@ export class MaglevMockEngine implements MaglevEngineApi {
     changed: () => this.broadcast(),
     metered: () => this.settings.network.networkType === 'CELLULAR',
   });
+
+  /** Debrid services: pretend accounts and jobs whose files arrive as link downloads. */
+  private debrid: MockDebrid = new MockDebrid(
+    {
+      folder: () => this.getDefaultStoragePath(),
+      changed: () => this.broadcast(),
+      notCached: () => this.settings.debrid.notCached,
+      removeDone: () => this.settings.debrid.removeDone,
+      addTorrent: async (source, folder) => {
+        const r = await this.addTorrent(source, { outputFolder: folder });
+        return r.ok ? r.id : null;
+      },
+    },
+    this.downloads,
+  );
 
   // System & Governance state
   private settings: MaglevSettings;
@@ -965,8 +987,51 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.addInternal(source, options);
   }
 
-  public async listTorrents(): Promise<EngineResult<{ torrents: Snapshot[]; downloads: ReturnType<MockDownloads['snapshots']> }>> {
-    return { ok: true, torrents: this.snapshots(), downloads: this.downloads.snapshots() };
+  // Debrid services (dev and web only; the mock is never in a release build).
+  public async debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>> {
+    return { ok: true, accounts: this.debrid.list() };
+  }
+  public async debridConnectStart(service: DebridService) {
+    return this.debrid.connectStart(service);
+  }
+  public async debridConnectPoll(service: DebridService) {
+    return this.debrid.connectPoll(service);
+  }
+  public async debridConnectCancel(service: DebridService) {
+    return this.debrid.connectCancel(service);
+  }
+  public async debridSaveKey(service: DebridService, key: string) {
+    return this.debrid.saveKey(service, key);
+  }
+  public async debridDisconnect(service: DebridService) {
+    return this.debrid.disconnect(service);
+  }
+  public async debridRefreshAccount(service: DebridService) {
+    return this.debrid.refreshAccount(service);
+  }
+  public async debridCheck(service: DebridService, source: string) {
+    return this.debrid.check(service, source);
+  }
+  public async addDebridTorrent(source: string, options: AddDebridOptions) {
+    return this.debrid.add(source, options);
+  }
+  public async debridJobAction(jobId: string, action: DebridJobAction) {
+    return this.debrid.action(jobId, action);
+  }
+  public async debridChooseFiles(jobId: string, files: 'all' | string[]) {
+    return this.debrid.chooseFiles(jobId, files);
+  }
+  public async debridToTorrent(jobId: string) {
+    return this.debrid.toTorrent(jobId);
+  }
+  public async debridRefreshLink(jobId: string) {
+    return this.debrid.refreshLink(jobId);
+  }
+
+  public async listTorrents(): Promise<
+    EngineResult<{ torrents: Snapshot[]; downloads: ReturnType<MockDownloads['snapshots']>; debridJobs: DebridJob[]; debridAccounts: DebridAccountState[] }>
+  > {
+    return { ok: true, torrents: this.snapshots(), downloads: this.downloads.snapshots(), debridJobs: this.debrid.snapshots(), debridAccounts: this.debrid.states() };
   }
 
   // ---- URL downloads ----
@@ -1797,7 +1862,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public onTelemetry(listener: (event: TelemetryEvent) => void): Unsubscribe {
     this.snapshotListeners.add(listener);
     if (!this.timer) this.startTelemetryLoop();
-    listener({ torrents: this.snapshots(), downloads: this.downloads.snapshots() });
+    listener(this.telemetryEvent());
     return () => {
       this.snapshotListeners.delete(listener);
       if (this.snapshotListeners.size === 0 && this.timer) {
@@ -2047,6 +2112,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       this.stepSimulation(); // each step advances 0.5 s of simulated transfer
       this.stepSimulation();
       this.downloads.step(1);
+      this.debrid.step();
       this.broadcast();
     }, 1000);
     this.timer?.unref?.();
@@ -2201,10 +2267,19 @@ export class MaglevMockEngine implements MaglevEngineApi {
     });
   }
 
+  private telemetryEvent(): TelemetryEvent {
+    return {
+      torrents: this.snapshots(),
+      downloads: this.downloads.snapshots(),
+      debridJobs: this.debrid.snapshots(),
+      debridAccounts: this.debrid.states(),
+    };
+  }
+
   private broadcast(): void {
     const payload = this.getAggregatedTelemetry();
     if (this.snapshotListeners.size > 0) {
-      const event: TelemetryEvent = { torrents: this.snapshots(), downloads: this.downloads.snapshots() };
+      const event = this.telemetryEvent();
       this.snapshotListeners.forEach((l) => {
         try {
           l(event);

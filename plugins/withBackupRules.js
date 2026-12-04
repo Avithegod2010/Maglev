@@ -15,6 +15,8 @@ const EXCLUDES = [
   '<exclude domain="file" path="session/"/>',
   '<exclude domain="external" path="Download/"/>',
   '<exclude domain="sharedpref" path="youtubedl-android.xml"/>',
+  // Debrid API keys: encrypted with a Keystore key that never moves, so a copy could not be opened anyway.
+  '<exclude domain="sharedpref" path="maglev_debrid.xml"/>',
   '<exclude domain="root" path="app_webview/"/>',
 ];
 

@@ -9,6 +9,7 @@ import android.content.Context
 object QuickSharePrefs {
     const val PREFS = "maglev_quickshare"
     const val KEY_ADD_WITHOUT_ASKING = "add_without_asking"
+    const val KEY_DEBRID_DEFAULT = "debrid_default"
     const val KEY_APPEARANCE_MODE = "appearance_mode"
     const val KEY_VIDEO_QUALITY = "video_quality"
     const val KEY_VIDEO_TYPE = "video_type"
@@ -31,6 +32,7 @@ object QuickSharePrefs {
     fun save(c: Context, rules: Map<String, Any?>) {
         val e = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
         if (rules.containsKey("quickAdd")) e.putBoolean(KEY_ADD_WITHOUT_ASKING, rules["quickAdd"] == true)
+        (rules["debridDefault"] as? String)?.let { if (it in DEBRID_DEFAULTS) e.putString(KEY_DEBRID_DEFAULT, it) }
         (rules["appearanceMode"] as? String)?.let { if (it in MODES) e.putString(KEY_APPEARANCE_MODE, it) }
         (rules["videoQuality"] as? String)?.let { if (it in VIDEO_QUALITIES) e.putString(KEY_VIDEO_QUALITY, it) }
         (rules["videoType"] as? String)?.let { if (it in VIDEO_TYPES) e.putString(KEY_VIDEO_TYPE, it) }
@@ -43,6 +45,10 @@ object QuickSharePrefs {
 
     fun addWithoutAsking(c: Context): Boolean =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ADD_WITHOUT_ASKING, false)
+
+    /** "Download torrents with": "maglev", "torbox" or "alldebrid". Before the app ever pushed one: "maglev". */
+    fun debridDefault(c: Context): String =
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_DEBRID_DEFAULT, "maglev") ?: "maglev"
 
     /** "oled", "dim", "light" or "system". Before the app ever pushed one: "oled" (the app default). */
     fun appearanceMode(c: Context): String =
@@ -87,6 +93,7 @@ object QuickSharePrefs {
 
     private const val DEFAULT_QUALITY = "1080p"
 
+    private val DEBRID_DEFAULTS = setOf("maglev", "torbox", "alldebrid")
     private val MODES = setOf("oled", "dim", "light", "system")
     private val VIDEO_QUALITIES = setOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "ask")
     private val VIDEO_TYPES = setOf("video", "audio")

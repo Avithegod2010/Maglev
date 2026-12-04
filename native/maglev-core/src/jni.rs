@@ -102,6 +102,37 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShutdown(
     reply(&mut env, &out)
 }
 
+/// Kotlin hands a saved debrid key to Rust at every start (and an empty string to forget it). The registry is
+/// process-wide, so this works before the engine is started and survives an engine restart. The key is read, stored in
+/// memory and never echoed back or logged.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDebridToken(
+    mut env: JNIEnv,
+    _class: JClass,
+    service: JString,
+    token: JString,
+) -> jstring {
+    let out = guarded(|| {
+        let (Some(service), Some(token)) = (read_str(&mut env, &service), read_str(&mut env, &token)) else {
+            return bad_argument();
+        };
+        match crate::debrid::Service::parse(&service) {
+            Some(svc) => {
+                // With the engine running, the key and the service's jobs change in one locked call.
+                match ENGINE.lock().clone() {
+                    Some(e) => e.debrid_set_token(svc, &token),
+                    None => {
+                        crate::debrid::tokens::TOKENS.set(svc, &token);
+                    }
+                }
+                ok_empty()
+            }
+            None => EngineError::new(crate::error::ErrorCode::InvalidArgument, "Unknown debrid service").to_json(),
+        }
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveMetadata(
     mut env: JNIEnv,
@@ -807,6 +838,22 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetDownloadLimits
     reply(&mut env, &out)
 }
 
+// ---- debrid ----------------------------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddDebridTorrent(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
+        (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_add(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
 /// Kotlin's progress of a sound conversion, in thousandths (negative = unknown). Returns the usual envelope; Kotlin
 /// ignores it, because a download that is gone or no longer waiting is nothing to act on.
 #[no_mangle]
@@ -819,6 +866,140 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMuxProgress(
     let out = match read_str(&mut env, &id) {
         Some(id) => guarded(|| with_engine(|e| result_envelope(e.set_mux_progress(&id, permille)))),
         None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridJobAction(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
+        (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_job_action(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridChooseFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
+        (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_choose_files(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridToTorrent(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_to_torrent(&a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridRefreshLink(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_refresh_link(&a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridCheck(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
+        (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_check(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridSignInStart(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_signin_start(&a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridSignInPoll(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_signin_poll(&a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridSignInCancel(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_signin_cancel(&a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridCheckKey(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+    b: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
+        (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_check_key(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridAccount(
+    mut env: JNIEnv,
+    _class: JClass,
+    a: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &a) {
+        Some(a) => guarded(|| with_engine(|e| result_envelope(e.debrid_account(&a)))),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }

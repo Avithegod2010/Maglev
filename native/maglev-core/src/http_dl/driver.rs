@@ -148,6 +148,12 @@ pub struct DownloadOptions {
     pub restart: bool,
     /// Download a single file, or one HLS/DASH track, and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `parts`.
     pub extract_audio: bool,
+    /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
+    /// only, never the path or query, and after a restart the download waits for a fresh link.
+    pub secret_link: bool,
+    /// The debrid job that started this download, and the file it is for.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"opus"`: rewrap the downloaded Opus sound into an Ogg Opus file, without re-encoding (the same kind of
     /// post-step). `"m4a"` or none: keep the site's AAC sound as it is. Not with `parts`.
@@ -314,6 +320,14 @@ pub struct DlRecord {
     pub allowed_anyway: bool,
     /// Active time, finish time, bytes by network. Records from before 0.26 load with zeros.
     pub timing: Timing,
+    /// The link came from a debrid service and is a secret: saved without its query, never logged.
+    pub secret_link: bool,
+    /// The debrid job that owns this download, and the file of the torrent it holds.
+    pub debrid_job_id: Option<String>,
+    pub file_key: Option<String>,
+    /// The user had paused a secret-link download when the app stopped. It waits for a fresh link like any other, then
+    /// goes back to paused instead of starting by itself.
+    pub resume_paused: bool,
     /// Unsorted root folder captured when sort-by-type is waiting on first probe (or sorted).
     pub base_folder: Option<String>,
     /// True while type-folder classification is deferred until the first server probe.
@@ -369,6 +383,10 @@ impl Default for DlRecord {
             allowed_anyway: false,
             // Not `Timing::new()`: a record read from an old file must stay untracked (no made-up finish time).
             timing: Timing::default(),
+            secret_link: false,
+            debrid_job_id: None,
+            file_key: None,
+            resume_paused: false,
             base_folder: None,
             sort_pending: false,
             sorted_into: None,
@@ -691,12 +709,44 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
     r.final_url = r.final_url.as_deref().map(safe_url);
-    if has_secret_query(&r.url) {
+    if r.secret_link {
+        // A debrid link can carry its secret in the path (AllDebrid), so only the host stays.
+        r.url = origin_only(&r.url);
+        r.final_url = r.final_url.as_deref().map(origin_only);
+        r.needs_login = true;
+    } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
+}
+
+/// The link a resume record may hold. A secret link (a debrid direct link, whose path is the secret) is cut to its
+/// host: a resume always asks the debrid job for a fresh link, so the record never needs the path.
+pub(super) fn sidecar_url(rec: &DlRecord) -> String {
+    let url = rec.final_url.as_deref().unwrap_or(&rec.url);
+    if rec.secret_link {
+        origin_only(url)
+    } else {
+        url.to_string()
+    }
+}
+
+/// `scheme://host[:port]/` of a link, for a link whose whole path is a secret.
+pub(super) fn origin_only(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(u) => {
+            let mut o = u.clone();
+            o.set_path("/");
+            o.set_query(None);
+            o.set_fragment(None);
+            let _ = o.set_username("");
+            let _ = o.set_password(None);
+            o.to_string()
+        }
+        Err(_) => String::new(),
+    }
 }
 
 /// The page URL a download is added with: http(s) only, no blanks. `None` when there is nothing usable.
@@ -723,7 +773,7 @@ fn write_record_sidecar(rec: &DlRecord, live: &Live) {
         return;
     }
     let path = sidecar_path(Path::new(&rec.folder), &rec.name);
-    let mut sc = Sidecar::new(rec.final_url.as_deref().unwrap_or(&rec.url), &rec.name, rec.size, rec.validator.clone());
+    let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone());
     match &live.parts {
         Some(p) => sc.segments = p.snapshot(),
         None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
@@ -902,8 +952,11 @@ impl NewLinkBind<'_> {
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
         rec.status = None;
-        rec.needs_login =
-            self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+        rec.needs_login = self.auth.is_some()
+            || h.cookie.is_some()
+            || !host_cookies.is_empty()
+            || has_secret_query(&rec.url)
+            || rec.secret_link;
         rec.link_login = self.auth.is_some();
         rec.allow_lan = self.allow_lan;
         rec.lan_pinned = self.pinned.clone();
@@ -1700,6 +1753,9 @@ impl Downloads {
             if rec.needs_login && !rec.mux_needed {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
+                    if rec.secret_link && rec.state == State::Paused(PauseReason::User) {
+                        rec.resume_paused = true;
+                    }
                     rec.state = st;
                     rec.paused_tag = None;
                     rec.status = None;
@@ -1881,6 +1937,24 @@ impl Downloads {
     }
 
     /// Is this download waiting for a new link? The engine uses it to turn a pasted duplicate into a refresh.
+    /// What a debrid job needs to know about the download it started: `None` when the user removed it.
+    pub fn child_state(&self, id: &str) -> Option<State> {
+        self.state_of(id)
+    }
+
+    /// A secret-link (debrid) download that ended on a bad status (404, 410, ...) waits for a fresh link instead of
+    /// staying failed. The part file, the size and the validator stay, so `refresh_url` resumes from the same byte.
+    /// Returns false for any other download or state.
+    pub fn expire_link(self: &Arc<Self>, id: &str) -> bool {
+        let ok = self
+            .update(id, |r, _| r.secret_link && r.state == State::Error(DlError::HttpStatus))
+            .unwrap_or(false);
+        if ok {
+            self.dispatch(id, Event::LinkDied);
+        }
+        ok
+    }
+
     pub fn is_needs_link(&self, id: &str) -> bool {
         self.state_of(id) == Some(State::NeedsLink)
     }
@@ -1955,7 +2029,45 @@ impl Downloads {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }
 
-    fn network_blocked(&self) -> bool {
+    /// The downloads that belong to one debrid job, as `(download id, file key)`, whatever their state. A debrid job
+    /// calls this at load to find a download that was started but never written into the job (the app was killed
+    /// between the two saves), so the file is not started a second time.
+    pub fn children_of_job(&self, job_id: &str) -> Vec<(String, String)> {
+        let inner = self.inner.lock();
+        let mut out: Vec<(String, String)> = inner
+            .records
+            .values()
+            .filter(|r| r.debrid_job_id.as_deref() == Some(job_id) && r.state != State::Gone)
+            .map(|r| (r.id.clone(), r.file_key.clone().unwrap_or_default()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Unties downloads from debrid jobs that no longer exist: every download whose job id `keep` rejects. Such a
+    /// download would otherwise wait for a fresh link that no job will ever fetch, with "Paste new link" hidden. Once
+    /// untied it is an ordinary link download; its link stays secret (never saved or logged in full). Returns how many
+    /// changed.
+    pub fn release_debrid_children(&self, keep: &dyn Fn(&str) -> bool) -> usize {
+        let n = {
+            let mut inner = self.inner.lock();
+            let mut n = 0;
+            for r in inner.records.values_mut() {
+                if r.debrid_job_id.as_deref().map(|j| !keep(j)).unwrap_or(false) {
+                    r.debrid_job_id = None;
+                    r.file_key = None;
+                    n += 1;
+                }
+            }
+            n
+        };
+        if n > 0 {
+            self.save();
+        }
+        n
+    }
+
+    pub fn network_blocked(&self) -> bool {
         blocks_network(&self.blocked.lock())
     }
 
@@ -2229,6 +2341,9 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
                 extract_audio: opts.extract_audio,
+                secret_link: opts.secret_link,
+                debrid_job_id: opts.debrid_job_id.clone(),
+                file_key: opts.file_key.clone(),
                 audio_convert: convert_ext.map(|ext| AudioConvert {
                     format: ext.to_string(),
                     // Opus keeps the site's packets, so there is no bit rate to record.
@@ -2251,7 +2366,11 @@ impl Downloads {
             let mut rec = rec;
             let host_cookies = h.host_cookies();
             // Sign-in details stay in memory. Only the fact that they are needed is saved.
-            rec.needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(&rec.url);
+            rec.needs_login = auth.is_some()
+                || h.cookie.is_some()
+                || !host_cookies.is_empty()
+                || has_secret_query(&rec.url)
+                || rec.secret_link;
             rec.link_login = auth.is_some();
             inner.live.insert(
                 id.clone(),
@@ -2505,7 +2624,7 @@ impl Downloads {
             if same {
                 self.update(id, |rec, live| bind.apply(rec, live));
             }
-            self.dispatch(id, Event::NewLink { matches: same });
+            self.apply_new_link(id, same);
             if same {
                 self.pump();
                 return Ok(());
@@ -2598,6 +2717,15 @@ impl Downloads {
         }
     }
 
+    /// Feeds the machine the answer to a fresh link. A secret-link download the user had paused before a restart
+    /// takes the link and stays paused.
+    fn apply_new_link(self: &Arc<Self>, id: &str, matches: bool) {
+        self.dispatch(id, Event::NewLink { matches });
+        if matches && self.update(id, |r, _| std::mem::take(&mut r.resume_paused)).unwrap_or(false) {
+            self.dispatch(id, Event::UserPause);
+        }
+    }
+
     /// The engine's network word: metered or not. Only splits bytes; never pauses anything.
     pub fn set_metered(&self, metered: bool) {
         self.metered.store(metered, Ordering::Relaxed);
@@ -2674,7 +2802,7 @@ impl Downloads {
                 };
                 json!({
                     "id": r.id,
-                    "url_display": display_url(&r.url),
+                    "url_display": if r.secret_link { origin_only(&r.url).trim_end_matches('/').to_string() } else { display_url(&r.url) },
                     "name": name,
                     "state": state_name(r.state),
                     "paused_by": if matches!(r.state, State::Paused(_)) { r.paused_tag.clone() } else { None },
@@ -2703,6 +2831,9 @@ impl Downloads {
                     "audio_convert": r.audio_convert,
                     "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
                     "folder": r.folder,
+                    "debrid_job_id": r.debrid_job_id,
+                    "secret_link": r.secret_link,
+                    "file_key": r.file_key,
                     "sorted_into": r.sorted_into,
                     "sort_fallback": r.sort_fallback,
                     "added_at": r.added_at,
@@ -3266,7 +3397,7 @@ impl Downloads {
     fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
         let (folder, name, total, validator, resumable, url) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, r.url.clone())
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
@@ -3394,7 +3525,7 @@ impl Downloads {
         let mut bps_smooth: f64 = 0.0;
         let mut limit = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
         let (name, folder, url, validator, resumable) = match self.update(id, |r, _| {
-            (r.name.clone(), PathBuf::from(&r.folder), r.final_url.clone().unwrap_or_else(|| r.url.clone()), r.validator.clone(), r.resumable)
+            (r.name.clone(), PathBuf::from(&r.folder), sidecar_url(r), r.validator.clone(), r.resumable)
         }) {
             Some(x) => x,
             None => return Streamed::Stopped,
@@ -4256,6 +4387,25 @@ mod tests {
         assert!(rec.url.contains("X-Amz-Signature"));
     }
 
+    // A debrid link is a secret even when its query looks harmless: the saved copy keeps only host and path.
+    #[test]
+    fn a_secret_link_is_saved_without_its_query_and_waits_for_a_fresh_one() {
+        let rec = DlRecord {
+            id: "dl_a".into(),
+            url: "https://cdn.test/dl/abc123?id=1".into(),
+            secret_link: true,
+            debrid_job_id: Some("dj_1".into()),
+            file_key: Some("a.mkv".into()),
+            ..DlRecord::default()
+        };
+        let p = persisted(&rec);
+        assert_eq!(p.url, "https://cdn.test/");
+        assert!(p.needs_login && p.secret_link);
+        assert_eq!(p.debrid_job_id.as_deref(), Some("dj_1"));
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(!text.contains("id=1") && !text.contains("abc123"));
+    }
+
     #[test]
     fn a_plain_query_is_saved_as_it_is() {
         let rec = DlRecord {
@@ -4612,6 +4762,102 @@ mod tests {
         let snap = d2.snapshots();
         let b = snap.iter().find(|s| s["id"] == "dl_b").unwrap();
         assert_eq!(b["down_limit_bps"], 250_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A secret link must reach no file, snapshot or saved list: only its host does.
+    #[test]
+    fn a_secret_link_never_reaches_the_sidecar_the_saved_list_or_the_snapshot() {
+        let (rt, dir) = (rt(), tmp("secret_sinks"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_s", State::Paused(PauseReason::User), |r| {
+            r.url = "https://cdn.test/dl/PATHSECRET/f.bin?k=QUERYSECRET".into();
+            r.final_url = Some("https://edge.test/dl/PATHSECRET2/f.bin".into());
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.name = "f.bin".into();
+            r.resumable = true;
+            r.validator = Some("\"v\"".into());
+            r.size = Some(1000);
+            r.held = 100;
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("f.bin".into());
+        });
+        let (rec, live) = {
+            let inner = d.inner.lock();
+            (inner.records["dl_s"].clone(), Live::default())
+        };
+        write_record_sidecar(&rec, &live);
+        let side = std::fs::read_to_string(sidecar_path(&d.default_dir, "f.bin")).unwrap();
+        d.save();
+        let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+        let snap = d.snapshots()[0].to_string();
+        for (what, text) in [("sidecar", &side), ("saved list", &saved), ("snapshot", &snap)] {
+            assert!(!text.contains("PATHSECRET") && !text.contains("QUERYSECRET"), "{what}: {text}");
+        }
+        assert!(side.contains("https://cdn.test") || side.contains("https://edge.test"));
+        assert_eq!(d.snapshots()[0]["url_display"], "https://cdn.test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // After a restart a secret download waits for a fresh link, and one the user had paused stays paused.
+    #[test]
+    fn a_paused_secret_download_asks_for_a_fresh_link_and_stays_paused_after_a_restart() {
+        let (rt, dir) = (rt(), tmp("secret_pause"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_p", State::Paused(PauseReason::User), |r| {
+            r.secret_link = true;
+            r.paused_tag = Some("user".into());
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        put(&d, "dl_q", State::Queued, |r| {
+            r.secret_link = true;
+            r.debrid_job_id = Some("dj_1".into());
+        });
+        d.save();
+        drop(d);
+        let d2 = manager(&rt, &dir, &[]);
+        assert_eq!(d2.state_of("dl_p"), Some(State::NeedsLink));
+        assert_eq!(d2.state_of("dl_q"), Some(State::NeedsLink));
+        d2.apply_new_link("dl_p", true);
+        d2.apply_new_link("dl_q", true);
+        assert_eq!(d2.state_of("dl_p"), Some(State::Paused(PauseReason::User)));
+        assert_eq!(d2.state_of("dl_q"), Some(State::Queued));
+        // The pause survives a second restart as well.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_is_found_by_its_debrid_job_id() {
+        let (rt, dir) = (rt(), tmp("child_lookup"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        put(&d, "dl_3", State::Queued, |_| {});
+        assert_eq!(d.children_of_job("dj_1"), vec![("dl_1".to_string(), "a.mkv".to_string())]);
+        assert!(d.children_of_job("dj_9").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_child_whose_job_is_gone_becomes_an_ordinary_download() {
+        let (rt, dir) = (rt(), tmp("child_release"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_1", State::NeedsLink, |r| {
+            r.debrid_job_id = Some("dj_1".into());
+            r.file_key = Some("a.mkv".into());
+            r.secret_link = true;
+        });
+        put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
+        assert_eq!(d.release_debrid_children(&|j| j == "dj_2"), 1);
+        assert!(d.children_of_job("dj_1").is_empty());
+        assert_eq!(d.children_of_job("dj_2").len(), 1);
+        let rec = d.inner.lock().records.get("dl_1").cloned().unwrap();
+        assert!(rec.debrid_job_id.is_none() && rec.file_key.is_none());
+        assert!(rec.secret_link, "the link stays secret");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5256,6 +5502,139 @@ mod link_refused_tests {
         d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap();
         let snap = wait_state(&d, "needs_link").await;
         assert_eq!(snap["error"]["code"], "LINK_REFUSED");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- a link that dies in the middle of the file ----
+
+    /// What the flaky server does: the first full GET sends `CUT` bytes and drops the connection, and from then on
+    /// every request answers 404 until `alive` is set again. `ranges` logs the Range header of each GET.
+    struct Flaky {
+        dead: std::sync::atomic::AtomicBool,
+        cut_armed: std::sync::atomic::AtomicBool,
+        ranges: std::sync::Mutex<Vec<String>>,
+    }
+
+    const CUT: usize = 1000;
+
+    async fn flaky_answer(mut sock: TcpStream, st: Arc<Flaky>) -> std::io::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        loop {
+            let n = sock.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let range = text.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case("range").then(|| v.trim().to_string())
+        });
+        if st.dead.load(SeqCst) {
+            sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let body: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        if range.as_deref() == Some("bytes=0-0") {
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+            );
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(&body[..1]).await?;
+            return sock.shutdown().await;
+        }
+        st.ranges.lock().unwrap().push(range.clone().unwrap_or_default());
+        let start = range
+            .as_deref()
+            .and_then(|r| r.strip_prefix("bytes="))
+            .and_then(|r| r.strip_suffix('-'))
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        let head = if start == 0 {
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n")
+        } else {
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{FILE_LEN}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                FILE_LEN - start,
+                FILE_LEN - 1
+            )
+        };
+        sock.write_all(head.as_bytes()).await?;
+        if start == 0 && st.cut_armed.swap(false, SeqCst) {
+            sock.write_all(&body[..CUT]).await?;
+            sock.flush().await?;
+            st.dead.store(true, SeqCst);
+            return sock.shutdown().await;
+        }
+        sock.write_all(&body[start..]).await?;
+        sock.shutdown().await
+    }
+
+    async fn serve_flaky() -> (u16, Arc<Flaky>) {
+        let st = Arc::new(Flaky {
+            dead: std::sync::atomic::AtomicBool::new(false),
+            cut_armed: std::sync::atomic::AtomicBool::new(true),
+            ranges: std::sync::Mutex::new(Vec::new()),
+        });
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let st3 = st2.clone();
+                tokio::spawn(async move {
+                    let _ = flaky_answer(sock, st3).await;
+                });
+            }
+        });
+        (port, st)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_secret_download_that_hits_a_404_mid_file_resumes_from_the_same_byte_on_a_fresh_link() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tmpdir("deadlink");
+        let (port, st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let url = format!("http://127.0.0.1:{port}/a.bin");
+        let id = d.add(&url, r#"{"segments":1,"secret_link":true}"#).unwrap().id;
+        let snap = wait_state(&d, "error").await;
+        assert_eq!(snap["error"]["code"], "HTTP_STATUS");
+        let held = snap["downloaded"].as_u64().unwrap();
+        assert!(held > 0 && (held as usize) < FILE_LEN, "held {held}");
+
+        // Only a secret-link download in that error can wait for a link.
+        assert!(d.expire_link(&id));
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+        assert!(!d.expire_link(&id));
+
+        st.dead.store(false, SeqCst);
+        d.refresh_url(&id, &format!("{url}?fresh=1"), "{}").await.unwrap();
+        wait_state(&d, "finished").await;
+        let got = std::fs::read(dir.join("a.bin")).unwrap();
+        let want: Vec<u8> = (0..FILE_LEN).map(|i| (i % 251) as u8).collect();
+        assert_eq!(got, want);
+        // The request after the dead link asked for the rest of the file, not the whole of it.
+        let last = st.ranges.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last, format!("bytes={held}-"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_download_that_is_not_a_secret_link_stays_failed_on_a_404() {
+        let dir = tmpdir("deadlink-plain");
+        let (port, _st) = serve_flaky().await;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+        wait_state(&d, "error").await;
+        assert!(!d.expire_link(&id));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

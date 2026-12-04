@@ -33,6 +33,9 @@ object QuickShareText {
     fun notEnoughSpace(shortfall: String, othersPending: Boolean) =
         "Not enough space. Free up $shortfall to download this." + if (othersPending) " Your other downloads are using the rest." else ""
 
+    /** A magnet sent to the default debrid service; it reaches the service a few seconds later. Mirrors `quickShareCopy.sendingTo`. */
+    fun sendingTo(service: String) = "Sending to $service"
+
     /** Some files of a share were skipped. [total] is how many the user shared. Mirrors `quickShareCopy.someKept`. */
     fun someKept(kept: Int, total: Int) = "Added $kept of $total files. The rest couldn't be read."
 

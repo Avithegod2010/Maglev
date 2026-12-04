@@ -129,6 +129,19 @@ export function useDownloadActions(): DownloadActions {
           break;
         case 'freshLink':
           if (inFlightRef.current.has(d.id)) break;
+          // A debrid file: its job asks the service for a new link, keeping the bytes already here.
+          if (d.debridJobId) {
+            inFlightRef.current.add(d.id);
+            void maglevEngine
+              .debridRefreshLink(d.debridJobId)
+              .then((res) => {
+                if (!res.ok) showNotice({ message: res.debugMessage || FRESH_LINK_FAILED_TEXT });
+              })
+              .finally(() => {
+                inFlightRef.current.delete(d.id);
+              });
+            break;
+          }
           inFlightRef.current.add(d.id);
           // The Update button: update yt-dlp, then the refresh the app already tried by itself; when it can't, the card keeps its text and the page takes a pasted link.
           void refreshVideoSiteDownload(d, refreshDownloadUrl, true)

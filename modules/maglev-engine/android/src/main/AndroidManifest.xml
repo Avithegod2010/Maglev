@@ -41,6 +41,13 @@
                 android:value="Peer-to-peer file transfer (BitTorrent) that the user started and can pause or stop from the notification" />
         </service>
 
+        <!-- WorkManager's own service, used when the debrid wait worker holds downloads in the foreground
+             (setForeground). Android 14 needs its type declared here. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <service
             android:name=".service.MaglevTileService"
             android:exported="true"

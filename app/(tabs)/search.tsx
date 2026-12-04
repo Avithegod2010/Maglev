@@ -13,6 +13,8 @@ import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../c
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
 import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
+import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
+import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
 import { FollowSheet } from '../../components/search/FollowSheet';
@@ -342,6 +344,8 @@ export default function SearchScreen() {
     return ready.magnet;
   }, []);
 
+  /** Read by the one-tap add, which is defined before the accounts below. */
+  const peersFirstRef = useRef(false);
   const handleAdd = useCallback(
     async (r: MergedResult, skipMobileAsk = false) => {
       const direct = directAddRoute(r);
@@ -368,6 +372,12 @@ export default function SearchScreen() {
         if (!r.magnet && !cached && ready.magnet) resolvedMagnets.current.set(r.infoHash, ready.magnet);
         // Stats: remember which source this came from for when it finishes.
         noteOrigin(ready.magnet, { source: r.sources?.[0] ?? r.providerId, category: (r.category ?? category) === 'all' ? null : (r.category ?? category) });
+        // With a debrid default (or one that can't be used now, or accounts not known yet) the one-tap add would reach
+        // peers before the user chose: Add torrent makes that choice.
+        if (!peersFirstRef.current) {
+          router.push({ pathname: '/add-torrent', params: { source: ready.magnet } });
+          return;
+        }
         // The metadata size is not known before the add, so the search result's size decides.
         let tightNotice: string | null = null;
         const size = ready.sizeBytes ?? r.sizeBytes;
@@ -522,9 +532,23 @@ export default function SearchScreen() {
   // Look inside before the tap: read the top result's file list in the background, once it has held
   // its place (or every source answered), so Add -> choose files opens at once. One read at a time,
   // magnets only, never a download (components/search/prefetch.ts), and only when the network rule allows.
+  // While a debrid service is connected and the choice is not "This phone", peers hear nothing about a magnet before the
+  // user picks where it downloads, so no background read starts. Accounts are re-read whenever this tab is in front.
+  // Nothing is read before the accounts are known, and nothing while the default service is signed out or unreadable.
+  const { accounts: debridAccounts, loaded: debridLoaded, failed: debridFailed, reload: reloadDebrid } = useDebridAccounts();
+  useEffect(() => {
+    if (tabFocused) void reloadDebrid();
+  }, [tabFocused, reloadDebrid]);
+  const peersFirst = peerReadAllowed(
+    settings.debrid.downloadWith,
+    usableServices(debridAccounts),
+    unusableDefault(settings.debrid.downloadWith, debridAccounts, debridFailed, DEBRID_SERVICES),
+    debridLoaded,
+  );
+  peersFirstRef.current = peersFirst;
   const netOk = useMemo(
-    () => prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
-    [settings.network.wifiOnly, telemetry.torrents, downloads],
+    () => peersFirst && prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
+    [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
   );
   const top = shown[0];
   const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? top.magnet : null;

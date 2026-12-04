@@ -14,10 +14,11 @@ interface Props {
   file: MetadataFile;
   checked: boolean;
   /** "Download first" priority. */
-  first: boolean;
+  /** Left out where there is no priority (a file picked on a debrid service). */
+  first?: boolean;
   onToggle: (index: number, next: boolean) => void;
-  /** Long-press opens the priority sheet. */
-  onLongPress: (index: number) => void;
+  /** Long-press opens the priority sheet. Left out where there is none. */
+  onLongPress?: (index: number) => void;
   /** The selection does not fit, and unticking this file alone would fix that. */
   fitsIfUnticked?: boolean;
 }
@@ -36,10 +37,10 @@ function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnt
         style={styles.press}
         scaleTo={0.99}
         onPress={() => onToggle(file.index, !checked)}
-        onLongPress={() => onLongPress(file.index)}
+        onLongPress={onLongPress ? () => onLongPress(file.index) : undefined}
         accessibilityRole="button"
         accessibilityLabel={`${file.path}, ${formatBytes(file.length)}`}
-        accessibilityHint="Press and hold to change priority"
+        accessibilityHint={onLongPress ? 'Press and hold to change priority' : undefined}
       >
         <PixelIcon name={fileGlyph(file.path)} size={20} color={checked ? colors.textMuted : colors.textFaint} />
         <View style={styles.body}>

@@ -33,17 +33,24 @@ export function sameFields(a: object, b: object): boolean {
   return true;
 }
 
+/** A debrid job is unchanged when its fields and every file entry are equal (`files` is a new array on every tick). */
+export function sameJob(a: { files: readonly object[] }, b: { files: readonly object[] }): boolean {
+  const { files: fa, ...ra } = a;
+  const { files: fb, ...rb } = b;
+  return sameFields(ra, rb) && fa.length === fb.length && fa.every((f, i) => sameFields(f, fb[i]));
+}
+
 /**
  * The next list with every unchanged row replaced by its previous object. Returns `prev` itself
  * when the lists hold the same rows in the same order, so callers can skip `setState`.
  */
-export function shareRows<T extends { id: string }>(prev: readonly T[], next: readonly T[]): readonly T[] {
+export function shareRows<T extends { id: string }>(prev: readonly T[], next: readonly T[], same: (a: T, b: T) => boolean = sameFields): readonly T[] {
   const byId = new Map<string, T>();
   for (const p of prev) byId.set(p.id, p);
   let changed = prev.length !== next.length;
   const out = next.map((n, i) => {
     const p = byId.get(n.id);
-    if (p && sameFields(p, n)) {
+    if (p && same(p, n)) {
       if (prev[i] !== p) changed = true;
       return p;
     }
