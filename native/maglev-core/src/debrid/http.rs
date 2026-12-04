@@ -330,11 +330,13 @@ pub fn retry_delay(attempt: u32, retry_after: Option<Duration>, jitter: f64) -> 
 
 // ---- redaction -------------------------------------------------------------------------------------------------
 
-/// Replace the value of `token=`, `apikey=`, `key=`, `check=`, `code=`, `client_secret=` and `Bearer ` in free text with `[key]`. A last line of defence
-/// for any text that might reach a log; the clients never put such text there in the first place.
+/// Replace the value of `token=`, `apikey=`, `key=`, `check=`, `client_secret=`, `Bearer ` and the OAuth device code
+/// in free text with `[key]`. A last line of defence for any text that might reach a log; the clients never put such
+/// text there in the first place. The device code is matched only as a query or form field (`?code=`, `&code=`, a
+/// leading `code=`, or `device_code=`), so an ordinary "error code=29" stays readable.
 pub fn redact_secrets(s: &str) -> String {
     let mut out = s.to_string();
-    for marker in ["token=", "apikey=", "key=", "check=", "code=", "client_secret=", "Bearer ", "bearer "] {
+    for marker in ["token=", "apikey=", "key=", "check=", "device_code=", "?code=", "&code=", "client_secret=", "Bearer ", "bearer "] {
         let mut from = 0;
         while let Some(pos) = out[from..].find(marker) {
             let start = from + pos + marker.len();
@@ -345,6 +347,10 @@ pub fn redact_secrets(s: &str) -> String {
             out.replace_range(start..end, "[key]");
             from = start + "[key]".len();
         }
+    }
+    if let Some(rest) = out.strip_prefix("code=") {
+        let end = rest.find(|c: char| c.is_whitespace() || c == '&' || c == '"' || c == '\'').unwrap_or(rest.len());
+        out = format!("code=[key]{}", &rest[end..]);
     }
     out
 }
@@ -429,5 +435,15 @@ mod tests {
         assert!(!r.contains("abc123") && !r.contains("xyz789"));
         assert!(r.contains("token=[key]&id=4"));
         assert!(r.contains("apikey=[key]"));
+    }
+
+    #[test]
+    fn redacts_the_device_code_but_not_an_error_code() {
+        let r = redact_secrets("GET /device/credentials?client_id=X&code=DEVSECRET1 then error code=29 and error_code=8");
+        assert!(!r.contains("DEVSECRET1"));
+        assert!(r.contains("error code=29") && r.contains("error_code=8"), "{r}");
+        assert!(!redact_secrets("client_id=a&client_secret=S2&code=DEVSECRET2&grant_type=x").contains("DEVSECRET2"));
+        assert!(!redact_secrets("code=DEVSECRET3&grant_type=x").contains("DEVSECRET3"));
+        assert!(!redact_secrets(r#"{"device_code":"x"} device_code=DEVSECRET4"#).contains("DEVSECRET4"));
     }
 }

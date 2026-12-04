@@ -24,12 +24,23 @@ pub struct Started {
     pub interval_sec: u64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Polled {
     Waiting,
     Expired,
     /// The key and what the account says about itself.
     Connected { key: String, account: AccountInfo },
+}
+
+/// Written by hand so a `{:?}` (a log line, a failed test's panic) never prints the key.
+impl std::fmt::Debug for Polled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Polled::Waiting => f.write_str("Waiting"),
+            Polled::Expired => f.write_str("Expired"),
+            Polled::Connected { account, .. } => f.debug_struct("Connected").field("key", &"[key]").field("account", account).finish(),
+        }
+    }
 }
 
 enum Session {
@@ -253,6 +264,16 @@ mod tests {
         assert_eq!(net.count("realdebrid.device_credentials"), 2);
         // The access token from the sign-in was kept: no refresh before the account call.
         assert_eq!(net.count("realdebrid.token"), 2);
+    }
+
+    #[test]
+    fn a_connected_poll_never_prints_its_key() {
+        let p = Polled::Connected {
+            key: "KEY-FROM-FIXTURE".into(),
+            account: AccountInfo { account_id: "u1".into(), name: "n".into(), plan: Plan::Paid, premium_until: None, is_trial: false },
+        };
+        let s = format!("{p:?}");
+        assert!(!s.contains("KEY-FROM-FIXTURE") && s.contains("[key]"), "{s}");
     }
 
     #[tokio::test]

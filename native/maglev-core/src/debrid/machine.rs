@@ -99,7 +99,8 @@ impl From<Cached> for Seen {
     }
 }
 
-/// A file the service holds. `service_id` is TorBox's file id or AllDebrid's link to unlock.
+/// A file the service holds. `service_id` is TorBox's file id, the AllDebrid or Real-Debrid link to unlock, or the
+/// file's path in an Offcloud request. Never a direct link: this record is saved to disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobFile {
     pub key: String,
@@ -167,6 +168,9 @@ pub struct Job {
     pub account_id: Option<String>,
     /// When the job ended (seconds). The list keeps an ended job for a week from this moment, not from when it was added.
     pub finished_at: i64,
+    /// The poller's clock (ms) at the last sign of progress while the job waits on the service (`cloud`, or `ready`
+    /// with no files listed yet): the phase changed or the service's percentage moved. 0 until the poller first looks.
+    pub waiting_since_ms: i64,
 }
 
 impl Default for Job {
@@ -200,6 +204,7 @@ impl Default for Job {
             link_refusals: 0,
             account_id: None,
             finished_at: 0,
+            waiting_since_ms: 0,
         }
     }
 }

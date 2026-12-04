@@ -23,7 +23,21 @@ pub mod time;
 pub mod tokens;
 pub mod torbox;
 
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+
+/// A status word a service sent that Maglev does not know. Logged once per word and service, so a new word shows up in
+/// a bug report without filling the log at every poll. Only the word: never an id, a name or a link.
+pub(crate) fn note_unknown_status(service: Service, word: &str) {
+    static SEEN: LazyLock<Mutex<HashSet<(Service, String)>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+    let clean: String = word.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ')).take(40).collect();
+    if SEEN.lock().insert((service, clean.clone())) {
+        tracing::info!("{} sent a status Maglev doesn't know: {clean:?}", service.display());
+    }
+}
 
 /// The services Maglev can use. Wire names are lower case (`"torbox"`, `"alldebrid"`, `"realdebrid"`, `"offcloud"`).
 /// Only TorBox has been tried on a real account; the app labels the other three Experimental.
@@ -74,7 +88,7 @@ pub enum Cached {
 }
 
 /// One file of a torrent on a service. `id` is the service's own file id (TorBox), the link to unlock (AllDebrid,
-/// Real-Debrid) or the direct link itself (Offcloud).
+/// Real-Debrid) or the file's path in the request (Offcloud, whose direct links are fetched fresh for each download).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceFile {
     pub id: String,

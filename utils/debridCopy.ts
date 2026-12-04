@@ -166,6 +166,8 @@ export const debridRowCopy = {
   limit: (service: DebridService) => `Your ${DEBRID_NAMES[service]} account is full`,
   fetching: (service: DebridService) => `${DEBRID_NAMES[service]} is fetching it`,
   noPeers: (service: DebridService) => `${DEBRID_NAMES[service]} can't find anyone sharing this yet`,
+  /** A torrent that was already on the account waits for its owner to pick the files there. Maglev doesn't pick for them. */
+  chooseOnService: (service: DebridService) => `Choose the files on ${DEBRID_NAMES[service]} first`,
   choose: (service: DebridService) => `Ready on ${DEBRID_NAMES[service]} · Choose files`,
   ready: (service: DebridService) => `Getting a link from ${DEBRID_NAMES[service]}`,
   freshLink: (service: DebridService | null) => (service ? `Getting a fresh link from ${DEBRID_NAMES[service]}` : 'Getting a fresh link'),

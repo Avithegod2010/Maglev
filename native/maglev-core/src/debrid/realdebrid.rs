@@ -254,13 +254,14 @@ impl std::fmt::Debug for Tokens {
     }
 }
 
-/// The `token` answer. A refusal here means the sign-in is no good any more (revoked app, bad secret), so every 4xx
-/// other than a rate limit is "sign in again".
+/// The `token` answer. "Sign in again" wipes the stored sign-in for every job, so only an answer that names the
+/// sign-in itself counts: a 400 or 401 with `invalid_grant`, `invalid_client` or `bad_token`, or error code 8. A
+/// refused network (code 22) says so. Anything else (a proxy's HTML page, a 404, a 403 with no code) keeps the key and
+/// is tried again later.
 pub fn parse_token(reply: &HttpReply) -> Result<Tokens, DebridError> {
     let v = match read(reply) {
         Ok(v) => v,
-        Err(e) if e.code == DebridCode::Unavailable => return Err(e),
-        Err(e) => return Err(DebridError::new(S, DebridCode::SignIn, e.http_status, e.service_code)),
+        Err(e) => return Err(token_error(reply, e)),
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
     match (s("access_token"), s("refresh_token")) {
@@ -270,6 +271,21 @@ pub fn parse_token(reply: &HttpReply) -> Result<Tokens, DebridError> {
             expires_in_sec: v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600),
         }),
         _ => Err(DebridError::unreadable(S, Some(reply.status))),
+    }
+}
+
+fn token_error(reply: &HttpReply, e: DebridError) -> DebridError {
+    let word = serde_json::from_str::<Value>(&reply.body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
+    let revoked = e.service_code.as_deref() == Some("8")
+        || (matches!(reply.status, 400 | 401) && matches!(word.as_deref(), Some("invalid_grant" | "invalid_client" | "bad_token")));
+    if revoked {
+        return DebridError::new(S, DebridCode::SignIn, e.http_status, e.service_code);
+    }
+    match e.code {
+        DebridCode::NetworkRefused | DebridCode::AccountClosed => e,
+        _ => DebridError::new(S, DebridCode::Unavailable, e.http_status, e.service_code).with_retry_after(e.retry_after),
     }
 }
 
@@ -408,33 +424,81 @@ pub fn phase_of(status: &str) -> Phase {
         "downloaded" => Phase::Ready,
         "virus" => Phase::Failed(DebridCode::Refused),
         "magnet_error" | "error" | "dead" => Phase::Failed(DebridCode::Failed),
-        // magnet_conversion, queued, downloading, compressing, uploading, and anything new.
-        _ => Phase::Working,
+        "magnet_conversion" | "queued" | "downloading" | "compressing" | "uploading" => Phase::Working,
+        other => {
+            super::note_unknown_status(S, other);
+            Phase::Working
+        }
     }
 }
 
-/// The selected files paired with their links. When Real-Debrid packed several files into one archive there are fewer
-/// links than files: one link then stands for the whole torrent. Files with no link are counted as held back.
-pub fn ready_files(t: &Torrent) -> (Vec<ServiceFile>, u32) {
+/// What the links of a `downloaded` torrent stand for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadyFiles {
+    /// One link per selected file, in order. Empty while Real-Debrid has not listed the links yet.
+    Files(Vec<ServiceFile>),
+    /// Real-Debrid packed several files into one archive: this one link is the whole torrent. Its name and size come
+    /// from the archive itself (`unrestrict`), not from the files inside.
+    Archive { link: String },
+    /// Neither one link per file nor one for all. Pairing them by position could save a file under another file's
+    /// name, so nothing is paired.
+    Mismatch,
+}
+
+pub fn ready_files(t: &Torrent) -> ReadyFiles {
     let selected: Vec<&RdFile> = t.files.iter().filter(|f| f.selected).collect();
-    if t.links.len() == 1 && selected.len() > 1 {
-        let name = if t.name.is_empty() { "archive".to_string() } else { t.name.clone() };
-        return (vec![ServiceFile { id: t.links[0].clone(), path: name, size: t.size }], 0);
+    if t.links.is_empty() {
+        return ReadyFiles::Files(Vec::new());
     }
-    let files: Vec<ServiceFile> = selected
-        .iter()
-        .zip(t.links.iter())
-        .map(|(f, l)| ServiceFile { id: l.clone(), path: f.path.clone(), size: f.size })
-        .collect();
-    let held = selected.len().saturating_sub(files.len()) as u32;
-    (files, held)
+    if t.links.len() == 1 && selected.len() > 1 {
+        return ReadyFiles::Archive { link: t.links[0].clone() };
+    }
+    if selected.len() != t.links.len() {
+        return ReadyFiles::Mismatch;
+    }
+    ReadyFiles::Files(
+        selected
+            .iter()
+            .zip(t.links.iter())
+            .map(|(f, l)| ServiceFile { id: l.clone(), path: f.path.clone(), size: f.size })
+            .collect(),
+    )
 }
 
-/// `unrestrict/link`: the direct link, a secret kept in memory only.
-pub fn parse_unrestrict(reply: &HttpReply) -> Result<String, DebridError> {
+/// The name an archive link is saved under when `unrestrict` gave none: the torrent's name, marked as an archive.
+pub fn archive_name(torrent_name: &str) -> String {
+    let base = if torrent_name.is_empty() { "archive" } else { torrent_name };
+    let lower = base.to_ascii_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".rar") {
+        base.to_string()
+    } else {
+        format!("{base}.zip")
+    }
+}
+
+/// `unrestrict/link`. `download` is the direct link, a secret kept in memory only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unrestricted {
+    pub download: String,
+    pub filename: String,
+    /// 0 when not given.
+    pub filesize: u64,
+}
+
+impl std::fmt::Debug for Unrestricted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unrestricted([link], filesize: {})", self.filesize)
+    }
+}
+
+pub fn parse_unrestrict(reply: &HttpReply) -> Result<Unrestricted, DebridError> {
     let v = read(reply)?;
     match v.get("download").and_then(Value::as_str) {
-        Some(l) if !l.is_empty() => Ok(l.to_string()),
+        Some(l) if !l.is_empty() => Ok(Unrestricted {
+            download: l.to_string(),
+            filename: v.get("filename").and_then(Value::as_str).unwrap_or("").to_string(),
+            filesize: v.get("filesize").and_then(Value::as_u64).unwrap_or(0),
+        }),
         _ => Err(DebridError::unreadable(S, Some(reply.status))),
     }
 }
@@ -500,6 +564,19 @@ mod tests {
         assert_eq!(parse_token(&reply(400, r#"{"error":"invalid_grant"}"#)).unwrap_err().code, DebridCode::SignIn);
     }
 
+    // Only an answer about the sign-in itself signs the user out; the rest keeps the key and waits.
+    #[test]
+    fn a_token_refusal_signs_out_only_when_it_names_the_sign_in() {
+        let code = |status: u16, body: &str| parse_token(&reply(status, body)).unwrap_err().code;
+        assert_eq!(code(401, r#"{"error":"bad_token","error_code":8}"#), DebridCode::SignIn);
+        assert_eq!(code(400, r#"{"error":"invalid_client"}"#), DebridCode::SignIn);
+        assert_eq!(code(403, "<!DOCTYPE html><html><title>Just a moment...</title></html>"), DebridCode::Unavailable);
+        assert_eq!(code(404, "Not Found"), DebridCode::Unavailable);
+        assert_eq!(code(403, r#"{"error":"permission_denied"}"#), DebridCode::Unavailable);
+        assert_eq!(code(403, r#"{"error":"ip_not_allowed","error_code":22}"#), DebridCode::NetworkRefused);
+        assert_eq!(code(503, ""), DebridCode::Unavailable);
+    }
+
     #[test]
     fn maps_documented_error_codes() {
         let e = |status: u16, code: i64| read(&reply(status, &format!(r#"{{"error":"x","error_code":{code}}}"#))).unwrap_err().code;
@@ -539,8 +616,7 @@ mod tests {
         let t = parse_info(&reply(200, body)).unwrap();
         assert_eq!((t.hash.as_str(), t.progress), ("aaaabbbb", Some(1.0)));
         assert_eq!(phase_of(&t.status), Phase::Ready);
-        let (files, held) = ready_files(&t);
-        assert_eq!(held, 0);
+        let ReadyFiles::Files(files) = ready_files(&t) else { panic!("not paired") };
         assert_eq!(files.len(), 2);
         assert_eq!((files[1].path.as_str(), files[1].id.as_str(), files[1].size), ("Show/e2.mkv", "https://real-debrid.com/d/BBB", 200));
     }
@@ -549,8 +625,21 @@ mod tests {
     fn one_link_for_many_files_is_an_archive() {
         let body = r#"{"id":"X","filename":"Pack","bytes":50,"status":"downloaded",
             "files":[{"id":1,"path":"/a","bytes":20,"selected":1},{"id":2,"path":"/b","bytes":30,"selected":1}],"links":["https://real-debrid.com/d/ZZZ"]}"#;
-        let (files, held) = ready_files(&parse_info(&reply(200, body)).unwrap());
-        assert_eq!((files.len(), held, files[0].path.as_str(), files[0].size), (1, 0, "Pack", 50));
+        assert_eq!(ready_files(&parse_info(&reply(200, body)).unwrap()), ReadyFiles::Archive { link: "https://real-debrid.com/d/ZZZ".into() });
+        assert_eq!(archive_name("Pack"), "Pack.zip");
+        assert_eq!(archive_name("Pack.RAR"), "Pack.RAR");
+        assert_eq!(archive_name(""), "archive.zip");
+    }
+
+    // Three files and two links: pairing by position would save a file under another one's name.
+    #[test]
+    fn links_that_do_not_match_the_files_are_never_paired() {
+        let body = r#"{"id":"X","filename":"Pack","bytes":60,"status":"downloaded",
+            "files":[{"id":1,"path":"/a","bytes":20,"selected":1},{"id":2,"path":"/b","bytes":20,"selected":1},{"id":3,"path":"/c","bytes":20,"selected":1}],
+            "links":["https://real-debrid.com/d/A","https://real-debrid.com/d/B"]}"#;
+        assert_eq!(ready_files(&parse_info(&reply(200, body)).unwrap()), ReadyFiles::Mismatch);
+        let none = r#"{"id":"X","filename":"P","bytes":1,"status":"downloaded","files":[{"id":1,"path":"/a","bytes":1,"selected":1}],"links":[]}"#;
+        assert_eq!(ready_files(&parse_info(&reply(200, none)).unwrap()), ReadyFiles::Files(Vec::new()));
     }
 
     #[test]
@@ -572,7 +661,9 @@ mod tests {
         let l = parse_list(&reply(200, r#"[{"id":"A1","filename":"x","hash":"ABC","bytes":5,"status":"downloading","progress":40}]"#)).unwrap();
         assert_eq!((l[0].hash.as_str(), l[0].progress), ("abc", Some(0.4)));
         let u = r#"{"id":"U","filename":"e1.mkv","filesize":100,"link":"https://real-debrid.com/d/AAA","host":"real-debrid.com","download":"https://fixture.download.real-debrid.com/d/U/e1.mkv"}"#;
-        assert_eq!(parse_unrestrict(&reply(200, u)).unwrap(), "https://fixture.download.real-debrid.com/d/U/e1.mkv");
+        let un = parse_unrestrict(&reply(200, u)).unwrap();
+        assert_eq!((un.download.as_str(), un.filename.as_str(), un.filesize), ("https://fixture.download.real-debrid.com/d/U/e1.mkv", "e1.mkv", 100));
+        assert!(!format!("{un:?}").contains("fixture.download"));
         assert!(parse_selected(&reply(204, "")).is_ok());
         assert!(parse_selected(&reply(400, r#"{"error":"action_already_done","error_code":31}"#)).is_ok());
     }

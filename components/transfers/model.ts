@@ -703,6 +703,7 @@ export function debridStatus(
     case 'limit':
       return mk(debridRowCopy.limit(svc), 'danger');
     case 'cloud':
+      if (job.error?.code === 'DEBRID_CHOOSE_ON_SERVICE') return mk(debridRowCopy.chooseOnService(svc), 'muted');
       if (job.noPeers) return mk(debridRowCopy.noPeers(svc), 'muted');
       return mk(debridRowCopy.fetching(svc), 'download', job.cloudProgress == null ? null : Math.min(99, Math.round(job.cloudProgress * 100)));
     case 'choose':

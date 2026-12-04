@@ -808,7 +808,11 @@ export interface DebridJobFile {
 }
 
 export interface DebridJobError {
-  /** A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`. */
+  /**
+   * A `DebridCode`, or `INVALID_SOURCE` for a bad magnet. A code the app does not know reads as `DEBRID_UNKNOWN`.
+   * A `cloud` job can also carry `DEBRID_CHOOSE_ON_SERVICE`: a Real-Debrid torrent that was already on the account
+   * waits for its owner to pick the files there.
+   */
   code: string;
   message: string;
 }
