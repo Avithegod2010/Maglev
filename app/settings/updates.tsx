@@ -23,7 +23,6 @@ import {
   getBlockedBy,
   getFailure,
   getInstallStalled,
-  getRefusalReason,
   getManagedBy,
   getManagedCheck,
   getUpdateState,
@@ -414,7 +413,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   })();
   const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
   // Unknown reasons show nothing extra.
-  const refusalReason = getRefusalReason();
+  const refusalReason = failed ? state.reason : undefined;
   const refusalLine = refusalReason ? updateCopy.refusals[refusalReason] ?? null : null;
   const canInstall =
     state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
@@ -443,7 +442,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
         <Text style={s.notesText}>{text || c.noNotes}</Text>
       </ScrollView>
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
-      {failed && state.code === 'UPDATE_INVALID' && refusalLine ? <Caption>{refusalLine}</Caption> : null}
+      {failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? <Caption>{refusalLine}</Caption> : null}
       {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}

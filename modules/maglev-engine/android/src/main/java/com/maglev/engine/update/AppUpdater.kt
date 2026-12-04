@@ -114,7 +114,10 @@ object AppUpdater {
         if (ReleaseSigner.isForeign(context)) return failure("FOREIGN_BUILD", "This copy of Maglev was built by someone else, so it can't update itself.")
         // VPN only (Settings > Network) also covers a download the user started by hand.
         if (requireVpn && network(context)["vpn"] != true) return failure("BLOCKED", "Your network settings block this download right now.")
-        if (!isAllowedUrl(url)) return failure("UPDATE_INVALID", INVALID).plus("reason" to "unexpected address")
+        if (!isAllowedUrl(url)) return failure("UPDATE_INVALID", INVALID).plus("reason" to "unexpected address").also {
+            Log.w("AppUpdater", "refused: unexpected address")
+            UpdateAudit.record(context, "system", "verify", "downloading", "refused", "unexpected address")
+        }
         if (!Regex("^[0-9a-fA-F]{64}$").matches(sha256)) return failure("UPDATE_INVALID", INVALID)
         val want = sha256.lowercase()
         // A signed offer's size is the manifest's; the caller's number is only used when nothing better is known.
@@ -172,9 +175,6 @@ object AppUpdater {
             val bad = verify(context, done, expect)
             if (bad != null) {
                 done.delete()
-                // Without the reason a report can't say why a file was turned away.
-                Log.w("AppUpdater", "refused: ${bad.reason}")
-                UpdateAudit.record(context, "system", "verify", "downloading", "refused", bad.reason)
                 // The signed bytes arrived and this phone can't take them: remembered, so it isn't fetched again daily.
                 if (bad.lasting && expect.signed && expect.versionCode > 0) {
                     UpdateStore.rememberCantInstall(context, expect.versionCode, bad.reason)
@@ -190,6 +190,11 @@ object AppUpdater {
                 part.delete()
                 etagFile(part).delete()
                 done.delete()
+            }
+            // Without the reason a report can't say why a file was turned away (verify's and the download's own checks).
+            if (e.reason != null) {
+                Log.w("AppUpdater", "refused: ${e.reason}")
+                UpdateAudit.record(context, "system", "verify", "downloading", "refused", e.reason)
             }
             val failed = failure(e.code, e.message ?: "Couldn't download the update.")
             return if (e.reason != null) failed.plus("reason" to e.reason) else failed

@@ -149,6 +149,7 @@ export const notices = {
   },
   detail: {
     keepOneFile: 'Keep at least one file.',
+    skippedSome: (n: number | string) => `Skipped ${n} ${Number(n) === 1 ? 'file' : 'files'}. Finished files can't be skipped. Use Remove.`,
     finishedCantSkip: "Finished files can't be skipped. Use Remove to delete them.",
     priorityFailed: "Couldn't change the file priority.",
     lookingForPeers: 'Looking for more peers.',
@@ -965,10 +966,13 @@ export const updateCopy = {
   },
   /** Why a file failed its checks, one short line under the notice. The keys are the engine's reason strings. */
   refusals: {
-    'missing file': 'The download was damaged. Try again on Wi-Fi.',
-    'size mismatch': 'The download was damaged. Try again on Wi-Fi.',
-    'sha256 mismatch': 'The download was damaged. Try again on Wi-Fi.',
-    'unreadable package': 'The download was damaged. Try again on Wi-Fi.',
+    'missing file': 'The download was damaged.',
+    'size mismatch': 'The download was damaged.',
+    'sha256 mismatch': 'The download was damaged.',
+    'unreadable package': 'The download was damaged.',
+    'installed app unreadable': "Maglev couldn't read the installed app.",
+    'installed signer unreadable': "Maglev couldn't read the installed app.",
+    'not a release copy': "This copy of Maglev can't update itself. Install the release from GitHub.",
     'wrong package': "It isn't a Maglev update.",
     'different signer': "It wasn't signed by Maglev.",
     'signer unreadable': "It wasn't signed by Maglev.",
