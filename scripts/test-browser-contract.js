@@ -93,6 +93,15 @@ check('WebView settings', () => {
   assert(/blockThirdPartyCookies = true/.test(view), 'block third-party cookies is on by default');
 });
 
+check('Global Privacy Control', () => {
+  assert(/globalPrivacyControl = true/.test(view), 'GPC is on by default');
+  assert(/Sec-GPC"\s+to\s+"1"/.test(view), 'main-frame loads send Sec-GPC: 1');
+  assert(view.includes('Navigator.prototype,\'globalPrivacyControl\'') && /get:function\(\)\{return true\}/.test(view), 'navigator.globalPrivacyControl is true');
+  assert((stripKotlinComments(view).match(/webView\.loadUrl\(/g) || []).length === 2, 'every main-frame load goes through loadMain (its two loadUrl calls are the only ones)');
+  assert(!/"DNT"|DNT:/i.test(stripKotlinComments(view)), 'the deprecated DNT header is not sent');
+  assert(/globalPrivacyControl/.test(fs.readFileSync(path.join(ROOT, 'app/settings/browser-privacy.tsx'), 'utf8')), 'Settings has the switch');
+});
+
 check('onReceivedSslError cancels and reports ssl', () => {
   const m = /override fun onReceivedSslError[\s\S]*?\n        \}/.exec(view);
   assert(m, 'onReceivedSslError missing');

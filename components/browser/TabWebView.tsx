@@ -72,6 +72,8 @@ export interface TabWebViewProps {
   blockThirdPartyCookies?: boolean;
   /** Try https:// first for http:// addresses (Settings › Browser › More). Optional: defaults to true. */
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (Settings › Browser › Privacy). Default true. */
+  globalPrivacyControl?: boolean;
   /** Spinner colours (theme accent and surface). */
   refreshColor: string;
   refreshBackground: string;
@@ -145,7 +147,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, refreshColor, refreshBackground, darkPages, handlers: h, register }: TabWebViewProps) {
+export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -170,6 +172,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       pullToRefresh={pullToRefresh}
       blockThirdPartyCookies={blockThirdPartyCookies}
       httpsFirst={httpsFirst}
+      globalPrivacyControl={globalPrivacyControl}
       refreshColor={refreshColor}
       refreshBackground={refreshBackground}
       darkPages={darkPages}
