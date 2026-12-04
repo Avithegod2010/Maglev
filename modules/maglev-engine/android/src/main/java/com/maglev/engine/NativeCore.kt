@@ -89,6 +89,13 @@ object NativeCore {
     @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
     @JvmStatic external fun nativeMp3Finish(handle: Long): Int
     @JvmStatic external fun nativeMp3Abort(handle: Long)
+    // Ogg Opus writer (not JSON). Open takes the OpusHead packet and writes the header pages; it returns a handle, 0 on
+    // failure and -1 when the storage is full. Write and Finish return 0 when done, 1 when the storage is full and 2 for
+    // any other failure. `title`, `artist` and `cover` may be empty.
+    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, cover: ByteArray, coverMime: String): Long
+    @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
+    @JvmStatic external fun nativeOpusFinish(handle: Long): Int
+    @JvmStatic external fun nativeOpusAbort(handle: Long)
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;

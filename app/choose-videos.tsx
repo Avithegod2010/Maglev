@@ -241,6 +241,8 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       title,
       pageUrl: url,
       quality: chosen,
+      // The audio settings are snapshotted now, so a change in Settings mid-queue doesn't change later videos.
+      ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),
       entries: list,
       // `useAccount` only ever travels with the site it is for.
       ...(accountSite ? { usedSite: accountSite, useAccount } : {}),
@@ -490,6 +492,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       title: queue.title,
       pageUrl: queue.pageUrl,
       quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
+      ...(queue.audio ? { audio: queue.audio } : {}),
       ...(queue.folder ? { folder: queue.folder } : {}),
       signIn: queue.signIn ?? 'auto',
       usedSite: queue.usedSite ?? null,

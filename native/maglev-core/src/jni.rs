@@ -17,6 +17,7 @@ use parking_lot::Mutex;
 use crate::engine::MaglevEngine;
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
+use crate::ogg_opus::{OpusError, OpusFile};
 use crate::simd::MATRIX_SIZE;
 
 static ENGINE: Mutex<Option<Arc<MaglevEngine>>> = Mutex::new(None);
@@ -932,6 +933,101 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp3Abort(
     handle: jlong,
 ) {
     let slot = ENCODERS.lock().remove(&handle);
+    let _ = catch_unwind(AssertUnwindSafe(move || drop(slot)));
+}
+
+// ---- Opus writer handles ---------------------------------------------------------------------------------------
+//
+// Same shape as the MP3 handles above: a number, not a pointer, and the lock is per writer.
+
+type OpusSlot = Arc<Mutex<OpusFile>>;
+
+static OPUS_WRITERS: LazyLock<Mutex<HashMap<i64, OpusSlot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_OPUS_WRITER: AtomicI64 = AtomicI64::new(1);
+
+fn opus_reply(r: Result<(), OpusError>) -> jint {
+    match r {
+        Ok(()) => MP3_OK,
+        Err(OpusError::NoSpace) => MP3_NO_SPACE,
+        Err(_) => MP3_FAILED,
+    }
+}
+
+/// Opens `path` (which must not exist) for an Ogg Opus file and writes its header pages. `head` is the OpusHead packet.
+/// Returns a handle: 0 when that failed (a bad head or an unwritable folder), -1 when the storage is full. `title`,
+/// `artist` and `cover` may be empty.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusOpen(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    head: JByteArray,
+    title: JString,
+    artist: JString,
+    cover: JByteArray,
+    cover_mime: JString,
+) -> jlong {
+    let (Some(path), Some(title), Some(artist), Some(mime)) = (
+        read_str(&mut env, &path),
+        read_str(&mut env, &title),
+        read_str(&mut env, &artist),
+        read_str(&mut env, &cover_mime),
+    ) else {
+        return 0;
+    };
+    let head = env.convert_byte_array(&head).unwrap_or_default();
+    let cover = env.convert_byte_array(&cover).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| match OpusFile::create(std::path::Path::new(&path), &head, &title, &artist, &cover, &mime) {
+        Ok(f) => {
+            let handle = NEXT_OPUS_WRITER.fetch_add(1, Ordering::Relaxed);
+            OPUS_WRITERS.lock().insert(handle, Arc::new(Mutex::new(f)));
+            handle
+        }
+        Err(OpusError::NoSpace) => -1,
+        Err(_) => 0,
+    }))
+    .unwrap_or(0)
+}
+
+/// Writes one Opus packet. 0 done, 1 the storage is full, 2 anything else (a bad packet or an unknown handle); the
+/// caller then aborts.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusWrite(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    packet: JByteArray,
+) -> jint {
+    let Some(slot) = OPUS_WRITERS.lock().get(&handle).cloned() else { return MP3_FAILED };
+    let Ok(bytes) = env.convert_byte_array(&packet) else { return MP3_FAILED };
+    catch_unwind(AssertUnwindSafe(|| opus_reply(slot.lock().write(&bytes)))).unwrap_or(MP3_FAILED)
+}
+
+/// Writes the last page (end of stream) and closes the file. The handle is gone afterwards, whatever the result.
+/// Replies like `nativeOpusWrite`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusFinish(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jint {
+    let Some(slot) = OPUS_WRITERS.lock().remove(&handle) else { return MP3_FAILED };
+    catch_unwind(AssertUnwindSafe(|| match Arc::try_unwrap(slot) {
+        Ok(m) => opus_reply(m.into_inner().finish()),
+        // Another call still holds it (a bug in the caller): refuse rather than wait.
+        Err(_) => MP3_FAILED,
+    }))
+    .unwrap_or(MP3_FAILED)
+}
+
+/// Drops the writer without finishing it. Kotlin deletes the half-written file. Safe to call twice.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusAbort(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    let slot = OPUS_WRITERS.lock().remove(&handle);
     let _ = catch_unwind(AssertUnwindSafe(move || drop(slot)));
 }
 

@@ -488,6 +488,19 @@ class MaglevEngineModule : Module() {
         AsyncFunction("pickDownloadFolder") { promise: Promise ->
             startFolderPicker(promise, saveAsDefault = true)
         }
+        // Use default folder: the picked folder lives here too, and every save path reads it from here, so clearing only
+        // the app's setting would leave new downloads going to the old folder.
+        AsyncFunction("useDefaultDownloadFolder") { promise: Promise ->
+            val c = context
+            if (c == null) promise.resolve(mapOf("ok" to true))
+            else EngineHost.scope.launch {
+                StorageManager.clearCustomFolder(c)
+                com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
+                promise.resolve(mapOf("ok" to true))
+                EngineHost.emitStorageStatus(probeTypes = true)
+            }
+            Unit
+        }
         AsyncFunction("pickFolder") { promise: Promise ->
             startFolderPicker(promise, saveAsDefault = false)
         }

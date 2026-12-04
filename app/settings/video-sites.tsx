@@ -1,11 +1,12 @@
 import React, { useCallback, useState } from 'react';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
-import { signInCopy } from '../../constants/copy';
+import { audioCopy, signInCopy } from '../../constants/copy';
 import { ListRow } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
+import { AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES } from '../../utils/audioLadder';
 import { useBrowserPrefs, type SoundLanguage, type StreamQuality, type VideoType } from '../../utils/prefs/browser';
 
 const TYPES: readonly { value: VideoType; label: string }[] = [
@@ -28,6 +29,10 @@ const LANGUAGES: readonly { value: SoundLanguage; label: string }[] = [
   { value: 'original', label: 'Original' },
   { value: 'phone', label: "Phone's language" },
 ];
+
+const AUDIO_QUALITY_OPTIONS = AUDIO_QUALITIES.map((value) => ({ value, label: audioCopy.qualities[value] }));
+const AUDIO_FORMAT_OPTIONS = AUDIO_FORMATS.map((value) => ({ value, label: audioCopy.formats[value] }));
+const MP3_RATE_OPTIONS = MP3_BITRATES.map((value) => ({ value, label: audioCopy.mp3Rates[value] }));
 
 /**
  * The defaults for video links. They reach the Quick card, its background job and the playlist queue through the
@@ -56,7 +61,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Save as"
-          caption="Used for video links. MP3 is picked in Download options for each video."
+          caption="Used for video links. Audio uses the audio settings below."
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}
@@ -80,6 +85,35 @@ export default function VideoSitesSettings() {
           onChange={(soundLanguage) => setPrefs({ soundLanguage })}
         />
       </Card>
+      <Card>
+        <ChipGroup
+          label={audioCopy.qualityLabel}
+          caption={audioCopy.qualityCaption}
+          options={AUDIO_QUALITY_OPTIONS}
+          value={prefs.audioQuality}
+          onChange={(audioQuality) => setPrefs({ audioQuality })}
+        />
+      </Card>
+      <Card>
+        <ChipGroup
+          label={audioCopy.formatLabel}
+          caption={audioCopy.formatCaption}
+          options={AUDIO_FORMAT_OPTIONS}
+          value={prefs.audioFormat}
+          onChange={(audioFormat) => setPrefs({ audioFormat })}
+        />
+      </Card>
+      {prefs.audioFormat === 'mp3' ? (
+        <Card>
+          <ChipGroup
+            label={audioCopy.mp3Label}
+            caption={audioCopy.mp3Caption}
+            options={MP3_RATE_OPTIONS}
+            value={prefs.mp3Bitrate}
+            onChange={(mp3Bitrate) => setPrefs({ mp3Bitrate })}
+          />
+        </Card>
+      ) : null}
       <Card>
         <ListRow
           title={signInCopy.settingsRow}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,13 +13,14 @@ import { haptic } from '../constants/haptics';
 import { Banner, Button, Chip, EmptyBlock, Screen, TextField } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
+import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
 import { SpaceStrip } from '../components/add/SpaceStrip';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { admissionCaption } from '../utils/admissionCopy';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
-import { banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
+import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
 import { riskyNotice } from '../utils/watch/logic';
@@ -32,6 +33,8 @@ import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/Subtitl
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+
+const fileFilterCopy = addTorrentFilterCopy;
 
 /** The add flow states. */
 type Phase = 'input' | 'validating' | 'invalid' | 'resolving' | 'timeout' | 'error' | 'duplicate' | 'preview' | 'adding' | 'added';
@@ -81,8 +84,13 @@ export default function AddTorrentScreen() {
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
   const [prioIndex, setPrioIndex] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
+  const [fileQuery, setFileQuery] = useState('');
+  const deferredFileQuery = useDeferredValue(fileQuery);
   // The Subtitles row, for a torrent with a video among the chosen files.
-  const videoFiles = meta ? meta.files.filter((f) => selected.has(f.index) && fileKind(f.path) === 'video') : [];
+  const videoFiles = useMemo(
+    () => (meta ? meta.files.filter((f) => selected.has(f.index) && fileKind(f.path) === 'video') : []),
+    [meta, selected],
+  );
   const subs = useSubtitlesAuto(videoFiles.length > 0);
 
   /** The string handed to the engine: a magnet, a URL, or a cached .torrent path. */
@@ -142,6 +150,7 @@ export default function AddTorrentScreen() {
         setMeta(res);
         setSelected(new Set(res.files.map((f) => f.index)));
         setFirsts(new Set());
+        setFileQuery('');
         setPhase('preview');
         return;
       }
@@ -218,6 +227,7 @@ export default function AddTorrentScreen() {
     setMeta(null);
     setSelected(new Set());
     setFirsts(new Set());
+    setFileQuery('');
     setFreeSpace(null);
     setDupId(null);
     setAddError(null);
@@ -250,6 +260,7 @@ export default function AddTorrentScreen() {
     setText(next);
     setMessage(null);
     setMeta(null);
+    setFileQuery('');
     setPhase('input');
   };
 
@@ -481,7 +492,47 @@ export default function AddTorrentScreen() {
     };
   }, [phase, meta, selected, folder, sortEnabled, sortFolders]);
 
-  const largestFile = meta ? largestSelectedFileName(meta.files, selected, (i) => meta.files[i].index) : null;
+  const largestFile = useMemo(
+    () => (meta ? largestSelectedFileName(meta.files, selected, (i) => meta.files[i].index) : null),
+    [meta, selected],
+  );
+  const exts = useMemo(() => {
+    const map = new Map<string, number[]>();
+    if (!meta) return map;
+    for (const f of meta.files) {
+      const e = fileExt(f.path);
+      let list = map.get(e);
+      if (!list) {
+        list = [];
+        map.set(e, list);
+      }
+      list.push(f.index);
+    }
+    return map;
+  }, [meta]);
+  const selectedBytes = useMemo(
+    () => (meta ? meta.files.reduce((n, f) => (selected.has(f.index) ? n + f.length : n), 0) : 0),
+    [meta, selected],
+  );
+  const visibleFiles = useMemo(
+    () => (meta ? filterTorrentFiles(meta.files, deferredFileQuery) : []),
+    [meta, deferredFileQuery],
+  );
+  const hasFileQuery = deferredFileQuery.trim().length > 0;
+  const handleFileLongPress = useCallback((i: number) => {
+    haptic('tap');
+    setPrioIndex(i);
+  }, []);
+  const selectAllVisible = useCallback(() => {
+    haptic('select');
+    setSelected((prev) => selectVisibleFiles(prev, visibleFiles));
+  }, [visibleFiles]);
+  const selectNoneVisible = useCallback(() => {
+    haptic('select');
+    setSelected((prev) => deselectVisibleFiles(prev, visibleFiles));
+  }, [visibleFiles]);
+  const clearFileQuery = useCallback(() => setFileQuery(''), []);
+
   const rootDisplay = settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
   const savePreview = buildSavePreview({
     sortEnabled,
@@ -497,13 +548,7 @@ export default function AddTorrentScreen() {
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
     const adding = phase === 'adding';
-    const exts = new Map<string, number[]>();
-    for (const f of meta.files) {
-      const e = fileExt(f.path);
-      exts.set(e, [...(exts.get(e) ?? []), f.index]);
-    }
-    const selectedBytes = meta.files.reduce((n, f) => (selected.has(f.index) ? n + f.length : n), 0);
-    const allSelected = selected.size === meta.files.length;
+    const { allVisibleSelected, anyVisibleSelected } = visibleSelectionFlags(selected, visibleFiles);
     // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
     const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
     const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
@@ -548,13 +593,47 @@ export default function AddTorrentScreen() {
           </View>
         ) : null}
         <SpaceStrip selectedBytes={selectedBytes} totalBytes={meta.totalBytes} free={freeSpace} tooBig={doesntFit} />
+        {meta.files.length > 1 ? (
+          <TextField
+            leadingIcon="search"
+            clearable
+            clearLabel={fileFilterCopy.clear}
+            size="lg"
+            mono
+            value={fileQuery}
+            onChangeText={setFileQuery}
+            placeholder={fileFilterCopy.placeholder}
+            returnKeyType="search"
+            accessibilityLabel={fileFilterCopy.label}
+            testID="add-torrent-file-filter"
+          />
+        ) : null}
         <View style={styles.selectRow}>
-          <Text style={styles.meta}>
-            {selected.size} of {meta.files.length} selected · {formatBytes(selectedBytes)}
-          </Text>
+          <View style={styles.selectSummary}>
+            <Text style={styles.meta}>
+              {selected.size} of {meta.files.length} selected · {formatBytes(selectedBytes)}
+            </Text>
+            {hasFileQuery ? (
+              <Text style={styles.meta}>
+                {visibleFiles.length} {visibleFiles.length === 1 ? fileFilterCopy.match : fileFilterCopy.matches}
+              </Text>
+            ) : null}
+          </View>
           <View style={styles.selectActions}>
-            <Button label="All" variant="ghost" disabled={allSelected} onPress={() => setSelected(new Set(meta.files.map((f) => f.index)))} />
-            <Button label="None" variant="ghost" disabled={selected.size === 0} onPress={() => setSelected(new Set())} />
+            <Button
+              label="All"
+              variant="ghost"
+              disabled={allVisibleSelected}
+              accessibilityLabel={hasFileQuery ? fileFilterCopy.selectAllMatching : fileFilterCopy.selectAll}
+              onPress={selectAllVisible}
+            />
+            <Button
+              label="None"
+              variant="ghost"
+              disabled={!anyVisibleSelected}
+              accessibilityLabel={hasFileQuery ? fileFilterCopy.deselectAllMatching : fileFilterCopy.deselectAll}
+              onPress={selectNoneVisible}
+            />
           </View>
         </View>
       </View>
@@ -586,7 +665,7 @@ export default function AddTorrentScreen() {
     return (
       <Screen title="Add torrent" onBack={close}>
         <FlatList
-          data={meta.files}
+          data={visibleFiles}
           keyExtractor={(f) => String(f.index)}
           renderItem={({ item }) => (
             <AddFileRow
@@ -594,15 +673,24 @@ export default function AddTorrentScreen() {
               checked={selected.has(item.index)}
               first={firsts.has(item.index)}
               onToggle={toggleFile}
-              onLongPress={(i) => {
-                haptic('tap');
-                setPrioIndex(i);
-              }}
+              onLongPress={handleFileLongPress}
             />
           )}
           ListHeaderComponent={header}
           ListFooterComponent={footer}
-          ListEmptyComponent={<EmptyBlock icon="file" title={empty.addTorrent.noFiles.title} body={empty.addTorrent.noFiles.body} />}
+          ListEmptyComponent={
+            hasFileQuery ? (
+              <EmptyBlock
+                icon="search"
+                title={empty.addTorrent.noMatchingFiles.title}
+                body={empty.addTorrent.noMatchingFiles.body}
+                secondary={{ label: fileFilterCopy.clearButton, onPress: clearFileQuery }}
+              />
+            ) : (
+              <EmptyBlock icon="file" title={empty.addTorrent.noFiles.title} body={empty.addTorrent.noFiles.body} />
+            )
+          }
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
           initialNumToRender={14}
           windowSize={7}
@@ -763,7 +851,8 @@ const makeStyles = (c: ThemeColors) =>
     name: { ...type.mono, fontSize: type.size.lg, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-    selectRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+    selectRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
+    selectSummary: { flexShrink: 1, gap: spacing.xs },
     selectActions: { flexDirection: 'row' },
     footer: { marginTop: spacing.sm, gap: spacing.md },
     destRow: {

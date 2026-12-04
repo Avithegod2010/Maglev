@@ -248,6 +248,7 @@ export const empty = {
   },
   addTorrent: {
     noFiles: { title: 'No files listed', body: 'This torrent has no files to choose from.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
@@ -265,6 +266,7 @@ export const empty = {
     downloadNotFound: { title: 'Download not found', body: 'It may have been removed.' },
     loadFailed: { title: "Couldn't load this torrent" },
     noFiles: { title: 'No files yet', body: 'File info appears once the torrent has its metadata.' },
+    noMatchingFiles: { title: 'No files match', body: 'Try a different search or clear the filter.' },
     peersUnavailable: (connected: string | number) => ({
       title: "Peer details aren't available yet",
       body: `${toName(connected)} connected. The list fills in shortly.`,
@@ -290,6 +292,25 @@ export const empty = {
     title: 'The downloader stopped',
     noReason: "It couldn't be started again.",
   },
+} as const;
+
+/**
+ * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
+ * Short labels and button names, not sentences.
+ */
+export const addTorrentFilterCopy = {
+  placeholder: 'Filter files',
+  clear: 'Clear file filter',
+  label: 'Filter files by name',
+  clearButton: 'Clear filter',
+  match: 'match',
+  matches: 'matches',
+  selectAllMatching: 'Select all matching files',
+  selectAll: 'Select all files',
+  deselectAllMatching: 'Deselect all matching files',
+  deselectAll: 'Deselect all files',
+  /** Files tab: starts selecting with every matching file ticked, so First, Normal, Skip or Remove act on them. */
+  selectThese: 'Select these',
 } as const;
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
@@ -1467,4 +1488,33 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
+} as const;
+
+/** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
+export const audioCopy = {
+  qualityLabel: 'Audio quality',
+  qualityCaption: 'Maglev takes this bitrate, or the closest one below it.',
+  qualities: {
+    best: 'Best',
+    '160': 'Up to 160 kbps',
+    '128': 'Up to 128 kbps',
+    '96': 'Up to 96 kbps',
+    '64': 'Up to 64 kbps',
+    smallest: 'Smallest',
+  },
+  formatLabel: 'Audio format',
+  formatCaption: "Best quality takes the best sound the site has and saves it as it is. Original keeps the site's file. Opus is the best sound for its size. M4A and MP3 play everywhere.",
+  formats: { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' },
+  mp3Label: 'MP3 bitrate',
+  mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
+  mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
+  /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
+  soundQuality: 'Sound quality',
+  format: 'Format',
+  mp3Bitrate: 'MP3 bitrate',
+  /** The lead of a Transfers row while the sound is being converted. */
+  makingMp3: 'Making MP3…',
+  makingOpus: 'Making the Opus file…',
+  /** The MP3 is set above what the site's sound has, so it only gets bigger. */
+  mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;

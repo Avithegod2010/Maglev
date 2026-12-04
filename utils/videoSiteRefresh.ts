@@ -1,6 +1,7 @@
 // Video sites: retry a refused download with fresh links. Pure helpers; the hook
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
 import type { DownloadSnapshot } from 'maglev-engine';
+import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
 import { isVideoSiteUrl, type VideoSiteInfo, type VideoSiteOption } from './videoSites.ts';
 
 /** One automatic try per download per hour. */
@@ -12,16 +13,50 @@ export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
  */
 export function qualityOfName(name: string): { height: number | null; audioOnly: boolean } {
   const n = (name ?? '').trim();
-  const audioOnly = /\.(m4a|aac|mp3|opus|ogg)$/i.test(n);
   const stem = n.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/ \(\d+\)$/, '');
   const m = /(?:^|\s)(\d{3,4})p$/.exec(stem);
+  // A .webm is the site's own sound kept as it is (Original) only when the name has no height: a picture file saved as
+  // "Title 720p.webm" is a video, and must be matched by its height, not handed a sound file.
+  const audioOnly = /\.(m4a|aac|mp3|opus|ogg|flac|wav)$/i.test(n) || (/\.webm$/i.test(n) && !m);
   return { height: !audioOnly && m ? Number(m[1]) : null, audioOnly };
 }
 
-/** The option with the same height (or the audio-only one) as the saved name, or null. */
-export function pickSameOption(info: VideoSiteInfo, name: string): VideoSiteOption | null {
+/** What the saved extension says about the sound: the codec it came from (null for MP3, which any source makes) and the format that writes it. */
+const EXT_SOUND: Record<string, { codec: AudioCodec | null; format: AudioFormatPref }> = {
+  opus: { codec: 'opus', format: 'opus' },
+  webm: { codec: 'opus', format: 'original' },
+  ogg: { codec: 'opus', format: 'original' },
+  flac: { codec: 'flac', format: 'original' },
+  wav: { codec: 'wav', format: 'original' },
+  m4a: { codec: 'aac', format: 'm4a' },
+  aac: { codec: 'aac', format: 'm4a' },
+  mp3: { codec: null, format: 'mp3' },
+};
+
+/** The sound source a saved audio name came from: the codec its extension fits, the one of the same size when `bytes` is given, else the highest bitrate. */
+function sourceOfName(sources: readonly AudioSource[], codec: AudioCodec | null, bytes: number | null | undefined): AudioSource | null {
+  const pool = codec ? sources.filter((s) => s.codec === codec) : [...sources];
+  const byRate = [...pool].sort((a, b) => (b.kbps ?? -1) - (a.kbps ?? -1));
+  return (bytes ? byRate.find((s) => s.estBytes === bytes) : undefined) ?? byRate[0] ?? null;
+}
+
+/**
+ * The option with the same height (or the audio-only one) as the saved name, or null. A sound saved from the sound
+ * ladder (.opus, .webm, .flac, a plain .m4a or .mp3 of a read that has sources) takes the source whose codec fits the
+ * extension, preferring the one of `bytes` when the caller knows the download's size. `stream` (whether the download
+ * was saved from a playlist) matters for an MP3 on a site that offers both a plain file and a playlist: only an
+ * explicit `false` takes the plain file, otherwise the playlist row an older build saved from is kept.
+ */
+export function pickSameOption(info: VideoSiteInfo, name: string, bytes?: number | null, stream?: boolean): VideoSiteOption | null {
   const q = qualityOfName(name);
-  if (q.audioOnly) return info.options.find((o) => o.ext === 'm4a' && o.height === null) ?? null;
+  if (q.audioOnly) {
+    const kind = EXT_SOUND[/\.([A-Za-z0-9]+)$/.exec((name ?? '').trim())?.[1].toLowerCase() ?? ''];
+    const legacy = info.options.find((o) => o.ext === 'm4a' && o.height === null) ?? null;
+    const keepPlaylist = kind?.format === 'mp3' && stream !== false && Boolean(legacy?.stream);
+    const source = kind && !keepPlaylist && info.audioSources?.length ? sourceOfName(info.audioSources, kind.codec, bytes) : null;
+    if (kind && source) return audioOptionFor(info, source, audioSaveOf(source, kind.format, 'variable'), 'Audio only');
+    return legacy;
+  }
   if (q.height !== null) return info.options.find((o) => o.height === q.height && o.ext !== 'm4a') ?? null;
   // No height in the name (Instagram): the one video without a height, if the page has exactly one.
   const plain = info.options.filter((o) => o.height === null && o.ext !== 'm4a');
