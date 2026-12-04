@@ -701,6 +701,8 @@ impl Downloads {
         let mut next = runs[ti].done;
         let mut window = Window(VecDeque::new(), VecDeque::new());
         let mut biggest_seen: u64 = 0;
+        // The estimates above only decide how many requests to open; this counts the real bytes of every body.
+        let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
         let started = Instant::now();
         let start_bytes = runs[ti].bytes;
@@ -722,10 +724,13 @@ impl Downloads {
                 }
                 let seg = items[next].clone();
                 let cx = c.ctx.clone();
+                let b = budget.clone();
+                let seq = next;
+                b.open(seq, seg.range.map(|(_, len)| len));
                 window.1.push_back(weight);
-                window.0.push_back(
-                    self.handle.spawn(async move { fetch::fetch_vec(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES).await }),
-                );
+                window.0.push_back(self.handle.spawn(async move {
+                    fetch::fetch_segment(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES, &b, seq).await
+                }));
                 next += 1;
             }
             let Some(front) = window.0.front_mut() else { break };
@@ -804,6 +809,9 @@ impl Downloads {
             }
             runs[ti].bytes += len;
             runs[ti].done += 1;
+            // Written: its memory goes back to the segments waiting behind it.
+            drop(data);
+            budget.release(idx);
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
