@@ -40,6 +40,12 @@ use serde_json::json;
 /// file format across versions, so a file from another version is never loaded, only compiled again.
 pub const ADBLOCK_VERSION: &str = "0.13.6";
 
+/// What else shapes an engine file besides the adblock version: the crate features that change how rules parse
+/// (`css-validation` turns procedural cosmetic rules into ones the engine keeps). Written next to the version, so a file
+/// compiled by a build with other features is compiled again rather than loaded. Bump the number whenever such a
+/// feature or parse option changes.
+pub const ENGINE_BUILD: &str = "b1 css-validation";
+
 /// The first bytes of Maglev's engine file, before the version line and adblock-rust's own bytes.
 /// Version 2: the engine holds cosmetic rules. A version 1 file (network rules only) is refused and the engine
 /// is compiled again from the stored texts.
@@ -163,19 +169,24 @@ pub fn load_resources(path: &str) -> Result<usize, FilterError> {
     Ok(n)
 }
 
-/// Maglev's engine file: magic, the adblock version line, then adblock-rust's own bytes (which carry their
+/// The line after the magic: the adblock version and [ENGINE_BUILD].
+fn header_line() -> String {
+    format!("{ADBLOCK_VERSION} {ENGINE_BUILD}")
+}
+
+/// Maglev's engine file: magic, the version line ([header_line]), then adblock-rust's own bytes (which carry their
 /// own format version and checksum).
 pub fn encode(engine: &Engine) -> Vec<u8> {
     let body = engine.serialize();
     let mut out = Vec::with_capacity(MAGIC.len() + 16 + body.len());
     out.extend_from_slice(MAGIC);
-    out.extend_from_slice(ADBLOCK_VERSION.as_bytes());
+    out.extend_from_slice(header_line().as_bytes());
     out.push(b'\n');
     out.extend_from_slice(&body);
     out
 }
 
-/// Reads an engine file back. Refuses another file, another adblock version, or a damaged body.
+/// Reads an engine file back. Refuses another file, another adblock version or build, or a damaged body.
 pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     let format = || {
         FilterError::new(
@@ -185,7 +196,7 @@ pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     };
     let rest = bytes.strip_prefix(MAGIC.as_slice()).ok_or_else(format)?;
     let nl = rest.iter().position(|&b| b == b'\n').ok_or_else(format)?;
-    if &rest[..nl] != ADBLOCK_VERSION.as_bytes() {
+    if rest[..nl] != *header_line().as_bytes() {
         return Err(format());
     }
     let mut engine = Engine::default();
@@ -349,9 +360,19 @@ pub fn redirect_with(engine: &Engine, url: &str, source: &str, kind: &str, metho
     let req = Request::new(url, source, kind, if method.is_empty() { "GET" } else { method }).ok()?;
     let r = engine.check_network_request(&req);
     if r.should_block() {
-        r.redirect
+        r.redirect.map(|u| as_javascript(&u))
     } else {
         None
+    }
+}
+
+/// uBO's `.js` redirect files are built with a mime type adblock-rust doesn't know, so a `+js(...)` rule can't run one
+/// as a scriptlet (scripts/build-filter-resources.js, `REDIRECT_JS_MIME`). adblock-rust hands such a body back as
+/// `application/octet-stream`; nothing else in the resources has that type, so it is served as the script it is.
+fn as_javascript(data_url: &str) -> String {
+    match data_url.strip_prefix("data:application/octet-stream;") {
+        Some(rest) => format!("data:application/javascript;{rest}"),
+        None => data_url.to_string(),
     }
 }
 
@@ -413,16 +434,46 @@ pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
     }
 }
 
+/// The notice every injected script starts with. uBO's scriptlets are GPL-3.0 and their files carry this header; the
+/// script a page gets is built from them, so it carries the header too, once per script rather than once per
+/// scriptlet (a page can get dozens). Brave's resources, the other source, are MPL-2.0.
+pub const SCRIPTLET_NOTICE: &str = "/*******************************************************************************
+
+    uBlock Origin - a comprehensive, efficient content blocker
+    Copyright (C) 2019-present Raymond Hill
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see {http://www.gnu.org/licenses/}.
+
+    Home: https://github.com/gorhill/uBlock
+
+    Also contains resources from https://github.com/brave/adblock-resources
+    under the Mozilla Public License 2.0.
+
+*/
+";
+
 /// adblock-rust's script is the scriptlets' helper functions, then each `+js(...)` call in its own try/catch, so one
 /// that throws doesn't stop the rest. It goes in one function: the helpers' names (`safeSelf`, `setConstant`, ...)
-/// stay off the page's `window`, where the page could find or replace them. uBO's scriptlets read a
-/// `scriptletGlobals` object that uBO's extension normally declares around them (logging and its own file origin);
-/// an empty one means "no logger, no extension files", which every scriptlet handles.
+/// stay off the page's `window`, where the page could find or replace them. Strict mode, as uBO's scriptlets are
+/// ES module code there: an assignment to an undeclared name throws instead of making a page global. uBO's
+/// scriptlets read a `scriptletGlobals` object that uBO's extension normally declares around them (logging and its own
+/// file origin); an empty one means "no logger, no extension files", which every scriptlet handles.
 fn wrap_scriptlets(script: &str) -> String {
     if script.trim().is_empty() {
         return String::new();
     }
-    format!("(function(){{\nconst scriptletGlobals = {{}};\n{script}\n}})();\n")
+    format!("{SCRIPTLET_NOTICE}(function(){{\n'use strict';\nconst scriptletGlobals = {{}};\n{script}\n}})();\n")
 }
 
 /// The cosmetic resources of one address against the engine in use.

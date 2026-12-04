@@ -214,9 +214,14 @@ check("uBO's scriptlets become adblock-rust resources, pinned file by file", () 
   const out = scriptletResources([
     e('safe-self.fn', 'function safeSelf() {}'),
     e('jsonpath.fn', 'class JSONPath {}'),
+    e('unused.fn', 'function unused() {}'),
+    e('json-prune.js', 'function jsonPrune() { new JSONPath(); }', { dependencies: ['jsonpath.fn'] }),
     e('set-constant.js', 'function setConstant(a, b) { safeSelf(); }', { aliases: ['set.js'], dependencies: ['safe-self.fn'] }),
     e('trusted-set-constant.js', 'function trustedSetConstant() {}', { requiresTrust: true }),
     e('prevent-clipboard-write.js', 'function preventClipboardWrite() {}', { requiresTrust: true }),
+    e('trusted-create-html.js', 'function trustedCreateHTML() { createHtml(); }', { requiresTrust: true, dependencies: ['create-html.fn'] }),
+    e('create-html.fn', 'function createHtml() {}'),
+    e('trusted-replace-node-text.js', 'function trustedReplaceNodeText() {}', { requiresTrust: true, aliases: ['rpnt.js'] }),
     e('remove-class.js', 'function removeClass() {}', { world: 'ISOLATED' }),
     e('talks-to-extension.js', 'function x() { vAPI.messaging.send(); }'),
     e('needs-it.js', 'function y() {}', { dependencies: ['talks-to-extension.js'] }),
@@ -231,12 +236,82 @@ check("uBO's scriptlets become adblock-rust resources, pinned file by file", () 
   assert.strictEqual(by['set-constant.js'].permission, undefined, 'an ordinary scriptlet needs no permission');
   assert.deepStrictEqual(by['safe-self.fn'].kind, { mime: 'fn/javascript' }, 'a helper is fn/javascript');
   assert.deepStrictEqual(by['jsonpath.fn'].kind, { mime: 'fn/javascript' }, 'a class helper is kept as it is');
-  assert.strictEqual(by['trusted-set-constant.js'].permission, 1);
-  assert.strictEqual(by['prevent-clipboard-write.js'].permission, 1, 'trust comes from requiresTrust, not the name');
-  assert.deepStrictEqual(out.trusted.sort(), ['prevent-clipboard-write.js', 'trusted-set-constant.js']);
+  assert.strictEqual(by['trusted-set-constant.js'].permission, 1, 'an allowlisted privileged scriptlet keeps the trusted bit');
+  assert.deepStrictEqual(out.trusted.sort(), ['trusted-set-constant.js']);
+  // Privileged scriptlets off the allowlist are not converted at all, whatever their name, and so are their aliases.
+  assert.deepStrictEqual(out.dropped, ['prevent-clipboard-write.js', 'trusted-create-html.js', 'trusted-replace-node-text.js']);
+  assert(out.refused.includes('rpnt.js'), 'a dropped scriptlet refuses its aliases too');
+  assert(!by['prevent-clipboard-write.js'] && !by['trusted-create-html.js'] && !by['trusted-replace-node-text.js']);
+  // A helper only a dropped scriptlet needs, or that nothing needs, is left out; one a kept scriptlet needs stays.
+  assert(!by['create-html.fn'] && !by['unused.fn'], 'unused helpers are left out');
+  assert.deepStrictEqual(out.unused.sort(), ['create-html.fn', 'unused.fn']);
+  // The real allowlist: nothing that writes markup, rewrites responses or evaluates strings.
+  const { TRUSTED_ALLOWED, lockChanges } = require('./build-filter-resources.js');
+  for (const n of TRUSTED_ALLOWED) {
+    assert(!/create-html|replace|edit|prune|set-attr|clipboard|override|suppress|prevent-fetch/.test(n), `${n} must not be on the allowlist`);
+  }
+  assert.deepStrictEqual(lockChanges('x', { a: '1', b: '2' }, { b: '3', c: '4' }), ['- x a 1', '~ x b 2 -> 3', '+ x c 4']);
   assert(by['remove-class.js'] && out.isolated.includes('remove-class.js'), "uBO's isolated-world scriptlets run in the page's world");
   assert.deepStrictEqual(out.skipped.map((s) => s.name).sort(), ['arrow.js', 'needs-it.js', 'needs-nothing-there.js', 'talks-to-extension.js']);
+  assert(by['jsonpath.fn'] && by['safe-self.fn'], 'helpers a kept scriptlet needs stay');
   assert(!by['arrow.js'] && !by['talks-to-extension.js'] && !by['needs-it.js'], 'skipped ones are not written');
+});
+
+check('the lock pins the redirect files, their index and Brave\'s file', () => {
+  const lock = JSON.parse(read('scripts/filter-resources.lock.json'));
+  assert(/^[0-9a-f]{64}$/.test(lock.ubo.redirectIndex), 'redirect-resources.js has a SHA-256');
+  const files = Object.entries(lock.ubo.redirects || {});
+  assert(files.length >= 30 && files.every(([, h]) => /^[0-9a-f]{64}$/.test(h)), 'each redirect file has a SHA-256');
+  assert(files.some(([f]) => f === 'noop.js') && files.some(([f]) => f === '1x1.gif'), 'the common ones are there');
+  assert(/^[0-9a-f]{64}$/.test(lock.brave.sha256), "Brave's resources.json has a SHA-256");
+  const script = read('scripts/build-filter-resources.js');
+  assert(/timeout: 60000/.test(script), 'the child Node has a time limit');
+  assert(/process\.env\.CI/.test(script), '--update-lock refuses to run in CI');
+});
+
+/**
+ * The resources to check: the built file when there is one (CI's MAGLEV_FILTER_RESOURCES, or the APK asset after a
+ * build), else a few resources shaped the same way.
+ */
+function builtOrFixtureResources() {
+  const asset = path.join(ROOT, `${ENGINE}/android/src/main/assets/filter-resources.json`);
+  const file = process.env.MAGLEV_FILTER_RESOURCES || (fs.existsSync(asset) ? asset : null);
+  if (file) return { from: file, list: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  const b64 = (t) => Buffer.from(t).toString('base64');
+  return {
+    from: 'fixture',
+    list: [
+      { name: 'safe-self.fn', aliases: [], kind: { mime: 'fn/javascript' }, content: b64('function safeSelf() { return { uboLog() {} }; }') },
+      { name: 'set-constant.js', aliases: [], kind: 'template', content: b64("function setConstant(a = '', b = '') { safeSelf().uboLog(scriptletGlobals, a, b); }"), dependencies: ['safe-self.fn'] },
+      { name: 'trusted-set-cookie.js', aliases: [], kind: 'template', content: b64('function trustedSetCookie(...args) { safeSelf(); }'), dependencies: ['safe-self.fn'], permission: 1 },
+    ],
+  };
+}
+
+check('the largest script a page can get parses: every scriptlet and helper in one wrapper', () => {
+  const rs = read('native/maglev-core/src/filters/mod.rs');
+  const notice = /pub const SCRIPTLET_NOTICE: &str = "([\s\S]*?)";/.exec(rs);
+  assert(notice, 'mod.rs has the licence notice');
+  assert(rs.includes(`format!("{SCRIPTLET_NOTICE}(function(){{\\n'use strict';\\nconst scriptletGlobals = {{}};\\n{script}\\n}})();\\n")`), 'the wrapper is the one this check rebuilds');
+  const vm = require('vm');
+  const { from, list } = builtOrFixtureResources();
+  const text = (r) => Buffer.from(r.content, 'base64').toString('utf8');
+  // adblock-rust's shape: each dependency's source once, then each call in its own try/catch.
+  const fns = list.filter((r) => r.kind === 'template' || (r.kind && r.kind.mime === 'fn/javascript'));
+  const calls = list.filter((r) => r.kind === 'template').map((r) => /^function\s+([^(){}\s]+)\s*\(/.exec(text(r)));
+  assert(fns.length >= 3 && calls.every(Boolean), `${from}: every scriptlet is a named function`);
+  const body = fns.map((r) => `${text(r)}\n`).join('') + calls.map((m) => `try {\n${m[1]}("a", "b", "c")\n} catch ( e ) { }\n`).join('');
+  const script = `${notice[1]}(function(){\n'use strict';\nconst scriptletGlobals = {};\n${body}\n})();\n`;
+  try {
+    new vm.Script(script, { filename: 'worst-case-scriptlets.js' });
+  } catch (e) {
+    throw new Error(`${from}: ${e.message}`);
+  }
+  console.log(`     ${from}: ${fns.length} functions, ${calls.length} calls, ${(script.length / 1024).toFixed(0)} KB`);
+  // Redirect files are not scriptlets: a `+js(...)` rule can't name one.
+  for (const r of list) {
+    if (r.kind && r.kind.mime === 'application/x-maglev-redirect-javascript') assert(!r.dependencies, `${r.name} is a plain redirect body`);
+  }
 });
 
 check('Kotlin unit tests exist for the pure files', () => {

@@ -5,7 +5,8 @@
  *                                        the filter lists, with licences (texts of the LGPL ones in assets/licenses)
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
- * Other Rust crates are left out: their licences cannot be read offline, and we do not guess.
+ * Other Rust crates are left out (except the two MPL-2.0 ones adblock's css-validation feature brings in, versions from
+ * Cargo.lock): their licences cannot be read offline, and we do not guess.
  * Run: node scripts/gen-licenses.js   (node_modules must be installed)
  */
 const fs = require('fs');
@@ -46,6 +47,16 @@ const core = fs.readFileSync(path.join(root, 'native/maglev-core/Cargo.toml'), '
 const adblock = (core.match(/^adblock = \{ version = "=([^"]+)"/m) || [])[1];
 if (!adblock) throw new Error('adblock is not pinned in native/maglev-core/Cargo.toml');
 rows.push({ name: 'adblock-rust', version: adblock, license: 'MPL-2.0', url: 'https://github.com/brave/adblock-rust' });
+// adblock's `css-validation` feature compiles Servo's CSS parser and selector matcher into the library (MPL-2.0, as each
+// crate declares). Their versions are the ones native/maglev-core/Cargo.lock resolves.
+const coreLock = fs.readFileSync(path.join(root, 'native/maglev-core/Cargo.lock'), 'utf8');
+const locked = (crate) => {
+  const v = (coreLock.match(new RegExp(`\\[\\[package\\]\\]\\nname = "${crate}"\\nversion = "([^"]+)"`)) || [])[1];
+  if (!v) throw new Error(`${crate} is not in native/maglev-core/Cargo.lock`);
+  return v;
+};
+rows.push({ name: 'cssparser', version: locked('cssparser'), license: 'MPL-2.0', url: 'https://github.com/servo/rust-cssparser' });
+rows.push({ name: 'selectors', version: locked('selectors'), license: 'MPL-2.0', url: 'https://github.com/servo/stylo' });
 rows.push({ name: 'EasyList and EasyPrivacy', version: 'daily', license: 'GPL-3.0-or-later', url: 'https://easylist.to/' });
 rows.push({ name: "uBlock Origin's filter lists", version: 'daily', license: 'GPL-3.0', url: 'https://github.com/uBlockOrigin/uAssets' });
 // The redirect resources and scriptlets the APK carries (scripts/build-filter-resources.js, pinned in

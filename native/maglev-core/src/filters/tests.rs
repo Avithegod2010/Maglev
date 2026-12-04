@@ -227,6 +227,13 @@ fn file_round_trip_keeps_rules_and_refuses_other_files() {
     let at = MAGIC.len();
     other[at] = b'9';
     assert_eq!(decode(&other).err().map(|e| e.code), Some("FILTERS_FORMAT"));
+    // Same adblock version from a build with other features (an engine compiled before css-validation): never loaded.
+    let old_build = [MAGIC.as_slice(), ADBLOCK_VERSION.as_bytes(), b"\n", &bytes[MAGIC.len() + header_line().len() + 1..]].concat();
+    assert_eq!(decode(&old_build).err().map(|e| e.code), Some("FILTERS_FORMAT"));
+    let mut bumped = bytes.clone();
+    let tag = MAGIC.len() + ADBLOCK_VERSION.len() + 2;
+    bumped[tag] = b'0';
+    assert_eq!(decode(&bumped).err().map(|e| e.code), Some("FILTERS_FORMAT"));
     // Cut short or damaged: adblock-rust's checksum refuses it.
     assert!(decode(&bytes[..bytes.len() / 2]).is_err());
     let mut flipped = bytes.clone();
@@ -599,6 +606,24 @@ fn an_unprivileged_scriptlet_runs_from_any_list() {
     assert!(cosmetic_with(&none, "https://example.com/").script.is_empty());
 }
 
+/// A uBO `.js` redirect file as scripts/build-filter-resources.js writes it: a mime type adblock-rust doesn't know.
+fn redirect_js(name: &str, body: &str) -> Resource {
+    Resource {
+        kind: adblock::resources::ResourceType::Mime("application/x-maglev-redirect-javascript".into()),
+        ..js(name, body)
+    }
+}
+
+#[test]
+fn a_redirect_file_answers_redirects_as_javascript_but_never_runs_as_a_scriptlet() {
+    let text = "||r.example/x.js$script,redirect=noop.js\nexample.com##+js(noop.js)\nexample.com##+js(noop)\n";
+    let mut e = compile_texts_trusted(&[("ubo-filters", text, "standard")], &["ubo-filters"]);
+    e.use_resources([redirect_js("noop.js", "window.__noop = 1;")]);
+    let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET").expect("a redirect");
+    assert!(got.starts_with("data:application/javascript;base64,"), "{got}");
+    assert!(cosmetic_with(&e, "https://example.com/").script.is_empty(), "a redirect file is not a scriptlet");
+}
+
 #[test]
 fn redirect_rules_answer_with_the_resource_as_a_data_url() {
     let mut e = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
@@ -710,7 +735,8 @@ fn a_ubo_scriptlet_is_called_with_its_arguments_after_its_helpers() {
     assert!(s.contains("function setConstant(") && s.contains("function safeSelf("), "{s}");
     // The helper is declared before the call, and both sit inside one function with `scriptletGlobals` declared.
     assert!(s.find("function safeSelf(").unwrap() < s.find(r#"setConstant("foo""#).unwrap());
-    assert!(s.starts_with("(function(){\nconst scriptletGlobals = {};\n"), "{s}");
+    assert!(s.starts_with(SCRIPTLET_NOTICE), "the GPL notice comes first: {s}");
+    assert!(s[SCRIPTLET_NOTICE.len()..].starts_with("(function(){\n'use strict';\nconst scriptletGlobals = {};\n"), "{s}");
     assert!(s.trim_end().ends_with("})();"), "{s}");
     assert!(s.contains("try {"), "each call in its own try: {s}");
 
@@ -764,10 +790,12 @@ fn a_scriptlet_never_answers_a_redirect() {
 }
 
 /// The resources the APK carries (`node scripts/build-filter-resources.js <file>`): every one loads, and uBO's real
-/// scriptlets come out as calls. CI sets `MAGLEV_FILTER_RESOURCES` to the built file; without it the test passes.
+/// scriptlets come out as calls. CI sets `MAGLEV_FILTER_RESOURCES` to the built file and the test fails there without
+/// it; on a machine without CI set and without the file it passes.
 #[test]
 fn bundled_resources_load_and_run_ubo_scriptlets() {
     let Ok(path) = std::env::var("MAGLEV_FILTER_RESOURCES") else {
+        assert!(std::env::var_os("CI").is_none(), "CI must set MAGLEV_FILTER_RESOURCES to the built resources");
         return;
     };
     let list: Vec<Resource> =
@@ -788,6 +816,33 @@ fn bundled_resources_load_and_run_ubo_scriptlets() {
     assert!(s.contains("function safeSelf("), "its helper");
     assert!(!s.contains(r#"trustedSetConstant("bar""#), "a trusted scriptlet from an untrusted list");
     let mut ours = compile_texts_trusted(&[("ubo-filters", text, "standard")], &["ubo-filters"]);
-    ours.use_resources(list);
+    ours.use_resources(list.iter().cloned());
     assert!(cosmetic_with(&ours, "https://example.com/").script.contains(r#"trustedSetConstant("bar", "1")"#));
+
+    // Privileged scriptlets off the reviewed allowlist are not in the build, so even uBO's own trusted lists inject
+    // nothing for them: markup, response rewriting, attribute setting, the clipboard notice.
+    for (rule, absent) in [
+        ("+js(trusted-create-html, body, <img src=x onerror=alert(1)>)", "trustedCreateHTML"),
+        ("+js(trusted-replace-xhr-response, /ads/, '', /api/)", "trustedReplaceXhrResponse"),
+        ("+js(trusted-replace-fetch-response, /ads/, '', /api/)", "replaceFetchResponseFn"),
+        ("+js(trusted-rpnt, script, /a/, b)", "replaceNodeText"),
+        ("+js(trusted-json-edit, x)", "jsonEdit"),
+        ("+js(trusted-prune-inbound-object, a, b)", "trustedPruneInboundObject"),
+        ("+js(trusted-set-attr, iframe, srcdoc, <script>1</script>)", "trustedSetAttr"),
+        ("+js(prevent-clipboard-write, x, domAlert, <b>hi</b>)", "preventClipboardWrite"),
+    ] {
+        let text = format!("dropped.example##{rule}\n");
+        let mut e = compile_texts_trusted(&[("ubo-filters", &text, "standard")], &["ubo-filters"]);
+        e.use_resources(list.iter().cloned());
+        let s = cosmetic_with(&e, "https://dropped.example/").script;
+        assert!(s.is_empty(), "{rule} injected {} bytes: {absent}", s.len());
+    }
+
+    // A redirect file is still a redirect body, and is not a scriptlet.
+    let text = "||r.example/x.js$script,redirect=googlesyndication_adsbygoogle.js\nexample.com##+js(noop.js)\n";
+    let mut e = compile_texts_trusted(&[("ubo-filters", text, "standard")], &["ubo-filters"]);
+    e.use_resources(list);
+    let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET").expect("a redirect");
+    assert!(got.starts_with("data:application/javascript;base64,"), "{got}");
+    assert!(cosmetic_with(&e, "https://example.com/").script.is_empty());
 }
