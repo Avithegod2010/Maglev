@@ -10,6 +10,10 @@ export interface SubtitleQuery {
   episode?: number;
   absoluteEpisode?: number;
   episodeConfidence: 'sure' | 'guess' | 'none';
+  /** Optional IMDb id (numeric or tt-prefixed) when known. */
+  imdbId?: string;
+  /** Optional TMDB numeric id when known. */
+  tmdbId?: number;
   languages: string[]; // in priority order
 }
 export interface SubtitleCandidate {

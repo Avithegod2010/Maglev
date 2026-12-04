@@ -8,10 +8,13 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { useSubtitleSettings } from '../../components/subtitles-settings/useSubtitleSettings';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists/store';
-import { SUBTITLE_PROVIDERS } from '../../utils/subtitles/providers';
+import { SUBTITLE_PROVIDERS, providerEnabled } from '../../utils/subtitles/providers';
+import { useOpenSubtitlesPrefs } from '../../utils/subtitles/opensubtitlesApp';
+import { openSubtitlesStatus } from '../../utils/subtitles/opensubtitlesPrefs';
+import { openSubtitlesProvider } from '../../utils/subtitles/providers/opensubtitles';
 import { AUTO_NEW_VIDEOS_SUBTITLE, HEARING_OPTIONS, PRIVACY_LINE, SAF_UNAVAILABLE, SETTINGS_SWITCH_SUBTITLE, SETTINGS_TITLE } from '../../utils/subtitles/copy';
 import { useSubtitleConsent } from '../../components/subtitles/useSubtitleConsent';
-import { hasOpenSubtitlesKey, languagesValue, sourceRows, sourcesValue } from '../../utils/subtitleSettings';
+import { languagesValue, sourceRows, sourcesValue } from '../../utils/subtitleSettings';
 import { subtitleSettingsCopy as copy } from '../../constants/copy';
 
 const HEARING = (Object.keys(HEARING_OPTIONS) as (keyof typeof HEARING_OPTIONS)[]).map((value) => ({ value, label: HEARING_OPTIONS[value] }));
@@ -19,9 +22,18 @@ const HEARING = (Object.keys(HEARING_OPTIONS) as (keyof typeof HEARING_OPTIONS)[
 export default function SubtitlesSettings() {
   const router = useRouter();
   const [sub, patch] = useSubtitleSettings();
+  const osPrefs = useOpenSubtitlesPrefs();
   const consent = useSubtitleConsent();
   const listsVersion = useListsVersion();
-  const sources = React.useMemo(() => sourcesValue(sourceRows(SUBTITLE_PROVIDERS, sub, listSubtitleEntries())), [sub, listsVersion]);
+  const sources = React.useMemo(
+    () => sourcesValue(sourceRows(SUBTITLE_PROVIDERS, sub, listSubtitleEntries(), osPrefs.hasKey)),
+    [sub, listsVersion, osPrefs.hasKey],
+  );
+  const osStatus = openSubtitlesStatus(
+    osPrefs,
+    providerEnabled(openSubtitlesProvider, sub, listSubtitleEntries()),
+    Date.now(),
+  );
   const off = !sub.enabled;
 
   return (
@@ -75,15 +87,15 @@ export default function SubtitlesSettings() {
           <SectionHeader title="Where from" />
           <Card>
             <ListRow icon="network" title={copy.sources.title} value={sources} disabled={off} onPress={() => router.push('/settings/subtitle-sources' as never)} />
-            {hasOpenSubtitlesKey() ? (
+            <FocusAnchor anchorKey={rowKey('OpenSubtitles')}>
               <ListRow
                 icon="lock"
-                title={copy.account.title}
-                subtitle={copy.account.subtitle}
+                title={osStatus.title}
+                subtitle={osStatus.line}
                 disabled={off}
                 onPress={() => router.push('/settings/opensubtitles' as never)}
               />
-            ) : null}
+            </FocusAnchor>
           </Card>
         </View>
       </View>

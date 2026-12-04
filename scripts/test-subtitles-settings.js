@@ -28,13 +28,13 @@ function check(name, cond, extra) {
 
   console.log('[page]');
   const page = read('app/settings/subtitles.tsx');
-  check('the three screens exist and are registered in the layout', ['subtitles', 'subtitle-languages', 'subtitle-sources'].every((n) => exists(`app/settings/${n}.tsx`) && read('app/_layout.tsx').includes(`name="settings/${n}"`)));
+  check('the subtitle settings screens exist and are registered in the layout', ['subtitles', 'subtitle-languages', 'subtitle-sources', 'opensubtitles'].every((n) => exists(`app/settings/${n}.tsx`) && read('app/_layout.tsx').includes(`name="settings/${n}"`)));
   check('master switch "Subtitles" with its subtitle', copy.SETTINGS_TITLE === 'Subtitles' && copy.SETTINGS_SWITCH_SUBTITLE === 'Show Find subtitles on videos' && /SETTINGS_SWITCH_SUBTITLE/.test(page) && /patch\(\{ enabled \}\)/.test(page));
   check('rows in order: switch, Languages, Hearing impaired, Sources, privacy line', (() => { const p = ['patch({ enabled })', 'copy.languages.title', 'copy.hearing.title', 'copy.sources.title', '<Caption>{PRIVACY_LINE}'].map((x) => page.indexOf(x)); return p.every((x, i) => x > 0 && (i === 0 || x > p[i - 1])); })());
   check('hearing options are Show both / Prefer / Avoid', eq(Object.values(copy.HEARING_OPTIONS), ['Show both', 'Prefer', 'Avoid']) && /hearingImpaired/.test(page));
   check('with the master switch off the other rows stay visible but are disabled', /const off = !sub\.enabled/.test(page) && /pointerEvents=\{off \? 'none' : 'auto'\}/.test(page) && /opacity: 0\.45/.test(page) && (page.match(/disabled=\{off\}/g) || []).length >= 2);
   check('the privacy line is the exact text', copy.PRIVACY_LINE === "Looking up subtitles sends the video's file name and a fingerprint of the file to the source you use. Nothing is sent until you tap Find subtitles.");
-  check('the OpenSubtitles row is gated by hasOpenSubtitlesKey, which is false without a build key', /hasOpenSubtitlesKey\(\) \? \(/.test(page) && S.hasOpenSubtitlesKey() === false);
+  check('the OpenSubtitles row is always visible under Where from and opens /settings/opensubtitles', /openSubtitlesStatus\(/.test(page) && /osStatus\.title/.test(page) && /opensubtitles/.test(page));
   check('settings are UI only: written through updateSettings({subtitles}), never toNativeConfig', /subtitles: \{ \.\.\.prev\.subtitles/.test(read('components/subtitles-settings/useSubtitleSettings.ts')) && !/subtitle/i.test(read('modules/maglev-engine/src/toNativeConfig.ts')));
   const tab = read('app/(tabs)/settings.tsx');
   check('the Settings tab lists Subtitles under Finding things', /findRows: RowSpec\[\][\s\S]*title: 'Subtitles'[^}]*route: 'subtitles'[\s\S]*?\];/.test(tab) && /icon: 'subtitles'/.test(tab));

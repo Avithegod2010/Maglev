@@ -110,6 +110,7 @@ test-update|updates|Updater: tag parsing, asset choice per ABI, the state machin
 test-update-native|updates,engine|Updater Kotlin, manifest and plugin keep their safety rules.
 test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trackers, ad list.
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
+test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
 test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
