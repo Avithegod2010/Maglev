@@ -1550,6 +1550,17 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             router.push('/settings/browser');
           }}
         />
+        {/* Opened on top of the tabs, the browser has no tab bar to leave by; in the Browser tab another tab does it. */}
+        {inTab ? null : (
+          <ListRow
+            icon="close"
+            title={pageMenuCopy.closeBrowser}
+            onPress={() => {
+              setMenuOpen(false);
+              leave();
+            }}
+          />
+        )}
       </Sheet>
 
       <SiteSettingsSheet
