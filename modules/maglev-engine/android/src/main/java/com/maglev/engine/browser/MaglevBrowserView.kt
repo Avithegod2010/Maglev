@@ -276,6 +276,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         webView = createWebView()
         refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         liveViews.add(this)
+        CnameUncloak.init(context)
     }
 
     // region Props and commands (called on the main thread)
@@ -2114,7 +2115,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Every subresource, the site's own included: first-party rules are part of the lists.
             if (!filtersOn) return null
             val type = RequestType.guess(false, headers, url)
-            if (FilterStore.check(url, source, type, method) != 1) return null
+            if (FilterStore.check(url, source, type, method) != 1) {
+                // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
+                if (CnameUncloak.eligible(host, page)) {
+                    for (target in CnameUncloak.targetsFor(host)) {
+                        val swapped = CnameUncloak.swapHost(url, target) ?: continue
+                        if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                    }
+                }
+                return null
+            }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
             return RedirectResponse.responseFor(url, source, type, method) ?: failedLoad(headers)
         }
