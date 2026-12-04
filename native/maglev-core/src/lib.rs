@@ -17,6 +17,7 @@ pub mod filters;
 pub mod http_dl;
 pub mod meta;
 pub mod mp3;
+pub mod peer_diag;
 pub mod ogg_opus;
 pub mod priority;
 pub mod readiness;

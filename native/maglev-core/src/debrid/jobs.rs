@@ -1456,6 +1456,18 @@ impl DebridJobs {
         self.inner.lock().jobs.values().any(|j| j.infohash == hash.to_ascii_lowercase() && !j.phase.is_over())
     }
 
+    /// True when a job still fetches this torrent itself: not over, and not `cancelling`. A job that handed the
+    /// torrent to the torrent engine is `cancelling` until its copy is off the service; the torrent is the
+    /// engine's from the hand-over on, so it doesn't count here.
+    pub fn owns_hash(&self, hash: &str) -> bool {
+        let hash = hash.to_ascii_lowercase();
+        self.inner
+            .lock()
+            .jobs
+            .values()
+            .any(|j| j.infohash == hash && !j.phase.is_over() && j.phase != Phase::Cancelling)
+    }
+
     // ---- what the app sees -----------------------------------------------------------------------------------
 
     /// `debridJobs` of the snapshot. Reading it marks the screen as watched, so the poller speeds up for a while.

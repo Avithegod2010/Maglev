@@ -64,8 +64,10 @@ export function SegmentedControl<T extends string>({
         );
         if (!o.trailing) return <React.Fragment key={o.value}>{main}</React.Fragment>;
         // The segment's background sits on a wrapper so the label and the chevron read as one selected shape.
+        // collapsable={false} keeps Android from flattening the wrapper while it draws nothing: re-creating it on
+        // selection could drop its corner radius, so the selected Debrid side showed square corners.
         return (
-          <View key={o.value} style={[styles.seg, active && styles.active]}>
+          <View key={o.value} collapsable={false} style={[styles.seg, active && styles.active]}>
             {main}
             <PressableScale
               onPress={o.trailing.onPress}
@@ -96,7 +98,7 @@ const makeStyles = (c: ThemeColors) =>
       borderWidth: 1,
       borderColor: c.border,
     },
-    seg: { flex: 1, flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm + 1 },
+    seg: { flex: 1, flexDirection: 'row', alignItems: 'center', borderRadius: radius.sm + 1, overflow: 'hidden', backgroundColor: 'transparent' },
     segOuter: { flex: 1 },
     mainOuter: { flex: 1, alignSelf: 'stretch' },
     trailingOuter: { width: touch.min, alignSelf: 'stretch' },

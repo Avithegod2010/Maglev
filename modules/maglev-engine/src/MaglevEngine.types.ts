@@ -17,10 +17,11 @@ export * from './MaglevSettings.types.ts';
  * Why a torrent is stopped by its own condition. While set the engine keeps
  * the torrent paused; `paused_by` carries the same tag unless the user paused it first.
  */
-export type HealthTag = 'files_missing' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTag = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 
 export const HEALTH_TAGS: readonly HealthTag[] = [
   'files_missing',
+  'files_foreign',
   'files_changed',
   'storage_full',
   'storage_unavailable',
@@ -439,8 +440,10 @@ export interface Snapshot {
   upLimitBps: number;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
-  /** Why the torrent is stopped by its own condition. Null when healthy. */
+  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing` and `files_foreign` mean it needs your choice. */
   health: HealthTag | null;
+  /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
+  oldFolder?: string | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -626,8 +629,10 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
-  /** Parts setting (1 to 16): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
+  /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
+  streamChunks?: number;
 }
 
 export type NotificationActionName = 'pause_all' | 'resume_all' | 'shutdown';
@@ -903,7 +908,7 @@ export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
-  /** 1 to 16 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -937,6 +942,8 @@ export interface DownloadOptions {
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
    */
   parts?: { video: { url: string; size?: number }; audio: { url: string; size?: number } };
+  /** 1 to 12 chunks of a stream (or of a joined pair) fetched at once. Left out, the engine uses the Video stream chunks setting Kotlin was last given (6 before the first push). */
+  streamChunks?: number;
   /**
    * `refreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted and it
    * downloads from 0 on the new link, whatever file it points at.
@@ -1095,7 +1102,11 @@ export interface MaglevEngineApi {
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;
   /** The pending `resolveMetadata` then returns CANCELLED. */
   cancelResolve(infoHash: string): Promise<EngineResult>;
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string }>>;
+  /**
+   * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
+   * or created, and the torrent waits in Needs your choice.
+   */
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1177,12 +1188,17 @@ export interface MaglevEngineApi {
   pickDownloadFolder(): Promise<PickFolderResult>;
   /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
   useDefaultDownloadFolder(): Promise<void>;
-  /** Same picker, but the choice does not become the default download folder (used by Move). */
-  pickFolder(): Promise<PickFolderResult>;
+  /**
+   * Same picker, but the choice does not become the default download folder (Move, Pick a folder). `initialPath` opens
+   * the picker at that folder (Pick a folder starts at the torrent's own folder); the person can still choose another one.
+   */
+  pickFolder(initialPath?: string | null): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;
   openFile(id: string, fileIndex: number): Promise<EngineResult>;
   shareFile(id: string, fileIndex: number): Promise<EngineResult>;
   openFolder(id: string): Promise<EngineResult>;
+  /** Opens the folder a "Pick a folder" answer left the torrent's old files in (`oldFolder`). NOT_FOUND when it is gone. */
+  openOldFolder(id: string): Promise<EngineResult>;
   /** Opens a link download's folder in any state (downloading, paused, finished). Same result as `openFolder`. NOT_FOUND when the id or folder is unknown or no file manager can open it. */
   openDownloadFolder(id: string): Promise<EngineResult>;
   // Scheduler and feeds

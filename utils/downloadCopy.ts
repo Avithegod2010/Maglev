@@ -627,6 +627,12 @@ export const whyCopy = {
   waitingTitle: 'Why it stopped',
   torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
   torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
+  /** Peers are known but none has answered yet. */
+  torrentNoneReached: (found: number) =>
+    `Maglev found ${found.toLocaleString('en-US')} ${found === 1 ? 'peer' : 'peers'} but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.`,
+  /** Peers are connected but none has sent anything yet. */
+  torrentConnectedNoData: (n: number) =>
+    `Connected to ${n} ${n === 1 ? 'peer' : 'peers'}, waiting for one to send data. Peers often make a newcomer wait a little.`,
   torrentWaiting: (quiet: string) => `No data for ${quiet}. The peers it had stopped sending. Maglev keeps looking.`,
   stopsWaiting: (limit: string) => ` After ${limit} with no one sharing, it stops waiting.`,
   /** A torrent that has no file list yet. */
@@ -704,6 +710,12 @@ export interface TorrentWhyInput {
   peerTimeoutMins: number;
 }
 
+/** After a minute with nobody reached, "connecting to them" is no longer the honest sentence. */
+const NONE_REACHED_AFTER_MS = 60_000;
+function quietLong(ms: number): boolean {
+  return ms >= NONE_REACHED_AFTER_MS;
+}
+
 /** The torrent page's block. */
 export function torrentWhy(i: TorrentWhyInput): WhyModel {
   const L = whyCopy.labels;
@@ -717,7 +729,14 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
     return {
       kind: 'connecting',
       title: whyCopy.connectingTitle,
-      sentence: i.peersTotal === 0 ? whyCopy.torrentNoPeers : whyCopy.torrentConnecting,
+      sentence:
+        i.peersTotal === 0
+          ? whyCopy.torrentNoPeers
+          : i.peersConnected > 0
+            ? whyCopy.torrentConnectedNoData(i.peersConnected)
+            : i.peersTotal != null && quietLong(i.quietMs)
+              ? whyCopy.torrentNoneReached(i.peersTotal)
+              : whyCopy.torrentConnecting,
       stats,
       askTrackers: true,
     };

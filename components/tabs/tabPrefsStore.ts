@@ -1,9 +1,11 @@
 /** Tab prefs, persisted in the kv store (UI only: never sent to the engine) and read through a hook. */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from '../../utils/prefs/kv.ts';
-import { defaultTabPrefs, normalizeTabPrefs, type TabPrefs } from './tabPrefs.ts';
+import { defaultTabPrefs, migrateTabPrefs, normalizeTabPrefs, type TabPrefs } from './tabPrefs.ts';
 
 const KEY = 'maglev.tabs.prefs.v1';
+/** Set once the Browser-tab step has run (or was not needed), so a Browser the user hides later stays hidden. */
+const MIGRATED_KEY = 'maglev.tabs.browserShown.v1';
 
 let cache: TabPrefs | null = null;
 const listeners = new Set<() => void>();
@@ -17,7 +19,19 @@ export function getTabPrefs(): TabPrefs {
   } catch {
     // Unreadable: use defaults for this session.
   }
-  cache = parsed ? normalizeTabPrefs(parsed) : defaultTabPrefs();
+  try {
+    const migrated = kvGet(MIGRATED_KEY) === '1';
+    if (parsed && !migrated) {
+      cache = migrateTabPrefs(normalizeTabPrefs(parsed));
+      kvSet(KEY, JSON.stringify(cache));
+    } else {
+      cache = parsed ? normalizeTabPrefs(parsed) : defaultTabPrefs();
+    }
+    // A new install starts with Browser on already; saved prefs just got it. Either way it never runs again.
+    if (!migrated) kvSet(MIGRATED_KEY, '1');
+  } catch {
+    cache ??= parsed ? normalizeTabPrefs(parsed) : defaultTabPrefs();
+  }
   return cache;
 }
 
@@ -26,6 +40,7 @@ export function setTabPrefs(next: TabPrefs | ((prev: TabPrefs) => TabPrefs)): vo
   cache = value;
   try {
     kvSet(KEY, JSON.stringify(value));
+    kvSet(MIGRATED_KEY, '1');
   } catch {
     // Kept in memory only.
   }

@@ -186,7 +186,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'peersConnected'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -270,6 +270,17 @@ function line(lead: string, tone: StatusTone, pct: number | null, value?: string
 const CONNECTING_TEXT = 'Connecting to peers';
 const WAITING_TEXT = 'Waiting for peers';
 
+/**
+ * The connecting line. "Found" counts every address ever heard of, most of which may never answer, so the line says how
+ * many of them were reached. Once some are connected and still nothing arrives, it says that instead.
+ */
+export function connectingLead(t: Pick<TorrentTelemetry, 'peersTotal'> & { peersConnected?: number }): string {
+  const live = t.peersConnected ?? 0;
+  if (live > 0) return `Connected to ${live.toLocaleString('en-US')} ${live === 1 ? 'peer' : 'peers'}, waiting for data`;
+  if (t.peersTotal != null && t.peersTotal > 0) return `${CONNECTING_TEXT} · 0 of ${t.peersTotal.toLocaleString('en-US')} reachable`;
+  return CONNECTING_TEXT;
+}
+
 /** What a downloading torrent is doing, for the card and the page: data flowing, connecting, waiting, or neither yet. */
 export type TorrentSituation = 'flowing' | 'connecting' | 'waiting' | 'quiet';
 
@@ -301,10 +312,7 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (!t.lastKnown && ctx.blocks?.some((b) => b.tag === 'offline')) return held(reasonFor('offline')!.short, 'muted');
       const situation = torrentSituation(t, opts, ctx);
       const flowing = situation === 'flowing';
-      if (situation === 'connecting') {
-        const lead = t.peersTotal != null && t.peersTotal > 0 ? `${CONNECTING_TEXT} · ${t.peersTotal} found` : CONNECTING_TEXT;
-        return line(lead, 'muted', null, right.value, right.slot, right.full);
-      }
+      if (situation === 'connecting') return line(connectingLead(t), 'muted', null, right.value, right.slot, right.full);
       if (situation === 'waiting') return line(WAITING_TEXT, 'muted', startedPct(t), right.value, right.slot, right.full);
       const hasEta = !t.lastKnown && t.etaSeconds >= 0 && etaLabel !== '—';
       const pct = hasEta || flowing ? wholePercent(t) : startedPct(t);
@@ -326,7 +334,7 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (t.pausedBy === 'seed_limit') return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
       // A finished torrent never reads 99%. "Done · {reason}", no percent, the size on the right.
       if (t.pausedBy !== 'storage_full' && isFinished(t)) {
-        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' ? t.health : null;
+        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' || t.health === 'files_foreign' ? t.health : null;
         return line(`Done · ${pausedReason(fileTag ?? t.pausedBy, ctx)}`, 'muted', null, total, 'size');
       }
       // Storage full: the card's button ("Free up space") is the way out.
@@ -397,18 +405,24 @@ export function resumeAnywayLabel(pausedBy: string | null | undefined): string {
 /** Holds with no Resume: the rule would pause the torrent again at once. */
 const GOVERNANCE_HOLDS: ReadonlySet<string> = new Set(['wifi_only', 'vpn_required', 'network_unvalidated', 'seed_metered']);
 
-export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting';
+export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose';
 export interface TorrentCardAction {
-  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings';
+  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder';
   label: string;
   kind: TorrentCardActionKind;
   /** The settings screen a `setting` action opens. */
   route?: string;
 }
 
-/** True when a file health tag holds the torrent (`files_changed` or `files_missing`). Resume is not offered; Recheck on the page is. */
+/** True when a file health tag holds the torrent (`files_changed`, `files_missing` or `files_foreign`). Resume is not offered; the torrent's page is where it is fixed. */
 export function isHeldByFiles(t: { pausedBy?: string | null; health?: string | null }): boolean {
-  const tags = ['files_changed', 'files_missing'];
+  const tags = ['files_changed', 'files_missing', 'files_foreign'];
+  return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
+}
+
+/** True when the torrent waits for the user to choose what to do with its folder (Needs your choice). */
+export function needsChoice(t: { pausedBy?: string | null; health?: string | null }): boolean {
+  const tags = ['files_missing', 'files_foreign'];
   return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
 }
 
@@ -420,14 +434,16 @@ export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'
       return { icon: 'pause', label: 'Pause', kind: 'pause' };
     case 'PAUSED': {
       const by = t.pausedBy;
-      // A file health tag needs Recheck, never Resume, even when the user paused it first.
+      // Deleted files, or files from an earlier install: the button opens the torrent's page, where the choice is.
+      if (needsChoice(t)) return { icon: 'folder', label: 'Choose folder', kind: 'choose' };
+      // Changed files need Recheck on the page, never Resume, even when the user paused it first.
       if (isHeldByFiles(t)) return null;
       if (by === 'no_peers') return { icon: 'retry', label: 'Keep trying', kind: 'keepTrying' };
       // Finished by the seed limit: the button opens the file. Seed again lives in the detail screen.
       if (by === 'seed_limit') return { icon: 'external', label: 'Open', kind: 'open' };
       // Storage full: the card's button opens the list of finished downloads to remove.
       if (by === 'storage_full') return { icon: 'trash', label: 'Free up space', kind: 'freeSpace' };
-      if (by === 'files_missing' || by === 'files_changed' || by === 'storage_unavailable') return null;
+      if (by === 'files_changed' || by === 'storage_unavailable') return null;
       if (canResumeAnyway(by, ctx)) return { icon: 'play', label: resumeAnywayLabel(by), kind: 'resumeAnyway' };
       // Android stopped the app in the background: a plain Resume starts it again.
       if (by === 'fgs_timeout') return { icon: 'play', label: 'Resume', kind: 'resume' };

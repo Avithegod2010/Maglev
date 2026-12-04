@@ -81,7 +81,7 @@ export interface BandwidthSettings {
   uploadPreset: SpeedPreset;
   maxActiveDownloads: number;
   maxActiveUploads: number;
-  maxConnectionsPerTorrent: number; // default 40
+  maxConnectionsPerTorrent: number; // default 60 (40 before schema 4)
   globalPeerCeiling: number;
   seedingRatioLimit: SeedingRatioLimit;
   seedingDurationLimitSeconds: SeedingDurationLimit;
@@ -183,7 +183,7 @@ export interface DownloadFolder {
 }
 
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const SETTINGS_SCHEMA_VERSION = 4;
 
 export interface MaglevSettings {
   /** True once the first-run onboarding has been completed. */
@@ -239,7 +239,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     uploadPreset: 'UNLIMITED',
     maxActiveDownloads: 3,
     maxActiveUploads: 3,
-    maxConnectionsPerTorrent: 40,
+    maxConnectionsPerTorrent: 60,
     globalPeerCeiling: 200,
     seedingRatioLimit: 1.5,
     seedingDurationLimitSeconds: 21600, // 6 hours

@@ -5,7 +5,7 @@
 //! unit tested on its own.
 //!
 //! Vocabulary for `paused_by`: `"user"`, `"seed_limit"`, or any other string, which is treated as a governance tag
-//! (`"wifi_only"`, `"battery"`, `"charging_only"`). The health tags (`"files_missing"`, `"files_changed"`,
+//! (`"wifi_only"`, `"battery"`, `"charging_only"`). The health tags (`"files_missing"`, `"files_foreign"`, `"files_changed"`,
 //! `"storage_full"`, `"storage_unavailable"`, `"no_peers"`) are governance tags too, set by a torrent's own `health`
 //! field.
 
@@ -52,8 +52,12 @@ pub const HEALTH_FILES_CHANGED: &str = "files_changed";
 pub const HEALTH_STORAGE_FULL: &str = "storage_full";
 pub const HEALTH_STORAGE_UNAVAILABLE: &str = "storage_unavailable";
 pub const HEALTH_NO_PEERS: &str = "no_peers";
-pub const HEALTH_TAGS: [&str; 5] = [
+/// The torrent's folder holds its files from an earlier install, which this install can't open for writing
+/// (Android 11+). The torrent waits for the user's choice and is never added to the session meanwhile.
+pub const HEALTH_FILES_FOREIGN: &str = "files_foreign";
+pub const HEALTH_TAGS: [&str; 6] = [
     HEALTH_FILES_MISSING,
+    HEALTH_FILES_FOREIGN,
     HEALTH_FILES_CHANGED,
     HEALTH_STORAGE_FULL,
     HEALTH_STORAGE_UNAVAILABLE,
@@ -115,6 +119,11 @@ pub fn pending_view(
 ) -> (TorrentState, Option<String>, Option<i64>) {
     if !has_error && health == Some(HEALTH_NO_PEERS) {
         return (TorrentState::Paused, Some(HEALTH_NO_PEERS.to_string()), None);
+    }
+    // Held before it was added: stopped, waiting for the user's folder choice. Checked before a user pause so
+    // the row keeps saying why it can't simply be resumed.
+    if !has_error && health == Some(HEALTH_FILES_FOREIGN) {
+        return (TorrentState::Paused, Some(HEALTH_FILES_FOREIGN.to_string()), None);
     }
     if !has_error && paused_by == Some(PAUSED_BY_USER) {
         return (TorrentState::Paused, Some(PAUSED_BY_USER.to_string()), None);
@@ -906,6 +915,14 @@ mod tests {
         let hour = peer_timeout_ms(3600);
         assert_eq!(carry_resolving_since(Some(t0), t0 + 600_000, hour), t0);
         assert_eq!(carry_resolving_since(Some(t0), t0 + 900_000_000, None), t0);
+    }
+
+    #[test]
+    fn a_torrent_held_for_foreign_files_is_paused_with_its_tag() {
+        use TorrentState as S;
+        let (s, by, secs) = pending_view(Some("files_foreign"), Some("files_foreign"), false, None, 5_000);
+        assert_eq!((s, by.as_deref(), secs), (S::Paused, Some("files_foreign"), None));
+        assert!(is_health_tag(HEALTH_FILES_FOREIGN));
     }
 
     #[test]

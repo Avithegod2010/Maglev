@@ -65,9 +65,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => {
-    // The Parts setting is also the default for every download added with no count of its own (Quick card, playlists,
+    // The Parts and Video stream chunks settings are also the default for every download added with no count of its own (Quick card, playlists,
     // feeds), and Kotlin adds those with no JS running: send it now and on every change.
-    const push = () => void maglevEngine.setDownloadParts(getLinkDownloadPrefs().downloadParts);
+    const push = () => {
+      const p = getLinkDownloadPrefs();
+      void maglevEngine.setDownloadParts(p.downloadParts);
+      void maglevEngine.setStreamChunks(p.streamChunks);
+    };
     push();
     return subscribeLinkDownloadPrefs(push);
   }, []);

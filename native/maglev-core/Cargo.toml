@@ -49,6 +49,11 @@ arc-swap = "1"
 # source is public and the licence page in About names it. Pinned exactly: this crate vendors LAME 4.0.
 mp3lame-sys = "=0.2.0"
 
+[dev-dependencies]
+# Only to build librqbit's connect errors in the reachability tests (`peer_diag.rs`); both are already in the tree.
+librqbit-dualstack-sockets = "0.7"
+librqbit-utp = "0.7"
+
 # reqwest 0.13's `rustls` feature hard-wires rustls-platform-verifier, which on Android needs a JNI
 # init plus a Kotlin companion component. reqwest has no feature to pick another verifier and
 # librqbit builds its own reqwest::Client, so the crate is replaced by a local one with the same

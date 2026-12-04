@@ -2176,6 +2176,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Link downloads",
   ),
   e(
+    "downloads-stream-chunks",
+    "Video stream chunks at once",
+    "downloads",
+    "Adding and finishing",
+    ["stream", "chunks", "segments", "hls", "dash", "video", "faster", "speed", "memory", "parallel"],
+    "Link downloads",
+  ),
+  e(
     "downloads-retry",
     "Retry failed downloads",
     "downloads",

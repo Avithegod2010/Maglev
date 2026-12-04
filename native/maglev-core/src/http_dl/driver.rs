@@ -143,6 +143,8 @@ pub struct DownloadOptions {
     pub stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
+    /// How many stream chunks (segments, or ranges of a joined pair) are fetched at once, 1 to 12. Left out: 6.
+    pub stream_chunks: Option<u32>,
     /// `nativeRefreshDownloadUrl` only: "Start over with this link" on a paused download. The old bytes are deleted
     /// and the download starts from 0 on the new link, whatever file it points at.
     pub restart: bool,
@@ -222,10 +224,13 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=16).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 16 connections"));
+        if !(1..=segments::MAX_PARTS).contains(&s) {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
         }
     }
+    // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
+    // stale or hand-made value and is pulled into range.
+    o.stream_chunks = o.stream_chunks.map(|n| n.clamp(1, super::stream::MAX_IN_FLIGHT as u32));
     if o.expected_hash.is_some() {
         return Err(EngineError::new(
             ErrorCode::Unsupported,
@@ -1333,8 +1338,10 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (16) buffers, 16 MiB in the worst case, 1 MiB for a single connection.
-pub(super) const WRITE_BUF_BYTES: usize = 1024 * 1024;
+/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
+/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
+/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.
 pub(super) const WRITE_BUF_MAX_AGE: Duration = Duration::from_millis(250);
@@ -1496,10 +1503,10 @@ mod write_buf_tests {
         };
         let mut b = WriteBuf::new(0);
         let now = Instant::now();
-        b.push(&vec![0u8; 500_000], now, &mut w).unwrap();
+        b.push(&vec![0u8; 200_000], now, &mut w).unwrap();
         assert!(b.written() <= disk_len.get() && b.written() == 0);
-        b.push(&vec![0u8; 500_000], now, &mut w).unwrap();
-        assert_eq!(b.written(), 0, "1_000_000 bytes is still below 1 MiB, so still buffered");
+        b.push(&vec![0u8; 200_000], now, &mut w).unwrap();
+        assert_eq!(b.written(), 0, "400_000 bytes is still below the buffer size, so still buffered");
         // Fill past the edge while the disk fails: the persisted position must not move.
         fail.set(true);
         let before = b.written();
@@ -2359,6 +2366,7 @@ impl Downloads {
                     audio_id: s.audio_id.clone(),
                     segments_done: 0,
                     segments_total: 0,
+                    chunks: opts.stream_chunks.unwrap_or(super::stream::DEFAULT_IN_FLIGHT as u32),
                 }),
                 ..DlRecord::default()
             };
@@ -4220,7 +4228,14 @@ mod tests {
     #[test]
     fn options_reject_bad_segments_and_unsupported_hash() {
         assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-        assert_eq!(parse_options(r#"{"segments":17}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+        assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+        assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
+        // The stream chunk count is pulled into 1 to 12, never refused.
+        assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
+        assert_eq!(parse_options(r#"{"stream_chunks":9}"#).unwrap().stream_chunks, Some(9));
+        assert_eq!(parse_options(r#"{"stream_chunks":0}"#).unwrap().stream_chunks, Some(1));
+        assert_eq!(parse_options(r#"{"stream_chunks":40}"#).unwrap().stream_chunks, Some(12));
         assert_eq!(
             parse_options(r#"{"expected_hash":{"alg":"sha256","hex":"ab"}}"#).unwrap_err().code,
             ErrorCode::Unsupported
@@ -6398,6 +6413,7 @@ mod relink_tests {
             audio_id: None,
             segments_done: 1,
             segments_total: 4,
+            chunks: 6,
         });
         let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidState);

@@ -199,7 +199,7 @@ export const READ_METHODS: readonly string[] = [
   'shutdown', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
   'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
@@ -225,6 +225,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
   private videoPrefs: VideoSitePrefs | null = null;
   private downloadParts: number | null = null;
+  private streamChunks: number | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -536,7 +537,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
     return this.route<
@@ -659,8 +660,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async useDefaultDownloadFolder(): Promise<void> {
     await this.route<any>('useDefaultDownloadFolder');
   }
-  public async pickFolder(): Promise<PickFolderResult> {
-    const res = await this.route<any>('pickFolder');
+  public async pickFolder(initialPath: string | null = null): Promise<PickFolderResult> {
+    // Always passed, null included, so the native function never sees a missing argument.
+    const res = await this.route<any>('pickFolder', initialPath);
     if (res && res.ok === false) return { cancelled: true };
     return res;
   }
@@ -688,6 +690,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public openFolder(id: string): Promise<EngineResult> {
     return this.route('openFolder', id);
+  }
+  public openOldFolder(id: string): Promise<EngineResult> {
+    return this.route('openOldFolder', id);
   }
   public openDownloadFolder(id: string): Promise<EngineResult> {
     return this.route('openDownloadFolder', id);
@@ -1119,7 +1124,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
     const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
-    return this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    const withParts = this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    return this.streamChunks ? { ...withParts, streamChunks: this.streamChunks } : withParts;
   }
 
   /**
@@ -1164,6 +1170,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async setDownloadParts(parts: number): Promise<void> {
     if (this.downloadParts === parts) return;
     this.downloadParts = parts;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Video stream chunks setting changed (or the app started). Kotlin keeps it and gives it to every stream or joined
+   * pair added without a `streamChunks` of its own.
+   */
+  public async setStreamChunks(chunks: number): Promise<void> {
+    if (this.streamChunks === chunks) return;
+    this.streamChunks = chunks;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }
 

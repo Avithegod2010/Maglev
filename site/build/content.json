@@ -64,11 +64,11 @@
     {
       "id": "transfers",
       "title": "Files and torrents in one list",
-      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 8 connections, and pause, resume and auto-retry survive an app or phone restart.",
+      "text": "Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part HTTP downloads split supported files across up to 32 connections, and pause, resume and auto-retry survive an app or phone restart.",
       "specs": [
         "One + button to paste a link, pick a .torrent file, search or open the browser",
         "Share magnets, .torrent files (one or many) or links from any app; files with unknown extensions like .bin or .csv ask the server first",
-        "Multi-part link downloads (1 to 8 parts), stepping down automatically when a server limits connections",
+        "Multi-part link downloads (1 to 32 parts), stepping down automatically when a server limits connections",
         "Update an expired link on a download's page to carry on from where it stopped, and auto-retry failed downloads on your schedule",
         "Pick which files inside a torrent to download, set one to go first, move files mid-download, and watch videos before they finish",
         "Shows why a download is held (Wi-Fi only, VPN, battery, schedule, storage full) with a button to change that setting",

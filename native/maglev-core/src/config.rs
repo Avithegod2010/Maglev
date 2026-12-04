@@ -282,7 +282,7 @@ impl Default for NativeConfig {
             encryption: Encryption::Prefer,
             max_active_downloads: 3,
             max_active_seeds: 3,
-            max_connections_per_torrent: 50,
+            max_connections_per_torrent: 60,
             download_limit_bps: 0,
             upload_limit_bps: 0,
             seed_ratio_limit: 0.0,
@@ -458,7 +458,7 @@ mod tests {
         let cfg = NativeConfig::from_json("{}").unwrap();
         assert_eq!(cfg, NativeConfig::default());
         assert_eq!(cfg.max_active_downloads, 3);
-        assert_eq!(cfg.max_connections_per_torrent, 50);
+        assert_eq!(cfg.max_connections_per_torrent, 60);
         assert!(cfg.enable_dht && cfg.enable_upnp && cfg.enable_lsd && cfg.enable_pex);
         assert_eq!(cfg.encryption, Encryption::Prefer);
     }
