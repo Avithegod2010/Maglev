@@ -4,12 +4,13 @@
  */
 import { useSyncExternalStore } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import Constants from 'expo-constants';
 import { settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { listSubtitleEntries } from '../lists/store';
 import { createOpenSubtitlesPrefsStore, type OpenSubtitlesPrefs } from './opensubtitlesPrefs';
 import { providerEnabled } from './providers';
-import { openSubtitlesProvider, registerOpenSubtitlesRuntime } from './providers/opensubtitles';
+import { openSubtitlesProvider, registerOpenSubtitlesRuntime, setOpenSubtitlesVersion } from './providers/opensubtitles';
 
 export const openSubtitlesPrefs = createOpenSubtitlesPrefsStore(
   { getItem: kvGet, setItem: kvSet },
@@ -28,6 +29,8 @@ registerOpenSubtitlesRuntime({
     return sub.enabled && providerEnabled(openSubtitlesProvider, sub, listSubtitleEntries());
   },
 });
+
+setOpenSubtitlesVersion(Constants.expoConfig?.version ?? '');
 
 void openSubtitlesPrefs.load();
 

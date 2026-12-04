@@ -61,12 +61,35 @@ export function getRegisteredOpenSubtitlesStore(): OpenSubtitlesRuntimeStore | n
   return runtimeStore;
 }
 
-/** Normalizes `/login` `base_url` values such as `vip-api.opensubtitles.com` to `https://.../api/v1`. */
+/**
+ * Normalizes `/login` `base_url` values such as `vip-api.opensubtitles.com` to `https://.../api/v1`.
+ * Every request carries the Api-Key and Bearer token, and the base URL comes from a server reply, a stored
+ * pref or a source-list mirror, so only https on opensubtitles.com (or a subdomain, matched on a dot
+ * boundary) with no userinfo, port, query or odd path is trusted. Anything else falls back to the default.
+ */
 export function normalizeApiBaseUrl(raw: string | null | undefined): string {
-  const s = (raw ?? '').trim().replace(/\/+$/, '');
+  const s = (raw ?? '').trim();
   if (!s) return OPENSUBTITLES_DEFAULT_BASE_URL;
-  const withScheme = /^https?:\/\//i.test(s) ? s.replace(/^http:\/\//i, 'https://') : `https://${s}`;
-  return /\/api\/v1$/i.test(withScheme) ? withScheme : `${withScheme}/api/v1`;
+  // Parsed by hand: the React Native URL polyfill does not reliably expose hostname/port.
+  const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^/?#]*)(\/[^?#]*)?$/i.exec(s);
+  if (!m) return OPENSUBTITLES_DEFAULT_BASE_URL;
+  const scheme = m[1]?.toLowerCase();
+  const authority = m[2].toLowerCase();
+  const path = (m[3] ?? '').replace(/\/+$/, '');
+  if (scheme !== undefined && scheme !== 'https') return OPENSUBTITLES_DEFAULT_BASE_URL;
+  // Rejects userinfo (`@`), ports and IPv6 (`:`), backslash tricks and any odd character in one go.
+  if (!/^[a-z0-9.-]+$/.test(authority) || authority.includes('..')) return OPENSUBTITLES_DEFAULT_BASE_URL;
+  const hostOk = authority === 'opensubtitles.com' || (authority.endsWith('.opensubtitles.com') && !authority.startsWith('.'));
+  if (!hostOk) return OPENSUBTITLES_DEFAULT_BASE_URL;
+  if (path !== '' && !/^\/api\/v1$/i.test(path)) return OPENSUBTITLES_DEFAULT_BASE_URL;
+  return `https://${authority}/api/v1`;
+}
+
+let runtimeUserAgent = DEFAULT_USER_AGENT;
+
+/** Registered by the app at startup with the real app version, so the User-Agent tracks releases. */
+export function setOpenSubtitlesVersion(version: string): void {
+  runtimeUserAgent = userAgentFor(version);
 }
 
 export function userAgentFor(version = '1.4'): string {
@@ -82,7 +105,7 @@ export function requestHeaders(opts: {
 }): Record<string, string> {
   const h: Record<string, string> = {
     'Api-Key': opts.apiKey.trim(),
-    'User-Agent': opts.userAgent ?? DEFAULT_USER_AGENT,
+    'User-Agent': opts.userAgent ?? runtimeUserAgent,
     Accept: 'application/json',
   };
   if (opts.token) h.Authorization = `Bearer ${opts.token}`;
@@ -568,20 +591,18 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       }
 
       if (res.status === 401 || res.status === 403) {
-        if (token && res.status === 401) {
-          // Verify whether the API key itself was revoked vs only the 24 h JWT token expired.
-          const keyCheck = await probeOpenSubtitlesKey({
-            apiKey,
-            baseUrl: base,
-            userAgent: deps.userAgent,
-            signal: ctx.signal,
-            fetchFn: f,
-          });
-          if (keyCheck.ok) await store.markTokenExpired();
-          else if (keyCheck.status === 401 || keyCheck.status === 403) await store.markRejected();
-        } else {
-          await store.markRejected();
-        }
+        // A lone 401/403 can come from a CDN or bot wall, so only the key probe may declare the key bad.
+        const keyCheck = await probeOpenSubtitlesKey({
+          apiKey,
+          baseUrl: base,
+          userAgent: deps.userAgent,
+          signal: ctx.signal,
+          fetchFn: f,
+        });
+        if (keyCheck.ok) {
+          // Key is fine: with a token and a 401 the 24 h JWT expired; otherwise it is a temporary failure.
+          if (token && res.status === 401) await store.markTokenExpired();
+        } else if (keyCheck.status === 401 || keyCheck.status === 403) await store.markRejected();
         throw new ProviderError('blocked', "OpenSubtitles didn't accept this key", res.status);
       }
 
@@ -652,19 +673,18 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       }
 
       if (res.status === 401 || res.status === 403) {
-        if (token && res.status === 401) {
-          const keyCheck = await probeOpenSubtitlesKey({
-            apiKey,
-            baseUrl: base,
-            userAgent: deps.userAgent,
-            signal: ctx.signal,
-            fetchFn: f,
-          });
-          if (keyCheck.ok) await store.markTokenExpired();
-          else if (keyCheck.status === 401 || keyCheck.status === 403) await store.markRejected();
-        } else {
-          await store.markRejected();
-        }
+        // A lone 401/403 can come from a CDN or bot wall, so only the key probe may declare the key bad.
+        const keyCheck = await probeOpenSubtitlesKey({
+          apiKey,
+          baseUrl: base,
+          userAgent: deps.userAgent,
+          signal: ctx.signal,
+          fetchFn: f,
+        });
+        if (keyCheck.ok) {
+          // Key is fine: with a token and a 401 the 24 h JWT expired; otherwise it is a temporary failure.
+          if (token && res.status === 401) await store.markTokenExpired();
+        } else if (keyCheck.status === 401 || keyCheck.status === 403) await store.markRejected();
         throw new ProviderError('blocked', "OpenSubtitles didn't accept this key", res.status);
       }
 
