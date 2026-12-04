@@ -488,6 +488,18 @@ impl DebridJobs {
     /// above). The phase is checked again afterwards: if the job moved on meanwhile (the service finished, say), it is
     /// cancelled instead, because the torrent now downloads the same files and the job must not download them twice.
     pub fn hand_to_torrent(&self, id: &str) -> Result<String, EngineError> {
+        // The poller leaves the job alone meanwhile (it skips a busy job), so the job cannot start its own downloads
+        // between the add and the step to `cancelling`. When the poller itself hands over (the "Use Maglev" setting),
+        // the job is already marked busy by it.
+        let claimed = self.busy.lock().insert(id.to_string());
+        let out = self.hand_over(id);
+        if claimed {
+            self.busy.lock().remove(id);
+        }
+        out
+    }
+
+    fn hand_over(&self, id: &str) -> Result<String, EngineError> {
         let (source, folder) = {
             let inner = self.inner.lock();
             let job = inner.jobs.get(id).ok_or_else(EngineError::not_found)?;

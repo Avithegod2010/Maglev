@@ -129,7 +129,7 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
 | `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), finding the id by hash first when only `sent` is saved. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
 | `TimePasses` | Only in the rejected design. |
-| `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`: in one locked call, `Engine::add_torrent` starts and the job goes to `cancelling`. |
+| `YouUseMaglevInstead` | `nativeDebridToTorrent` calls `DebridJobs::hand_to_torrent`. The engine takes its own locks to add the torrent, so the store's lock is not held across that call (holding it deadlocked against the snapshot): the job is marked busy, so the poller does not step it; the phase is checked under the lock, the torrent is added, and under the lock again the job goes to `cancelling`. If a tap moved the job meanwhile, it is cancelled instead. With the poller held off, no step of the job can download in between, so the model's single step stays a faithful summary. |
 | `YouCancel` | `nativeDebridJobAction` with `cancel` calls `DebridJobs::cancel`. |
 | `Over` | No code. |
 
