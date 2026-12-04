@@ -366,6 +366,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&
+    x.peersConnected === y.peersConnected &&
     x.error?.message === y.error?.message &&
     x.downloadSpeedBytes === y.downloadSpeedBytes &&
     x.uploadSpeedBytes === y.uploadSpeedBytes &&

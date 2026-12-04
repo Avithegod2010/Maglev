@@ -173,6 +173,13 @@ impl TorrentStateLocked {
 
 const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
 
+/// MAGLEV PATCH: how many outgoing connects may wait on the network at once: two thirds of the
+/// peer limit (at least 1), so a third of the slots stay free for incoming peers and for connects
+/// that already succeeded.
+pub fn half_open_limit(peer_limit: usize) -> usize {
+    (peer_limit * 2 / 3).max(1)
+}
+
 /// MAGLEV PATCH: turns a user order into a complete list of `file_count` unique indices.
 /// Out-of-range and repeated entries are dropped, then missing indices are appended in index order.
 fn normalize_file_priority_order(order: Vec<usize>, file_count: usize) -> FilePriorities {
@@ -213,6 +220,14 @@ pub struct TorrentStateLive {
 
     // Limits how many active (occupying network resources) peers there are at a moment in time.
     peer_semaphore: Arc<Semaphore>,
+
+    /// MAGLEV PATCH: outgoing connects that have not reached the peer yet. A connect to an
+    /// unreachable address holds its peer permit until the connect timeout, so without this cap a
+    /// swarm full of dead addresses fills every slot and incoming peers are turned away.
+    half_open_semaphore: Arc<Semaphore>,
+
+    /// MAGLEV PATCH: why outgoing connects end, per address family.
+    pub(crate) maglev_connect_diag: crate::maglev_diag::ConnectDiagAtomic,
 
     // The queue for peer manager to connect to them.
     peer_queue_tx: UnboundedSender<SocketAddr>,
@@ -318,6 +333,10 @@ impl TorrentStateLive {
             peer_semaphore: Arc::new(Semaphore::new(
                 paused.shared.options.peer_limit.unwrap_or(128),
             )),
+            half_open_semaphore: Arc::new(Semaphore::new(half_open_limit(
+                paused.shared.options.peer_limit.unwrap_or(128),
+            ))),
+            maglev_connect_diag: Default::default(),
             new_pieces_notify: Notify::new(),
             peer_queue_tx,
             finished_notify: Notify::new(),
@@ -520,6 +539,8 @@ impl TorrentStateLive {
             first_message_received: AtomicBool::new(false),
             cancel_token: self.cancellation_token.child_token(),
             client_name_and_version: self.shared.client_name_and_version().to_owned(),
+            half_open: Mutex::new(None),
+            handshake_done: AtomicBool::new(false),
         };
         let _token_guard = handler.cancel_token.clone().drop_guard();
         let options = PeerConnectionOptions {
@@ -565,6 +586,7 @@ impl TorrentStateLive {
         self: Arc<Self>,
         addr: SocketAddr,
         permit: OwnedSemaphorePermit,
+        half_open: OwnedSemaphorePermit,
     ) -> crate::Result<()> {
         let state = self;
         let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
@@ -584,7 +606,10 @@ impl TorrentStateLive {
             first_message_received: AtomicBool::new(false),
             cancel_token: state.cancellation_token.child_token(),
             client_name_and_version: state.shared.client_name_and_version().to_owned(),
+            half_open: Mutex::new(Some(half_open)),
+            handshake_done: AtomicBool::new(false),
         };
+        state.maglev_connect_diag.attempt(addr);
         let _token_guard = handler.cancel_token.clone().drop_guard();
 
         let options = PeerConnectionOptions {
@@ -620,6 +645,18 @@ impl TorrentStateLive {
             r = requester => {r}
             r = conn_manager => {r}
         };
+
+        // MAGLEV PATCH: sort how this connection ended.
+        if let Err(e) = &res {
+            let done = handler.handshake_done.load(Ordering::Relaxed);
+            state
+                .maglev_connect_diag
+                .ended(addr, crate::maglev_diag::classify(e, done));
+        } else {
+            state
+                .maglev_connect_diag
+                .ended(addr, crate::maglev_diag::Outcome::AfterHandshake);
+        }
 
         match res {
             // We disconnected the peer ourselves as we don't need it
@@ -688,11 +725,13 @@ impl TorrentStateLive {
                 continue;
             }
 
+            // MAGLEV PATCH: the half-open slot first, so a peer permit is never held while waiting for one.
+            let half_open = state.half_open_semaphore.clone().acquire_owned().await?;
             let permit = state.peer_semaphore.clone().acquire_owned().await?;
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                aframe!(state.clone().task_manage_outgoing_peer(addr, permit)),
+                aframe!(state.clone().task_manage_outgoing_peer(addr, permit, half_open)),
             );
         }
     }
@@ -794,6 +833,38 @@ impl TorrentStateLive {
             total_piece_download_ms: self.stats.total_piece_download_ms.load(Relaxed),
             peer_stats: self.peers.stats(),
         }
+    }
+
+    /// MAGLEV PATCH: this torrent's outgoing connect counters and where its known peers stand now.
+    /// Walks the peer table once; meant for a log line every few tens of seconds, not every tick.
+    pub fn maglev_connect_diag(&self) -> crate::maglev_diag::ConnectDiag {
+        let (v4, v6) = self.maglev_connect_diag.snapshot();
+        let mut d = crate::maglev_diag::ConnectDiag { v4, v6, ..Default::default() };
+        for e in self.peers.states.iter() {
+            d.seen += 1;
+            if let SocketAddr::V6(a) = e.key() {
+                if a.ip().to_ipv4_mapped().is_none() {
+                    d.seen_v6 += 1;
+                }
+            }
+            let p = e.value();
+            match p.get_state() {
+                PeerState::Live(_) => d.live += 1,
+                PeerState::Connecting(_) => d.connecting += 1,
+                PeerState::Dead => d.dead += 1,
+                PeerState::Queued => {
+                    d.queued += 1;
+                    let c = &p.stats.counters;
+                    if c.outgoing_connection_attempts.load(Ordering::Relaxed) == 0
+                        && c.incoming_connections.load(Ordering::Relaxed) == 0
+                    {
+                        d.never_tried += 1;
+                    }
+                }
+                PeerState::NotNeeded => {}
+            }
+        }
+        d
     }
 
     pub fn per_peer_stats_snapshot(&self, filter: PeerStatsFilter) -> PeerStatsSnapshot {
@@ -1088,10 +1159,18 @@ struct PeerHandler {
     cancel_token: CancellationToken,
 
     client_name_and_version: String,
+
+    /// MAGLEV PATCH: the half-open slot of an outgoing connect, freed as soon as the socket connects.
+    /// A failed connect frees it when the handler drops. Always `None` for incoming peers.
+    half_open: Mutex<Option<OwnedSemaphorePermit>>,
+
+    /// MAGLEV PATCH: set once the peer's handshake is accepted, to tell handshake failures from later drops.
+    handshake_done: AtomicBool,
 }
 
 impl PeerConnectionHandler for &'_ PeerHandler {
     fn on_connected(&self, connection_time: Duration) {
+        self.half_open.lock().take();
         self.counters
             .outgoing_connections
             .fetch_add(1, Ordering::Relaxed);
@@ -1183,7 +1262,17 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         Ok(len)
     }
 
+    fn maglev_on_connect_kind(&self, kind: ConnectionKind) {
+        if !self.incoming {
+            self.state.maglev_connect_diag.connected(self.addr, kind);
+        }
+    }
+
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
+        if !self.incoming {
+            self.handshake_done.store(true, Ordering::Relaxed);
+            self.state.maglev_connect_diag.handshake(self.addr);
+        }
         self.state.set_peer_live(self.addr, handshake, ckind);
         Ok(())
     }
@@ -2171,3 +2260,4 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
 
     Some(client_name)
 }
+

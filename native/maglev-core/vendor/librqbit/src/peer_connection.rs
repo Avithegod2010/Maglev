@@ -35,6 +35,8 @@ use crate::{
 
 pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
+    /// MAGLEV PATCH: which transport won the outgoing connect race (counted per torrent).
+    fn maglev_on_connect_kind(&self, _kind: ConnectionKind) {}
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
@@ -233,6 +235,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
         async move {
             self.handler.on_connected(now.elapsed());
+            self.handler.maglev_on_connect_kind(ckind);
 
             let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
             let handshake = Handshake::new(self.info_hash, self.peer_id);

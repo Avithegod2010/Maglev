@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -21,7 +21,7 @@ use librqbit::dht::{DhtPersistenceConfig, Id20};
 use librqbit::limits::LimitsConfig;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig,
-    ListenerMode, ListenerOptions, ManagedTorrent, Session, SessionOptions,
+    ListenerMode, ListenerOptions, ManagedTorrent, PeerConnectionOptions, Session, SessionOptions,
     SessionPersistenceConfig, TorrentStats, TorrentStatsState,
 };
 use parking_lot::Mutex;
@@ -502,6 +502,8 @@ pub struct MaglevEngine {
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
+    /// When each torrent that cannot get data last wrote its reachability line to logcat.
+    peer_diag: Mutex<crate::peer_diag::PeerDiagLog>,
 }
 
 fn debrid_settings(cfg: &NativeConfig) -> DebridSettings {
@@ -571,7 +573,28 @@ fn join_warnings(existing: Option<String>, new: String) -> String {
     }
 }
 
-fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, hold: &HashSet<Id20>) -> SessionOptions {
+/// How long an outgoing peer connect may take before the slot goes to the next address. librqbit's default is 10 s
+/// (the rqbit CLI uses 2 s). In a swarm where most addresses sit behind carrier NAT, a dead address holds a slot for the
+/// whole timeout, so 10 s let 40 slots try about 4 addresses a second: 3,000 addresses took over 12 minutes. A real
+/// peer answers a SYN in well under a second even on mobile data; 4 s still leaves room for one lost SYN (Linux resends
+/// after 1 s) and for uTP, which starts 1 s after TCP.
+pub const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The listener: TCP and uTP on one port. Many home and mobile peers only answer uTP (UDP gets through NATs that drop
+/// unsolicited TCP), and outgoing connects race TCP first, then uTP after 1 s or as soon as TCP fails. With a proxy,
+/// TCP only: uTP would send peer traffic around the proxy.
+fn listener_mode(cfg: &NativeConfig) -> ListenerMode {
+    if cfg.proxy_url.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        ListenerMode::TcpAndUtp
+    } else {
+        ListenerMode::TcpOnly
+    }
+}
+
+/// `ipv6` listens on `[::]` (dual stack: IPv4 peers arrive as mapped addresses), connects to IPv6 peers and runs the
+/// IPv6 DHT next to the IPv4 one. On a network without IPv6 a v6 connect fails at once (no route), so it costs no time.
+/// False is the old IPv4-only setup, kept for a device that cannot open IPv6 sockets at all.
+fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, ipv6: bool, hold: &HashSet<Id20>) -> SessionOptions {
     // Network off: no DHT, no listening socket, no UPnP, no local discovery, no trackers. The
     // torrents are all held by the VPN rule; the session only exists so the list, settings and files keep working.
     let dht = if cfg.enable_dht && !network_off {
@@ -609,10 +632,14 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, hold
             None
         } else {
             Some(ListenerOptions {
-                mode: ListenerMode::TcpOnly,
-                listen_addr: (Ipv4Addr::UNSPECIFIED, cfg.listen_port).into(),
+                mode: listener_mode(cfg),
+                listen_addr: if ipv6 {
+                    (Ipv6Addr::UNSPECIFIED, cfg.listen_port).into()
+                } else {
+                    (Ipv4Addr::UNSPECIFIED, cfg.listen_port).into()
+                },
                 enable_upnp_port_forwarding: cfg.enable_upnp,
-                ipv4_only: true,
+                ipv4_only: !ipv6,
                 ..Default::default()
             })
         },
@@ -620,7 +647,10 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, hold
         connect: Some(ConnectionOptions {
             proxy_url: cfg.proxy_url.clone(),
             enable_tcp: true,
-            peer_opts: None,
+            peer_opts: Some(PeerConnectionOptions {
+                connect_timeout: Some(PEER_CONNECT_TIMEOUT),
+                ..Default::default()
+            }),
         }),
         ratelimits: LimitsConfig {
             upload_bps: nonzero_bps(cfg.upload_limit_bps),
@@ -632,7 +662,7 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, hold
             None
         },
         disable_local_service_discovery: !cfg.enable_lsd || network_off,
-        ipv4_only: true,
+        ipv4_only: !ipv6,
         blocklist_url,
         hold_on_restore: hold.clone(),
         ..Default::default()
@@ -894,10 +924,23 @@ impl MaglevEngine {
 
         let _ = librqbit::try_increase_nofile_limit();
 
-        let first = runtime.block_on(Session::new_with_opts(
-            default_dir.clone(),
-            build_options(&cfg, &session_dir, network_off, &hold),
-        ));
+        let start = |c: &NativeConfig, ipv6: bool| {
+            runtime.block_on(Session::new_with_opts(
+                default_dir.clone(),
+                build_options(c, &session_dir, network_off, ipv6, &hold),
+            ))
+        };
+        let mut ipv6 = true;
+        let mut first = start(&cfg, true);
+        if let Err(e) = &first {
+            // A kernel without IPv6 sockets fails the `[::]` binds. Start the old IPv4-only way instead of not at all.
+            // A busy port is not an IPv6 problem; the retry below handles it.
+            if !is_addr_in_use(&format!("{e:#}")) {
+                warn!("session start with IPv6 failed, starting IPv4 only: {e:#}");
+                ipv6 = false;
+                first = start(&cfg, false);
+            }
+        }
         let session = match first {
             Ok(s) => s,
             Err(e) => {
@@ -907,10 +950,7 @@ impl MaglevEngine {
                     // Another app holds the port (issue #76). Retry once on a free port. The saved
                     // setting keeps the user's port; only this run uses a different one.
                     let retry_cfg = free_port_config(&cfg);
-                    match runtime.block_on(Session::new_with_opts(
-                        default_dir.clone(),
-                        build_options(&retry_cfg, &session_dir, network_off, &hold),
-                    )) {
+                    match start(&retry_cfg, ipv6) {
                         Ok(s) => {
                             warn!(
                                 "port {} is busy, listening on {:?} instead",
@@ -1001,6 +1041,7 @@ impl MaglevEngine {
             debrid_task: Mutex::new(None),
             network_metered: AtomicBool::new(false),
             progress_seen: Mutex::new(HashMap::new()),
+            peer_diag: Mutex::new(Default::default()),
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));
@@ -3556,6 +3597,20 @@ impl MaglevEngine {
         *self.debrid_task.lock() = Some(jh);
     }
 
+    /// Writes `peer_diag`'s line for each stuck torrent whose 30 s are up. Holds no engine lock while it reads librqbit.
+    fn log_peer_reach(&self, stuck: &[String], by_id: &HashMap<String, Handle20>) {
+        let due = self.peer_diag.lock().due(Instant::now(), stuck);
+        if due.is_empty() {
+            return;
+        }
+        let incoming = self.session.maglev_incoming_diag();
+        for id in due {
+            let Some(live) = by_id.get(&id).and_then(|h| h.live()) else { continue };
+            let d = live.maglev_connect_diag();
+            tracing::info!("{}", crate::peer_diag::format_line(&id, &d, &incoming));
+        }
+    }
+
     fn start_tick_loop(self: &Arc<Self>) {
         let me = self.clone();
         let jh = self.handle.spawn(async move {
@@ -3761,6 +3816,8 @@ impl MaglevEngine {
         let mut to_snapshot: Vec<(String, Handle20)> = Vec::new();
         let mut to_unsnapshot: Vec<String> = Vec::new();
         let mut gave_up: Vec<String> = Vec::new();
+        // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
+        let mut stuck: Vec<String> = Vec::new();
 
         {
             let mut meta = self.meta.lock();
@@ -3860,6 +3917,9 @@ impl MaglevEngine {
                     ),
                     None => (0, 0),
                 };
+                if state == TorrentState::Downloading && (peers_now == 0 || fetched == 0) {
+                    stuck.push(id.clone());
+                }
                 let held = stats.file_progress.iter().sum::<u64>().max(stats.progress_bytes);
                 let waiting = is_waiting_for_peers(&StallInputs {
                     live: rq == RqState::Live,
@@ -3950,6 +4010,8 @@ impl MaglevEngine {
                 meta.mark_dirty();
             }
         }
+        // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
+        self.log_peer_reach(&stuck, &by_id);
         for id in &gave_up {
             if let Some(t) = self.pending_tasks.lock().remove(id) {
                 t.abort();

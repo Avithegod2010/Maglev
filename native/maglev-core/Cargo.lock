@@ -1840,6 +1840,8 @@ dependencies = [
  "jni",
  "libc",
  "librqbit",
+ "librqbit-dualstack-sockets",
+ "librqbit-utp",
  "mp3lame-sys",
  "parking_lot 0.13.0",
  "reqwest",

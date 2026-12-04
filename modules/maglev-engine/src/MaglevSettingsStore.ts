@@ -121,6 +121,10 @@ export function migrateSettings(raw: unknown): MaglevSettings {
   const defaults: MaglevSettings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
   const body = isPlainObject(raw) && isPlainObject(raw.settings) ? raw.settings : raw;
   const merged = mergeWithDefaults(defaults, body);
+  // Schema 4 raised the connection default from 40 to 60: a third of the slots now stay free for incoming peers, and
+  // the rest drain dead addresses faster. A saved 40 from before is the old default, not a choice, so it moves too.
+  const version = isPlainObject(raw) && typeof raw.version === 'number' ? raw.version : 0;
+  if (version < 4 && merged.bandwidth.maxConnectionsPerTorrent === 40) merged.bandwidth.maxConnectionsPerTorrent = 60;
   if (!ACCENT_NAMES.includes(merged.appearance.accent)) merged.appearance.accent = 'lime';
   if (!['clean', 'retro', 'mono'].includes(merged.appearance.fontStyle)) merged.appearance.fontStyle = 'clean';
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;

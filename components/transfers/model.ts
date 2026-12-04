@@ -186,7 +186,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'peersConnected'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -270,6 +270,17 @@ function line(lead: string, tone: StatusTone, pct: number | null, value?: string
 const CONNECTING_TEXT = 'Connecting to peers';
 const WAITING_TEXT = 'Waiting for peers';
 
+/**
+ * The connecting line. "Found" counts every address ever heard of, most of which may never answer, so the line says how
+ * many of them were reached. Once some are connected and still nothing arrives, it says that instead.
+ */
+export function connectingLead(t: Pick<TorrentTelemetry, 'peersTotal'> & { peersConnected?: number }): string {
+  const live = t.peersConnected ?? 0;
+  if (live > 0) return `Connected to ${live.toLocaleString('en-US')} ${live === 1 ? 'peer' : 'peers'}, waiting for data`;
+  if (t.peersTotal != null && t.peersTotal > 0) return `${CONNECTING_TEXT} · 0 of ${t.peersTotal.toLocaleString('en-US')} reachable`;
+  return CONNECTING_TEXT;
+}
+
 /** What a downloading torrent is doing, for the card and the page: data flowing, connecting, waiting, or neither yet. */
 export type TorrentSituation = 'flowing' | 'connecting' | 'waiting' | 'quiet';
 
@@ -301,10 +312,7 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (!t.lastKnown && ctx.blocks?.some((b) => b.tag === 'offline')) return held(reasonFor('offline')!.short, 'muted');
       const situation = torrentSituation(t, opts, ctx);
       const flowing = situation === 'flowing';
-      if (situation === 'connecting') {
-        const lead = t.peersTotal != null && t.peersTotal > 0 ? `${CONNECTING_TEXT} · ${t.peersTotal} found` : CONNECTING_TEXT;
-        return line(lead, 'muted', null, right.value, right.slot, right.full);
-      }
+      if (situation === 'connecting') return line(connectingLead(t), 'muted', null, right.value, right.slot, right.full);
       if (situation === 'waiting') return line(WAITING_TEXT, 'muted', startedPct(t), right.value, right.slot, right.full);
       const hasEta = !t.lastKnown && t.etaSeconds >= 0 && etaLabel !== '—';
       const pct = hasEta || flowing ? wholePercent(t) : startedPct(t);

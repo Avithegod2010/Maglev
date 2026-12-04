@@ -151,6 +151,8 @@ pub struct Session {
     #[cfg(feature = "disable-upload")]
     _disable_upload: bool,
     pub ipv4_only: bool,
+    /// MAGLEV PATCH: incoming connection counters.
+    pub(crate) maglev_incoming: crate::maglev_diag::IncomingDiagAtomic,
     pub peer_limit: Option<usize>,
     client_name_and_version: String,
 }
@@ -848,6 +850,7 @@ impl Session {
                 udp_tracker_client,
                 ratelimits: Limits::new(opts.ratelimits),
                 ipv4_only: opts.ipv4_only,
+                maglev_incoming: Default::default(),
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
                 disable_web_seeds: opts.disable_web_seeds,
@@ -983,10 +986,12 @@ impl Session {
         }
 
         let mut read_buf = ReadBuf::new();
-        let h = read_buf
-            .read_handshake(&mut reader, rwtimeout)
-            .await
-            .context("error reading handshake")?;
+        // MAGLEV PATCH: count incoming connections and whether their first bytes were a BitTorrent handshake.
+        self.maglev_incoming.accepted(kind);
+        let h = read_buf.read_handshake(&mut reader, rwtimeout).await;
+        self.maglev_incoming
+            .handshake_result(&h.as_ref().map(|_| ()));
+        let h = h.context("error reading handshake")?;
         trace!("received handshake from {addr}: {:?}", h);
 
         if h.peer_id == self.peer_id {
@@ -1072,6 +1077,11 @@ impl Session {
     ) -> anyhow::Result<()> {
         let pf = librqbit_upnp::UpnpPortForwarder::new(vec![port], None, bind_device)?;
         pf.run_forever().await
+    }
+
+    /// MAGLEV PATCH: incoming connections since the session started, and how their handshakes went.
+    pub fn maglev_incoming_diag(&self) -> crate::maglev_diag::IncomingDiag {
+        self.maglev_incoming.snapshot()
     }
 
     pub fn get_dht(&self) -> Option<&Dht> {
