@@ -1,138 +1,197 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
-import { getBlocklistInfo, resetBlocklist, type BlocklistErrorCode, type BlocklistInfo } from 'maglev-engine';
+import type { FilterListState, FilterUpdateResult } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
-import { listsCopy, notices } from '../../constants/copy';
-import { Button, IconButton, ListRow } from '../../components/ui';
-import { Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { filterListName, filterListsCopy } from '../../constants/filterListsCopy';
+import { notices } from '../../constants/copy';
+import { Banner, Button, ListRow } from '../../components/ui';
+import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { getDefaultBlocklistUrls } from '../../utils/prefs/lists';
-import { updateAdList } from '../../utils/lists';
-import { hostOf, isHttpsUrl } from '../../utils/browserUrl';
+import { useListPrefs } from '../../utils/prefs/lists';
+import { FILTER_LISTS, FILTER_SECTIONS, customListId, updateFiltersNow, useFilterStatus } from '../../utils/filters';
+import { relativeTime } from '../../utils/feeds';
+import { isHttpsUrl } from '../../utils/browserUrl';
 
-const listErrorText = (code: BlocklistErrorCode): string =>
+const c = filterListsCopy;
+
+const listErrorText = (code: string): string =>
   (notices.browser.listError as Record<string, string>)[code] ?? notices.browser.listError.OTHER;
 
-function formatDate(ms: number): string {
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  } catch {
-    return new Date(ms).toDateString();
-  }
+/** The row's last line: what is happening to the list, else when its text in use was updated. */
+function metaOf(id: string, on: boolean, st: FilterListState | undefined): FilterMetaPart[] {
+  if (st?.downloading) return [{ text: c.row.downloading, tone: 'download' }];
+  if (st?.failed === 'waiting') return [{ text: c.row.waiting }];
+  if (st?.failed === 'download') return [{ text: on ? c.row.couldntDownloadRetry : c.row.couldntDownload, tone: 'danger' }];
+  if (st?.failed === 'refused') return [{ text: on ? c.row.unusableRetry : c.row.unusable, tone: 'danger' }];
+  const parts: FilterMetaPart[] = [];
+  if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });
+  if (st?.failed === 'update') parts.push({ text: c.row.couldntUpdate, tone: 'danger' });
+  if (!parts.length && id === 'stevenblack' && !st?.onPhone && !on) parts.push({ text: c.notOnPhone });
+  return parts;
 }
 
-/** The ad and tracker block list: what it holds, when it was updated, and where it comes from. */
-export default function BrowserBlocklistSettings() {
+/**
+ * Settings › Browser › Blocking › Filter lists. A switch rebuilds the engine from the texts on the phone at once, with no
+ * download; while it runs, the line under the title says so and a page opened meanwhile waits. Update now checks every
+ * list that is on; "Updated" moves only for a list whose new text went live.
+ */
+export default function FilterListsSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useMaglevEngine();
   const [prefs, setPrefs] = useBrowserPrefs();
-  const [info, setInfo] = useState<BlocklistInfo | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [updating, setUpdating] = useState(false);
+  const [listPrefs] = useListPrefs();
+  const status = useFilterStatus();
+  const [running, setRunning] = useState(false);
+  // Update now's own result line: not stored, and not a time.
+  const [result, setResult] = useState<FilterUpdateResult | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
-  const refresh = useCallback(async () => {
-    const res = await getBlocklistInfo();
-    if (res.ok) {
-      setInfo(res);
-      setUnavailable(false);
-    } else {
-      setUnavailable(true);
-    }
-  }, []);
+  const states = useMemo(() => new Map((status?.lists ?? []).map((l) => [l.id, l])), [status]);
+  const isOn = (id: string) => prefs.filterLists.includes(id);
+  const onCount = prefs.filterLists.length;
+
+  // A change native couldn't apply: the switch already moved back; say which list.
+  const seenRevert = useRef(status?.revertCount ?? 0);
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!status) return;
+    if (status.revertCount > seenRevert.current && status.reverted?.length) {
+      const names = status.reverted.map((id) => filterListName(id, states.get(id)?.url)).join(', ');
+      showNotice({ message: c.couldntApply(names) }, 5000);
+    }
+    seenRevert.current = status.revertCount;
+  }, [status, states, showNotice]);
+
+  const toggle = (id: string, on: boolean) => {
+    haptic('select');
+    setResult(null);
+    setPrefs((p) => ({ filterLists: on ? [...p.filterLists.filter((x) => x !== id), id] : p.filterLists.filter((x) => x !== id) }));
+  };
 
   const update = async () => {
     haptic('tap');
-    setUpdating(true);
-    // Refresh the list always downloads in full (conditional: false), unlike the daily check.
-    const res = await updateAdList({ conditional: false });
-    setUpdating(false);
-    if (res.ok) {
-      setInfo(res);
-      haptic('done');
-      showNotice({ message: res.changed === false ? listsCopy.browser.upToDate : notices.browser.listUpdated(res.domains.toLocaleString()) }, 3000);
-    } else {
+    setResult(null);
+    setRunning(true);
+    const res = await updateFiltersNow();
+    setRunning(false);
+    if (!res.ok) {
       haptic('fail');
       showNotice({ message: listErrorText(res.code) });
+      return;
     }
+    if (res.result.kind === 'failed' || res.result.kind === 'refused') haptic('fail');
+    else haptic('done');
+    setResult(res.result);
   };
 
-  const reset = async () => {
-    haptic('tap');
-    const res = await resetBlocklist();
-    // The default address now in force: the source list's, else the built-in one.
-    setPrefs({ blocklistUrls: getDefaultBlocklistUrls() });
-    if (res.ok) {
-      setInfo(res);
-      showNotice({ message: notices.browser.listReset }, 3000);
-    } else {
-      haptic('fail');
-      showNotice({ message: listErrorText(res.code) });
-    }
-  };
+  const applying = status?.state === 'applying';
+  const updating = running || status?.state === 'updating';
+  const head = !status
+    ? { bold: null, rest: c.status.starting }
+    : applying
+      ? { bold: c.status.applying, rest: c.status.applyingBody }
+      : updating
+        ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }
+        : { bold: null, rest: c.status.ready(onCount, listPrefs.listsAutoCheck) };
 
-  const status = info ? (info.updatedAt != null ? `Updated ${formatDate(info.updatedAt)}` : 'Built-in list') : '—';
-  const source = prefs.blocklistUrls.length === 1 ? hostOf(prefs.blocklistUrls[0]) : `${prefs.blocklistUrls.length} lists`;
+  const nameOf = (id: string) => filterListName(id, states.get(id)?.url);
+  const resultLine =
+    result?.kind === 'upToDate' ? c.upToDate : result?.kind === 'refused' ? c.refused(result.lists.map(nameOf).join(', ')) : null;
 
   return (
     <SettingsPage title={browserSettingsCopy.sections.blocklists}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <Section title={browserSettingsCopy.headers.blockList} caption={unavailable ? browserSettingsCopy.blocklists.unavailable : undefined}>
-        <Card>
-          <ListRow title="Domains" value={info ? info.domains.toLocaleString() : '—'} />
-          <ListRow title="Status" value={status} />
-          <ListRow title="Source" value={source} />
-          <View style={s.actions}>
-            <Button label="Refresh the list" icon="download" loading={updating} disabled={unavailable || updating} onPress={() => void update()} />
-          </View>
-        </Card>
-      </Section>
+      <Text style={s.statusLine}>
+        {head.bold ? <Text style={s.statusBold}>{`${head.bold}\n`}</Text> : null}
+        {head.rest}
+      </Text>
 
-      <Section title={browserSettingsCopy.headers.listAddresses} caption={browserSettingsCopy.blocklists.addressesCaption}>
-        <Card>
-          {prefs.blocklistUrls.map((u) => (
-            <View key={u} style={s.urlRow}>
-              <Text style={s.url} numberOfLines={2}>
-                {u}
-              </Text>
-              <IconButton
-                icon="close"
-                accessibilityLabel={`Remove ${hostOf(u)}`}
-                disabled={prefs.blocklistUrls.length <= 1}
-                onPress={() => {
-                  haptic('tap');
-                  setPrefs({ blocklistUrls: prefs.blocklistUrls.filter((x) => x !== u) });
-                }}
+      {result?.kind === 'failed' ? (
+        <Banner
+          tone="danger"
+          title={c.failedTitle(result.lists.length)}
+          body={result.hosts.length ? c.failedBody(result.hosts.join(', ')) : c.failedBodyNoHost}
+          actionLabel={c.tryAgain}
+          onAction={() => void update()}
+        />
+      ) : null}
+
+      {FILTER_SECTIONS.map((sec) => (
+        <Section key={sec} title={c.sections[sec]}>
+          <Card>
+            {FILTER_LISTS.filter((l) => l.section === sec).map((l) => (
+              <FilterListRow
+                key={l.id}
+                name={c.lists[l.id].name}
+                line={c.lists[l.id].line}
+                meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
+                on={isOn(l.id)}
+                onToggle={(on) => toggle(l.id, on)}
               />
-            </View>
-          ))}
-          <ListRow icon="plus" title="Add list address" onPress={() => setAddOpen(true)} />
-          <ListRow icon="retry" title="Reset to built-in list" onPress={() => void reset()} />
-        </Card>
-      </Section>
+            ))}
+            {sec === 'hosts'
+              ? prefs.customLists.map((url) => {
+                  const id = customListId(url);
+                  const name = filterListName(id, url);
+                  return (
+                    <FilterListRow
+                      key={id}
+                      name={name}
+                      line={c.customLine}
+                      meta={metaOf(id, isOn(id), states.get(id))}
+                      on={isOn(id)}
+                      onToggle={(on) => toggle(id, on)}
+                      removeLabel={c.remove(name)}
+                      onRemove={() => {
+                        haptic('tap');
+                        setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
+                      }}
+                    />
+                  );
+                })
+              : null}
+            {sec === 'hosts' ? <ListRow icon="plus" title={c.addList} onPress={() => setAddOpen(true)} /> : null}
+          </Card>
+        </Section>
+      ))}
+
+      <View style={s.footer}>
+        {resultLine ? <Text style={s.result}>{resultLine}</Text> : null}
+        <Button
+          label={updating ? c.updating : c.updateNow}
+          icon="download"
+          variant="secondary"
+          fullWidth
+          loading={updating}
+          disabled={!status || updating || applying}
+          onPress={() => void update()}
+        />
+        <Caption>{c.credit}</Caption>
+      </View>
 
       <InputSheet
         visible={addOpen}
-        title="Add list address"
-        subtitle="A link to a hosts file or a domain list."
+        title={c.addList}
+        subtitle={c.addListSubtitle}
         initial="https://"
         placeholder="https://"
         submitLabel="Add"
-        validate={(raw) => (isHttpsUrl(raw) ? null : 'Use an address that starts with https.')}
+        validate={(raw) => (isHttpsUrl(raw) ? null : c.addListInvalid)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {
           setAddOpen(false);
-          if (!prefs.blocklistUrls.includes(raw)) setPrefs({ blocklistUrls: [...prefs.blocklistUrls, raw] });
+          const id = customListId(raw);
+          setPrefs((p) => ({
+            customLists: p.customLists.includes(raw) ? p.customLists : [...p.customLists, raw],
+            filterLists: p.filterLists.includes(id) ? p.filterLists : [...p.filterLists, id],
+          }));
           showNotice({ message: notices.browser.listAddressAdded }, 2500);
         }}
       />
@@ -140,9 +199,10 @@ export default function BrowserBlocklistSettings() {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = (col: ThemeColors) =>
   StyleSheet.create({
-    actions: { padding: spacing.lg, flexDirection: 'row' },
-    urlRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingLeft: spacing.lg, paddingRight: spacing.xs, minHeight: 56 },
-    url: { ...type.mono, flex: 1, fontSize: type.size.sm, color: c.text },
+    statusLine: { ...type.body, fontSize: type.size.sm, lineHeight: 18, color: col.textMuted },
+    statusBold: { ...type.body, fontSize: type.size.sm, color: col.text },
+    footer: { gap: spacing.sm },
+    result: { ...type.body, fontSize: type.size.sm, color: col.textMuted },
   });

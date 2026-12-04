@@ -32,10 +32,12 @@ const ts = read(`${ENGINE}/src/MaglevBrowser.tsx`);
 const scan = read(`${BROWSER}/PageScan.kt`);
 
 // The events, commands, props and module functions the browser view exposes.
-const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed'];
-const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData'];
+const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
+const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
 const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
-const MODULE_FUNCTIONS = ['updateBlocklist', 'getBlocklistInfo', 'resetBlocklist', 'clearBrowserData'];
+// The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
+const MODULE_FUNCTIONS = ['clearBrowserData'];
+const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
 check('view is registered in MaglevEngineModule', () => {
   assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
@@ -153,36 +155,31 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 1, 'no other JS interface');
 });
 
-check('blocklist store: https only, atomic write, 10 MB cap, 30 s timeouts', () => {
-  const store = read(`${BROWSER}/BlocklistStore.kt`);
-  const parser = read(`${BROWSER}/Blocklist.kt`);
-  assert(/TIMEOUT_MS\s*=\s*30_000/.test(store) && store.includes('connectTimeout') && store.includes('readTimeout'), '30 s timeouts');
-  assert(/MAX_BYTES\s*=\s*10 \* 1024 \* 1024/.test(parser), '10 MB cap');
+check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {
+  const part = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`));
+  for (const f of FILTER_FUNCTIONS) {
+    assert(part.includes(`AsyncFunction("${f}")`), `${f} not in FilterModulePart.kt`);
+    assert(ts.includes(`'${f}'`), `${f} missing in the TS binding`);
+  }
+  assert(/filterFunctions \{ context \}/.test(mod), 'definition() calls filterFunctions');
+  assert(/"onFilterStatus"/.test(mod), 'onFilterStatus is a module event');
+  const fetch = read(`${BROWSER}/filters/FilterFetch.kt`);
+  const store = read(`${BROWSER}/filters/FilterStore.kt`);
+  assert(/TIMEOUT_MS\s*=\s*30_000/.test(fetch) && fetch.includes('connectTimeout') && fetch.includes('readTimeout'), '30 s timeouts');
+  assert(/MAX_BYTES\s*=\s*10 \* 1024 \* 1024/.test(fetch), '10 MB cap');
+  assert(fetch.includes('startsWith("https://"'), 'https only');
   assert(store.includes('fd.sync()') && store.includes('renameTo'), 'tmp + fsync + rename');
-  assert(store.includes('isHttpsUrl'), 'https only');
-  assert(/LIST_INVALID/.test(parser) && /LIST_TOO_LARGE/.test(parser), 'error codes');
-  for (const c of ['NETWORK', 'HTTP_STATUS', 'BLOCKED']) assert(store.includes(`"${c}"`), `${c} code`);
+  for (const c of ['NETWORK', 'HTTP_STATUS', 'LIST_INVALID', 'LIST_TOO_LARGE']) assert(fetch.includes(`"${c}"`), `${c} code`);
   assert(store.includes('BrowserGovernance.blockedReason'), 'governance check');
 });
 
-check('bundled blocklist asset: header, valid domains, <= 400 KB gzipped', () => {
-  const file = path.join(ROOT, `${ENGINE}/android/src/main/assets/blocklist.txt`);
-  const buf = fs.readFileSync(file);
-  const gz = zlib.gzipSync(buf, { level: 9 }).length;
-  assert(gz <= 400 * 1024, `asset is ${gz} bytes gzipped`);
-  const text = buf.toString('utf8');
-  const lines = text.split('\n');
-  const head = lines.filter((l) => l.startsWith('#')).join('\n');
-  for (const key of ['Source: https://', 'License:', 'Date: 20', 'Domains: ']) assert(head.includes(key), `header lacks "${key}"`);
-  const domains = lines.filter((l) => l && !l.startsWith('#'));
-  const declared = Number(/Domains: (\d+)/.exec(head)[1]);
-  assert.strictEqual(domains.length, declared, 'declared domain count matches');
-  assert(domains.length >= 1000, 'at least 1000 domains');
-  const bad = domains.filter((d) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d));
-  assert.strictEqual(bad.length, 0, `invalid lines: ${bad.slice(0, 3).join(', ')}`);
-  assert.strictEqual(new Set(domains).size, domains.length, 'no duplicates');
-  assert(!domains.includes('localhost'), 'no localhost-type names');
-  assert(read('scripts/build-blocklist.js').includes('MAX_GZ'), 'build script enforces the size');
+check('the APK carries the seven filter lists, fetched at build time', () => {
+  const script = read('scripts/build-filter-lists.js');
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes']) {
+    assert(script.includes(`id: '${id}'`), `${id} not fetched`);
+  }
+  assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
+  assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });
 
 check('Kotlin unit tests exist for the pure files', () => {

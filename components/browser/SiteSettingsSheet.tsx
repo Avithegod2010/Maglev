@@ -16,7 +16,7 @@ export interface SiteSettingsSheetProps {
   secure: boolean;
   /** The global ad blocker is on. When it is off the Ads section is hidden, as the menu did before. */
   adBlockOn: boolean;
-  /** This site is on the allow list (ads shown). The toggle shows the inverse. */
+  /** This site is in Allowed sites ("Blocking on this site" is off). The toggle shows the inverse. */
   adsAllowed: boolean;
   adsBlockedCount: number;
   onToggleAds: () => void;
@@ -75,7 +75,7 @@ export function SiteSettingsSheet({
           <ListRow
             icon="shield"
             title={c.adsToggle}
-            subtitle={adsBlockedCount > 0 ? c.blockedOnPage(adsBlockedCount) : undefined}
+            subtitle={adsAllowed ? c.adsOff : adsBlockedCount > 0 ? c.blockedOnPage(adsBlockedCount) : undefined}
             accessory={<Toggle value={!adsAllowed} onValueChange={onToggleAds} accessibilityLabel={c.adsToggle} />}
           />
         </>

@@ -119,7 +119,13 @@ jobs:
           # Same rule as the Gradle cache: only dev and main pushes write it.
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
+
       - name: Run tests
+        # MAGLEV_FILTER_LISTS: the bundled lists compile with this adblock-rust and pass the canaries (filters::tests).
+        env:
+          MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
 
       - name: Run TLS verifier shim tests
@@ -362,6 +368,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
+
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean
 
@@ -408,6 +417,17 @@ jobs:
 
       - name: List APKs
         run: ls -lh android/app/build/outputs/apk/release/*.apk
+
+      - name: Verify every APK carries the seven filter lists
+        # Without them the first launch has nothing to compile and the browser shows "Blocking couldn't start".
+        shell: bash
+        run: |
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for id in easylist ubo-filters easyprivacy ubo-privacy ubo-badware ubo-unbreak ubo-quick-fixes; do
+              SIZE=$(unzip -l "$apk" "assets/filters/$id.txt" | awk '$4 == "assets/filters/'"$id"'.txt" {print $1}')
+              [ "${SIZE:-0}" -gt 1000 ] || { echo "::error::$(basename "$apk") has no usable assets/filters/$id.txt"; exit 1; }
+            done
+          done
 
       - name: Verify versionCodes (base*10 + ABI digit; universal is base*10)
         shell: bash
@@ -561,6 +581,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Fetch the filter lists the APK carries
+        run: node scripts/build-filter-lists.js
 
       - name: Prebuild Android project
         run: npx expo prebuild --platform android --clean

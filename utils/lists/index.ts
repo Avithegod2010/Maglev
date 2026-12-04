@@ -1,21 +1,21 @@
 /**
  * Lists that update themselves: wiring. The pure parts live in schema.ts,
  * machine.ts, check.ts and store.ts. This file owns the one store the About screen reads and the triggers: the
- * app becoming active (at most once every 24 h) and the "Check now" buttons. The ad block list also updates once a
- * day with Maglev closed (a WorkManager job, ListsUpdateWorker.kt); this file keeps that job's switch and addresses
- * in step with the settings.
+ * app becoming active (at most once every 24 h) and the "Check now" buttons. The browser's filter lists also update
+ * once a day with Maglev closed (a WorkManager job, ListsUpdateWorker.kt); this file keeps that job's switch in step
+ * with the settings. Which lists are on goes to native through utils/filters.
  */
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { maglevEngine, settingsStore, updateBlocklist } from 'maglev-engine';
+import { maglevEngine, settingsStore, filtersUpdateNow } from 'maglev-engine';
 import { PROVIDERS } from '../search/aggregate.ts';
 import { SUBTITLE_PROVIDERS } from '../subtitles/providers/index.ts';
-import { getBrowserPrefs, subscribeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser.ts';
 import { getListPrefs, updateListPrefs } from '../prefs/lists.ts';
 import { autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsNet, type ListsState } from './machine.ts';
-import { countChangedSources, nextBlocklistUrls, runListCheck, adResultOf, type AdUpdateOutcome, type ListDeps, type TextFetch } from './check.ts';
+import { countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListDeps, type TextFetch } from './check.ts';
 import { setAppliedFile } from './store.ts';
 import { configureListWork } from './native.ts';
+import { startFilters } from '../filters/index.ts';
 import type { SourcesFile } from './schema.ts';
 
 export { getAppliedFile, getListsVersion, subscribeLists, listTrackers, listSubtitleDisabled, listSubtitleMirrors, listSubtitleEntries } from './store.ts';
@@ -63,32 +63,35 @@ async function readNet(): Promise<ListsNet | null> {
   }
 }
 
-/** Stores a verified file, applies it, and moves the default ad list addresses when the user never changed them. */
+/**
+ * Stores a verified file and applies it. Its `blocklistUrls` field is not read from 1.4 on: the filter lists replaced
+ * the single block list, and an old signed file must not bring StevenBlack back as the default.
+ */
 function applyVerified(file: SourcesFile): number {
   const prefs = getListPrefs();
   const changed = countChangedSources(prefs.sourcesFile, file);
   updateListPrefs({ sourcesFile: file, appliedSerial: file.serial });
   setAppliedFile(file);
-  if (file.blocklistUrls) {
-    const replacement = nextBlocklistUrls(getBrowserPrefs().blocklistUrls, prefs.blocklistDefault, file.blocklistUrls);
-    if (replacement) updateBrowserPrefs({ blocklistUrls: replacement });
-    updateListPrefs({ blocklistDefault: file.blocklistUrls });
-  }
   return changed;
 }
 
-/**
- * The ad block list update, shared by the daily check, "Check now" (`conditional: true`) and Settings > Browser >
- * Update now (`conditional: false`). It reports into the state machine and returns the raw native result.
- */
-export async function updateAdList(opts: { conditional: boolean }) {
-  dispatch({ type: 'adStart' });
-  const res = await updateBlocklist(getBrowserPrefs().blocklistUrls, { conditional: opts.conditional });
-  const outcome: AdUpdateOutcome = res.ok
-    ? { ok: true, domains: res.domains, changed: res.changed }
-    : { ok: false, code: res.code };
-  dispatch({ type: 'adResult', result: adResultOf(outcome) });
-  return res;
+/** The filter lists' Update now, in the shape the lists check reports. */
+async function updateFilterLists(): Promise<AdUpdateOutcome> {
+  const res = await filtersUpdateNow();
+  if (!res.ok) return { ok: false, code: res.code };
+  switch (res.result.kind) {
+    case 'upToDate':
+      return { ok: true, changed: false };
+    case 'stopped':
+      // A switch gave the run up before it ended: nothing was checked, so the check isn't done and tries again.
+      return { ok: false, code: 'INVALID_STATE' };
+    case 'updated':
+      return { ok: true, changed: true, domains: 0 };
+    case 'refused':
+      return { ok: false, code: 'LIST_INVALID' };
+    default:
+      return { ok: false, code: 'NETWORK' };
+  }
 }
 
 const deps = (): ListDeps => ({
@@ -101,11 +104,8 @@ const deps = (): ListDeps => ({
   rules,
   appliedSerial: () => getListPrefs().appliedSerial,
   apply: applyVerified,
-  updateAdList: async (conditional) => {
-    // The machine already moved to Downloading; call native directly so the event isn't sent twice.
-    const res = await updateBlocklist(getBrowserPrefs().blocklistUrls, { conditional });
-    return res.ok ? { ok: true, domains: res.domains, changed: res.changed } : { ok: false, code: res.code };
-  },
+  // The machine already moved to Downloading. Native always sends conditional requests where they are safe.
+  updateAdList: () => updateFilterLists(),
   dispatch,
   isBusy: () => busy(state),
   markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
@@ -130,14 +130,13 @@ async function onActive(): Promise<void> {
 
 let sentWork: string | null = null;
 
-/** Sends "Update lists automatically" and the ad list addresses to the background job when either changed. */
+/** Sends "Update lists automatically" to the background job when it changed. */
 export function syncListWork(): void {
   const enabled = getListPrefs().listsAutoCheck;
-  const urls = getBrowserPrefs().blocklistUrls;
-  const key = JSON.stringify([enabled, urls]);
+  const key = JSON.stringify(enabled);
   if (key === sentWork) return;
   sentWork = key;
-  void configureListWork(enabled, urls);
+  void configureListWork(enabled);
 }
 
 /** The "Update lists automatically" switch: saves it and turns the background job on or off with it. */
@@ -155,15 +154,14 @@ export function startListUpdates(): () => void {
   started = true;
   setAppliedFile(getListPrefs().sourcesFile);
   syncListWork();
-  // A new file can move the default list address, and Settings > Browser edits it: the job follows either way.
-  const unsubPrefs = subscribeBrowserPrefs(syncListWork);
+  const stopFilters = startFilters();
   if (AppState.currentState === 'active') void onActive();
   const sub = AppState.addEventListener('change', (next) => {
     if (next === 'active') void onActive();
   });
   return () => {
     sub.remove();
-    unsubPrefs();
+    stopFilters();
     started = false;
   };
 }

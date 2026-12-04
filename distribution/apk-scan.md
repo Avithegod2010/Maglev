@@ -15,7 +15,7 @@ https://github.com/Kaos599/Maglev/releases/tag/v0.19-beta. Tools: `aapt2 dump ba
 | Google Play Services, Firebase, Crashlytics, Sentry, AppsFlyer, Mixpanel, OneSignal, Play Core, Datadog, PostHog, Adjust | None found in the manifest or in the dex strings |
 | Other trackers or ad SDKs | None found. The `com.facebook.*` classes are React Native, Fresco and fbjni (MIT), not Facebook SDKs. One hit for the word "amplitude" is an ordinary string, not an SDK. |
 | Native libraries | `libmaglev_core.so` (Rust, librqbit), React Native, Hermes, Expo modules, reanimated, gesture-handler, screens, svg, expo-sqlite, libc++_shared, fbjni, Fresco image libraries, zstd. All open source. No proprietary `.so`. |
-| Bundled data | `assets/blocklist.txt` (StevenBlack hosts, MIT), `assets/index.android.bundle` (Hermes bytecode of the app's JS) |
+| Bundled data | `assets/filters/*.txt` (EasyList and EasyPrivacy, GPL-3.0; uBlock Origin's lists, GPL-3.0), `assets/miners.txt` (MIT), `assets/index.android.bundle` (Hermes bytecode of the app's JS) |
 | Code loading | No self-updater and no `REQUEST_INSTALL_PACKAGES`. Two `DexClassLoader` strings in the dex come from framework code (not found in app source: `grep` of `modules/`, `app/`, `utils/` is clean). The app does not download or run code. Its blocklist update downloads a text list of domains. |
 | Size | arm64 22.3 MB, armeabi-v7a 20.8 MB, x86_64 23.0 MB, universal 52 MB, `.apks` set 147 MB |
 

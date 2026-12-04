@@ -35,6 +35,13 @@ libc = "0.2"
 roxmltree = "=0.21.2"
 aes = "=0.8.4"
 cbc = { version = "=0.1.2", features = ["alloc"] }
+# The browser's ad blocker (Brave's adblock-rust, MPL-2.0). `single-thread`, a default feature, makes the engine
+# neither Send nor Sync, and WebView checks requests on several threads, so the defaults are off and the two other
+# default features are named again: without them domain parsing and regex matching change without a word.
+# https://docs.rs/crate/adblock/0.13.6/features
+adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# One pointer swap for the engine pages read. Already in the graph through librqbit.
+arc-swap = "1"
 # MP3 for "save sound as MP3". Android lists MP3 as decode-only, so the encoder is LAME (LGPL-2.0-or-later), compiled
 # from its own C source into this library by the `cc` build step in the same NDK run as everything else. Static: the
 # source is public and the licence page in About names it. Pinned exactly: this crate vendors LAME 4.0.

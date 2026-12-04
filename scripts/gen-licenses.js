@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Writes the two bundled data files the About pages read, so nothing is hand-written or fetched:
- *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + LAME, with licences (texts of the LGPL ones in assets/licenses)
+ *   constants/licenses.generated.ts      runtime dependencies (package.json) + pixelarticons + librqbit + LAME + adblock-rust and
+ *                                        the filter lists, with licences (texts of the LGPL ones in assets/licenses)
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
  * Other Rust crates are left out: their licences cannot be read offline, and we do not guess.
@@ -38,6 +39,16 @@ const field = (k) => (toml.match(new RegExp(`^${k}\\s*=\\s*"([^"]+)"`, 'm')) || 
 if (!field('license')) throw new Error('librqbit license not found in vendored Cargo.toml');
 rows.push({ name: field('name'), version: field('version'), license: field('license'), url: field('repository') || '' });
 
+// The browser's filter engine and the lists the APK carries. adblock's version is the exact pin in maglev-core's
+// Cargo.toml; its licence is the one its crate declares (MPL-2.0, https://crates.io/crates/adblock). The lists'
+// licences: https://easylist.to/pages/licence.html and https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE.
+const core = fs.readFileSync(path.join(root, 'native/maglev-core/Cargo.toml'), 'utf8');
+const adblock = (core.match(/^adblock = \{ version = "=([^"]+)"/m) || [])[1];
+if (!adblock) throw new Error('adblock is not pinned in native/maglev-core/Cargo.toml');
+rows.push({ name: 'adblock-rust', version: adblock, license: 'MPL-2.0', url: 'https://github.com/brave/adblock-rust' });
+rows.push({ name: 'EasyList and EasyPrivacy', version: 'daily', license: 'GPL-3.0-or-later', url: 'https://easylist.to/' });
+rows.push({ name: "uBlock Origin's filter lists", version: 'daily', license: 'GPL-3.0', url: 'https://github.com/uBlockOrigin/uAssets' });
+rows.push({ name: 'StevenBlack hosts', version: 'daily', license: 'MIT', url: 'https://github.com/StevenBlack/hosts' });
 // LAME is compiled into the native library through the `mp3lame-sys` crate (pinned in native/maglev-core/Cargo.toml, which
 // carries LAME 4.0). LAME is LGPL-2.0-or-later and the crate that builds it declares LGPL-3.0, so both texts are kept in
 // assets/licenses (like pixelarticons') and the row links to that folder. The library is linked statically and its source

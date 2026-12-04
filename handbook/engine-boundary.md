@@ -33,9 +33,9 @@ maglevEngine.pause(id)
 
 | Rule | Where it holds |
 |---|---|
-| **JSON over JNI.** Every export takes and returns UTF-8 JSON strings. The one exception is `nativeGetPieceBitfield`, which fills a direct 256-byte buffer. | `jni.rs` |
+| **JSON over JNI.** Every export takes and returns UTF-8 JSON strings. The two exceptions are `nativeGetPieceBitfield`, which fills a direct 256-byte buffer, and `nativeFiltersCheck`, which returns an `Int` because it runs for every request a page makes. | `jni.rs` |
 | **Every call returns a result envelope.** Success is `{"ok":true, …payload}`. Failure is `{"ok":false,"code":"…","message":"…"}`. In TS (`EngineResult`, from sign-in for video sites on) the failure's text is named `debugMessage`, so every screen that reads it is a type error first and a reviewed exception after (see [Error codes](#error-codes)). | `error.rs` (`EngineError::to_json`), `Json.failure` in Kotlin |
-| **Nothing throws across the boundary.** Rust wraps each export in `catch_unwind`; a panic becomes an `INTERNAL` envelope. Kotlin catches every `Throwable` and resolves an `INTERNAL` envelope. JS promises resolve; they don't reject for engine errors. The four wrappers `engine`, `io`, `native` and `blocklist` all resolve `INTERNAL`. Subtitle calls are the exception: they reject (see Subtitles below). | `jni.rs` `guarded`, `MaglevEngineModule.kt` `engine` / `io` / `native` / `blocklist` |
+| **Nothing throws across the boundary.** Rust wraps each export in `catch_unwind`; a panic becomes an `INTERNAL` envelope. Kotlin catches every `Throwable` and resolves an `INTERNAL` envelope. JS promises resolve; they don't reject for engine errors. The four wrappers `engine`, `io`, `native` and `filters` all resolve `INTERNAL`. Subtitle calls are the exception: they reject (see Subtitles below). | `jni.rs` `guarded`, `MaglevEngineModule.kt` `engine` / `io` / `native` / `filters` |
 | **snake_case in Rust, camelCase in TS.** Kotlin converts on the way out (`Json.camelize`) and on the way in (`Json.snakeify`). `toNativeConfig` emits snake_case on purpose, because Rust reads it as-is. | `util/Json.kt`, `snapshotMapping.ts` |
 | **Units.** Bytes are integers, speeds are bytes per second, times are seconds unless the name ends in `Ms`. `-1` means unknown (`etaSecs`, `eta`); the UI shows it as "—". | everywhere |
 | **Calls never run on the JS thread.** Short calls run one at a time on the `maglev-control` thread. Calls that can block for a long time (resolve, add, probe, move, export) run on `Dispatchers.IO`. The poll loop has its own `maglev-poll` thread. | `EngineHost.kt` |
@@ -111,7 +111,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `videoWorkDismiss(id)` | Kotlin | `{}`. Forgets a finished queue or a failed job (its line on Transfers goes, and so does its notification), and removes any grant the queue still has (`SignInGrants.revokeQueue`). A running queue or a job still working is refused with `INVALID_STATE`. |
 | `videoSitesUpdate`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` | Kotlin | yt-dlp self-update from yt-dlp's release files, checked against `SHA2-256SUMS`, swapped under a read/write lock and test-run, rolled back on failure ([model](../specs/self-updating-parts/)). `videoSitesUpdate` answers `updated`, `current` or `failed`; `failed` is a normal answer. |
 | `videoSitesReport()` | Kotlin | `{version, lastCheckAt, result, error, builtIn}` for Settings: `result` is `updated`, `current`, `failed`, `blocked` or `rolledBack`; `builtIn` is true while the copy that came with the app runs. Called from `utils/videoSitesStatus.ts`; null without the native module. |
-| `listsConfigure(enabled, urls)` | Kotlin | Turns the daily background ad list job (WorkManager, unmetered) on with these addresses, or off. Called from `utils/lists/native.ts`. |
+| `listsConfigure(enabled)` | Kotlin | Turns the daily background filter list job (WorkManager, unmetered) on or off. The job reads which lists are on from `FilterStore`, not from this call. Called from `utils/lists/native.ts`. |
 
 ### Sign-in for video sites
 
@@ -163,6 +163,45 @@ Kotlin only: `getInstallSource`, `checkUpdate(appVersion)`, `checkUpdateUnsigned
 - `postUpdateNotice` posts each notice once per version, shared with the background check.
 - `installStatus(consumeId)` returns `{ ok: true, live, result }` (`installUpdate` also answers `sessionId`, and every `onUpdateResult` names its `sessionId`; the app drops events for any other session, and Kotlin ignores a status about a session other than the install in flight, such as the one `installUpdate` abandoned before opening a new one) for an install the app thinks is running: `live` is true while PackageInstaller still holds the committed session, and `result` is an `onUpdateResult` body that arrived while JS wasn't listening (stored with its session id, returned only for the install in flight (or, for `CANT_INSTALL_HERE`, after the receiver itself forgot that install), with a `resultId`, and forgotten only when the app asks again with that id after applying it). The app asks on every resume and every two minutes while it stays in front: with no live session and no result, or after thirty minutes with no answer while the session stays live (two minutes when the session can't be read), it returns to Ready with "The install didn't finish. Tap Install to try again."
 - `recordUpdateEvent(trigger, event, from, to, code)` appends to the audit trail of the last 40 update events, kept in memory and in a small saved file (`update/UpdateAudit.kt`) and written into the "Updates" section of the exported debug log. `trigger` is `tap`, `auto`, `restore`, `worker`, `notification` or `system` (Android's own answers and native rechecks). Fields hold codes and state names only; Kotlin strips anything else.
+
+### Browser filter lists
+
+The browser's ad blocker: Brave's adblock-rust in Rust, the lists and the update pipeline in Kotlin (`browser/filters/FilterStore.kt`), the screens in TS. The design is [designs/filter-engine.md](designs/filter-engine.md) and the states are [specs/filter-lists/](../specs/filter-lists/). All four calls are in `modules/maglev-engine/src/MaglevBrowser.tsx` and resolve an envelope; they never reject.
+
+| Method | JNI | Notes |
+|---|---|---|
+| `filtersConfigure({enabled, custom})` | Kotlin, then `nativeFiltersCompile` | The lists switched on (`enabled`: list ids) and the list addresses added before 1.4 (`custom`: `{id, url}`, hosts format). Kotlin saves both (so the daily job and the first page after a cold start read them without JS) and applies them 500 ms after the last call: one rebuild from the texts on the phone, or a download first for a list that isn't on the phone. Resolves `FilterStatus` at once. JS sends it at every start and on every switch. |
+| `filtersStatus()` | Kotlin | `FilterStatus` (below). |
+| `filtersUpdateNow()` | Kotlin, then `nativeFiltersInspect`, `nativeFiltersCompile`, `nativeFiltersLoad` | Update now: every list that is on, with conditional requests, the checks, one compile and the canaries. Resolves `{ok: true, result}` with the `UpdateResult` below when it ends. Wi-Fi only and VPN only apply (`BLOCKED`). |
+| `addFilterStatusListener(fn)` | Kotlin event `onFilterStatus` | Every change of `FilterStatus`: a rebuild starts or ends, a download starts or ends, switches go back, an update ends. |
+
+`FilterStatus`:
+
+```jsonc
+{ "ok": true,
+  "state": "starting" | "ready" | "applying" | "updating",   // starting: no engine yet; applying: a rebuild for a switch
+  "lists": [ { "id": "easylist", "on": true, "onPhone": true,
+               "updatedAt": 1764633600000,   // epoch ms of the text in use, or null; moves only when an engine built from a new text goes live
+               "downloading": false,          // a list switched on that is being fetched for the first time
+               "failed": "download" | "refused" | "update" | "waiting" | null } ],   // download: the last first download failed (a host didn't answer); refused: its text failed a check; update: the last update failed; waiting: switched on but its first download is held by Wi-Fi only, VPN only or "Update lists automatically" off, and comes with the next update
+  "reverted": ["ubo-badware"] | null,   // a rebuild failed or ran out of time: these switches went back ("Couldn't apply that change")
+  "lastUpdate": UpdateResult | null }   // the last Update now or daily run, not stored across restarts
+```
+
+`UpdateResult`: `{kind, lists, hosts}`. `kind` is `upToDate` (every list answered 304), `updated` (at least one list went live; the new `updatedAt` times are the answer), `failed` (a host didn't answer: `hosts` names them, `lists` the lists) or `refused` (a list failed a check or a canary: `lists` names them; a change held by the change cap is not reported). A run that both refused and failed reports `failed`.
+
+The view `MaglevBrowserView` has these for blocking:
+
+| Kind | Name | Notes |
+|---|---|---|
+| Prop | `adBlock` | The main switch. Off: no list check and no wait; the miner list still applies. |
+| Prop | `allowAdsHosts` | Allowed sites (`allowAdsHosts` in the browser prefs, a host matches itself and its subdomains): blocking is off on these pages. |
+| Command | `setVisitExempt(on)` | "Reload without blocking" (true) or "Reload with blocking" (false) for this tab, then reloads. The exemption ends by itself when the tab's page moves to another site. It never touches Allowed sites. |
+| Command | `openAnyway(url)` | The blocked page's Open anyway: loads `url` once without the `$document` check. The next visit is blocked again. |
+| Event | `onBlockedPage` | `{url, reason, list}`. `reason` is `list` (a `$document` rule matched a GET main-frame load; `list` is the id of the list that has the rule, or null when Maglev can't tell) or `couldntStart` (the first engine didn't come within two compile budgets). The page under it is empty. |
+| Event | `onPage` | Adds `visitExempt` (boolean): this tab's visit is exempt. |
+
+Removed in 1.4: `updateBlocklist`, `getBlocklistInfo` and `resetBlocklist` (the StevenBlack-only list). The signed `sources.json` field `blocklistUrls` is still accepted by the schema but no longer read.
 
 ### Subtitles
 
@@ -225,12 +264,13 @@ Failures reach Rust as plain English in `errorMessage`: "Couldn't join the video
 | `onUpdateProgress` | `{bytes, total}` | While an update downloads. `total` is 0 when the server didn't say. |
 | `onUpdateResult` | `{ok:true, status:'needs_user'|'installed'}` or `{ok:false, code, message}` | The install session ended. |
 | `onNetworkChanged` | `{connected, metered}` | The default network changed. Sent only while JS listens. Lands with PR #229. |
+| `onFilterStatus` | `FilterStatus` (see Browser filter lists) | The filter engine or a list changed state. |
 
 Kotlin sends a few fields the TS types don't include yet: `serviceBlocked` on `onTelemetry` (telemetry), and `mode`, `uri`, `displayName` and `copyError` on `onStorageStatus` (storage status). `MaglevEngine.types.ts` is the reference, so read the Kotlin when you need these.
 
 ## JNI exports
 
-All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` as `@JvmStatic external fun`. Symbols are `Java_com_maglev_engine_NativeCore_<name>`. Every one returns a JSON string except `nativeGetPieceBitfield` (`Int`, the count written).
+All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/maglev-core/src/filters/jni.rs`) and are declared in `NativeCore.kt` as `@JvmStatic external fun`. Symbols are `Java_com_maglev_engine_NativeCore_<name>`. Every one returns a JSON string except `nativeGetPieceBitfield` (`Int`, the count written) and `nativeFiltersCheck` (`Int`, the verdict).
 
 | Export | Arguments |
 |---|---|
@@ -273,8 +313,13 @@ All live in `native/maglev-core/src/jni.rs` and are declared in `NativeCore.kt` 
 | `nativeOpusFinish` | `handle`. Writes the last page (end of stream) and closes the file. Same codes. The handle is gone either way. |
 | `nativeOpusAbort` | `handle`. Drops the writer; Kotlin deletes the half file. Safe to call twice. |
 | `nativeSortPreview` | `requestJson` (`{name?, content_type?, files?}`). Returns plain JSON `{folder, known}`. |
+| `nativeFiltersCompile` | `epoch`, `listsJson` (`[{id, path, format}]`, `format` is `standard` or `hosts`), `outPath`. Reads each text, evaluates `!#if` for Android Chromium, parses network rules only (cosmetic and scriptlet rules are dropped; `$redirect` blocks without a resource), builds the engine, writes it to `outPath` (temp file, fsync, rename), reads it back, deserializes it and runs the canaries for the lists in it. The verified engine is kept, not used, until `nativeFiltersLoad` with the same epoch. Answers `{epoch, bytes, ms}`. Errors `FILTERS_UNREADABLE`, `FILTERS_WRITE`, `FILTERS_CANARY`. Blocking; never on a request thread. |
+| `nativeFiltersLoad` | `path`, `epoch`. Puts an engine in use with one pointer swap: the one the compile of `epoch` kept, or else the file at `path`, after checking Maglev's header, the adblock-rust version and the file's checksum. Checks in flight finish on the engine they started with. Kotlin calls it under the swap lock, only for the current epoch. Answers `{bytes}`. Error `FILTERS_FORMAT`. |
+| `nativeFiltersCheck` | `url`, `sourceUrl` (the top page), `type` (`document`, `subdocument`, `script`, `stylesheet`, `image`, `font`, `media`, `xmlhttprequest`, `other`), `method`. Returns an `Int`, not JSON, because it runs for every request: `1` block, `0` allow, `-1` no engine in use, `-2` an address the engine can't read (allowed). |
+| `nativeFiltersInspect` | `path`, `format`, `oldPath` (`""` for none). Counts one list text after `!#if`: `{rules, bad_lines, added, removed}`, where `added` and `removed` compare its rules with the text at `oldPath`. Used by the update checks. Error `FILTERS_UNREADABLE`. |
+| `nativeFiltersDrop` | `epoch`. Frees the engine a compile of `epoch` kept, when that job was given up. |
 
-54 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
+60 exports in all. A new one needs a matching `external fun` in `NativeCore.kt`; nothing checks the pair automatically, and a missing export throws `UnsatisfiedLinkError` on the first call.
 
 ## JSON shapes
 
@@ -412,11 +457,13 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 | `NOT_INITIALIZED` | Rust | The engine isn't running. |
 | `ENGINE_UNAVAILABLE` | Rust, Kotlin | The native library didn't load or the module isn't attached. |
 | `UNSUPPORTED`, `INVALID_ARGUMENT`, `INVALID_STATE`, `NOT_READY`, `INTERNAL` | Rust, Kotlin | Programming or timing errors. `INTERNAL` also covers a Rust panic. |
-| `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and block lists | Link download failures. |
+| `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and filter lists | Link download failures. |
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
 | `COPY_FAILED` | Kotlin (`exportTorrent`) | Saving into the chosen folder didn't finish (a folder is in the way, the provider refused the write or the rename). The message says which; saving again is safe. A folder that can't be opened at all stays `PERMISSION`. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
+| `FILTERS_UNREADABLE`, `FILTERS_WRITE`, `FILTERS_FORMAT`, `FILTERS_CANARY` | Rust (`filters`) | A list text on the phone can't be read; the engine file can't be written; `engine.bin` is damaged or from another adblock-rust version (Kotlin compiles the texts again); a new engine stopped blocking a known ad or blocked a plain page (the update or switch is refused). Never shown as they are: see "Filter lists" below. |
+| `LIST_INVALID`, `LIST_TOO_LARGE`, `LIST_CHANGED_TOO_MUCH` | Kotlin (`FilterStore`) | Filter list updates: not a filter list (HTML, too few rules, over 5% bad lines, under half the rules of the copy in use); over 10 MB; adds or removes more of its rules in one update than the copy in use's age explains (5% plus 1% for every day since that copy was updated; the APK's own copies are exempt, since they are as old as the build). A change over the cap is held and shown as nothing: no red row, no "refused" line. The copy in use stays. |
 | `SITE_NOT_SUPPORTED`, `SITE_NEEDS_LOGIN`, `SITE_NO_VIDEO`, `SITE_FAILED`, `VIDEO_SITES_UNAVAILABLE`, `VIDEO_SITES_OUTDATED` | Kotlin (yt-dlp) | Video-site reads. `VIDEO_SITES_OUTDATED` replaces `SITE_FAILED` while the copy that came with the app still runs; the add screen offers Update now. TS adds `SITE_NO_FORMAT` itself when a page has video but none Maglev can save. |
 | `SITE_STREAM_ONLY`, `SITE_PROTECTED`, `SITE_UNAVAILABLE`, `SITE_UPCOMING`, `STREAM_LIVE`, `PLAYLIST_EMPTY`, `READ_TIMEOUT`, `LAN_ADDRESS` | Kotlin (yt-dlp) | Video-site reads, 1.3. Stream only: formats exist, none a plain `https`/`http` file, some `m3u8*` or `http_dash_segments`, none locked, and none the stream path can save (see "Sites that only stream" below); a read with a savable playlist is an ordinary read. Protected: every format has `has_drm`, or the error says DRM. Unavailable: private, removed or blocked where you are (checked before the sign-in hints; yt-dlp's "Requested format is not available" is not this one). Upcoming: `live_status` `is_upcoming`. Live: `is_live` or `live_status` `is_live`. Playlist empty: no entry, or every entry private or removed. Read timeout: the 3-minute hard limit killed the read, on the Quick card (`share/QuickVideoFlow.kt`) or in a background job. LAN address: the page is on the phone's own network. Messages and actions are in the table below. |
 | `SITE_SIGN_IN_REFUSED`, `SITE_BLOCKED_WITH_SIGN_IN`, `SITE_RATE_LIMITED`, `SIGN_IN_PRIVATE`, `SIGN_IN_BROWSER_UNSUPPORTED`, `SIGN_IN_MISSING`, `SIGN_IN_FILE_UNREADABLE`, `SIGN_IN_UNAVAILABLE`, `SIGN_IN_BAD_SITE` | Kotlin | Sign-in for video sites. Refused: a read with your account still asked for one and the account looks stale or can't watch this video. Browser unsupported (permanent): this phone's WebView has no `GET_COOKIE_INFO`, so Maglev's browser can't share its sign-in; every Sign in to {site} button is hidden and the error points to Use a cookies file. Blocked: YouTube still blocked a read whose sign-in looks valid (never "sign in again"; PO tokens and the n-challenge are not sent). Rate limited: YouTube says the account or connection is rate-limited. Private: the browser's sign-in can't be used while the fallback private marker is set. Missing: no cookies for the site in the place Maglev picked (`details.source`). File unreadable: the imported file can't be decrypted any more. Unavailable (temporary only): a Keystore error that can pass, a site over the cookie cap, or an unexpected failure while collecting. Bad site: no site in what was typed, or a shared hosting suffix. `classify` reads only yt-dlp's `ERROR:` lines and the rotation check only its `WARNING:` lines. A yt-dlp message with its `--cookies` hint counts as a sign-in request even when it also says private, so a private video offers your sign-in. |
@@ -482,6 +529,20 @@ Search and Feeds use a short notice instead of a screen.
 | `NO_APP` (on Open) | No app on this phone can open this file. | none |
 
 A 429 or 503 on the check says "The server is busy right now. Try again in a moment." and keeps Retry. The quick share card asks the same way and sorts the answer: a file gets the file card, `NOT_A_FILE` gets the page card, 429 or 503 gets "The server is busy", and any other failure or no answer in 5 seconds gets "Couldn't check this link". The last two cards have Try again (`specs/share-card`).
+
+### Filter lists (`app/settings/browser-blocklists.tsx`, `constants/browserSettingsCopy.ts`)
+
+No filter error is ever a dead end: blocking always keeps the engine and texts in use.
+
+| What failed | What the screen says | Action |
+|---|---|---|
+| A host didn't answer (`NETWORK`, `HTTP_STATUS`) | "Couldn't update 2 lists" with the host, and "Blocking still uses the copies on your phone." | Try again |
+| A list was refused (`LIST_*`, `FILTERS_CANARY`) | "Didn't use the new version of EasyList. Blocking still uses the copy on your phone." | Update now |
+| Wi-Fi only or VPN only (`BLOCKED`) | The rule's own message. | Open settings |
+| A rebuild after a switch failed or ran out of time | "Couldn't apply that change" with the list named; the switch moves back. | The switch |
+| A first download is held by Wi-Fi only, VPN only or "Update lists automatically" off | On its row: "Not on your phone yet. It comes with the next update." The switch stays on. | Update now |
+| A first download of a list failed | On its row: "Couldn't download it. Turn it on to try again." The switch moves back when you tapped it. A list that came with the migration stays on and says "Maglev tries again with the next update." A file that failed a check says "Couldn't use the file it sent." instead. | The switch |
+| The first engine didn't come (`onBlockedPage` `couldntStart`) | "Blocking couldn't start" in place of the page. | Try again, Go back |
 
 ### Video-site reads (`utils/videoSites.ts`)
 
@@ -549,6 +610,7 @@ getEffectiveConfig() → nativeGetEffectiveConfig → {…NativeConfig, restartP
 | `node scripts/test-engine-restart-apply.js`, `node scripts/test-peer-timeout.js` | Restart-required settings and `peer_timeout_secs`. |
 | `cargo test` in `native/maglev-core` (CI job "Rust tests (no JNI feature)") | `http_dl/machine.rs`, `scheduler.rs`, `error.rs` and the other pure modules. |
 | CI job "Rust Android" | The `.so` is over 3 MB, carries librqbit symbols and has 16 KB page alignment. |
+| `cargo test filters` with `MAGLEV_FILTER_LISTS` set (CI job "Rust tests") | The seven bundled lists, as the APK carries them, compile with this adblock-rust and pass the canaries. |
 | `.maestro/settings-roundtrip.yaml` | Three settings survive a kill and relaunch on a real device. |
 
 See [testing.md](testing.md) for every check and [architecture.md](architecture.md) for what each layer owns.
