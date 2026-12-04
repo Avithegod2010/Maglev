@@ -331,7 +331,12 @@ async function main() {
     const k = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
     check('a download hand-off ends loading in the screen', /onDownloadRequest: \(id, e\)[\s\S]{0,400}loading: false/.test(b));
     check('Stop always clears loading in the screen', /view\(\)\?\.stop\(\);\s*patch\(activeId, \(d\) => void \(d\.page = d\.page \? \{ \.\.\.d\.page, loading: false \}/.test(b));
-    check('native download hand-off and stop emit loading false', /private fun onDownload[\s\S]{0,900}loading = false[\s\S]{0,40}emitPage/.test(k) && /fun stop\(\)[\s\S]{0,200}loading = false/.test(k));
+    const stop = /^ {4}fun stop\(\) \{([\s\S]*?)^ {4}\}/m.exec(k)?.[1] ?? '';
+    check('native download hand-off and stop emit loading false',
+      /private fun onDownload[\s\S]{0,900}loading = false[\s\S]{0,40}emitPage/.test(k) &&
+      /loading = false[\s\S]*?emitPage\(\)/.test(stop));
+    check('Stop cancels pending loads and forgets the redirect source',
+      /startToken\+\+[\s\S]*?navigationUrl = null[\s\S]*?webView\.stopLoading\(\)/.test(stop));
   }
   check('perf measure prints null percentiles when no frames', /f\+0 == 0[\s\S]{0,120}\\"p50\\":null[\s\S]{0,200}no frames \(list empty\?\)/.test(read('scripts/perf/measure.sh')));
   // 0.15: the Browser button is a compact labelled button (globe + the word) that hides when the Browser tab is on.
