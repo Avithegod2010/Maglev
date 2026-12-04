@@ -29,7 +29,18 @@ async function main() {
   check('magnet is a marker', t('magnet:?xt=urn:btih:abc').kind === 'magnet' && t('magnet:?xt=urn:btih:abc').uri === 'magnet:?xt=urn:btih:abc');
   check('bare host gets https', t('example.com/x').url === 'https://example.com/x');
   check('bare host with port', t('example.com:8080/x').url === 'https://example.com:8080/x');
-  check('localhost and IPs get http', t('localhost:3000').url === 'http://localhost:3000' && t('192.168.1.5/a').url === 'http://192.168.1.5/a');
+  // With "Try https first" on, a bare host goes through the view's https try, which falls back to http on a bad
+  // certificate; an address typed with https:// is never downgraded.
+  const tf = (s) => u.toBrowserUrl(s, 'duckduckgo', [], true);
+  check('https first: a bare host is tried through the upgrade', tf('example.com').url === 'http://example.com' && tf('www.example.com/a?b=1').url === 'http://www.example.com/a?b=1');
+  check('https first: a typed https:// address stays https', tf('https://example.com').url === 'https://example.com' && tf('HTTPS://example.com/x').url === 'HTTPS://example.com/x');
+  check('https first: a host with a port keeps https', tf('example.com:8443/x').url === 'https://example.com:8443/x');
+  check('https first: local names stay http and words still search', tf('localhost:3000').url === 'http://localhost:3000' && tf('big buck bunny').url.startsWith('https://html.duckduckgo.com/'));
+  check('the address bar and incoming links pass the https-first setting', (() => {
+    const src = fs.readFileSync(path.join(root, 'app', 'browser.tsx'), 'utf8');
+    return (src.match(/toBrowserUrl\([^)]*prefs\.httpsFirst\)/g) || []).length === 2;
+  })());
+  check('localhost and IPs get http',t('localhost:3000').url === 'http://localhost:3000' && t('192.168.1.5/a').url === 'http://192.168.1.5/a');
   check('words search DuckDuckGo by default', t('big buck bunny').url === 'https://html.duckduckgo.com/html/?q=big%20buck%20bunny');
   check('single word searches', t('ubuntu').url.startsWith('https://html.duckduckgo.com/html/?q=ubuntu'));
   check('engines', t('a b', 'google').url === 'https://www.google.com/search?q=a%20b' && t('a b', 'bing').url.startsWith('https://www.bing.com/search?q=') && t('a b', 'brave').url.startsWith('https://search.brave.com/search?q='));

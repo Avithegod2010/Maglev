@@ -7,9 +7,10 @@ package com.maglev.engine.browser.filters
  * (scripts, fonts and XHR send `*` / `*`); else `other`. Rules with no type still match `other`, so a wrong guess
  * mostly under-blocks.
  *
- * The one guess that could over-block is a page: `$subdocument` rules are meant for frames, and a `fetch()` that asks
- * for HTML must not be taken for one. So `text/html` counts as a frame only when the request is not the main frame and
- * `Sec-Fetch-Dest` (when WebView passes it) says `iframe` or `frame`.
+ * A frame is told apart from a `fetch()` that asks for HTML by [isFrame]. Getting it wrong either way breaks pages:
+ * `$subdocument` rules are meant for frames, and exceptions are too. An ad player's own frame that a list allows with
+ * `@@...$subdocument` but whose host it blocks fails to load when it is taken for `other`, and a player waiting on that
+ * frame never starts its video.
  *
  * Measured by tvshields on Android TV: https://github.com/merytech1/tvshields/blob/develop/docs/architecture.md
  */
@@ -21,22 +22,11 @@ object RequestType {
 
     fun guess(isMainFrame: Boolean, headers: Map<String, String>?, url: String): String {
         if (isMainFrame) return "document"
-        var accept: String? = null
-        var dest: String? = null
-        if (headers != null) {
-            for ((k, v) in headers) {
-                if (k.equals("Accept", ignoreCase = true)) accept = v
-                else if (k.equals("Sec-Fetch-Dest", ignoreCase = true)) dest = v
-            }
-        }
-        val first = accept?.substringBefore(',')?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val first = firstAccept(header(headers, "Accept"))
         when {
             first == "text/css" -> return "stylesheet"
             first.startsWith("image/") -> return "image"
-            first == "text/html" -> {
-                val d = dest?.trim()?.lowercase()
-                return if (d == "iframe" || d == "frame") "subdocument" else "other"
-            }
+            first == "text/html" -> return if (isFrame(headers)) "subdocument" else "other"
         }
         return when (extensionOf(url)) {
             in scripts -> "script"
@@ -47,6 +37,28 @@ object RequestType {
             else -> "other"
         }
     }
+
+    /**
+     * True when a request that is not the main frame loads a frame. `Sec-Fetch-Dest` says so when WebView passes it,
+     * but WebView hands `shouldInterceptRequest` the headers from before the network stack adds the `Sec-Fetch-*` ones,
+     * so it is usually missing. Then the navigation's own headers tell: every frame navigation sends
+     * `Upgrade-Insecure-Requests: 1` and an `Accept` that starts `text/html,application/xhtml+xml`. A `fetch()` sends
+     * neither unless its script sets them by hand.
+     */
+    fun isFrame(headers: Map<String, String>?): Boolean {
+        val dest = header(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
+        if (!dest.isNullOrEmpty()) return dest == "iframe" || dest == "frame"
+        val accept = header(headers, "Accept") ?: return false
+        if (firstAccept(accept) != "text/html") return false
+        val types = accept.split(',').map { it.substringBefore(';').trim().lowercase() }
+        return header(headers, "Upgrade-Insecure-Requests")?.trim() == "1" || "application/xhtml+xml" in types
+    }
+
+    private fun header(headers: Map<String, String>?, name: String): String? =
+        headers?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    private fun firstAccept(accept: String?): String =
+        accept?.substringBefore(',')?.substringBefore(';')?.trim()?.lowercase().orEmpty()
 
     /** The last path segment's extension, lower case, without the query or fragment. Empty when there is none. */
     fun extensionOf(url: String): String {
