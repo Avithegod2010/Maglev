@@ -593,8 +593,9 @@ object StreamMuxer {
                     val rotation = validRotation(if (vMedia.containsKey("rotation-degrees")) vMedia.getInteger("rotation-degrees") else null)
                     if (rotation != null && rotation != 0) muxer.addMetadataEntry(Mp4OrientationData(rotation))
                     val vTrack = muxer.addTrack(vFormat)
-                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat) else -1
-                    // An extractor with no track selected has no sample: it never feeds the muxer.
+                    // Without a sound track the audio side never feeds the muxer (see audioTime), so its track id is
+                    // never used; the video one only stands in to keep the type.
+                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat) else vTrack
                     val audioTime = { if (aFormat != null) nextTime(ax) else null }
 
                     val base = timeBase(nextTime(vx), audioTime())
