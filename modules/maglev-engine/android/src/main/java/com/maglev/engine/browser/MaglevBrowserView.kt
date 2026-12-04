@@ -56,6 +56,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -127,6 +128,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
     private var blockThirdPartyCookies = true
+    // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
+    // Declared before init, like the cookie flag, because the first WebView reads it.
+    private var globalPrivacyControl = true
+    private var gpcScript: ScriptHandler? = null
     // "Try https first". Off: http:// addresses load as they are, with no https try.
     private var httpsFirst = true
     // Private browsing: the page cache is bypassed (LOAD_NO_CACHE). Cookies are wiped from JS when the browser is left.
@@ -276,6 +281,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         webView = createWebView()
         refresh.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         liveViews.add(this)
+        CnameUncloak.init(context)
     }
 
     // region Props and commands (called on the main thread)
@@ -345,6 +351,41 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun setBlockThirdPartyCookies(value: Boolean) {
         blockThirdPartyCookies = value
         if (!destroyed) CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !value)
+    }
+
+    /**
+     * "Ask sites not to sell or share my data". Takes effect on the next load: the header is read at each load and the
+     * page script is added to or taken off the live WebView, so pages already open keep what they had.
+     */
+    fun setGlobalPrivacyControl(value: Boolean) {
+        globalPrivacyControl = value
+        if (!destroyed) applyGpcScript(webView)
+    }
+
+    /**
+     * Registers (or removes) the document-start script that sets navigator.globalPrivacyControl. It runs in the page's
+     * own world in every frame, apart from the ad blocker's script, so it works with blocking off for a site. A WebView
+     * without document-start scripts still sends the header.
+     */
+    private fun applyGpcScript(w: WebView) {
+        try { gpcScript?.remove() } catch (_: Throwable) {}
+        gpcScript = null
+        if (!globalPrivacyControl) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        try {
+            gpcScript = WebViewCompat.addDocumentStartJavaScript(w, GPC_SCRIPT, setOf("*"))
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "GPC script not registered: ${t.message}")
+        }
+    }
+
+    /**
+     * Every main-frame load goes through here so the Sec-GPC header goes out where Maglev controls the request. Links
+     * the page itself follows are not Maglev's requests; the page script covers what those pages can read. The old DNT
+     * header is not sent: it is deprecated and only adds a fingerprinting signal.
+     */
+    private fun loadMain(url: String) {
+        if (globalPrivacyControl) webView.loadUrl(url, mapOf("Sec-GPC" to "1")) else webView.loadUrl(url)
     }
 
     /** "Try https first". Read at each load, so it takes effect on the next load. */
@@ -752,7 +793,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val host = HttpsFirst.hostOf(https)
         upgrade = if (https != null && host != null) HttpsTry(host, https, url) else null
         armUpgradeTimeout()
-        webView.loadUrl(https ?: url)
+        loadMain(https ?: url)
     }
 
     /** The https try for [url], or null when "Try https first" is off. Every other HttpsFirst rule still applies. */
@@ -783,10 +824,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 upgrade = HttpsTry(host, https, url)
                 armUpgradeTimeout()
                 followAllowUrl = https
-                webView.loadUrl(https)
+                loadMain(https)
             } else {
                 followAllowUrl = url
-                webView.loadUrl(url)
+                loadMain(url)
             }
         }
         promise.resolve(null)
@@ -985,6 +1026,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
         // Element hiding: the start script and its bridge, before the first load so every frame gets them.
         cosmetic.install(w)
+        applyGpcScript(w)
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
         watchServiceWorkers(w)
@@ -1346,7 +1388,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         fallbackHttpPending = HttpsFirst.historyKey(up.httpUrl)
         pendingUserNav = true
-        mainHandler.post { if (!destroyed) webView.loadUrl(up.httpUrl) }
+        mainHandler.post { if (!destroyed) loadMain(up.httpUrl) }
     }
 
     /** Starts the clock for the https try in [upgrade] (none when there is no try). Redirect hops do not restart it. */
@@ -1442,7 +1484,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val fb = r.second
                 if (!r.first && fb != null && mainFrameRefusal(Uri.parse(fb), asked = gesture) == null) {
                     followAllowUrl = fb
-                    webView.loadUrl(fb)
+                    loadMain(fb)
                 }
             }
             PopupRules.ASK -> emitRequest(url, "app")
@@ -1663,7 +1705,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val clean = FilterStore.rewriteUrl(url, url)
                 if (clean != null) {
                     redirectInFlight = false
-                    mainHandler.post { if (!destroyed) webView.loadUrl(clean) }
+                    mainHandler.post { if (!destroyed) loadMain(clean) }
                     return true
                 }
             }
@@ -1682,7 +1724,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         pending.hosts.add(HttpsFirst.bareHost(host))
                         pending.lastHttps = https
                         redirectInFlight = false
-                        mainHandler.post { if (!destroyed) webView.loadUrl(https) }
+                        mainHandler.post { if (!destroyed) loadMain(https) }
                         return true
                     }
                     // A hop that can't be upgraded (excluded host) loads as http; the try ends because the page went elsewhere.
@@ -1696,7 +1738,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     upgrade = HttpsTry(host, https, url)
                     armUpgradeTimeout()
                     redirectInFlight = false
-                    mainHandler.post { if (!destroyed) webView.loadUrl(https) }
+                    mainHandler.post { if (!destroyed) loadMain(https) }
                     return true
                 }
             }
@@ -1720,6 +1762,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (destroyed) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            // Start the lookups for this site's remembered names now, so the first request finds them answered.
+            CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.
             exemptSite?.let { if (!RegistrableHost.sameSite(pageHost, it)) exemptSite = null }
             docUrl = url
@@ -2009,6 +2053,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
+        // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
+        private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 
         /** Never handed to another app by openApp; web pages and about: are not "apps" either. */
         private val DANGEROUS_SCHEMES = setOf("file", "content", "javascript", "data", "blob")
@@ -2114,22 +2160,47 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Every subresource, the site's own included: first-party rules are part of the lists.
             if (!filtersOn) return null
             val type = RequestType.guess(false, headers, url)
-            if (FilterStore.check(url, source, type, method) != 1) return null
+            if (FilterStore.check(url, source, type, method) != 1) {
+                // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
+                // Whatever goes wrong in the uncloak step, the request loads as it would have.
+                try {
+                    if (CnameUncloak.eligible(host, page)) {
+                        CnameUncloak.noteHost(host, page)
+                        for (target in CnameUncloak.targetsFor(host)) {
+                            val swapped = CnameUncloak.swapHost(url, target) ?: continue
+                            if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+                return null
+            }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
             return RedirectResponse.responseFor(url, source, type, method) ?: failedLoad(headers)
         }
 
         /**
-         * A blocked load that must look blocked. A frame is the exception: a failed frame shows WebView's "Webpage not
-         * available" page inside the site, so it gets an empty 204 and stays blank as before. Frames are told by
-         * `Sec-Fetch-Dest` or an `Accept` led by text/html (fetch() and XHR send `*` / `*` unless the page sets it).
+         * A blocked load that must look blocked. A frame is the exception: it gets an empty, transparent 200 page, not the
+         * network error. A failed frame shows WebView's grey "Webpage not available" box inside the site, and the page's
+         * start script (CosmeticScripts.FRAMES) cannot collapse every frame the network check refuses: ones with no `src`
+         * that script navigates, ones that reach a blocked address by redirect, and ones the script judges differently.
+         * The trade-off is that a test site may count a few frames as loaded; a broken-looking page is worse. Frames the
+         * script does recognise are still hidden.
          */
         private fun failedLoad(headers: Map<String, String>?): WebResourceResponse {
-            val dest = headerValue(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
-            val accept = headerValue(headers, "Accept")?.substringBefore(',')?.substringBefore(';')?.trim()?.lowercase()
-            if (dest == "iframe" || dest == "frame" || (dest == null && accept == "text/html")) return noContent()
+            if (isFrameRequest(headers)) {
+                return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(EMPTY_FRAME.toByteArray(Charsets.UTF_8)))
+            }
             return if (BLOCK_AS_NETWORK_ERROR) WebResourceResponse(null, null, FailingStream()) else WebResourceResponse("text/plain", "utf-8", null)
         }
+
+        private fun isFrameRequest(headers: Map<String, String>?): Boolean {
+            val dest = headerValue(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
+            return dest == "iframe" || dest == "frame"
+        }
+
+        private const val EMPTY_FRAME =
+            "<!doctype html><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{margin:0;background:transparent}</style>"
 
         /** An empty 204: the load succeeds with nothing in it. */
         private fun noContent() =

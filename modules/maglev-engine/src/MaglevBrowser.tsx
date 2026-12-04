@@ -145,6 +145,8 @@ export type MaglevBrowserProps = {
   blockThirdPartyCookies?: boolean;
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   /** Spinner colours for pull to reload (hex). */
   refreshColor?: string;
   refreshBackground?: string;
@@ -220,6 +222,8 @@ type NativeProps = {
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   httpsFirst?: boolean;
+  /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
+  globalPrivacyControl?: boolean;
   refreshColor?: string;
   refreshBackground?: string;
   darkPages?: boolean;
@@ -356,6 +360,8 @@ export type FilterListState = {
   onPhone: boolean;
   /** Epoch ms of the text in use; moves only when an engine built from a new text goes live. */
   updatedAt: number | null;
+  /** How many rules the text in use holds, or null before it is on the phone. */
+  rules: number | null;
   /** Switched on and being fetched for the first time. */
   downloading: boolean;
   /** `waiting`: switched on, held back by Wi-Fi only, VPN only or "Update lists automatically"; fetched later. */
@@ -374,7 +380,14 @@ export type FilterStatus = {
   lastUpdate: FilterUpdateResult | null;
 };
 
-export type FilterConfig = { enabled: string[]; custom: { id: string; url: string }[] };
+export type FilterConfig = {
+  enabled: string[];
+  custom: { id: string; url: string }[];
+  /** The address and format of each switched-on list from uBlock Origin's catalog (`ubo:` ids). */
+  catalog: { id: string; url: string; format: 'standard' | 'hosts' }[];
+  /** Catalog lists Maglev switched on itself this session: a failed first download is retried, not switched back off. */
+  quiet: string[];
+};
 
 const unavailable = (): { ok: false; code: FilterErrorCode; message: string } => ({
   ok: false,

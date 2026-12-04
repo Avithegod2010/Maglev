@@ -750,6 +750,7 @@ class MaglevEngineModule : Module() {
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
             Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
+            Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
             Prop("refreshBackground") { view: MaglevBrowserView, value: String -> view.setRefreshBackground(value) }
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }

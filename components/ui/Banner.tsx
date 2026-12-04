@@ -18,6 +18,11 @@ export interface BannerProps {
   onDismiss?: () => void;
   /** Sits next to the action button, for example a "+2 more" button that belongs to this banner. */
   extraAction?: React.ReactNode;
+  /**
+   * The banner floats over other content, such as a web page. A tinted tone's fill is mostly see-through, so it gets a
+   * solid surface underneath: the page doesn't show through the text and the tone's colour still reads.
+   */
+  floating?: boolean;
   testID?: string;
 }
 
@@ -29,12 +34,12 @@ const ICONS: Record<BannerTone, PixelIconName> = {
   neutral: 'about',
 };
 
-export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, testID }: BannerProps) {
+export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, floating, testID }: BannerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = { info: colors.download, warning: colors.warning, danger: colors.danger, success: colors.success, neutral: colors.textMuted }[tone];
   const surface = tone === 'neutral' ? { backgroundColor: colors.surface, borderColor: colors.border } : { backgroundColor: alpha(tint, 0.1), borderColor: alpha(tint, 0.4) };
-  return (
+  const banner = (
     <View
       style={[styles.wrap, surface]}
       testID={testID}
@@ -58,6 +63,8 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
       {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
     </View>
   );
+  // The neutral tone is already a solid card.
+  return floating && tone !== 'neutral' ? <View style={styles.backing}>{banner}</View> : banner;
 }
 
 const makeStyles = (c: ThemeColors) =>
@@ -70,6 +77,8 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
     },
+    // Same radius as the banner so the solid fill never peeks out at the corners.
+    backing: { backgroundColor: c.surface, borderRadius: radius.md },
     icon: { paddingTop: 1 },
     text: { flex: 1 },
     title: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },

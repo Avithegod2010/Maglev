@@ -225,8 +225,14 @@ object CosmeticScripts {
 """
 
     /**
-     * `$websocket` rules: a WebView never shows sockets to `shouldInterceptRequest`, so the page's own `WebSocket` is wrapped
-     * and each new socket asks Maglev. A blocked one throws before any connection is made.
+     * Requests WebView never shows to `shouldInterceptRequest`: a page's own `WebSocket`, and `navigator.sendBeacon`
+     * (a keep-alive load that may not pass through it either; asking costs one yes/no, so it is covered, not assumed).
+     * Each asks Maglev, which answers only true or false.
+     *
+     * A blocked socket fails the way it does under a desktop blocker: the constructor still returns a real WebSocket, so
+     * `instanceof`, `WebSocket.OPEN` and the prototype keep working, and it ends with `error` then `close`. That socket
+     * is aimed at a closed local port, so nothing leaves the phone, and `url` still reads as what the page asked for.
+     * A blocked beacon returns false, which is what a refused one returns.
      */
     private const val SOCKETS = """
     try {
@@ -234,12 +240,67 @@ object CosmeticScripts {
       if (NativeSocket && typeof b.blockSocket === 'function') {
         window.WebSocket = new Proxy(NativeSocket, {
           construct: function (target, args, newTarget) {
-            var blocked = false;
-            try { blocked = b.blockSocket(String(new URL(String(args[0]), location.href)), location.href); } catch (e) {}
-            if (blocked) throw new DOMException('The connection was blocked.', 'SecurityError');
-            return Reflect.construct(target, args, newTarget);
+            var asked = null, blocked = false;
+            try { asked = String(new URL(String(args[0]), document.baseURI)); } catch (e) {}
+            if (asked !== null && /^wss?:/i.test(asked)) {
+              try { blocked = b.blockSocket(asked); } catch (e) {}
+            }
+            if (!blocked) return Reflect.construct(target, args, newTarget);
+            var dead = Reflect.construct(target, ['ws://127.0.0.1:1/'].concat(args.slice(1)), newTarget);
+            try { Object.defineProperty(dead, 'url', { value: asked, configurable: true }); } catch (e) {}
+            return dead;
           }
         });
+      }
+    } catch (e) {}
+    try {
+      var nativeBeacon = window.Navigator && Navigator.prototype.sendBeacon;
+      if (nativeBeacon && typeof b.blockBeacon === 'function') {
+        Navigator.prototype.sendBeacon = new Proxy(nativeBeacon, {
+          apply: function (target, self, args) {
+            var blocked = false;
+            try { blocked = b.blockBeacon(String(new URL(String(args[0]), document.baseURI))); } catch (e) {}
+            return blocked ? false : Reflect.apply(target, self, args);
+          }
+        });
+      }
+    } catch (e) {}
+"""
+
+    /**
+     * A blocked frame is answered with an empty transparent page, so no error box can show. Where the page can tell which
+     * `<iframe src>` was refused, it also collapses that frame: each iframe the page has (swept once at start) or adds is
+     * checked with the same yes/no as the network check. Addresses resolve against the document's base URL, as the
+     * browser does.
+     */
+    private const val FRAMES = """
+    try {
+      if (typeof b.blockFrame === 'function') {
+        var checkedFrames = new WeakMap();
+        var collapseFrame = function (f) {
+          var s = f.getAttribute('src');
+          if (!s || checkedFrames.get(f) === s) return;
+          checkedFrames.set(f, s);
+          try {
+            var u = String(new URL(s, document.baseURI));
+            if (/^https?:/i.test(u) && b.blockFrame(u)) f.style.setProperty('display', 'none', 'important');
+          } catch (e) {}
+        };
+        var sweepFrames = function (root) {
+          if (root.nodeType !== 1) return;
+          if (root.localName === 'iframe' || root.localName === 'frame') collapseFrame(root);
+          var inner = root.querySelectorAll ? root.querySelectorAll('iframe[src],frame[src]') : [];
+          for (var i = 0; i < inner.length; i++) collapseFrame(inner[i]);
+        };
+        new MutationObserver(function (list) {
+          for (var i = 0; i < list.length; i++) {
+            var m = list[i];
+            if (m.type === 'attributes') sweepFrames(m.target);
+            else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
+          }
+        }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+        // Frames parsed before this script's observer existed are checked once now.
+        if (document.documentElement) sweepFrames(document.documentElement);
       }
     } catch (e) {}
 """
@@ -263,6 +324,7 @@ object CosmeticScripts {
         append("    if (r.css && r.css.length) addSheet(rulesOf(r.css));\n")
         append(SCRIPTLETS)
         append(SOCKETS)
+        append(FRAMES)
         if (withHider) {
             append(HIDER_BODY)
             append(

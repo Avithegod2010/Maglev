@@ -10,8 +10,8 @@ export type FilterMetaPart = { text: string; tone?: 'danger' | 'download' };
 
 export interface FilterListRowProps {
   name: string;
-  /** One plain line on what the list blocks. */
-  line: string;
+  /** One plain line on what the list blocks, or a region's country codes. Left out when there is nothing to say. */
+  line?: string;
   /** "Updated 3 h ago", "Downloading", or a failure. Mono, like other telemetry. */
   meta?: FilterMetaPart[];
   on: boolean;
@@ -35,7 +35,7 @@ export function FilterListRow({ name, line, meta, on, onToggle, onRemove, remove
           <Text style={s.name} numberOfLines={1}>
             {name}
           </Text>
-          <Text style={s.line}>{line}</Text>
+          {line ? <Text style={s.line}>{line}</Text> : null}
           {meta && meta.length ? (
             <Text style={s.meta}>
               {meta.map((p, i) => (

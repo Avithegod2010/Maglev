@@ -227,6 +227,17 @@ fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), FilterError> {
     Ok(())
 }
 
+/// The lists parsed with the trusted permission: the ones Kotlin marked, except any list from uBlock Origin's catalog
+/// (`ubo:` ids), which a user turns on and Maglev downloads onto that phone. Kotlin never marks one; this holds even if
+/// a bug there did, because such a list's rules come from third parties Maglev has not reviewed.
+pub(crate) fn trusted_ids(specs: &[ListSpec]) -> Vec<&str> {
+    specs
+        .iter()
+        .filter(|s| s.trusted && !s.id.starts_with("ubo:"))
+        .map(|s| s.id.as_str())
+        .collect()
+}
+
 /// What a compile reports back.
 #[derive(Debug, Serialize)]
 pub struct Compiled {
@@ -261,11 +272,7 @@ pub fn compile_to_file(
             .zip(texts.iter())
             .map(|(s, t)| (s.id.as_str(), t.as_str(), s.format.as_str()))
             .collect();
-        let trusted: Vec<&str> = specs
-            .iter()
-            .filter(|s| s.trusted)
-            .map(|s| s.id.as_str())
-            .collect();
+        let trusted = trusted_ids(specs);
         compile_texts_trusted(&lists, &trusted)
     };
     // The texts can be large; free them before the engine is written and read back.

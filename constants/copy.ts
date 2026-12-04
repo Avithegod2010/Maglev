@@ -350,6 +350,9 @@ export const addressCopy = {
   searchFor: (engine: string, text: string) => `Search ${engine} for \u201c${text}\u201d`,
   goTo: (address: string) => `Go to ${address}`,
   addMagnet: 'Add this magnet link',
+  copiedLink: 'Link you copied',
+  copiedMagnet: 'Magnet link you copied',
+  copiedText: 'Search for text you copied',
   fill: (title: string) => `Put ${title} in the address bar`,
 } as const;
 

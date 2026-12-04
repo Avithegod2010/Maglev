@@ -184,6 +184,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [selection, setSelection] = useState<{ start: number; end: number } | undefined>(undefined);
+  // What the clipboard held when the bar opened. Read once per open, only on that tap, and never stored or logged.
+  const [copied, setCopied] = useState('');
+  const clipSeq = useRef(0);
   const fullUrlRef = useRef('');
   fullUrlRef.current = page?.url || tab?.url || '';
   // The address TextInput is mounted only while editing, so Android can never hand it focus on its own.
@@ -193,6 +196,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     setSelection({ start: 0, end: full.length });
     setEditing(true);
     setTimeout(() => setSelection(undefined), 100);
+    // Only an empty field or the page's own address offers the copied text; a caller that seeds other text does not.
+    setCopied('');
+    const mine = ++clipSeq.current;
+    if (full.trim() !== '' && full !== fullUrlRef.current) return;
+    void (async () => {
+      try {
+        if (!(await Clipboard.hasStringAsync())) return;
+        const clip = (await Clipboard.getStringAsync()).trim();
+        if (mine === clipSeq.current && clip && clip.length <= 2000 && clip !== fullUrlRef.current.trim()) setCopied(clip);
+      } catch {
+        // No clipboard access: show nothing.
+      }
+    })();
   }, []);
   // Editing ends only on Back, the Back arrow, submit, picking a row or a tab switch. Blur alone does not end it.
   const leaveEditing = useCallback(() => {
@@ -1270,6 +1286,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
+                    globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
@@ -1309,6 +1326,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
               body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
               onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
             />
           </View>
         ) : null}
@@ -1385,6 +1403,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             skip={page?.url || tab?.url || ''}
             pageTitle={page?.title}
             pageUrl={hasPage ? page?.url || tab?.url || '' : ''}
+            copied={copied}
             onPick={(u) => {
               haptic('tap');
               leaveEditing();

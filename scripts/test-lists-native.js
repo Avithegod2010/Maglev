@@ -73,7 +73,11 @@ check('the jsDelivr fallback is pinned to a commit at least a day old', () => {
   must(/DAY_MS = 24 \* 60 \* 60 \* 1000L/.test(fetcher), 'no one-day pin');
   must(/api\.github\.com\/repos\/\$\{gh\.repo\}\/commits\?/.test(fetcher) && /until=/.test(fetcher), 'no commits lookup');
   must(/cdn\.jsdelivr\.net\/gh\/\$\{gh\.repo\}@\$sha\//.test(fetcher), 'jsDelivr copy not pinned to the sha');
-  must(/if \(mirror\) return Checked\.Held/.test(store), 'a fallback copy over the change cap must be refused');
+  must(/USER_AGENT = "Maglev"/.test(fetcher) && /setRequestProperty\("User-Agent", USER_AGENT\)/.test(fetcher), 'no User-Agent: Maglev');
+  must(/MAX_INCLUDES = 20/.test(fetcher) && /byteCount\(/.test(fetcher), 'includes not capped');
+  must(/isPublicHttpsAddress\(url\)/.test(fetcher), 'redirect hops not checked for a public https address');
+  must(/pinnedFirst/.test(fetcher) && /haveCopy/.test(fetcher), 'catalog lists not taken pinned-first');
+  must(/if \(mirror && !list\.pinnedFirst\) return Checked\.Held/.test(store), 'a fallback copy over the change cap must be refused');
 });
 check('the TS binding has the filter calls', () => {
   const b = read('modules/maglev-engine/src/MaglevBrowser.tsx');

@@ -409,12 +409,13 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The seven lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
+/// The eight lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
 /// this adblock-rust and pass the canaries. CI sets `MAGLEV_FILTER_LISTS` to that folder; without it the test
-/// has nothing to read and passes.
+/// has nothing to read, says so and passes.
 #[test]
 fn bundled_lists_compile_and_pass_the_canaries() {
     let Ok(dir) = std::env::var("MAGLEV_FILTER_LISTS") else {
+        eprintln!("skipped: MAGLEV_FILTER_LISTS is not set, so there are no bundled lists to compile");
         return;
     };
     let ids = [
@@ -425,6 +426,7 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         "ubo-badware",
         "ubo-unbreak",
         "ubo-quick-fixes",
+        "hagezi-pro",
     ];
     let texts: Vec<String> = ids
         .iter()
@@ -466,6 +468,31 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         bytes.len()
     );
     canary::run(&back, &ids).expect("the bundled lists pass the canaries");
+    // What a script tag, an image and a fetch() to the usual ad hosts ask: all must be blocked from an ordinary page.
+    let page = "https://adblockertest.pages.dev/";
+    for (url, kind) in [
+        ("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?sabt=1", "script"),
+        ("https://c.amazon-adsystem.com/aax2/apstag.js?sabt=1", "script"),
+        ("https://widgets.outbrain.com/outbrain.js?sabt=1", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/ads.js", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/pagead.js", "script"),
+        ("https://adblockertest.pages.dev/assets/bait/advertisement.js", "script"),
+    ] {
+        let verdict = check_with(&back, url, page, kind, "GET");
+        println!("{url} as {kind}: {verdict}");
+        // The three ad networks the test page loads must be blocked; its own bait files are only reported.
+        if !url.starts_with("https://adblockertest.pages.dev/") {
+            assert_eq!(verdict, BLOCK, "{url} as {kind} must be blocked from {page}");
+        }
+    }
+    let classes: Vec<String> = "ad adsbox ad-banner advertisement banner-ads adsbygoogle ad-slot sponsor sponsored-links native-ad promoted-content ad-container textads banner_ads adbox ADBox AdBox adbox-wrapper adSocial dynamic-ad-host ads"
+        .split(' ')
+        .map(String::from)
+        .collect();
+    let ids: Vec<String> = ["ads", "taboola-ad", "static-ad-bait"].iter().map(|s| s.to_string()).collect();
+    let hidden = hidden_selectors_with(&back, &classes, &ids, &[]);
+    println!("generic selectors with ads/adsbox/adsbygoogle: {:?}", hidden.iter().filter(|s| s.contains("adsbox") || s.contains("adsbygoogle") || s.contains("#ads") || s.starts_with(".ads")).collect::<Vec<_>>());
+    println!("generic hide for the test page's names: {} selectors, e.g. {:?}", hidden.len(), &hidden[..hidden.len().min(12)]);
 }
 
 const COSMETIC_LIST: &str = "\
@@ -594,6 +621,32 @@ fn a_trusted_scriptlet_runs_only_from_a_trusted_list() {
     let mut ours = compile_texts_trusted(&lists, &["ubo-filters"]);
     ours.use_resources([privileged]);
     assert!(cosmetic_with(&ours, "https://example.com/").script.contains("__t"));
+}
+
+#[test]
+fn a_catalog_list_is_never_trusted_even_when_marked() {
+    let spec = |id: &str, trusted: bool| ListSpec {
+        id: id.into(),
+        path: String::new(),
+        format: "standard".into(),
+        trusted,
+    };
+    let specs = [
+        spec("ubo-filters", true),
+        spec("ubo:ublock-experimental", true),
+        spec("ubo:urlhaus-1", false),
+        spec("custom-1234abcd", false),
+    ];
+    assert_eq!(trusted_ids(&specs), vec!["ubo-filters"]);
+
+    // And the scriptlet itself: a catalog list that claimed trust still doesn't get the privileged one.
+    let text = "example.com##+js(trusted-thing)\n";
+    let mut privileged = js("trusted-thing.js", "window.__t = 1;");
+    privileged.permission = TRUSTED;
+    let ids = trusted_ids(&specs[1..2]);
+    let mut e = compile_texts_trusted(&[("ubo:ublock-experimental", text, "standard")], &ids);
+    e.use_resources([privileged]);
+    assert!(cosmetic_with(&e, "https://example.com/").script.is_empty());
 }
 
 #[test]
