@@ -90,6 +90,9 @@ export const recheckWifiWait = (): Promise<void> => pollWifi();
 /** Why the last check or install couldn't finish, with GitHub's retry time when it gave one. */
 let failure: { code: string; retryAt: number | null } | null = null;
 export const getFailure = () => failure;
+/** Which check turned the last downloaded or installed file away, as the engine named it; null when none did. */
+let refusalReason: string | null = null;
+export const getRefusalReason = () => refusalReason;
 /** The release whose install never finished: its card says so, and an automatic install doesn't loop on it. */
 let stalledSha: string | null = null;
 export const getInstallStalled = (): boolean => stalledSha !== null;
@@ -490,6 +493,7 @@ async function runDownload(info: UpdateInfo, t: UpdateTrigger = 'auto'): Promise
     const gone = dropsFind(res.code);
     if (gone) updateUpdatePrefs({ pending: null, available: null });
     if (res.code === 'UPDATE_INVALID') refuse(info.sha256);
+    refusalReason = (res as { reason?: string }).reason ?? null;
     dispatch({ type: 'downloadFailed', code: res.code }, t);
     // The find is gone (can't install here, pulled, superseded): pick again at once, and the card offers no retry.
     // Not for UPDATE_INVALID: the same file would come back and fail again, so its failure stays on the card.
@@ -545,6 +549,7 @@ async function sendInstall(path: string, silent: boolean, stateSha: string, t: U
   if (state.kind !== 'installing') return;
   if (!res.ok) {
     failure = { code: res.code, retryAt: (res as { retryAt?: number }).retryAt ?? null };
+    refusalReason = (res as { reason?: string }).reason ?? null;
     dispatch({ type: 'installFailed', code: res.code }, t);
     afterInstallFailed(res.code);
     return;

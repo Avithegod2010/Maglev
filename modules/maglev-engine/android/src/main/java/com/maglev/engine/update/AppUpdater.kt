@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import com.maglev.engine.EngineHost
 import com.maglev.engine.util.Json
 import java.io.File
@@ -59,7 +60,7 @@ object AppUpdater {
     private var inflight: FutureTask<Map<String, Any?>>? = null
     private var inflightSha: String? = null
 
-    private class UpdateException(val code: String, message: String) : Exception(message)
+    private class UpdateException(val code: String, message: String, val reason: String? = null) : Exception(message)
 
     private const val INVALID = "This update didn't pass Maglev's checks, so it wasn't installed."
 
@@ -113,7 +114,7 @@ object AppUpdater {
         if (ReleaseSigner.isForeign(context)) return failure("FOREIGN_BUILD", "This copy of Maglev was built by someone else, so it can't update itself.")
         // VPN only (Settings > Network) also covers a download the user started by hand.
         if (requireVpn && network(context)["vpn"] != true) return failure("BLOCKED", "Your network settings block this download right now.")
-        if (!isAllowedUrl(url)) return failure("UPDATE_INVALID", INVALID)
+        if (!isAllowedUrl(url)) return failure("UPDATE_INVALID", INVALID).plus("reason" to "unexpected address")
         if (!Regex("^[0-9a-fA-F]{64}$").matches(sha256)) return failure("UPDATE_INVALID", INVALID)
         val want = sha256.lowercase()
         // A signed offer's size is the manifest's; the caller's number is only used when nothing better is known.
@@ -159,7 +160,7 @@ object AppUpdater {
                 if (verify(context, done, expect) == null) return mapOf("ok" to true, "path" to done.absolutePath)
                 done.delete()
             }
-            if (expect.size > MAX_BYTES) throw UpdateException("UPDATE_INVALID", INVALID)
+            if (expect.size > MAX_BYTES) throw UpdateException("UPDATE_INVALID", INVALID, "too large")
             if (part.length() > MAX_BYTES || (expect.size > 0 && part.length() > expect.size)) part.delete()
             if (expect.size > 0 && freeBytes(context, dir) < (expect.size * SPACE_FACTOR).toLong() - part.length()) {
                 throw UpdateException("STORAGE_FULL", "There isn't enough space to download the update.")
@@ -171,12 +172,15 @@ object AppUpdater {
             val bad = verify(context, done, expect)
             if (bad != null) {
                 done.delete()
+                // Without the reason a report can't say why a file was turned away.
+                Log.w("AppUpdater", "refused: ${bad.reason}")
+                UpdateAudit.record(context, "system", "verify", "downloading", "refused", bad.reason)
                 // The signed bytes arrived and this phone can't take them: remembered, so it isn't fetched again daily.
                 if (bad.lasting && expect.signed && expect.versionCode > 0) {
                     UpdateStore.rememberCantInstall(context, expect.versionCode, bad.reason)
-                    throw UpdateException("CANT_INSTALL_HERE", "This update can't install on this phone.")
+                    throw UpdateException("CANT_INSTALL_HERE", "This update can't install on this phone.", bad.reason)
                 }
-                throw UpdateException("UPDATE_INVALID", INVALID)
+                throw UpdateException("UPDATE_INVALID", INVALID, bad.reason)
             }
             return mapOf("ok" to true, "path" to done.absolutePath)
         } catch (e: UpdateException) {
@@ -187,7 +191,8 @@ object AppUpdater {
                 etagFile(part).delete()
                 done.delete()
             }
-            return failure(e.code, e.message ?: "Couldn't download the update.")
+            val failed = failure(e.code, e.message ?: "Couldn't download the update.")
+            return if (e.reason != null) failed.plus("reason" to e.reason) else failed
         } catch (e: IOException) {
             return ioFailure(e)
         } catch (e: Exception) {
@@ -233,7 +238,7 @@ object AppUpdater {
         var current = URL(start)
         var hops = 0
         while (true) {
-            if (!isAllowedUrl(current.toString())) throw UpdateException("UPDATE_INVALID", INVALID)
+            if (!isAllowedUrl(current.toString())) throw UpdateException("UPDATE_INVALID", INVALID, "unexpected address")
             val c = current.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = CONNECT_TIMEOUT_MS
@@ -305,7 +310,7 @@ object AppUpdater {
                 }
                 if (total <= 0) total = expectedSize
                 // The signed size is the size: a server that says otherwise is serving something else.
-                if (total > limit || (expectedSize > 0 && total != expectedSize)) throw UpdateException("UPDATE_INVALID", INVALID)
+                if (total > limit || (expectedSize > 0 && total != expectedSize)) throw UpdateException("UPDATE_INVALID", INVALID, "size mismatch")
                 val etag = c.getHeaderField("ETag")
                 try { if (etag != null) tagFile.writeText(etag) else tagFile.delete() } catch (e: IOException) { /* resumes from zero */ }
                 var bytes = from
@@ -319,7 +324,7 @@ object AppUpdater {
                             if (n < 0) break
                             out.write(buf, 0, n)
                             bytes += n
-                            if (bytes > MAX_BYTES || bytes > limit) throw UpdateException("UPDATE_INVALID", INVALID)
+                            if (bytes > MAX_BYTES || bytes > limit) throw UpdateException("UPDATE_INVALID", INVALID, "too large")
                             val now = System.currentTimeMillis()
                             if (now - lastEmit >= PROGRESS_EVERY_MS) {
                                 lastEmit = now
@@ -544,11 +549,13 @@ object AppUpdater {
         val refused = verify(context, file, expect)
         if (refused != null) {
             file.delete()
+            Log.w("AppUpdater", "refused: ${refused.reason}")
+            UpdateAudit.record(context, "system", "verify", "installing", "refused", refused.reason)
             if (refused.lasting && expect.signed && offer != null) {
                 UpdateStore.rememberCantInstall(context, offer.versionCode, refused.reason)
-                return failure("CANT_INSTALL_HERE", "This update can't install on this phone.")
+                return failure("CANT_INSTALL_HERE", "This update can't install on this phone.").plus("reason" to refused.reason)
             }
-            return failure("UPDATE_INVALID", INVALID)
+            return failure("UPDATE_INVALID", INVALID).plus("reason" to refused.reason)
         }
         val pm = context.packageManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pm.canRequestPackageInstalls()) {
