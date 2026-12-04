@@ -407,7 +407,10 @@ export default function TransfersScreen() {
       debridFn?: (row: DebridRow) => Promise<boolean>,
     ) => {
       const { torrents: allTIds, downloads: dIds, debrid: bIds } = splitSelection(selectedIds);
-      const bRows = debridFn ? debridRows.filter((r) => bIds.includes(r.job.id)) : [];
+      // Pause and resume reach only a job's files: a job with none still open (it waits on the service) is left out,
+      // so it neither counts as done nor as failed.
+      const touches = (r: DebridRow) => verb === 'Deleted' || r.children.some((d) => d.state !== 'finished');
+      const bRows = debridFn ? debridRows.filter((r) => bIds.includes(r.job.id) && touches(r)) : [];
       const tIds = skipTorrent ? allTIds.filter((id) => !skipTorrent(id)) : allTIds;
       // Leave selection after the press has fully finished, never inside the onPress frame.
       setTimeout(exitSelection, 0);

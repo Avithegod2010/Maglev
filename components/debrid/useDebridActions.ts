@@ -39,6 +39,8 @@ export function useDebridActions(): DebridActions {
   const setPaused = useCallback(
     async (row: DebridRow, paused: boolean) => {
       const open = row.children.filter((d) => d.state !== 'finished');
+      // A job still on the service has no file to pause: nothing happened, so no "Paused" notice.
+      if (open.length === 0) return false;
       const results = await Promise.all(open.map((d) => (paused ? pauseDownload(d.id) : resumeDownload(d.id)).catch(() => false)));
       return results.every(Boolean);
     },
@@ -106,11 +108,16 @@ export function useDebridActions(): DebridActions {
   const remove = useCallback(
     async (row: DebridRow, deleteFiles: boolean) => {
       const over = row.job.phase === 'done';
+      const drop = () =>
+        Promise.all(row.children.filter((d) => over || d.state === 'finished').map((d) => removeDownload(d.id, deleteFiles).catch(() => false)));
+      // A job that is over loses its files from the list first, then the job: if the app dies in between, a job with no
+      // files is left, never files tied to a job that is gone. (The engine also unties any it finds.)
+      if (over) await drop();
       const res = await maglevEngine.debridJobAction(row.job.id, over ? 'forget' : 'cancel');
       if (!fail(res, row.job.service)) return false;
       // Cancel already drops the unfinished files. Finished ones are ordinary downloads again once the row is gone, so
       // they leave the list here too (keeping their files unless asked).
-      await Promise.all(row.children.filter((d) => over || d.state === 'finished').map((d) => removeDownload(d.id, deleteFiles).catch(() => false)));
+      if (!over) await drop();
       return true;
     },
     [fail, removeDownload],
