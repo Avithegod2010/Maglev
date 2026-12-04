@@ -61,6 +61,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** User-visible governance rules. */
@@ -129,6 +130,11 @@ object EngineHost {
     private const val IDLE_POLL_MS = 5000L
     /** With the app out of sight, telemetry goes to JS at most this often. Coming back emits at once. */
     private const val BACKGROUND_EMIT_MS = 5000L
+    /**
+     * While Maglev is on screen its torrents' files are scanned this often, so a file deleted in split screen or while
+     * Maglev stays open shows up within a minute, alongside the pass Rust runs every 30 ticks.
+     */
+    private const val FOREGROUND_SCAN_MS = 45_000L
 
     @Volatile private var ctx: Context? = null
 
@@ -169,6 +175,12 @@ object EngineHost {
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
     private val pollLock = Any()
+    /** The repeating on-screen file scan ([startForegroundScans]); null while the app is in the background. */
+    private var foregroundScanJob: Job? = null
+    private val foregroundScanLock = Any()
+    /** File scans and Needs your choice answers running now; the repeating scan skips a pass while either runs. */
+    private val scansInFlight = AtomicInteger(0)
+    private val resolvesInFlight = AtomicInteger(0)
 
     /**
      * Serializes init, ensureStarted, headlessStart and shutdownEngine. Without it an init that runs while a shutdown is in flight
@@ -700,6 +712,7 @@ object EngineHost {
     /** The activity left the screen: telemetry to JS slows to [BACKGROUND_EMIT_MS]. The service and governance are unaffected. */
     fun onBackground() {
         appInForeground = false
+        stopForegroundScans()
     }
 
     fun onForeground() {
@@ -711,6 +724,7 @@ object EngineHost {
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
         onForegroundHealth()
+        startForegroundScans()
         val p = prefs(c)
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
             scope.launch {
@@ -1326,14 +1340,15 @@ object EngineHost {
      * A torrent paused by a rule or the schedule (Wi-Fi only, battery, metered seeding, ...). Rust resumes it by
      * itself once the rule clears, so Pause all marks it paused by the user: nothing restarts until Resume all, and
      * the poll stops counting it as work that keeps the service wanted (which would clear user_paused_all).
-     * A seed limit and the health tags that wait for the user (changed or missing files, no peers) never resume by
+     * A seed limit and the health tags that wait for the user (changed, missing or foreign files, no peers) never resume by
      * themselves, so they keep their tag. Health tags show up in `paused_by` under their own name, so the
      * `health` field is what tells them apart from a rule.
      */
     private fun heldByRule(t: Map<String, Any?>): Boolean {
         if (t["state"] != "PAUSED") return false
         val by = t["paused_by"] as? String ?: return false
-        return by != "user" && by != "seed_limit" && (t["health"] as? String) !in setOf("files_changed", "files_missing", "no_peers")
+        return by != "user" && by != "seed_limit" &&
+            (t["health"] as? String) !in setOf("files_changed", "files_missing", "files_foreign", "no_peers")
     }
 
     /**
@@ -1356,7 +1371,7 @@ object EngineHost {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
-            val heldByFiles = health == "files_changed" || health == "files_missing"
+            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
                 val folder = t["output_folder"] as? String
@@ -1445,9 +1460,14 @@ object EngineHost {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
         // Every add that names no count (the Quick card, playlists, feeds, change link) uses the Parts setting. A stream
-        // or a joined pair is fetched in chunks by the stream code, which takes no count, so those are left as they are.
+        // or a joined pair is fetched in chunks by the stream code, which takes no count of connections, so those are left as they are.
         if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
             opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+        }
+        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
+        // setting says how many at once.
+        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+            opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         pollNow()
@@ -2083,12 +2103,17 @@ object EngineHost {
 
     /** One scan of every torrent's files now. The result carries `changed`, the number of torrents whose tag changed. */
     fun scanFileHealth(): Map<String, Any?> {
-        val res = call { NativeCore.nativeScanFileHealth() }
-        // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
-        val list = call { NativeCore.nativeListTorrents() }
-        if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
-        pollNow()
-        return res
+        scansInFlight.incrementAndGet()
+        try {
+            val res = call { NativeCore.nativeScanFileHealth() }
+            // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
+            val list = call { NativeCore.nativeListTorrents() }
+            if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
+            pollNow()
+            return res
+        } finally {
+            scansInFlight.decrementAndGet()
+        }
     }
 
     /** `{files: [{index, state: "ok"|"missing"|"changed"}]}` for the included files. */
@@ -2105,7 +2130,12 @@ object EngineHost {
             target = SafStorageManager.treeToPosixPath(uri)
                 ?: return Json.failure("FILES_MISSING", "Maglev can't read that folder directly. Pick a folder on this phone.")
         }
-        val res = call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+        resolvesInFlight.incrementAndGet()
+        val res = try {
+            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+        } finally {
+            resolvesInFlight.decrementAndGet()
+        }
         pollNow()
         return res
     }
@@ -2978,6 +3008,18 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
+    /** Opens the folder a "Pick a folder" answer left a torrent's old files in (`old_folder` in the snapshot). */
+    fun openOldFolder(id: String): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val d = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(d)) return d
+        @Suppress("UNCHECKED_CAST")
+        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("old_folder") as? String
+            ?: return Json.failure("NOT_FOUND", "The old folder isn't there any more")
+        val err = FileActions.openFolder(c, folder)
+        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+    }
+
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
     fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -3007,7 +3049,32 @@ object EngineHost {
     private fun onForegroundHealth() {
         val c = ctx ?: return
         if (RestartEntry.onAppOpen(c)) emit("onNotificationAction", mapOf("action" to "stopped_by_android", "message" to RestartEntry.STOPPED_NOTICE))
-        if (initialized) scope.launch { scanFileHealth() }
+        // On the IO pool: a scan looks at every file on disk and must not hold up user actions on the control thread.
+        if (initialized) ioScope.launch { scanFileHealth() }
+    }
+
+    /**
+     * Scans every [FOREGROUND_SCAN_MS] while the app is on screen. The loop runs on the IO pool, not the control thread:
+     * a scan is a long run of blocking disk checks, and user actions on the control thread would wait behind it. One
+     * loop runs its scans one after another, and a pass is skipped while another scan or a Needs your choice answer is
+     * running (Rust also skips a scan that starts while another runs). A pass with the engine not initialized does
+     * nothing and the loop waits for the next one. Stopped by [onBackground].
+     */
+    private fun startForegroundScans() = synchronized(foregroundScanLock) {
+        if (foregroundScanJob?.isActive == true) return@synchronized
+        foregroundScanJob = ioScope.launch {
+            while (isActive) {
+                delay(FOREGROUND_SCAN_MS)
+                if (!appInForeground) break
+                if (!initialized || scansInFlight.get() > 0 || resolvesInFlight.get() > 0) continue
+                scanFileHealth()
+            }
+        }
+    }
+
+    private fun stopForegroundScans() = synchronized(foregroundScanLock) {
+        foregroundScanJob?.cancel()
+        foregroundScanJob = null
     }
 
     private val debridAlerted = HashMap<String, String>()

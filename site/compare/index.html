@@ -107,7 +107,7 @@
       "name": "Is Maglev a good alternative to 1DM+ or ADM?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, if you want an open-source, ad-free app that handles links, torrents, browser streams and video sites. 1DM+ and ADM support more parts (32 and 16 vs 8) and .txt link import, and both are on Google Play. Maglev adds yt-dlp video links, DASH and AES-128 HLS capture, torrent search and subtitles."
+        "text": "Yes, if you want an open-source, ad-free app that handles links, torrents, browser streams and video sites. 1DM+ and ADM support .txt link import, and both are on Google Play. Maglev adds yt-dlp video links, DASH and AES-128 HLS capture, torrent search and subtitles."
       }
     },
     {
@@ -316,7 +316,7 @@
           <li id="note-35"><b>YTDLnis, Finds subtitles for saved videos:</b> Embeds or burns in subtitles from the video site itself; does not search external subtitle databases for saved files. <a href="#ref-35" aria-label="Back to the table">↩</a></li>
           <li id="note-36"><b>1DM+, Finds subtitles for saved videos:</b> The Play listing checked does not mention subtitles. <a href="#ref-36" aria-label="Back to the table">↩</a></li>
           <li id="note-37"><b>LibreTorrent, Plain file links (http/https):</b> Its HTTP support is for links to .torrent files. Plain file downloads are not listed. <a href="#ref-37" aria-label="Back to the table">↩</a></li>
-          <li id="note-38"><b>Maglev, Multi-part link acceleration:</b> 1 to 8 concurrent parts per HTTP/HTTPS download, stepping down automatically when a server limits parts. <a href="#ref-38" aria-label="Back to the table">↩</a></li>
+          <li id="note-38"><b>Maglev, Multi-part link acceleration:</b> 1 to 32 concurrent parts per HTTP/HTTPS download, stepping down automatically when a server limits parts. <a href="#ref-38" aria-label="Back to the table">↩</a></li>
           <li id="note-39"><b>Seal, Multi-part link acceleration:</b> Includes embedded aria2c as an external downloader for yt-dlp downloads. <a href="#ref-39" aria-label="Back to the table">↩</a></li>
           <li id="note-40"><b>YTDLnis, Multi-part link acceleration:</b> Includes embedded aria2c plugin support for yt-dlp downloads. <a href="#ref-40" aria-label="Back to the table">↩</a></li>
           <li id="note-41"><b>1DM+, Multi-part link acceleration:</b> Play listing lists up to 32 simultaneous parts per download and up to 30 concurrent downloads. <a href="#ref-41" aria-label="Back to the table">↩</a></li>
@@ -463,7 +463,7 @@
     <p>Maglev lacks BitTorrent v2-only magnets, .torrent file creation and tablet/TV layouts. In return, it adds 40+ source torrent search (with Jackett/Prowlarr and Watches), multi-part HTTP downloads, video-site links, an ad-blocking browser and 21-source subtitles.</p>
     <h2 class="h2">Compared with download managers (1DM+, ADM, FDM)</h2>
     <p>1DM+, ADM and FDM are mature closed-source download managers for HTTP links and torrents. 1DM+ (paid, ad free) offers up to 32-part acceleration, batch .txt link import, an ad-block browser with userscripts, custom DNS and an overlay PiP player. ADM offers 16-part downloads, connection profiles, batch .txt import and a home-screen widget (with ads/IAP). FDM focuses on multi-section links, torrents and traffic balancing with no ads and no data collected.</p>
-    <p>Maglev uses up to 8 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 21-source subtitle lookup.</p>
+    <p>Maglev uses up to 32 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 21-source subtitle lookup.</p>
     <h2 class="h2">Privacy and distribution</h2>
     <p>Maglev, Seal, YTDLnis, NewPipe and LibreTorrent are open source under GPL-3.0 with no ads and no tracking. 1DM+ and FDM are closed source without ads (FDM declares no data collected; 1DM+ notes device IDs on Play). Flud and ADM show ads in their free Play builds.</p>
     <p>Maglev is not on Google Play or F-Droid yet; install it from GitHub Releases, Obtainium or the Orion Store.</p>
@@ -479,7 +479,7 @@
     </details>
     <details>
       <summary><span class="q">Is Maglev a good alternative to 1DM+ or ADM?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes, if you want an open-source, ad-free app that handles links, torrents, browser streams and video sites. 1DM+ and ADM support more parts (32 and 16 vs 8) and .txt link import, and both are on Google Play. Maglev adds yt-dlp video links, DASH and AES-128 HLS capture, torrent search and subtitles.</p></div>
+      <div class="a"><p>Yes, if you want an open-source, ad-free app that handles links, torrents, browser streams and video sites. 1DM+ and ADM support .txt link import, and both are on Google Play. Maglev adds yt-dlp video links, DASH and AES-128 HLS capture, torrent search and subtitles.</p></div>
     </details>
     <details>
       <summary><span class="q">Is Maglev a good LibreTorrent or Flud alternative?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

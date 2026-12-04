@@ -1190,6 +1190,7 @@ export const pageMenuCopy = {
   desktopSite: 'Desktop site',
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
+  closeBrowser: 'Close browser',
   adsBlocked: 'Blocking on',
   adsAllowed: 'Blocking off',
   /** "Reload without blocking": this visit only. */

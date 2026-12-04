@@ -3,7 +3,7 @@
  *
  *   Swipe right: Pause or Resume. It is the card's own button when that button is Pause or Resume
  *   (Retry on a failed torrent counts as Resume). Buttons that open a screen or override a rule
- *   (Open, Keep trying, Resume anyway, Free up space, Change in Settings) never come from a swipe.
+ *   (Open, Keep trying, Resume anyway, Free up space, Change in Settings, Choose folder) never come from a swipe.
  *   Swipe left: Remove from the list, files kept, through the same "Removed . Undo" path as bulk remove.
  *   A row waiting on the engine (pending tap, saved list) or moving its files gets nothing.
  */

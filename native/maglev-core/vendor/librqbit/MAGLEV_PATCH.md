@@ -237,9 +237,26 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from the set (`src/session.rs:1581-1586`), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), and hunks 27-29 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27 and hunks 28-30 below.
 
-## Reaching peers: half-open cap and reachability counters (hunks 27-29)
+## Keep files deleted while the app was closed (hunk 27)
+
+Why: on restore, `Session::new_with_opts` adds every persisted torrent, and `add_torrent` runs `FilesystemStorage::init`, which opens
+every included file with `create(true)`. A file deleted while Maglev was closed came back empty, the fastresume check then failed and the
+torrent started over from 0% with no message. Maglev now checks each persisted torrent's files against its saved bitfield before the session
+starts (`engine.rs`, `lost_while_closed`) and asks the user instead.
+
+- `src/session.rs` `SessionOptions::hold_on_restore: HashSet<Id20>` (default empty). `new_with_opts` takes it at the start; the restore loop
+  sets `paused = true` and `keep_missing_files = true` on the `AddTorrentOptions` of each torrent in the set.
+- `src/session.rs` `AddTorrentOptions::keep_missing_files: bool` (`#[serde(skip)]`, so not persisted), copied into the new
+  `ManagedTorrentOptions::keep_missing_files` (`src/torrent_state/mod.rs`) in `add_torrent`.
+- `src/storage/filesystem/fs.rs` `FilesystemStorage::init`: with the flag, an included file that does not exist gets `OpenedFile::new_lazy`
+  (hunk 25) instead of being created. The initial check reads it as missing pieces, `ensure_file_length` logs a warning for it (it never
+  creates), and its first write creates it, which only happens after the user's choice, because the torrent stays paused until then.
+
+A torrent re-added by Maglev (Recheck, Move, Pick a folder) goes through `add_torrent` without the flag and creates its files as before.
+
+## Reaching peers: half-open cap and reachability counters (hunks 28-30)
 
 Why: a torrent whose swarm is mostly home and mobile users behind carrier NAT can sit at "Connecting to peers" with
 thousands of addresses and no connection. Each outgoing connect takes one of the torrent's `peer_semaphore` permits
@@ -251,7 +268,7 @@ cannot say whether the addresses were unreachable, wanted encryption, or only an
 Not patched (session options in Maglev's `engine.rs` `build_options`): IPv6 (`ipv4_only: false`, `[::]` dual-stack listen,
 IPv6 DHT), `ListenerMode::TcpAndUtp`, and the connect timeout (`ConnectionOptions.peer_opts.connect_timeout`).
 
-27. `src/torrent_state/live/mod.rs` (half-open cap)
+28. `src/torrent_state/live/mod.rs` (half-open cap)
     - New free fn `pub fn half_open_limit(peer_limit) = max(1, peer_limit * 2 / 3)` (next to hunk 4).
     - `TorrentStateLive`: new field `half_open_semaphore: Arc<Semaphore>`, built from the same `peer_limit` in `new`.
     - `task_peer_adder`: acquires a half-open permit, then the peer permit (that order, so a peer permit is never held
@@ -260,11 +277,11 @@ IPv6 DHT), `ListenerMode::TcpAndUtp`, and the connect timeout (`ConnectionOption
       `on_connected` takes and drops it, so the slot frees the moment the socket connects. A failed connect frees it when
       the handler drops at the end of the task, right after `on_peer_died`.
     Effect: at most two thirds of the slots wait on the network; the rest stay for connected and incoming peers.
-28. `src/maglev_diag.rs` (new, `pub mod maglev_diag` in `src/lib.rs`): `Outcome`, `classify(&Error, handshake_done)`,
+29. `src/maglev_diag.rs` (new, `pub mod maglev_diag` in `src/lib.rs`): `Outcome`, `classify(&Error, handshake_done)`,
     `ConnectDiagAtomic` (per torrent, by v4/v6: attempts, connected over tcp/utp/other, handshakes, and one counter per
     outcome), `ConnectDiag`/`FamilyDiag` snapshots, `IncomingDiagAtomic`/`IncomingDiag`, and `pub use` of
     `half_open_limit`. No addresses are stored.
-29. Wiring the counters:
+30. Wiring the counters:
     - `src/peer_connection.rs`: new `PeerConnectionHandler::maglev_on_connect_kind(kind)` (default no-op), called right
       after `on_connected` in `manage_peer_outgoing` with the transport that won the race.
     - `src/torrent_state/live/mod.rs`: field `maglev_connect_diag` on `TorrentStateLive`; `PeerHandler.handshake_done`

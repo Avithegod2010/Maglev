@@ -1,18 +1,23 @@
-// Files changed outside Maglev, plus the copy for the storage-gone and looking-for-metadata health banners.
+// Files changed outside Maglev, the Needs your choice answers, plus the copy for the
+// storage-gone and looking-for-metadata health banners.
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-export type HealthTagName = 'files_missing' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTagName = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
-export type FileHealthKind = 'idle' | 'missing' | 'changed' | 'picking' | 'working' | 'kept';
+/**
+ * `missing` and `foreign` are Needs your choice: files deleted outside Maglev, or files from an earlier install in the
+ * torrent's folder. `picking` is Android's folder picker over the app, `working` an engine call.
+ */
+export type FileHealthKind = 'idle' | 'missing' | 'foreign' | 'changed' | 'picking' | 'working' | 'kept';
 
 export interface FileHealthState {
   kind: FileHealthKind;
   /** Missing file indices while `missing`, `picking` or `working` on a missing set. */
   indices: number[];
   /** The banner state to return to when a pick is cancelled or a call fails. */
-  back?: 'missing' | 'changed';
+  back?: 'missing' | 'changed' | 'foreign';
   error?: string;
   /** Shown on the busy button while `working`. */
   action?: ResolveAction;
@@ -21,6 +26,7 @@ export interface FileHealthState {
 export type FileHealthEvent =
   | { type: 'SYNC'; health: string | null; missing: number[] }
   | { type: 'STOP' }
+  /** Use same folder, for deleted files: download the missing parts again in place. */
   | { type: 'AGAIN' }
   | { type: 'PICK_FOLDER' }
   | { type: 'FOLDER_PICKED'; dir: string }
@@ -32,6 +38,7 @@ export type FileHealthEvent =
   | { type: 'RESULT_ERR'; code: string; message: string };
 
 export type FileHealthEffect =
+  /** Android's folder picker, opened at the torrent's own folder so the person starts from where the files are. */
   | { type: 'pickFolder' }
   | { type: 'call'; action: ResolveAction; indices: number[]; dir: string }
   | { type: 'haptic'; style: 'success' | 'warning' };
@@ -43,12 +50,19 @@ export interface FileHealthStep {
 
 export const FILE_HEALTH_INITIAL: FileHealthState = { kind: 'idle', indices: [] };
 
+/** The engine's answer to a folder choice for a torrent that already got one. */
+export const ALREADY_HAS_FOLDER = 'This torrent already has a folder.';
+
 /** Copy for a failed resolve. Known codes get fixed text; anything else shows the native message. */
 export function resolveErrorCopy(code: string, message: string): string {
   switch (code) {
     case 'FILES_MISSING':
       return message || "Those files aren't in that folder.";
+    case 'PERMISSION':
+      return message || "Maglev can't write to that folder. Pick another one.";
     case 'INVALID_STATE':
+      // A second Pick a folder answer after the first one went through: say so, rather than "wait".
+      if (message === ALREADY_HAS_FOLDER) return message;
       return 'Wait until the move or check finishes.';
     case 'NOT_FOUND':
       return 'This torrent is gone.';
@@ -66,6 +80,11 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
     if (event.health === 'files_missing' && event.missing.length > 0) {
       if (state.kind === 'missing') return { state: { ...state, indices: event.missing }, effects: [] };
       return { state: { kind: 'missing', indices: event.missing }, effects: [] };
+    }
+    // Held before it was added: nothing of it is on disk for this install, so there is no file list to wait for.
+    if (event.health === 'files_foreign') {
+      if (state.kind === 'foreign') return same;
+      return { state: { kind: 'foreign', indices: [] }, effects: [] };
     }
     if (event.health === 'files_changed') {
       if (state.kind === 'changed' || state.kind === 'kept') return same;
@@ -90,6 +109,17 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       }
       return same;
     }
+    case 'foreign': {
+      // Pick a folder is the only way forward: Android doesn't let this install write to an earlier install's files,
+      // so there is no Use same folder here. The picked folder is checked again by the engine.
+      if (event.type === 'PICK_FOLDER') {
+        return {
+          state: { kind: 'picking', indices: [], back: 'foreign', action: 'folder' },
+          effects: [{ type: 'pickFolder' }],
+        };
+      }
+      return same;
+    }
     case 'changed': {
       if (event.type === 'RECHECK') {
         return {
@@ -102,16 +132,18 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       return same;
     }
     case 'picking': {
+      const back = state.back === 'foreign' ? 'foreign' : 'missing';
       if (event.type === 'FOLDER_PICKED') {
         return {
-          state: { kind: 'working', indices: state.indices, back: 'missing', action: 'folder' },
+          state: { ...state, kind: 'working', back, action: 'folder' },
           effects: [{ type: 'call', action: 'folder', indices: state.indices, dir: event.dir }],
         };
       }
-      if (event.type === 'FOLDER_CANCELLED') return { state: { kind: 'missing', indices: state.indices }, effects: [] };
+      // Backing out of the picker changes nothing: the choice is back as it was.
+      if (event.type === 'FOLDER_CANCELLED') return { state: { kind: back, indices: state.indices }, effects: [] };
       if (event.type === 'PICK_FAILED') {
         return {
-          state: { kind: 'missing', indices: state.indices, error: "Couldn't open the folder picker. Try again." },
+          state: { kind: back, indices: state.indices, error: "Couldn't open the folder picker. Try again." },
           effects: [{ type: 'haptic', style: 'warning' }],
         };
       }
@@ -155,8 +187,22 @@ export interface HealthBanner {
   buttons: BannerButton[];
 }
 
+/**
+ * The Needs your choice buttons for an earlier install's files: Pick a folder only. Android refuses this install's
+ * writes to those files even with the folder granted, so Use same folder would only lead back here.
+ */
+const FOREIGN_BUTTONS: BannerButton[] = [{ id: 'folder', label: 'Pick a folder', variant: 'primary' }];
+
+const FOREIGN_TITLE = 'Files from an earlier install are in this folder.';
+/** The one-line reason under the title, in plain words. */
+export const FOREIGN_REASON = "Android doesn't let this install of Maglev change files an earlier install made.";
+const MISSING_TITLE = 'Some files were deleted outside Maglev.';
+
 /** The file-health banner for the machine's state, or null when none shows. */
 export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
+  if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
+    return { tone: 'warning', title: FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
+  }
   if (state.kind === 'missing' || (state.kind === 'picking') || (state.kind === 'working' && state.back === 'missing')) {
     const n = state.indices.length;
     return {
@@ -164,8 +210,8 @@ export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
       title: n === 1 ? '1 file was deleted outside Maglev.' : `${n} files were deleted outside Maglev.`,
       buttons: [
         { id: 'stop', label: 'Stop downloading them', variant: 'secondary' },
-        { id: 'again', label: 'Download again', variant: 'primary' },
-        { id: 'folder', label: 'Pick folder', variant: 'secondary' },
+        { id: 'again', label: 'Use same folder', variant: 'primary' },
+        { id: 'folder', label: 'Pick a folder', variant: 'secondary' },
       ],
     };
   }
@@ -176,6 +222,39 @@ export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
       buttons: [
         { id: 'recheck', label: 'Recheck', variant: 'primary' },
         { id: 'stopSharing', label: 'Stop sharing', variant: 'secondary' },
+      ],
+    };
+  }
+  return null;
+}
+
+export interface FolderChoiceDialog {
+  title: string;
+  body: string;
+  /** Use same folder (deleted files only) and Pick a folder; Cancel is always added by the dialog itself. */
+  buttons: BannerButton[];
+}
+
+/**
+ * The Needs your choice dialog, or null when the torrent doesn't need a choice right now (or a picker or a call owns
+ * the screen). The screen shows it only for something the person did there: adding, resuming or opening the torrent,
+ * or tapping its Choose folder button. Background checks only change the row.
+ */
+export function folderChoiceDialog(state: FileHealthState): FolderChoiceDialog | null {
+  if (state.kind === 'foreign') {
+    return {
+      title: FOREIGN_TITLE,
+      body: `${FOREIGN_REASON} Pick a different folder, not the one that holds the old files. The old files stay where they are.`,
+      buttons: FOREIGN_BUTTONS,
+    };
+  }
+  if (state.kind === 'missing') {
+    return {
+      title: MISSING_TITLE,
+      body: 'Use same folder downloads the missing parts again here. Files that are still there keep their progress.',
+      buttons: [
+        { id: 'again', label: 'Use same folder', variant: 'primary' },
+        { id: 'folder', label: 'Pick a folder', variant: 'secondary' },
       ],
     };
   }
@@ -218,7 +297,8 @@ export function healthBannerFor(tag: string | null | undefined): HealthBanner | 
 export function healthLabel(tag: string | null | undefined): string | undefined {
   switch (tag) {
     case 'files_missing':
-      return 'Files missing';
+    case 'files_foreign':
+      return 'Needs your choice';
     case 'files_changed':
       return 'Files changed';
     case 'storage_full':

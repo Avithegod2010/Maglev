@@ -249,6 +249,9 @@ function TransferCardImpl({
             case "freeSpace":
               router.push("/free-space");
               break;
+            case "choose":
+              router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
+              break;
             case "setting":
               if (action?.route) router.push(action.route as never);
               break;
@@ -313,6 +316,8 @@ function TransferCardImpl({
                   return onResumeAnyway?.(t.id);
                 case "freeSpace":
                   return router.push("/free-space");
+                case "choose":
+                  return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
                 case "setting":
                   return action.route ? router.push(action.route as never) : undefined;
                 default:
