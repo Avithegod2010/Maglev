@@ -286,7 +286,7 @@
           <li id="note-22"><b>Maglev, Backup and restore:</b> Exports settings, search sources, feeds, bookmarks, torrents, downloads and optional stats (never API keys). <a href="#ref-22" aria-label="Back to the table">↩</a></li>
           <li id="note-23"><b>Seal, Backup and restore:</b> Strings list export/import of download history and command templates only; preferences are not backed up. <a href="#ref-23" aria-label="Back to the table">↩</a></li>
           <li id="note-24"><b>Seal, Minimum Android version:</b> F-Droid stable 1.13.1 requires Android 5.0; Seal's main branch has minSdk 24 (Android 7) for future releases. <a href="#ref-24" aria-label="Back to the table">↩</a></li>
-          <li id="note-25"><b>Maglev, Multi-part link acceleration:</b> 1 to 8 concurrent parts per HTTP/HTTPS download, stepping down automatically when a server limits parts. <a href="#ref-25" aria-label="Back to the table">↩</a></li>
+          <li id="note-25"><b>Maglev, Multi-part link acceleration:</b> 1 to 32 concurrent parts per HTTP/HTTPS download, stepping down automatically when a server limits parts. <a href="#ref-25" aria-label="Back to the table">↩</a></li>
           <li id="note-26"><b>Seal, Multi-part link acceleration:</b> Includes embedded aria2c as an external downloader for yt-dlp downloads. <a href="#ref-26" aria-label="Back to the table">↩</a></li>
           <li id="note-27"><b>Maglev, Pause, resume and retry links:</b> Pause, resume and configurable auto-retry (1, 5, 15 or 60 min) survive an app or phone restart. <a href="#ref-27" aria-label="Back to the table">↩</a></li>
           <li id="note-28"><b>Maglev, Refresh an expired download link:</b> Change link on a download's page works at any time, also while it is running or slow. A new link to the same file or a mirror keeps existing progress; a different file asks you first. <a href="#ref-28" aria-label="Back to the table">↩</a></li>
@@ -322,7 +322,7 @@
     <p>Both apps are GPL-3.0 open source, free, have no ads, no tracking and no in-app purchases, and need no account. Both use yt-dlp on the phone for YouTube and other video sites, let you pick video quality or audio-only before starting, show background progress notifications, support rate limits, Wi-Fi-only rules and dark themes, and update outside a store on GitHub builds.</p>
     <h2 class="h2">What Maglev adds</h2>
     <p>Maglev handles torrents and magnet links via Rust librqbit with file selection, sequential playback, moving files mid-download and RSS auto-download rules.</p>
-    <p>Maglev downloads plain HTTP/HTTPS files in up to 8 concurrent parts with pause, resume, auto-retry and expired-link refreshing.</p>
+    <p>Maglev downloads plain HTTP/HTTPS files in up to 32 concurrent parts with pause, resume, auto-retry and expired-link refreshing.</p>
     <p>Maglev includes an ad-blocking browser that saves on-demand HLS (including AES-128) and DASH streams from general websites with quality and audio language choices.</p>
     <p>Maglev searches 40+ public torrent sources (with Jackett/Prowlarr support and Watches) and searches 21 external subtitle sources for saved videos and torrents.</p>
     <h2 class="h2">How to switch</h2>

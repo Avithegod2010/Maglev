@@ -225,6 +225,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   /** The Video sites defaults (kept with the browser's prefs), sent with every governance push. */
   private videoPrefs: VideoSitePrefs | null = null;
   private downloadParts: number | null = null;
+  private streamChunks: number | null = null;
   private stateListeners = new Set<StateListener>();
 
   private telemetryListeners = new Set<(e: TelemetryEvent) => void>();
@@ -1119,7 +1120,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
     const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
-    return this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    const withParts = this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    return this.streamChunks ? { ...withParts, streamChunks: this.streamChunks } : withParts;
   }
 
   /**
@@ -1164,6 +1166,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public async setDownloadParts(parts: number): Promise<void> {
     if (this.downloadParts === parts) return;
     this.downloadParts = parts;
+    if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
+  }
+
+  /**
+   * The Video stream chunks setting changed (or the app started). Kotlin keeps it and gives it to every stream or joined
+   * pair added without a `streamChunks` of its own.
+   */
+  public async setStreamChunks(chunks: number): Promise<void> {
+    if (this.streamChunks === chunks) return;
+    this.streamChunks = chunks;
     if (this.started && this.lastSettings) await this.setGovernance(this.withVideoQuality(toGovernance(this.lastSettings)));
   }
 

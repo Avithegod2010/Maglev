@@ -170,8 +170,8 @@ export class MockDownloads {
 
   private checkOptions(options: DownloadOptions | undefined): EngineResult<any> | null {
     const o = options ?? {};
-    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 16)) {
-      return fail('INVALID_ARGUMENT', 'Use 1 to 16 connections');
+    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 32)) {
+      return fail('INVALID_ARGUMENT', 'Use 1 to 32 connections');
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");

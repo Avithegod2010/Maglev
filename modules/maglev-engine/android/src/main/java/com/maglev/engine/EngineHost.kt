@@ -1445,9 +1445,14 @@ object EngineHost {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
         // Every add that names no count (the Quick card, playlists, feeds, change link) uses the Parts setting. A stream
-        // or a joined pair is fetched in chunks by the stream code, which takes no count, so those are left as they are.
+        // or a joined pair is fetched in chunks by the stream code, which takes no count of connections, so those are left as they are.
         if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
             opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+        }
+        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
+        // setting says how many at once.
+        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+            opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         val res = call { NativeCore.nativeAddTorrent(src, Json.toJson(opts)) }
         pollNow()

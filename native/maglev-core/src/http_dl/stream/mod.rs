@@ -27,14 +27,26 @@ use crate::error::{
 pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
 /// More segments than this in one track is refused.
 pub const MAX_SEGMENTS: usize = 20_000;
-/// Segments fetched at once; they are written strictly in order.
-pub const MAX_IN_FLIGHT: usize = 6;
+/// The most segments the Video stream chunks setting may ask for at once; they are written strictly in order.
+pub const MAX_IN_FLIGHT: usize = 12;
+/// Segments fetched at once when the setting was never changed.
+pub const DEFAULT_IN_FLIGHT: usize = 6;
 /// One segment is held in memory while it is fetched. A bigger one is refused (`STREAM_UNSUPPORTED`).
 pub const MAX_SEGMENT_BYTES: u64 = 48 * 1024 * 1024;
 /// Every in-flight segment is a whole `Vec` in memory (and a finished one waits there for the ones before it), so
-/// six at the 48 MiB cap would be 288 MiB. The bytes of the segments being fetched together stay under this; one
-/// segment always runs, however big.
-pub const MAX_IN_FLIGHT_BYTES: u64 = 96 * 1024 * 1024;
+/// twelve at the 48 MiB cap would be 576 MiB. Each chunk of the count brings this much to the byte budget. A segment
+/// is usually 2 to 8 MiB (a joined pair's chunk is `PART_CHUNK`, 8 MiB), so 16 MiB per chunk leaves room for all of
+/// them at their usual size, and the default of six gets the 96 MiB this fetcher always had.
+pub const IN_FLIGHT_BYTES_PER_CHUNK: u64 = 16 * 1024 * 1024;
+/// The hard cap on the bytes of the segments being fetched together, whatever the count: twelve chunks get 192 MiB.
+/// That is the most one stream may hold, and it only fills when the segments are large: at 8 MiB each, twelve in
+/// flight weigh 96 MiB. The cap stays far under what the 48 MiB per-segment limit would allow (576 MiB).
+pub const MAX_IN_FLIGHT_BYTES: u64 = 192 * 1024 * 1024;
+
+/// The byte budget for `chunks` segments in flight.
+pub fn in_flight_bytes_cap(chunks: u32) -> u64 {
+    (u64::from(chunks.clamp(1, MAX_IN_FLIGHT as u32)) * IN_FLIGHT_BYTES_PER_CHUNK).min(MAX_IN_FLIGHT_BYTES)
+}
 /// What a segment of unannounced size is assumed to weigh until a real one has been seen in its track.
 pub const UNKNOWN_SEGMENT_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -47,12 +59,14 @@ pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
     }
 }
 
-/// True when another segment of `next` bytes may start beside the ones in flight (`weights`).
-pub fn may_start(weights: &[u64], next: u64) -> bool {
+/// True when another segment of `next` bytes may start beside the ones in flight (`weights`), with `chunks` the
+/// stream's setting (pulled into 1 to 12).
+pub fn may_start(weights: &[u64], next: u64, chunks: u32) -> bool {
     if weights.is_empty() {
         return true;
     }
-    weights.len() < MAX_IN_FLIGHT && weights.iter().sum::<u64>().saturating_add(next) <= MAX_IN_FLIGHT_BYTES
+    let chunks = chunks.clamp(1, MAX_IN_FLIGHT as u32);
+    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= in_flight_bytes_cap(chunks)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +116,13 @@ pub struct StreamRec {
     pub segments_done: usize,
     #[serde(default)]
     pub segments_total: usize,
+    /// Segments fetched at once for this stream (the Video stream chunks setting when it was added).
+    #[serde(default = "default_chunks")]
+    pub chunks: u32,
+}
+
+fn default_chunks() -> u32 {
+    DEFAULT_IN_FLIGHT as u32
 }
 
 impl StreamRec {
@@ -430,21 +451,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_old_stream_record_with_no_chunk_count_reads_six() {
+        let r: StreamRec = serde_json::from_str(r#"{"kind":"hls","variant_id":"v1","audio_id":null}"#).unwrap();
+        assert_eq!(r.chunks, 6);
+    }
+
+    #[test]
     fn in_flight_segments_stay_under_the_count_and_the_byte_cap() {
         let small = UNKNOWN_SEGMENT_BYTES;
-        let mut w: Vec<u64> = Vec::new();
-        while may_start(&w, small) {
-            w.push(small);
+        for chunks in [1u32, 3, 6, 9, 12] {
+            let mut w: Vec<u64> = Vec::new();
+            while may_start(&w, small, chunks) {
+                w.push(small);
+            }
+            assert_eq!(w.len(), chunks as usize, "small segments fill the count of {chunks}");
+            // Huge segments: the byte cap stops them before the count, but one always runs.
+            let mut w: Vec<u64> = Vec::new();
+            while may_start(&w, MAX_SEGMENT_BYTES, chunks) {
+                w.push(MAX_SEGMENT_BYTES);
+            }
+            assert_eq!(w.len() as u64, (in_flight_bytes_cap(chunks) / MAX_SEGMENT_BYTES).clamp(1, u64::from(chunks)));
+            assert!(w.len() == 1 || w.iter().sum::<u64>() <= in_flight_bytes_cap(chunks));
         }
-        assert_eq!(w.len(), MAX_IN_FLIGHT, "small segments fill the count");
-        // Huge segments: the byte cap stops them well before six, but one always runs.
-        let mut w: Vec<u64> = Vec::new();
-        while may_start(&w, MAX_SEGMENT_BYTES) {
-            w.push(MAX_SEGMENT_BYTES);
-        }
-        assert_eq!(w.len(), 2);
-        assert!(w.iter().sum::<u64>() <= MAX_IN_FLIGHT_BYTES);
-        assert!(may_start(&[], MAX_SEGMENT_BYTES));
+        assert_eq!(in_flight_bytes_cap(6), 96 * 1024 * 1024, "the default keeps today's 96 MiB");
+        assert_eq!(in_flight_bytes_cap(12), MAX_IN_FLIGHT_BYTES);
+        assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
+        assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
+        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1));
         // An announced range is the weight; an unannounced one follows the biggest seen.
         assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
