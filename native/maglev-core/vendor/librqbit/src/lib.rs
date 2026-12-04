@@ -60,6 +60,8 @@ pub mod http_api_types;
 mod ip_ranges;
 pub mod limits;
 mod listen;
+/// MAGLEV PATCH: per-torrent reachability counters.
+pub mod maglev_diag;
 mod merge_streams;
 mod peer_connection;
 mod peer_info_reader;

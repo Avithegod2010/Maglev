@@ -237,4 +237,43 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from the set (`src/session.rs:1581-1586`), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`).
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), and hunks 27-29 below.
+
+## Reaching peers: half-open cap and reachability counters (hunks 27-29)
+
+Why: a torrent whose swarm is mostly home and mobile users behind carrier NAT can sit at "Connecting to peers" with
+thousands of addresses and no connection. Each outgoing connect takes one of the torrent's `peer_semaphore` permits
+(`peer_limit`, Maglev's "Connections per torrent") from before the connect until the peer dies, so dead addresses fill
+every slot for the whole connect timeout and incoming peers are refused (`add_incoming_peer`, `try_acquire_owned`). And
+librqbit's connect counters are per session and count a timed-out connect as neither a success nor an error, so a log
+cannot say whether the addresses were unreachable, wanted encryption, or only answered over uTP.
+
+Not patched (session options in Maglev's `engine.rs` `build_options`): IPv6 (`ipv4_only: false`, `[::]` dual-stack listen,
+IPv6 DHT), `ListenerMode::TcpAndUtp`, and the connect timeout (`ConnectionOptions.peer_opts.connect_timeout`).
+
+27. `src/torrent_state/live/mod.rs` (half-open cap)
+    - New free fn `pub fn half_open_limit(peer_limit) = max(1, peer_limit * 2 / 3)` (next to hunk 4).
+    - `TorrentStateLive`: new field `half_open_semaphore: Arc<Semaphore>`, built from the same `peer_limit` in `new`.
+    - `task_peer_adder`: acquires a half-open permit, then the peer permit (that order, so a peer permit is never held
+      while waiting), and passes both to `task_manage_outgoing_peer` (new third parameter).
+    - `PeerHandler`: new field `half_open: Mutex<Option<OwnedSemaphorePermit>>` (`None` for incoming peers);
+      `on_connected` takes and drops it, so the slot frees the moment the socket connects. A failed connect frees it when
+      the handler drops at the end of the task, right after `on_peer_died`.
+    Effect: at most two thirds of the slots wait on the network; the rest stay for connected and incoming peers.
+28. `src/maglev_diag.rs` (new, `pub mod maglev_diag` in `src/lib.rs`): `Outcome`, `classify(&Error, handshake_done)`,
+    `ConnectDiagAtomic` (per torrent, by v4/v6: attempts, connected over tcp/utp/other, handshakes, and one counter per
+    outcome), `ConnectDiag`/`FamilyDiag` snapshots, `IncomingDiagAtomic`/`IncomingDiag`, and `pub use` of
+    `half_open_limit`. No addresses are stored.
+29. Wiring the counters:
+    - `src/peer_connection.rs`: new `PeerConnectionHandler::maglev_on_connect_kind(kind)` (default no-op), called right
+      after `on_connected` in `manage_peer_outgoing` with the transport that won the race.
+    - `src/torrent_state/live/mod.rs`: field `maglev_connect_diag` on `TorrentStateLive`; `PeerHandler.handshake_done`
+      (set in `on_handshake` for outgoing peers); `task_manage_outgoing_peer` counts the attempt and, when the peer task
+      ends, `classify`s its result; new `pub fn maglev_connect_diag(&self) -> ConnectDiag`, which also walks the peer table
+      once for seen / live / connecting / queued / dead / never tried (queued with no outgoing attempt and no incoming
+      connection) / seen over IPv6.
+    - `src/session.rs`: field `maglev_incoming: IncomingDiagAtomic` on `Session` (set in `new_with_opts`);
+      `check_incoming_connection` counts each accepted connection by transport and whether its handshake parsed (a parse
+      failure is `garbage`, nearly always an encrypted peer); new `pub fn maglev_incoming_diag(&self)`.
+    Tests: `native/maglev-core/src/peer_diag.rs` (classifier, half-open limit, the log line). They live in maglev-core
+    because this vendored crate's own tests do not run in CI.
