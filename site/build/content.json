@@ -367,7 +367,8 @@
         "heading": "Torrents",
         "body": [
           "BitTorrent connects your phone to other people sharing the same file. Those peers, the trackers and the DHT network can see your IP address and which torrent you are downloading or sharing. Every torrent app works this way.",
-          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected."
+          "If you don't want that, use a VPN. Settings → Network → Only download over a VPN pauses downloads whenever no VPN is connected.",
+          "Debrid services are off until you turn one on in Settings → Debrid services. Then a torrent you send to your TorBox, AllDebrid, Real-Debrid or Offcloud account goes to that service, which downloads it and sees the torrent and your account. Maglev then saves the files from the service, so the peers see the service's address, not yours."
         ]
       },
       {

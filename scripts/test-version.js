@@ -63,4 +63,9 @@ assert.throws(() => readmeTag(doc('v1.1.3').replace('v1.1.3/SHA256SUMS', 'v1.1.2
 assert.throws(() => readmeTag(doc('v1.1.3').replace(/^.*x86_64.*\n/m, '')), /missing: x86_64/);
 assert.throws(() => rewriteReadme('# nothing', 'v1.2'), /no release download links/);
 
+// The 1.4 release: 10400 for the release, one below (10399) for dev and pull request builds, which is still above 1.3.x.
+assert.strictEqual(versionCode('1.4'), 10400);
+assert.strictEqual(versionCode('1.4') - 1, versionCode('1.3.99'), 'a dev build of x.y is the previous minor at patch 99');
+assert(versionCode('1.4') - 1 > versionCode('1.3.4'), 'a 1.4 dev build is newer than every real 1.3.x');
+
 console.log('test-version: all assertions passed');
