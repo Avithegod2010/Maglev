@@ -84,6 +84,10 @@ impl Host for EngineHost {
         let _ = self.downloads.remove(download_id, delete_files);
     }
 
+    fn hold_child(&self, download_id: &str) {
+        let _ = self.downloads.pause(download_id);
+    }
+
     fn release_children(&self, keep: &dyn Fn(&str) -> bool) {
         self.downloads.release_debrid_children(keep);
     }
@@ -253,7 +257,8 @@ impl MaglevEngine {
             Polled::Expired => json!({ "state": "expired" }),
             Polled::Connected { key, account } => {
                 self.debrid.note_account(svc, &account.account_id);
-                self.debrid.note_plan(svc, account.plan);
+                // Filed under the new key: it applies once the app saves that key, and never to the one held now.
+                self.debrid.note_plan(svc, &key, account.plan);
                 let mut v = account_json(&account);
                 v["state"] = json!("connected");
                 v["key"] = json!(key);
@@ -271,8 +276,9 @@ impl MaglevEngine {
     pub fn debrid_check_key(&self, service: &str, key: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
         let a = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
-        // The key is saved right after by the app; the plan it reported is what the next add is judged by.
-        self.debrid.note_plan(svc, a.plan);
+        // The key is saved right after by the app; the plan it reported is what the next add is judged by, and only
+        // while that key is the one held.
+        self.debrid.note_plan(svc, key, a.plan);
         Ok(account_json(&a))
     }
 
@@ -282,8 +288,10 @@ impl MaglevEngine {
         let tok = self.debrid_token(svc)?;
         match self.run(Duration::from_secs(40), self.debrid.client().account(svc, &tok))? {
             Ok(a) => {
-                self.debrid.note_account(svc, &a.account_id);
-                self.debrid.note_plan(svc, a.plan);
+                self.debrid.note_account_for(svc, &tok, &a.account_id);
+                // Filed under the key the call used: a reply that comes back after a new sign-in can't set the new
+                // account's plan.
+                self.debrid.note_plan(svc, tok.expose(), a.plan);
                 Ok(account_json(&a))
             }
             Err(e) => {
