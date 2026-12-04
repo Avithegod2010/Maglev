@@ -67,6 +67,8 @@ pub trait Host: Send + Sync {
     /// before the job saved it is found this way.
     fn children_of(&self, job_id: &str) -> Vec<(String, String)>;
     fn remove_child(&self, download_id: &str, delete_files: bool);
+    /// Stop a child without removing it: its bytes stay and the user can resume it from Transfers.
+    fn hold_child(&self, download_id: &str);
     /// Unties every download whose job id `keep` rejects, so it is an ordinary link download again ("Paste new link"
     /// works) instead of waiting for a link from a job that no longer exists.
     fn release_children(&self, keep: &dyn Fn(&str) -> bool);
@@ -163,9 +165,11 @@ pub struct DebridJobs {
     busy: Mutex<HashSet<String>>,
     /// The account each service's current key belongs to, as last seen.
     accounts: Mutex<HashMap<Service, String>>,
-    /// The plan each service last reported for the current key. A leaf lock. Not kept across a restart: the app's saved
-    /// copy is what the screens read, and the first plan-type refusal or account read fills this again.
-    plans: Mutex<HashMap<Service, Plan>>,
+    /// The plans services reported, each with the key it was read with. Only the entry for the current key counts, so a
+    /// reply that comes back after the user switched accounts never speaks for the new one. A leaf lock. Not kept
+    /// across a restart: the app's saved copy is what the screens read, and the first plan-type refusal or account read
+    /// fills this again.
+    plans: Mutex<HashMap<Service, Vec<(Token, Plan)>>>,
     first_tick_ms: AtomicI64,
     next_poll: Mutex<HashMap<String, i64>>,
     last_refresh: Mutex<HashMap<String, i64>>,
@@ -414,6 +418,11 @@ impl DebridJobs {
             self.bad.lock().remove(&svc);
             self.confirmed.lock().remove(&svc);
             self.tokens.set(svc, key);
+            // A plan read for another key says nothing about this one. One read for this very key (the sign-in or
+            // the key check just before it is saved) stays.
+            if let Some(v) = self.plans.lock().get_mut(&svc) {
+                v.retain(|(k, _)| k.expose() == key);
+            }
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                 j.apply(Event::Connected, &pol);
             }
@@ -960,18 +969,39 @@ impl DebridJobs {
         }
     }
 
-    /// The plan the service last reported, when known.
+    /// The plan the service last reported for the key now held, when known. A plan read with any other key is
+    /// unknown here, so the add path reads it again before sending anything.
     pub fn plan_of(&self, svc: Service) -> Option<Plan> {
-        self.plans.lock().get(&svc).copied()
+        // The key registry and the plans are both leaf locks: one is let go before the other is taken.
+        let cur = self.tokens.get(svc)?;
+        self.plans.lock().get(&svc)?.iter().find(|(k, _)| *k == cur).map(|(_, p)| *p)
     }
 
-    /// Remember what an account call said about the plan. An unknown plan clears the note.
-    pub fn note_plan(&self, svc: Service, plan: Plan) {
+    /// Remember what an account call made with `key` said about the plan. An unknown plan clears the note for that
+    /// key. The key may not be the current one yet (a sign-in or a pasted key is saved by the app right after) or no
+    /// longer (a slow reply that lost the race with a new sign-in): either way the note is filed under its own key,
+    /// so it never stands for another account's.
+    pub fn note_plan(&self, svc: Service, key: &str, plan: Plan) {
+        let key = key.trim();
+        if key.is_empty() {
+            return;
+        }
+        let cur = self.tokens.get(svc);
         let mut m = self.plans.lock();
-        if plan == Plan::Unknown {
-            m.remove(&svc);
-        } else {
-            m.insert(svc, plan);
+        let v = m.entry(svc).or_default();
+        v.retain(|(k, _)| k.expose() != key);
+        if plan != Plan::Unknown {
+            v.push((Token::new(key), plan));
+        }
+        // Keep the current key's note and the newest few others (a sign-in in progress); older ones are replies
+        // nobody will ask about again.
+        while v.len() > 3 {
+            match v.iter().position(|(k, _)| Some(k) != cur.as_ref()) {
+                Some(i) => {
+                    v.remove(i);
+                }
+                None => break,
+            }
         }
     }
 
@@ -984,7 +1014,7 @@ impl DebridJobs {
     /// key is left to the next call that uses it.
     async fn refresh_plan(&self, svc: Service, tok: &Token) {
         if let Ok(a) = self.client.account(svc, tok).await {
-            self.note_plan(svc, a.plan);
+            self.note_plan(svc, tok.expose(), a.plan);
         }
     }
 
@@ -1246,8 +1276,15 @@ impl DebridJobs {
                     if self.last_refresh.lock().get(&did).map(|t| now - *t < 600_000).unwrap_or(false) {
                         continue;
                     }
+                    // The job was read before this step began; a cancel or disconnect may have landed since.
+                    if !self.still_takes(&job.id, &tok) {
+                        return;
+                    }
                     self.last_refresh.lock().insert(did.clone(), now);
                     self.host.retry_child(&did);
+                    if !self.settle_restart(&job.id, &did) {
+                        return;
+                    }
                     return self.finish_links(&job.id);
                 }
                 // The server says the file is not at this link (404, 410, ...). The download waits for a fresh link
@@ -1255,6 +1292,9 @@ impl DebridJobs {
                 // when the download then carries on, so the count survives the refresh below.
                 Some(ChildState::LinkDead) => {
                     let did = child.map(|c| c.download_id.clone()).unwrap_or_default();
+                    if !self.still_takes(&job.id, &tok) {
+                        return;
+                    }
                     let n = self
                         .with(&job.id, |j, _| {
                             j.link_refusals += 1;
@@ -1322,6 +1362,45 @@ impl DebridJobs {
         matches!(j.phase, Phase::Ready | Phase::Downloading) && self.tokens.get(j.service).as_ref() == Some(tok)
     }
 
+    /// `takes_links` on the job as it is now.
+    fn still_takes(&self, id: &str, tok: &Token) -> bool {
+        self.inner.lock().jobs.get(id).map(|j| self.takes_links(j, tok)).unwrap_or(false)
+    }
+
+    /// After a host call set an existing child going again (a fresh link, or one more try on the same link): confirm,
+    /// under `inner`, that the job still wants it. The host call cannot run under the lock, so a cancel or disconnect
+    /// can land while it runs, and then nothing else would ever stop the download. A child the job no longer lists
+    /// (a cancel or the hand-over took it) is removed, as that step would have done. A child the job still lists while
+    /// the job is over (a disconnect, a failure) is held, not deleted: a disconnect keeps the files, and this one was
+    /// waiting, not running, when it landed. A new key alone keeps it running: the link it took is still good.
+    /// True when the child may run.
+    fn settle_restart(&self, id: &str, did: &str) -> bool {
+        enum Late {
+            Keep,
+            Hold,
+            Remove,
+        }
+        let late = {
+            let inner = self.inner.lock();
+            match inner.jobs.get(id) {
+                Some(j) if !j.children.iter().any(|c| c.download_id == did) => Late::Remove,
+                Some(j) if matches!(j.phase, Phase::Ready | Phase::Downloading) => Late::Keep,
+                _ => Late::Hold,
+            }
+        };
+        match late {
+            Late::Keep => true,
+            Late::Hold => {
+                self.host.hold_child(did);
+                false
+            }
+            Late::Remove => {
+                self.host.remove_child(did, true);
+                false
+            }
+        }
+    }
+
     async fn get_link(&self, job: &Job, f: &JobFile, child: Option<String>, tok: &Token, copy_id: &str, now: i64) {
         let sf = ServiceFile { id: f.service_id.clone(), path: f.path.clone(), size: f.size };
         let key = format!("{}\0{}", job.id, f.key);
@@ -1350,8 +1429,7 @@ impl DebridJobs {
         };
         // The reply may come after the user cancelled the job, disconnected the account or signed in with another
         // key. The link is then dropped: nothing would ever remove a download started for a job that is over.
-        let still_wanted = self.inner.lock().jobs.get(&job.id).map(|j| self.takes_links(j, tok)).unwrap_or(false);
-        if !still_wanted {
+        if !self.still_takes(&job.id, tok) {
             return;
         }
         self.ok_call(&job.id);
@@ -1359,8 +1437,11 @@ impl DebridJobs {
             Some(did) => {
                 self.last_refresh.lock().insert(did.clone(), now);
                 match self.host.refresh_child(&did, &url).await {
+                    // The refresh itself awaited (the host checks the new link first): confirm before counting it.
                     Ok(()) => {
-                        self.with(&job.id, |j, _| j.link_refusals = 0);
+                        if self.settle_restart(&job.id, &did) {
+                            self.with(&job.id, |j, _| j.link_refusals = 0);
+                        }
                     }
                     Err(e) if e.code == ErrorCode::FileChanged => {
                         let je = JobError {
@@ -1516,12 +1597,26 @@ impl DebridJobs {
     /// The key now signed in belongs to `account_id`. Jobs sent with another account end ("sent with another account");
     /// jobs with no account yet are stamped with this one.
     pub fn note_account(&self, svc: Service, account_id: &str) {
+        self.note_account_inner(svc, account_id, None);
+    }
+
+    /// `note_account` for an answer read with `key`. A slow answer for a key the user has since replaced is dropped:
+    /// it would end the new account's jobs as "sent with another account". The key is compared under `inner`, the
+    /// lock `set_token` changes keys under, so a new sign-in can't slip between the check and the note.
+    pub fn note_account_for(&self, svc: Service, key: &Token, account_id: &str) {
+        self.note_account_inner(svc, account_id, Some(key));
+    }
+
+    fn note_account_inner(&self, svc: Service, account_id: &str, key: Option<&Token>) {
         if account_id.is_empty() {
             return;
         }
-        self.accounts.lock().insert(svc, account_id.to_string());
         let pol = self.policy();
         let mut inner = self.inner.lock();
+        if key.is_some_and(|k| self.tokens.get(svc).as_ref() != Some(k)) {
+            return;
+        }
+        self.accounts.lock().insert(svc, account_id.to_string());
         let before: Vec<Job> = inner.jobs.values().cloned().collect();
         for j in inner.jobs.values_mut().filter(|j| j.service == svc && !j.phase.is_over()) {
             match &j.account_id {
@@ -1686,6 +1781,18 @@ mod tests {
         on_add_torrent: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// Called inside `start_child` once the download exists: a tap that lands while the download is being made.
         on_start_child: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        /// Called inside `refresh_child` and `retry_child` once the download runs again: a tap that lands while the
+        /// host is still busy with it.
+        on_restart_child: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        held: Mutex<Vec<String>>,
+    }
+
+    impl FakeHost {
+        fn restarted(&self) {
+            if let Some(f) = self.on_restart_child.lock().as_ref() {
+                f();
+            }
+        }
     }
 
     impl Host for FakeHost {
@@ -1703,6 +1810,7 @@ mod tests {
             let fail = *self.refresh_error.lock();
             if fail.is_none() {
                 self.children.lock().insert(download_id.to_string(), ChildState::Running);
+                self.restarted();
             }
             Box::pin(async move {
                 match fail {
@@ -1734,6 +1842,10 @@ mod tests {
         fn retry_child(&self, id: &str) {
             self.children.lock().insert(id.to_string(), ChildState::Running);
             self.retried.lock().push(id.to_string());
+            self.restarted();
+        }
+        fn hold_child(&self, id: &str) {
+            self.held.lock().push(id.to_string());
         }
         fn expire_child(&self, id: &str) -> bool {
             let mut c = self.children.lock();
@@ -1833,11 +1945,11 @@ mod tests {
     async fn a_free_torbox_plan_is_refused_at_the_add_and_never_reaches_createtorrent() {
         let r = rig("torbox-free-add");
         r.jobs.set_token(Service::TorBox, KEY);
-        r.jobs.note_plan(Service::TorBox, Plan::Free);
+        r.jobs.note_plan(Service::TorBox, KEY, Plan::Free);
         let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
         assert_eq!(e.code.as_str(), "DEBRID_PLAN_NO_APPS");
         // Other services keep their own rules, and an upgrade lifts the gate on the next account read.
-        r.jobs.note_plan(Service::TorBox, Plan::Paid);
+        r.jobs.note_plan(Service::TorBox, KEY, Plan::Paid);
         assert!(r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).is_ok());
         assert_eq!(r.net.count("torbox.createtorrent"), 0);
     }
@@ -2257,6 +2369,185 @@ mod tests {
         let j = only_job(&r);
         assert!(j.children.is_empty());
         assert!(matches!(j.phase, Phase::Cancelling | Phase::Cancelled), "{:?}", j.phase);
+    }
+
+    const PAID_KEY: &str = "paid-fixture-key";
+
+    // A plan read for a Free key comes back after the user signed in with a paid one: the late Free is filed under the
+    // old key and the paid account keeps adding.
+    #[tokio::test]
+    async fn a_late_free_plan_for_a_replaced_key_is_ignored() {
+        let r = rig("plan-late-free");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let free_key = r.tokens.get(Service::TorBox).unwrap();
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert(
+            "torbox.user_me",
+            Box::new(move || {
+                jobs.note_plan(Service::TorBox, PAID_KEY, Plan::Paid);
+                jobs.set_token(Service::TorBox, PAID_KEY);
+            }),
+        );
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        r.jobs.refresh_plan(Service::TorBox, &free_key).await;
+        assert_eq!(r.net.count("torbox.user_me"), 1);
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Paid));
+        assert!(r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).is_ok());
+        assert_eq!(r.jobs.account_states()[0]["plan"], "paid");
+    }
+
+    // A reply for the key held now is the plan from then on.
+    #[tokio::test]
+    async fn a_plan_read_with_the_current_key_is_kept() {
+        let r = rig("plan-current");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let tok = r.tokens.get(Service::TorBox).unwrap();
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        r.jobs.refresh_plan(Service::TorBox, &tok).await;
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Free));
+        let e = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap_err();
+        assert_eq!(e.code.as_str(), "DEBRID_PLAN_NO_APPS");
+    }
+
+    // A sign-in reads the plan before the app saves its key: the note applies once that key is held, and a plan read
+    // for one key never stands for the next one (unknown, so the add path reads it again).
+    #[tokio::test]
+    async fn a_plan_belongs_to_the_key_it_was_read_with() {
+        let r = rig("plan-per-key");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.note_plan(Service::TorBox, KEY, Plan::Free);
+        r.jobs.note_plan(Service::TorBox, PAID_KEY, Plan::Paid);
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Free));
+        r.jobs.set_token(Service::TorBox, PAID_KEY);
+        assert_eq!(r.jobs.plan_of(Service::TorBox), Some(Plan::Paid));
+        r.jobs.set_token(Service::TorBox, "third-fixture-key");
+        assert_eq!(r.jobs.plan_of(Service::TorBox), None);
+        // Switching back does not bring an old note back either: the next add reads the plan again.
+        r.jobs.set_token(Service::TorBox, KEY);
+        assert_eq!(r.jobs.plan_of(Service::TorBox), None);
+        r.jobs.set_token(Service::TorBox, "");
+        assert_eq!(r.jobs.plan_of(Service::TorBox), None);
+    }
+
+    // An account read for a key the user has since replaced does not end the new account's jobs.
+    #[tokio::test]
+    async fn a_late_account_for_a_replaced_key_is_ignored() {
+        let r = rig("account-late");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let old = r.tokens.get(Service::TorBox).unwrap();
+        r.jobs.set_token(Service::TorBox, PAID_KEY);
+        r.jobs.note_account(Service::TorBox, "user-2");
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        r.jobs.note_account_for(Service::TorBox, &old, "user-1");
+        assert_eq!(only_job(&r).phase, Phase::Checking);
+        let cur = r.tokens.get(Service::TorBox).unwrap();
+        r.jobs.note_account_for(Service::TorBox, &cur, "user-3");
+        assert_eq!(only_job(&r).phase, Phase::Failed);
+    }
+
+    /// A TorBox job downloading one file whose download waits for a fresh link, with the link scripted.
+    fn torbox_job_waiting_for_a_fresh_link(name: &str) -> (Rig, String) {
+        let r = rig(name);
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        set_downloading(&r, &id, &["a.mkv"], &[("a.mkv", "dl_9")]);
+        r.jobs.with(&id, |j, _| j.phase = Phase::Ready);
+        r.host.children.lock().insert("dl_9".into(), ChildState::NeedsLink);
+        r.net.on("torbox.requestdl", TB_LINK);
+        (r, id)
+    }
+
+    // A disconnect while the fresh link is being asked for: the download keeps waiting with its bytes, and nothing
+    // gives it the late link.
+    #[tokio::test]
+    async fn a_disconnect_while_a_fresh_link_is_asked_for_refreshes_nothing() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("refresh-link-disconnect");
+        let jobs = r.jobs.clone();
+        r.net.during.lock().insert("torbox.requestdl", Box::new(move || jobs.set_token(Service::TorBox, "")));
+        ticks(&r, 1).await;
+        assert_eq!(r.net.count("torbox.requestdl"), 1, "{:?}", r.net.log.lock());
+        assert!(r.host.refreshed.lock().is_empty());
+        assert_eq!(r.host.children.lock().get("dl_9"), Some(&ChildState::NeedsLink));
+        assert!(r.host.removed.lock().is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+    }
+
+    // A disconnect while the host is giving the download its fresh link: the download is held, bytes kept, rather
+    // than left running for a job that is over.
+    #[tokio::test]
+    async fn a_disconnect_during_the_refresh_holds_the_download() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("refresh-disconnect");
+        let jobs = r.jobs.clone();
+        *r.host.on_restart_child.lock() = Some(Box::new(move || jobs.set_token(Service::TorBox, "")));
+        ticks(&r, 1).await;
+        assert_eq!(r.host.refreshed.lock().as_slice(), ["dl_9"]);
+        assert_eq!(r.host.held.lock().as_slice(), ["dl_9"]);
+        assert!(r.host.removed.lock().is_empty());
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Cancelled);
+        assert_eq!(j.children.len(), 1);
+    }
+
+    // A cancel while the host is giving the download its fresh link: the download is removed like the cancel's own.
+    #[tokio::test]
+    async fn a_cancel_during_the_refresh_removes_the_download() {
+        let (r, id) = torbox_job_waiting_for_a_fresh_link("refresh-cancel");
+        let jobs = r.jobs.clone();
+        *r.host.on_restart_child.lock() = Some(Box::new(move || jobs.cancel(&id).unwrap()));
+        ticks(&r, 1).await;
+        assert_eq!(r.host.refreshed.lock().as_slice(), ["dl_9"]);
+        assert!(r.host.children.lock().get("dl_9").is_none());
+        assert!(!r.host.removed.lock().is_empty());
+        assert!(r.host.removed.lock().iter().all(|d| d == "dl_9"));
+        assert!(r.host.held.lock().is_empty());
+        let j = only_job(&r);
+        assert!(j.children.is_empty());
+        assert!(matches!(j.phase, Phase::Cancelling | Phase::Cancelled), "{:?}", j.phase);
+    }
+
+    // A dead link: the download waits for a fresh one, and a disconnect while the host applies it holds it.
+    #[tokio::test]
+    async fn a_disconnect_during_a_dead_link_refresh_holds_the_download() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("dead-link-disconnect");
+        r.host.children.lock().insert("dl_9".into(), ChildState::LinkDead);
+        let jobs = r.jobs.clone();
+        *r.host.on_restart_child.lock() = Some(Box::new(move || jobs.set_token(Service::TorBox, "")));
+        ticks(&r, 1).await;
+        assert_eq!(r.host.expired.lock().as_slice(), ["dl_9"]);
+        assert_eq!(r.host.held.lock().as_slice(), ["dl_9"]);
+        assert!(r.host.removed.lock().is_empty() && r.host.started.lock().is_empty());
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+    }
+
+    // One more try on the same link, with a disconnect landing while the host starts it: held, not left running.
+    #[tokio::test]
+    async fn a_disconnect_during_a_retry_holds_the_download() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("retry-disconnect");
+        r.host.children.lock().insert("dl_9".into(), ChildState::Retryable);
+        let jobs = r.jobs.clone();
+        *r.host.on_restart_child.lock() = Some(Box::new(move || jobs.set_token(Service::TorBox, "")));
+        ticks(&r, 1).await;
+        assert_eq!(r.host.retried.lock().as_slice(), ["dl_9"]);
+        assert_eq!(r.host.held.lock().as_slice(), ["dl_9"]);
+        assert_eq!(only_job(&r).phase, Phase::Cancelled);
+        // A job read before a disconnect tries nothing once the disconnect has landed.
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("retry-after-disconnect");
+        r.host.children.lock().insert("dl_9".into(), ChildState::Retryable);
+        let job = only_job(&r);
+        r.jobs.set_token(Service::TorBox, "");
+        r.jobs.step_links(&job, 5_000_000).await;
+        assert!(r.host.retried.lock().is_empty());
+    }
+
+    // A new sign-in alone while the host applies the link keeps the download running: the link it took still works.
+    #[tokio::test]
+    async fn a_new_key_during_the_refresh_keeps_the_download() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("refresh-new-key");
+        let jobs = r.jobs.clone();
+        *r.host.on_restart_child.lock() = Some(Box::new(move || jobs.set_token(Service::TorBox, PAID_KEY)));
+        ticks(&r, 1).await;
+        assert!(r.host.held.lock().is_empty() && r.host.removed.lock().is_empty());
+        assert_eq!(r.host.children.lock().get("dl_9"), Some(&ChildState::Running));
     }
 
     // MaglevStarts: a file that was downloading waits for a fresh link, and its job record is read from disk.
