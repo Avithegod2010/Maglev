@@ -8,39 +8,29 @@ import org.junit.Test
 
 /** The pure decisions of the muxer. The platform classes themselves need a device. */
 class StreamMuxerTest {
-    @Test fun everySelectedTrackNeedsPositiveWrittenBytes() {
-        val coverage = StreamMuxer.SampleCoverage(listOf(0, 2))
-        coverage.requireReadable(10)
-        coverage.written(0, 10)
-        coverage.requireReadable(5)
-        coverage.written(2, 5)
-        coverage.requireComplete()
+    @Test fun aStreamIsRewrappedOnlyForTheVideoAndSoundAnMp4PlaysEverywhere() {
+        assertTrue(StreamMuxer.canRewrap("video/avc", "audio/mp4a-latm"))
+        assertTrue(StreamMuxer.canRewrap("video/hevc", "audio/mp4a-latm"))
+        // A stream with no sound track is rewrapped as picture only.
+        assertTrue(StreamMuxer.canRewrap("video/avc", null))
+        // Anything else stays the `.ts` it downloaded as.
+        assertFalse(StreamMuxer.canRewrap("video/avc", "audio/ac3"))
+        assertFalse(StreamMuxer.canRewrap("video/avc", "audio/mpeg"))
+        assertFalse(StreamMuxer.canRewrap("video/mpeg2", "audio/mp4a-latm"))
+        assertFalse(StreamMuxer.canRewrap(null, "audio/mp4a-latm"))
     }
 
-    @Test(expected = StreamMuxer.MuxException::class)
-    fun selectedButUnreadableSampleFailsInsteadOfEndingTheLoop() {
-        StreamMuxer.SampleCoverage(listOf(0)).requireReadable(-1)
+    @Test fun aSplicedInBreakInTheTimestampsStopsTheRewrap() {
+        // The first sample of a track can be anywhere.
+        assertFalse(StreamMuxer.timeJumps(Long.MIN_VALUE, 90_000_000_000))
+        // Reordered frames step back a little; that is normal.
+        assertFalse(StreamMuxer.timeJumps(10_000_000, 9_900_000))
+        assertFalse(StreamMuxer.timeJumps(10_000_000, 10_040_000))
+        // An ad break restarts the clock, or jumps it far ahead.
+        assertTrue(StreamMuxer.timeJumps(10_000_000, 100_000))
+        assertTrue(StreamMuxer.timeJumps(10_000_000, 60_000_000))
     }
 
-    @Test(expected = StreamMuxer.MuxException::class)
-    fun aTrackWithOnlyEmptySamplesCannotPublish() {
-        val coverage = StreamMuxer.SampleCoverage(listOf(0, 1))
-        coverage.written(0, 20)
-        coverage.written(1, 0)
-        coverage.requireComplete()
-    }
-
-    @Test(expected = StreamMuxer.MuxException::class)
-    fun aSelectedTrackWithNoSamplesCannotPublish() {
-        val coverage = StreamMuxer.SampleCoverage(listOf(0, 1))
-        coverage.written(0, 20)
-        coverage.requireComplete()
-    }
-    @Test fun combinedInputRetainsEveryAudioAndVideoTrack() {
-        assertEquals(listOf(0, 1, 3, 4), StreamMuxer.avTrackIndices(listOf("video/avc", "audio/mp4a-latm", "application/id3", "audio/ac3", "video/hevc", null)))
-        assertEquals(listOf(0), StreamMuxer.avTrackIndices(listOf("video/avc")))
-        assertEquals(emptyList<Int>(), StreamMuxer.avTrackIndices(listOf("application/id3", null)))
-    }
     @Test fun earlierSampleGoesFirst() {
         assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(100, 200))
         assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(300, 200))
