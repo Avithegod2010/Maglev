@@ -184,9 +184,28 @@ check('the snapshot carries stream and the mux layout', () => {
   const driver = read('native/maglev-core/src/http_dl/driver.rs');
   assert(/"stream": r\.stream/.test(driver) && /"segments_done"/.test(driver) && /"segments_total"/.test(driver), 'stream object');
   assert(/"mux_needed":/.test(driver), 'mux_needed');
-  assert(/"mux_combined":/.test(driver) && /d\["mux_combined"\]/.test(muxJobs), 'the mux job receives the combined input flag');
+  assert(/"remux_to_mp4": r\.remux_to_mp4/.test(driver) && /d\["remux_to_mp4"\]/.test(muxJobs), 'the mux job learns a stream waits to be rewrapped into MP4');
   assert(/"extract_audio": r\.extract_audio/.test(driver), 'extract_audio');
   assert(/E::Verifying|S::Verifying, E::MuxFailed/.test(machine) || /\(S::Verifying, E::MuxFailed\)/.test(machine), 'MuxFailed row');
+});
+
+check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that fails', () => {
+  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
+  // Saved with the download; records from before the field load as false and keep their .ts name.
+  assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
+  // Set once, from the plan, never for an audio save.
+  assert(/let rewrap = !extract && resolved\.remuxable_ts\(st\.kind\)/.test(run), 'the flag follows the plan, not a switch');
+  assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
+  // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
+  assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
+  assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  assert(/if rec\.remux_to_mp4 \{ ts_name\(&old\) \}/.test(driver), 'the kept stream is renamed to .ts');
+  // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
+  assert(/writeJoin\(source, source, dest, durable, rewrap = true\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
+  assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');
+  assert(!/android\.media\.MediaMuxer/.test(muxer) && !fs.existsSync(path.join(ROOT, `${KT}/storage/AdtsAac.kt`)), 'no platform muxer path');
+  assert(/StreamMuxer\.remux\(/.test(host), 'EngineHost hands the rewrap to StreamMuxer.remux');
 });
 
 check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {

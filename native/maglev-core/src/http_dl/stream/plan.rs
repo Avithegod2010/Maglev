@@ -303,7 +303,7 @@ mod tests {
     use super::*;
 
     fn spec(kind: StreamKind, v: &str, a: Option<&str>) -> StreamSpec {
-        StreamSpec { kind, variant_id: v.to_string(), audio_id: a.map(str::to_string), remux_to_mp4: false }
+        StreamSpec { kind, variant_id: v.to_string(), audio_id: a.map(str::to_string) }
     }
 
     fn master(text: &str) -> Master {
