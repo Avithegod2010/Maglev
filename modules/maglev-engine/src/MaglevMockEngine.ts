@@ -1621,6 +1621,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return { uri: 'content://simulator/tree/Downloads', displayName: 'Downloads (simulated)', mode: 'staging' };
   }
 
+  public async useDefaultDownloadFolder(): Promise<void> {}
+
   public async pickFolder(): Promise<PickFolderResult> {
     return this.pickDownloadFolder();
   }

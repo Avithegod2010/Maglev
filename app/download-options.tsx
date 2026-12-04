@@ -7,7 +7,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
+import { audioCopy, banners, empty, mobileDataLine, notices, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
@@ -24,9 +24,13 @@ import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../comp
 import { isSignInCode, openSignInTab, startFailureText } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import {
-  OPTIONS_COPY as C, answerIsFresh, modeChoices, mp3Bitrate, mp3EstBytes, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
-  subtitleSummary, youllGet, type AudioFormat, type DownloadMode, type Mp3Quality,
+  OPTIONS_COPY as C, answerIsFresh, containerName, modeChoices, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
+  subtitleSummary, youllGet, type DownloadMode,
 } from '../utils/downloadOptions';
+import {
+  MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
+  pickRung, resolvedFormat, rungEstimate, rungLabel, sourceFor, type AudioFormatPref, type AudioRung, type AudioSave, type Mp3BitratePref,
+} from '../utils/audioLadder';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
@@ -99,9 +103,11 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [tier, setTier] = useState<SoundQuality | null>(null);
   const [pickKey, setPickKey] = useState<string | null>(null);
   const [mode, setMode] = useState<DownloadMode>(videoPrefs.videoType);
-  // Audio only: keep the site's M4A sound, or make an MP3. For this download only, like every choice here.
-  const [audioFormat, setAudioFormat] = useState<AudioFormat>('m4a');
-  const [mp3Quality, setMp3Quality] = useState<Mp3Quality>('normal');
+  // Audio only: the format, the rung and the MP3 bitrate the person picked on this screen. Null means "still the setting",
+  // so a format the video can't make falls back with a note instead of being treated as a pick.
+  const [formatPick, setFormatPick] = useState<AudioFormatPref | null>(null);
+  const [rungPick, setRungPick] = useState<{ kbps: number | null; lossless: boolean } | null>(null);
+  const [mp3Pick, setMp3Pick] = useState<Mp3BitratePref | null>(null);
   // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
   const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [baseName, setBaseName] = useState('');
@@ -116,7 +122,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
   // A read again behind the open form: `checking` while it runs, `updated` when Download asked for it and it landed.
-  const [refresh, setRefresh] = useState<'checking' | 'updated' | null>(null);
+  const [refresh, setRefresh] = useState<'checking' | null>(null);
   // Your account: what the last read said, whether the Your account row shows, and the person's pick for this screen.
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
@@ -131,6 +137,11 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addingRef = useRef(false);
   const refreshingRef = useRef(false);
+  // Download was tapped while the answer was being checked again: it starts by itself when the new answer is in, so a
+  // tap is never lost and never runs on links the check is about to replace.
+  const startAfterReadRef = useRef(false);
+  const [startAfterRead, setStartAfterRead] = useState(false);
+  const [startTick, setStartTick] = useState(0);
   // Read when an answer lands: a re-read must not undo what you typed or ignore your subtitle languages, and the
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
@@ -162,8 +173,29 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const activeMode: DownloadMode = !choices.hasAudio ? 'video' : !choices.hasVideo ? 'audio' : mode;
   const audioRow = displayed.find((o) => o.audioOnly) ?? null;
   const videoRows = displayed.filter((o) => !o.audioOnly);
+  // Audio: every sound-only file the site offers becomes a ladder of rungs; a site with none (the sound is taken out of
+  // a video) keeps the single Audio only row with M4A and MP3.
+  const sources = info?.audioSources ?? [];
+  const ladderMode = sources.length > 0;
+  const formats: AudioFormatPref[] = ladderMode ? formatsOffered(sources) : ['m4a', 'mp3'];
+  const audioFormat = effectiveFormat(formatPick ?? videoPrefs.audioFormat, sources);
+  const formatFallback = ladderMode && formatPick === null ? fallbackNote(videoPrefs.audioFormat, audioFormat) : null;
+  const mp3Rate: Mp3BitratePref = mp3Pick ?? videoPrefs.mp3Bitrate;
+  const ladder: AudioRung[] = ladderMode ? audioLadder(sources, audioFormat) : [];
+  const rung: AudioRung | null =
+    (rungPick ? ladder.find((r) => r.kbps === rungPick.kbps && r.lossless === rungPick.lossless) : null) ?? pickRung(ladder, videoPrefs.audioQuality);
+  const durationSec = info?.durationSec ?? null;
+  const audioSource = rung ? sourceFor(rung) : null;
+  const audioSave: AudioSave | null = audioSource ? audioSaveOf(audioSource, audioFormat, mp3Rate) : null;
+  const audioEst = rung ? rungEstimate(rung, audioFormat, mp3Rate, durationSec) : null;
+  // The picked row carries the estimate of what is saved (an MP3 is not the source's size), so the footer, the
+  // mobile-data note and the free-space check all read one number.
+  const audioPicked: VideoSiteOption | null =
+    info && rung && audioSource && audioSave && audioEst
+      ? { ...audioOptionFor(info, audioSource, audioSave, rungLabel(rung, audioFormat, mp3Rate, durationSec)), estBytes: audioEst.bytes, sizeExact: audioEst.exact }
+      : null;
   const picked: VideoSiteOption | null =
-    activeMode === 'audio' ? audioRow : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality) ?? displayed[0] ?? null);
+    activeMode === 'audio' ? (ladderMode ? audioPicked : audioRow) : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality) ?? displayed[0] ?? null);
   const activeTier: SoundQuality = tier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
   const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
   const { doesntFit, noSpace } = useDownloadAdmission(picked?.estBytes ?? null, phase === 'open');
@@ -176,6 +208,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
    */
   const startRead = useCallback(
     async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false, mode?: SignInMode) => {
+      // A check never starts under a Download that is already adding: it would replace the links that add is using.
+      if (quiet && addingRef.current) return;
       cancelRead();
       const mine = ++token.current;
       const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -204,6 +238,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
       const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
+        if (startAfterReadRef.current) {
+          startAfterReadRef.current = false;
+          setStartAfterRead(false);
+        }
         if (quiet && !fromDownload && !mode) {
           // The form stays as it is; the next Download tries again.
           setRefresh(null);
@@ -248,7 +286,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : optionKey(start)));
       setBaseName((n) => (n && nameTouchedRef.current ? n : suggestedBaseName(built, start)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
-      setRefresh(quiet && fromDownload && !mode ? 'updated' : null);
+      // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
+      const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
+      setRefresh(null);
+      if (startNow) {
+        startAfterReadRef.current = true;
+        setStartAfterRead(true);
+        setStartTick((n) => n + 1);
+      }
       const use = res.signIn ?? null;
       setSignInUse(use);
       setAccountOn(accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
@@ -290,7 +335,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   useEffect(() => {
     if (phase !== 'open' || !readAt || adding || langOpen || subsOpen) return;
     const t = setTimeout(() => {
-      if (!refreshingRef.current) void startRead(true, null, true);
+      if (!refreshingRef.current && !addingRef.current) void startRead(true, null, true);
     }, msUntilStale(readAt, Date.now()));
     return () => clearTimeout(t);
   }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
@@ -310,7 +355,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   /** The Video | Audio switch: this download only, the setting stays. The file name follows the row it lands on. */
   const switchMode = (next: DownloadMode) => {
     setMode(next);
-    const row = next === 'audio' ? audioRow : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality));
+    const row = next === 'audio' ? (audioPicked ?? audioRow) : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality));
     if (info && row && !nameTouched) setBaseName(suggestedBaseName(info, row));
   };
 
@@ -348,12 +393,22 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
 
   /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
   const download = async () => {
-    if (!info || !picked || addingRef.current || refreshingRef.current || needsLanguage) return;
+    if (!info || !picked || addingRef.current || needsLanguage) return;
+    if (refreshingRef.current) {
+      // The answer is being checked again: wait for it, then start (see the effect below).
+      startAfterReadRef.current = true;
+      setStartAfterRead(true);
+      return;
+    }
     if (!answerIsFresh(readAt, Date.now())) {
-      // The links may have expired: read again behind the form and say so, then Download is tapped once more.
+      // The links may have expired: read again behind the form, then the download starts by itself.
+      startAfterReadRef.current = true;
+      setStartAfterRead(true);
       void startRead(true, null, true, true);
       return;
     }
+    startAfterReadRef.current = false;
+    setStartAfterRead(false);
     addingRef.current = true;
     try {
       setRefresh(null);
@@ -361,10 +416,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
-      // An MP3 carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a cache file the
-      // engine copies when the download is added, so the file goes again right after.
-      const asMp3 = activeMode === 'audio' && audioFormat === 'mp3' && !joined;
-      const cover = asMp3 ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
+      // The file the engine writes: what the ladder's save says, or MP3 / the site's own extension when there is no ladder.
+      const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
+      // An MP3 or an Opus file carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a
+      // cache file the engine copies when the download is added, so the file goes again right after.
+      // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
+      const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : null;
+      const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
+      const cover = convertTo ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
       let res;
       try {
@@ -372,15 +431,15 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           headers: engineHeaders(picked.video),
           pageUrl: url,
           fromRead: true,
-          name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${asMp3 ? 'mp3' : picked.ext}`,
+          name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };
         // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 options go along, since the
         // sound is converted after the stream is saved, just as for a plain file.
-        const withMp3 = asMp3
+        const withMp3 = convertTo
           ? {
-              audioFormat: 'mp3' as const,
-              mp3Bitrate: mp3Bitrate(mp3Quality),
+              audioFormat: convertTo,
+              ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
               audioTitle: info.title,
               ...(info.uploader ? { audioArtist: info.uploader } : {}),
               ...(coverFile ? { audioCoverPath: coverFile } : {}),
@@ -390,7 +449,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
           : await startDownload(picked.video.url, {
               ...base,
-              ...(joined ? { parts: joined } : picked.extractAudio && !asMp3 ? { extractAudio: true } : {}),
+              ...(joined ? { parts: joined } : picked.extractAudio && !convertTo ? { extractAudio: true } : {}),
               ...withMp3,
             });
       } finally {
@@ -417,6 +476,14 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setAdding(false);
     }
   };
+
+  // The check a tap waited for is in: start the download it asked for, on the new answer.
+  useEffect(() => {
+    if (startTick === 0 || !startAfterReadRef.current || refreshingRef.current || addingRef.current || !info || !picked) return;
+    void download();
+    // Runs once per finished check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startTick, info]);
 
   // ---------- Waiting for a tap ----------
   if (phase === 'ask') {
@@ -484,9 +551,13 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   // ---------- The choices ----------
   const { own, auto } = splitSubtitles(info.subtitles);
   const showSoundLanguage = info.audioTracks.length > 1;
-  const showSoundQuality = info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const audioMode = activeMode === 'audio';
+  // The Small/Normal chips are for the sound joined into a video; Audio has the ladder instead.
+  const showSoundQuality = !audioMode && info.audioOptions.length > 1 && (picked.audio !== null || picked.audioOnly) && !picked.extractAudio;
   const mp3Mode = audioMode && audioFormat === 'mp3';
+  const outExtShown = audioMode ? (audioSave ? audioSave.ext : mp3Mode ? 'mp3' : picked.ext) : picked.ext;
+  const opusNote = audioMode && ladderMode && (audioFormat === 'opus' || ((audioFormat === 'original' || audioFormat === 'best') && audioSource?.codec === 'opus'));
+  const aboveKbps = mp3Mode && rung ? mp3AboveSource(rung, mp3Rate) : null;
   // The same line the Add screen shows: a picked folder is used as is, otherwise the type folder the file will land in.
   const sortEnabled = settings.storage.sortByType.enabled && !folderPath;
   const savePreview = buildSavePreview({
@@ -497,20 +568,25 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     storageStatus,
     rootDisplay: settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath,
   });
-  const mp3Est = mp3Mode ? mp3EstBytes(mp3Quality, info.durationSec) : null;
-  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, mp3Mode ? mp3Est : picked.estBytes, mp3Mode ? false : picked.sizeExact);
+  // No ladder (the sound is taken out of a video): the MP3's size is an estimate from the length, "—" when unknown.
+  const mp3Est = mp3Mode && !ladderMode ? rungEstimate({ kbps: null, lossless: false, sources: [], best: true, smallest: true }, 'mp3', mp3Rate, durationSec).bytes : null;
+  const shownPicked = mp3Mode && !ladderMode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked;
+  const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, shownPicked.estBytes, shownPicked.sizeExact);
+  // Best quality is shown as the file it turns out to be ("Opus audio", "M4A audio", "Original audio (FLAC)").
+  const shownFormat: AudioFormatPref = audioSource ? resolvedFormat(audioSource, audioFormat) : audioFormat;
+  const audioRate = mp3Mode ? (mp3Rate === 'variable' ? 'Variable' : `${mp3Rate} kbps`) : rung?.lossless ? 'Lossless' : rung?.kbps ? `${rung.kbps} kbps` : null;
   const summary = youllGet({
     mode: activeMode,
-    picked: mp3Mode ? { ...picked, estBytes: mp3Est, sizeExact: false } : picked,
+    picked: shownPicked,
     soundLanguage: showSoundLanguage && track ? soundLanguageName(track) : null,
     soundQuality: showSoundQuality ? activeTier : null,
-    mp3: mp3Mode ? mp3Quality : null,
+    audio: audioMode ? { format: shownFormat, rate: audioRate, container: shownFormat === 'original' ? containerName(outExtShown) : null } : undefined,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
   const siteName = siteDisplayName(url, info);
   const thumbUri = info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
-  const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || refresh === 'checking';
+  const blocked = adding || doesntFit || nameProblem !== null || needsLanguage;
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -551,46 +627,61 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         ) : null}
 
         <View style={styles.labelRow}>
-          <Text style={styles.label}>{audioMode ? C.audio : C.video}</Text>
+          <Text style={styles.label}>{audioMode ? (ladderMode ? audioCopy.soundQuality : C.audio) : C.video}</Text>
           <ExperimentalTag />
         </View>
         <View style={styles.cards} accessibilityRole="radiogroup">
-          {(audioMode ? [picked] : videoRows).map((o) => (
-            <RadioCard
-              key={optionKey(o)}
-              title={mp3Mode ? mp3RowLabel(mp3Est) : o.label}
-              description=""
-              icon={o.audioOnly ? 'file-audio' : 'file-video'}
-              selected={optionKey(o) === optionKey(picked)}
-              onPress={() => pickOption(o)}
-            />
-          ))}
+          {audioMode && ladderMode
+            ? ladder.map((r) => (
+                <RadioCard
+                  key={`${r.lossless ? 'lossless' : 'kbps'}-${r.kbps ?? 'none'}`}
+                  title={rungLabel(r, audioFormat, mp3Rate, durationSec)}
+                  description=""
+                  icon="file-audio"
+                  selected={r === rung}
+                  onPress={() => {
+                    haptic('select');
+                    setRungPick({ kbps: r.kbps, lossless: r.lossless });
+                  }}
+                />
+              ))
+            : (audioMode ? [picked] : videoRows).map((o) => (
+                <RadioCard
+                  key={optionKey(o)}
+                  title={mp3Mode ? mp3RowLabel(mp3Est) : o.label}
+                  description=""
+                  icon={o.audioOnly ? 'file-audio' : 'file-video'}
+                  selected={optionKey(o) === optionKey(picked)}
+                  onPress={() => pickOption(o)}
+                />
+              ))}
         </View>
 
         {audioMode ? (
           <>
             <ChipGroup
-              label={C.audioFormat}
-              caption={C.audioFormatBody}
-              options={[{ value: 'm4a' as AudioFormat, label: 'M4A' }, { value: 'mp3' as AudioFormat, label: 'MP3' }]}
+              label={audioCopy.format}
+              caption={formatFallback ?? undefined}
+              options={formats.map((value) => ({ value, label: audioCopy.formats[value] }))}
               value={audioFormat}
               onChange={(next) => {
                 haptic('select');
-                setAudioFormat(next);
+                setFormatPick(next);
               }}
             />
-            {audioFormat === 'mp3' ? (
+            {mp3Mode ? (
               <ChipGroup
-                label={C.mp3Quality}
-                caption={C.mp3QualityBody}
-                options={[{ value: 'normal' as Mp3Quality, label: C.mp3Normal }, { value: 'small' as Mp3Quality, label: C.mp3Small }]}
-                value={mp3Quality}
+                label={audioCopy.mp3Bitrate}
+                caption={aboveKbps !== null ? audioCopy.mp3Above(aboveKbps) : undefined}
+                options={MP3_BITRATES.map((value) => ({ value, label: audioCopy.mp3Rates[value] }))}
+                value={mp3Rate}
                 onChange={(next) => {
                   haptic('select');
-                  setMp3Quality(next);
+                  setMp3Pick(next);
                 }}
               />
             ) : null}
+            {opusNote ? <Text style={styles.meta}>{OPUS_NOTE}</Text> : null}
           </>
         ) : null}
 
@@ -601,7 +692,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         {showSoundQuality ? (
           <ChipGroup
             label={C.soundQuality}
-            options={info.audioOptions.map((a) => ({ value: a.tier, label: mp3Mode ? (a.tier === 'small' ? 'Small' : 'Normal') : a.label }))}
+            options={info.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
             value={activeTier}
             onChange={(next) => {
               haptic('select');
@@ -634,7 +725,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(mp3Mode ? 'mp3' : picked.ext)}</Text>}
+          trailing={<Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
@@ -649,7 +740,6 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void changeFolder()} />
         </View>
 
-        {refresh === 'updated' ? <Banner tone="info" title={C.updated} /> : null}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
         {addError ? (
@@ -669,7 +759,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
 
       <View style={styles.footer}>
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
-        <Button label={C.download} size="lg" fullWidth loading={adding} disabled={blocked} onPress={() => void download()} />
+        <Button label={C.download} size="lg" fullWidth loading={adding || startAfterRead} disabled={blocked} onPress={() => void download()} />
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>
