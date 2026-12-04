@@ -62,7 +62,7 @@ export const browserSettingsCopy = {
     blockCookies: 'Block cookies from other sites',
     blockCookiesSubtitle: 'Stops other sites from following you across pages.',
     gpc: 'Ask sites not to sell or share my data',
-    gpcSubtitle: 'Sends Global Privacy Control to every site.',
+    gpcSubtitle: 'Tells every site you visit, through Global Privacy Control. Sites that read it on their server only see it when you open an address yourself.',
   },
   advanced: {
     httpsFirst: 'Try https first',
