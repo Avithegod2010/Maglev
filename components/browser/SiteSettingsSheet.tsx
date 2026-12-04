@@ -6,6 +6,8 @@ import { siteSheetCopy } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { PixelIcon } from '../PixelIcon';
 import { Button, ListRow, RadioCard, Sheet, Toggle } from '../ui';
+import type { BlockedRedirect } from '../../utils/browser/blockedRedirects';
+import { BlockedRedirectChoices } from './BlockedRedirectChoices';
 
 export type SitePopupMode = 'ask' | 'allow' | 'block';
 
@@ -15,8 +17,9 @@ export interface SiteSettingsSheetProps {
   host: string;
   /** https page. Shown as "Secure connection" or "Not secure". */
   secure?: boolean;
-  blockedRedirectHost?: string;
-  onOpenRedirect?: () => void;
+  tabId: string;
+  blockedRedirects: readonly BlockedRedirect[];
+  onOpenRedirect: (attempt: BlockedRedirect) => void;
   /** The global ad blocker is on. When it is off the Ads section is hidden, as the menu did before. */
   adBlockOn: boolean;
   /** This site is in Allowed sites ("Blocking on this site" is off). The toggle shows the inverse. */
@@ -41,7 +44,8 @@ export function SiteSettingsSheet({
   onClose,
   host,
   secure,
-  blockedRedirectHost,
+  tabId,
+  blockedRedirects,
   onOpenRedirect,
   adBlockOn,
   adsAllowed,
@@ -63,7 +67,7 @@ export function SiteSettingsSheet({
     { value: 'block', title: c.block, hint: c.blockHint, icon: 'close' },
   ];
   return (
-    <Sheet visible={visible} onClose={onClose} title={c.title}>
+    <Sheet visible={visible} onClose={onClose} title={c.title} stableHeight>
       <View style={styles.head}>
         <View style={styles.tile}>
           <PixelIcon name={secure == null ? 'shield' : secure ? 'lock' : 'warning'} size={20} color={secure == null ? colors.textMuted : secure ? colors.accent : colors.warning} />
@@ -76,13 +80,8 @@ export function SiteSettingsSheet({
         </View>
       </View>
 
-      {blockedRedirectHost ? (
-        <ListRow
-          icon="shield"
-          title={c.redirectBlocked}
-          subtitle={blockedRedirectHost}
-          accessory={onOpenRedirect ? <Button label={c.redirectOpenOnce} variant="secondary" onPress={onOpenRedirect} /> : undefined}
-        />
+      {visible && blockedRedirects.length > 0 ? (
+        <BlockedRedirectChoices key={tabId} attempts={blockedRedirects} onOpen={onOpenRedirect} />
       ) : null}
 
       {adBlockOn ? (

@@ -23,6 +23,7 @@ require('node:module').registerHooks({
   },
 });
 const h = require('../utils/browser/hardening.ts');
+const { appendBlockedRedirect, redirectRows } = require('../utils/browser/blockedRedirects.ts');
 const { configuredSiteHosts, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
 
 {
@@ -39,6 +40,34 @@ check('redirect settings group subdomains without grouping unrelated hosting ten
     ['example.com', 'alice.github.io', 'bob.github.io', 'www.github.io', '::1']));
 check('clearing a redirect rule only clears the selected site',
   eq(setRedirectBlock(['alice.github.io', 'bob.github.io'], 'alice.github.io', false), ['bob.github.io']));
+
+{
+  const from = 'https://watch.example.com/video';
+  const first = { sourceUrl: from, url: 'https://accounts.example.net/sign-in', canOpenOnce: true };
+  const second = { sourceUrl: from, url: 'https://accounts.example.net/recover', canOpenOnce: true };
+  const app = { sourceUrl: from, url: 'example-app:open', canOpenOnce: false };
+  const original = appendBlockedRedirect([], first);
+  check('redirect chooser: repeated attempts from the same host keep the same choice object',
+    appendBlockedRedirect(original, { ...first, sourceUrl: from + '?step=2' }) === original);
+  const later = appendBlockedRedirect(appendBlockedRedirect(original, second), app);
+  const rows = redirectRows(later, 'Another app');
+  check('redirect chooser: new attempts append and distinguish two paths on one host',
+    later[0] === first && rows[1].attempt === second &&
+    eq(rows.map(({ title, detail }) => [title, detail]), [
+      ['accounts.example.net', '/sign-in'],
+      ['accounts.example.net', '/recover'],
+      ['Another app', undefined],
+    ]));
+  const fromSubdomain = { ...first, sourceUrl: 'https://go.example.com/' };
+  const twoSenders = redirectRows(appendBlockedRedirect(original, fromSubdomain), 'Another app');
+  check('redirect chooser: the same URL from two hosts keeps both exact sending hosts',
+    eq(twoSenders.map((row) => row.source), ['watch.example.com', 'go.example.com']) &&
+    twoSenders[0].key !== twoSenders[1].key);
+  const alternative = { ...first, url: first.url + '?provider=mail#continue' };
+  check('redirect chooser: the same host and path keeps its differing address details',
+    eq(redirectRows([first, alternative], 'Another app').map((row) => row.detail),
+      ['/sign-in', '/sign-in?provider=mail#continue']));
+}
 
 // ---- 1. downloads ----
 check('no tap, no user load: not asked for', h.downloadTapped(null, 0, false) === false);
@@ -158,7 +187,7 @@ check('app links pass the redirect rule before app navigation can start',
   /isAppScheme\(scheme\)[\s\S]+?NavRules\.blocksAppRedirect[\s\S]+?stopSiteRedirect\([^\n]+"app"[\s\S]+?handleAppNavigation/.test(mainOverride));
 check('both app-link entry points check a web fallback before loading it',
   /fun openApp\([\s\S]+?blockAppFallback\(fallback, source\)[\s\S]+?"fallbackBlocked"/.test(view) &&
-  /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?loadMainFrame\(fb\)/.test(view) &&
+  /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?loadMain\(fb\)/.test(view) &&
   /fun blockAppFallback\([\s\S]+?NavRules\.blocksRedirect[\s\S]+?stopSiteRedirect\(url, "redirect", source, canOpenOnce = true/.test(view));
 check('the main-frame filter receives the navigation state and the redirect rules share one tap decision',
   /pendingUserNav = request\.hasGesture\(\)[\s\S]+?mainFrameRefusal\(uri, asked = pendingUserNav && !request\.isRedirect\)/.test(mainOverride) &&

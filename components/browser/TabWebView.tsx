@@ -18,6 +18,7 @@ import {
   type BrowserPopupBlockedEvent,
   type BrowserPopupRequestEvent,
   type BrowserRefusedEvent,
+  type BrowserReloadStateEvent,
   type MaglevBrowserRef,
 } from 'maglev-engine';
 import type { PopupPolicy } from '../../utils/prefs/browser';
@@ -46,6 +47,7 @@ export type TabHandlers = {
   onFindResult(id: string, e: BrowserFindResultEvent): void;
   onMediaHit(id: string, e: BrowserMediaHitEvent): void;
   onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
+  onReloadState(id: string, e: BrowserReloadStateEvent): void;
 };
 
 export interface TabWebViewProps {
@@ -195,6 +197,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       onFindResult={(e) => h.onFindResult(id, e)}
       onMediaHit={(e) => h.onMediaHit(id, e)}
       onBlockedPage={(e) => h.onBlockedPage(id, e)}
+      onReloadState={(e) => h.onReloadState(id, e)}
     />
     </PageSlot>
   );
