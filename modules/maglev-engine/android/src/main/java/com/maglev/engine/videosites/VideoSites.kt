@@ -1252,8 +1252,36 @@ object VideoSites {
     private val UNAVAILABLE_TITLES = setOf("[Private video]", "[Deleted video]", "[Unavailable video]")
 
     /**
+     * One https picture link for a playlist row, or null. Flat reads give either a `thumbnail` or a `thumbnails` list;
+     * from a list, the one 240 to 480 px wide fits the small row best, else the last (usually the largest). Only https is
+     * kept because the app shows no plain http pictures. A YouTube video with none gets its standard small picture.
+     */
+    private fun entryThumbnail(e: JSONObject, id: String): String? {
+        fun https(u: String?): String? = u?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        https(if (e.isNull("thumbnail")) null else e.optString("thumbnail", ""))?.let { return it }
+        val list = e.optJSONArray("thumbnails")
+        if (list != null) {
+            var sized: String? = null
+            var last: String? = null
+            for (i in 0 until list.length()) {
+                val t = list.optJSONObject(i) ?: continue
+                val u = https(if (t.isNull("url")) null else t.optString("url", "")) ?: continue
+                last = u
+                val w = t.optInt("width", 0)
+                if (sized == null && w in 240..480) sized = u
+            }
+            (sized ?: last)?.let { return it }
+        }
+        val extractor = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
+        val link = if (e.isNull("url")) "" else e.optString("url", "")
+        val ytId = VideoHosts.youTubeId(link)
+            ?: id.takeIf { extractor.equals("Youtube", ignoreCase = true) || (link.isEmpty() && it.matches(Regex("^[A-Za-z0-9_-]{11}$"))) }
+        return ytId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+    }
+
+    /**
      * Keeps playlist metadata and up to [PLAYLIST_PAGE] entries (`id`, `title`, `url`, `duration`, `availability`,
-     * `live_status`). Private, removed and other unavailable entries are left out before the page is counted, so a page
+     * `thumbnail`, `live_status`). Private, removed and other unavailable entries are left out before the page is counted, so a page
      * holds up to 100 videos that can be downloaded. `next` is the 1-based position the next page starts at, and
      * `truncated` says the playlist may go on after it.
      */
@@ -1289,6 +1317,7 @@ object VideoSites {
             row.put("url", link)
             if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
             if (availability.isNotEmpty()) row.put("availability", availability)
+            entryThumbnail(e, id)?.let { row.put("thumbnail", it) }
             if (e.has("live_status") && !e.isNull("live_status")) row.put("live_status", e.get("live_status"))
             kept.put(row)
         }

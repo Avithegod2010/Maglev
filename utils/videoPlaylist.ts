@@ -27,6 +27,8 @@ export interface VideoPlaylistEntry {
   title: string;
   url: string;
   durationSec: number | null;
+  /** An https picture link for the row, or null. */
+  thumbnail: string | null;
   /** Private, removed or members-only: shown, never ticked. */
   unavailable: boolean;
 }
@@ -111,6 +113,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
       title: rawTitle || eid || `Video ${entries.length + 1}`,
       url: entryUrl,
       durationSec: dur,
+      thumbnail: typeof e.thumbnail === 'string' && /^https:\/\//i.test(e.thumbnail.trim()) ? e.thumbnail.trim() : null,
       unavailable: false,
     });
   }

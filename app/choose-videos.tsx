@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -46,6 +46,24 @@ export default function ChooseVideosScreen() {
 }
 
 // ---------- Picker ----------
+
+// A row's picture. A link that fails is remembered here, in the row, so one bad picture never re-renders the list; the
+// plain block stays while it loads, when there is no link, and after an error.
+const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | null; style: object }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!uri || failed === uri) return <View style={style} importantForAccessibility="no" accessibilityElementsHidden />;
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      resizeMode="cover"
+      onError={() => setFailed(uri)}
+      accessibilityIgnoresInvertColors
+      importantForAccessibility="no"
+      accessibilityElementsHidden
+    />
+  );
+});
 
 function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const { colors } = useTheme();
@@ -338,14 +356,17 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
             <View style={styles.row}>
               <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={`${index + 1}. ${item.title}`} />
               <Pressable
-                style={styles.rowText}
+                style={styles.rowPress}
                 onPress={() => toggle(item, !on)}
                 disabled={item.unavailable}
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-                {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
+                <RowThumb uri={item.thumbnail} style={styles.thumb} />
+                <View style={styles.rowText}>
+                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
+                  {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
+                </View>
               </Pressable>
             </View>
           );
@@ -584,7 +605,9 @@ const makeStyles = (c: ThemeColors) =>
     count: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, minHeight: touch.min },
-    rowText: { flex: 1, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min, justifyContent: 'center' },
+    rowPress: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min },
+    rowText: { flex: 1, justifyContent: 'center' },
+    thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     rowTitle: { ...type.mono, fontSize: type.size.md, color: c.text },
     rowMuted: { color: c.textMuted },
     rowMeta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
