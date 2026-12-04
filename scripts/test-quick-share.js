@@ -85,7 +85,13 @@ async function main() {
   const share = read(ENGINE_KT + 'share/ShareDebrid.kt');
   const card = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('the card routes a magnet before it reads anything', /ShareDebrid\.routeFor/.test(card) && card.indexOf('ShareDebrid.routeFor') < card.indexOf('if (addable) inspect()'));
-  check('AllDebrid is hidden in Kotlin and TS together', /ALLDEBRID_SHOWN = false/.test(share) && /DEBRID_SHOW_ALLDEBRID = false/.test(read('constants/debridFlags.ts')));
+  const tokenStore = read(ENGINE_KT + 'debrid/DebridTokenStore.kt');
+  // utils/debridAccounts.ts imports React, so its list is read as text.
+  const DEBRID_SERVICES = [...(/DEBRID_SERVICES[^=]*=\s*\[([^\]]*)\]/.exec(read('utils/debridAccounts.ts'))?.[1] ?? '').matchAll(/'(\w+)'/g)].map((x) => x[1]);
+  check(
+    'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
+    DEBRID_SERVICES.length === 4 && DEBRID_SERVICES.every((s) => tokenStore.includes(`("${s}",`)) && !/ALLDEBRID_SHOWN/.test(share),
+  );
   const storage = read('app/settings/downloads.tsx');
   check('Downloads screen has the toggle (moved from Storage in 0.25)', /addWithoutAsking/.test(storage) && /<Toggle/.test(storage));
   const copy = read('constants/copy.ts');

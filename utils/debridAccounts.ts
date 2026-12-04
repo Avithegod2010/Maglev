@@ -6,11 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
-import { DEBRID_SHOW_ALLDEBRID } from '../constants/debridFlags.ts';
 import { DEBRID_NAMES } from './debridCopy';
 
-/** The services the UI offers. AllDebrid is left out while `DEBRID_SHOW_ALLDEBRID` is off. */
-export const DEBRID_SERVICES: readonly DebridService[] = DEBRID_SHOW_ALLDEBRID ? ['torbox', 'alldebrid'] : ['torbox'];
+/** The services the UI offers, in this order. All but TorBox are marked Experimental (`DEBRID_EXPERIMENTAL`). */
+export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
 
 /** The services Add torrent can send to right now: shown, connected and not signed out. */
 export function usableServices(accounts: readonly DebridAccount[]): DebridService[] {

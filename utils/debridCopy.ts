@@ -20,7 +20,20 @@ export interface DebridErrorCopy {
   actions: DebridErrorAction[];
 }
 
-export const DEBRID_NAMES: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid' };
+export const DEBRID_NAMES: Record<DebridService, string> = {
+  torbox: 'TorBox',
+  alldebrid: 'AllDebrid',
+  realdebrid: 'Real-Debrid',
+  offcloud: 'Offcloud',
+};
+
+/**
+ * Services built from their public docs only. Nobody on the team has an account to try them, so Settings and the
+ * service list mark them Experimental. TorBox has been used with a real account.
+ */
+export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['alldebrid', 'realdebrid', 'offcloud']);
+
+export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
 
 const CODES: ReadonlySet<string> = new Set<DebridCode>([
   'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
@@ -216,7 +229,12 @@ export function debridRemoveNote(job: { service: DebridService; phase: string; a
 }
 
 /** Service sites the detail screen can open ("It's still on TorBox"). Plain pages, no account data. */
-export const DEBRID_SITES: Record<DebridService, string> = { torbox: 'https://torbox.app', alldebrid: 'https://alldebrid.com' };
+export const DEBRID_SITES: Record<DebridService, string> = {
+  torbox: 'https://torbox.app',
+  alldebrid: 'https://alldebrid.com',
+  realdebrid: 'https://real-debrid.com',
+  offcloud: 'https://offcloud.com',
+};
 
 /** What a failed call says: the error table's title for a debrid code, else the plain "couldn't do that". Never the engine's own text. */
 export function debridFailText(code: string | undefined, service: DebridService): string {

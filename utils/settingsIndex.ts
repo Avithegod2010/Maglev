@@ -3,7 +3,6 @@
  * Used by the search box on the Settings tab. Titles are the visible labels.
  */
 
-import { DEBRID_SHOW_ALLDEBRID } from "../constants/debridFlags.ts";
 
 export interface SettingEntry {
   id: string;
@@ -50,14 +49,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Debrid services",
     "debrid",
     "Debrid services",
-    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "premium", "cloud", "cached", "cache", "debrid account"],
+    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "real debrid", "offcloud", "off cloud", "premium", "cloud", "cached", "cache", "debrid account", "experimental"],
   ),
   e(
     "debrid-use",
     "Use debrid",
     "debrid",
     "Debrid services",
-    ["use debrid", "debrid", "turn on", "turn off", "enable", "disable", "switch", "torbox", "alldebrid", "cloud", "premium"],
+    ["use debrid", "debrid", "turn on", "turn off", "enable", "disable", "switch", "torbox", "alldebrid", "real-debrid", "offcloud", "cloud", "premium"],
   ),
   e(
     "debrid-torbox",
@@ -72,7 +71,23 @@ const ALL_SETTINGS: SettingEntry[] = [
     "AllDebrid",
     "debrid",
     "Debrid services",
-    ["alldebrid", "all debrid", "debrid", "pin", "connect", "sign in", "api key", "account", "disconnect"],
+    ["alldebrid", "all debrid", "debrid", "pin", "connect", "sign in", "api key", "account", "disconnect", "experimental"],
+    "Services",
+  ),
+  e(
+    "debrid-realdebrid",
+    "Real-Debrid",
+    "debrid",
+    "Debrid services",
+    ["real-debrid", "realdebrid", "real debrid", "rd", "debrid", "code", "connect", "sign in", "api token", "api key", "account", "disconnect", "experimental"],
+    "Services",
+  ),
+  e(
+    "debrid-offcloud",
+    "Offcloud",
+    "debrid",
+    "Debrid services",
+    ["offcloud", "off cloud", "debrid", "connect", "api key", "account", "disconnect", "experimental"],
     "Services",
   ),
   e(
@@ -2787,10 +2802,8 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
 ];
 
-/** What the search box can reach. AllDebrid has no row while it is hidden (constants/debridFlags.ts). */
-export const SETTINGS_INDEX: SettingEntry[] = DEBRID_SHOW_ALLDEBRID
-  ? ALL_SETTINGS
-  : ALL_SETTINGS.filter((entry) => entry.id !== "debrid-alldebrid");
+/** What the search box can reach. */
+export const SETTINGS_INDEX: SettingEntry[] = ALL_SETTINGS;
 
 const MAX_RESULTS = 30;
 

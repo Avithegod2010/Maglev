@@ -798,19 +798,24 @@ impl DebridJobs {
     // ---- the poller --------------------------------------------------------------------------------------------
 
     /// One round: advance every job one step. Network rules (Wi-Fi only, VPN only) hold the file downloads, not these
-    /// small service calls. The two services run side by side, so one that hangs does not hold up the other.
+    /// small service calls. The services run side by side, so one that hangs does not hold up the others.
     pub async fn tick(&self, now_ms: i64) {
         let _ = self.first_tick_ms.compare_exchange(0, now_ms, Ordering::SeqCst, Ordering::SeqCst);
-        let (torbox, alldebrid): (Vec<String>, Vec<String>) = {
+        let [t, a, r, o]: [Vec<String>; 4] = {
             let inner = self.inner.lock();
-            let mut t = Vec::new();
-            let mut a = Vec::new();
+            let mut by: [Vec<String>; 4] = Default::default();
             for j in inner.jobs.values() {
-                if j.service == Service::TorBox { t.push(j.id.clone()) } else { a.push(j.id.clone()) }
+                let slot = Service::ALL.iter().position(|s| *s == j.service).unwrap_or(0);
+                by[slot].push(j.id.clone());
             }
-            (t, a)
+            by
         };
-        tokio::join!(self.advance_all(torbox, now_ms), self.advance_all(alldebrid, now_ms));
+        tokio::join!(
+            self.advance_all(t, now_ms),
+            self.advance_all(a, now_ms),
+            self.advance_all(r, now_ms),
+            self.advance_all(o, now_ms)
+        );
         self.prune(now_ms / 1000);
     }
 
@@ -1411,7 +1416,7 @@ impl DebridJobs {
         let bad: HashSet<Service> = self.bad.lock().keys().copied().collect();
         let per_service: Vec<(Service, Vec<String>, usize)> = {
             let inner = self.inner.lock();
-            [Service::TorBox, Service::AllDebrid]
+            Service::ALL
                 .into_iter()
                 .map(|s| {
                     let jobs: Vec<&Job> = inner.jobs.values().filter(|j| j.service == s).collect();
@@ -1618,6 +1623,91 @@ mod tests {
         assert_eq!(only_job(&r).phase, Phase::Done);
         assert_eq!(r.net.count("torbox.controltorrent"), 1);
         assert_eq!(r.jobs.snapshots(1)[0]["id"], id);
+    }
+
+    const RD_INFO_READY: &str = r#"{"id":"RDID1","filename":"movie","hash":"0123456789abcdef0123456789abcdef01234567","bytes":10,"progress":100,"status":"downloaded","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":1}],"links":["https://real-debrid.com/d/HOSTLINK"]}"#;
+
+    fn rd_reply(r: &Rig, endpoint: &'static str, status: u16, body: &str) {
+        r.net.script.lock().entry(endpoint).or_default().push_back(Ok(super::super::http::HttpReply { status, retry_after: None, body: body.to_string() }));
+    }
+
+    // Real-Debrid has no "is it cached" call: the add picks every file and reads the status, and a cached torrent goes
+    // straight on to the download.
+    #[tokio::test]
+    async fn realdebrid_cached_torrent_is_found_by_the_add_and_downloads() {
+        let r = rig("rd-happy");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        rd_reply(&r, "realdebrid.add_magnet", 201, r#"{"id":"RDID1","uri":"https://api.real-debrid.com/rest/1.0/torrents/info/RDID1"}"#);
+        r.net.on("realdebrid.info", r#"{"id":"RDID1","filename":"movie","hash":"0123456789abcdef0123456789abcdef01234567","bytes":10,"status":"waiting_files_selection","files":[{"id":1,"path":"/movie/a.mkv","bytes":10,"selected":0}],"links":[]}"#);
+        rd_reply(&r, "realdebrid.select_files", 204, "");
+        r.net.on("realdebrid.info", RD_INFO_READY);
+        r.net.on("realdebrid.info", RD_INFO_READY);
+        r.net.on("realdebrid.unrestrict", r#"{"id":"U1","filename":"a.mkv","filesize":10,"download":"https://cdn.example.test/dl/secret-link-123"}"#);
+        ticks(&r, 5).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
+        assert_eq!(r.host.started.lock()[0].0, LINK);
+        assert_eq!(r.net.count("realdebrid.add_magnet"), 1);
+        let saved = std::fs::read_to_string(store::path_in(&r.dir)).unwrap();
+        assert!(!saved.contains("secret-link") && !saved.contains(KEY));
+    }
+
+    // A device-flow sign-in is stored as the refresh half. An access token the service refuses is fetched again once,
+    // and the job carries on instead of asking the user to sign in.
+    #[tokio::test]
+    async fn realdebrid_refreshes_a_refused_access_token_once() {
+        let r = rig("rd-refresh");
+        r.jobs.set_token(Service::RealDebrid, "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE");
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-1","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+        rd_reply(&r, "realdebrid.torrents", 401, r#"{"error":"bad_token","error_code":8}"#);
+        r.net.on("realdebrid.token", r#"{"access_token":"ACCESS-2","expires_in":3600,"refresh_token":"REFRESH-FIXTURE"}"#);
+        r.net.on("realdebrid.torrents", "[]");
+        ticks(&r, 1).await;
+        assert_eq!((r.net.count("realdebrid.token"), r.net.count("realdebrid.torrents")), (2, 2));
+        assert_ne!(only_job(&r).phase, Phase::SignIn);
+        assert!(r.tokens.has(Service::RealDebrid));
+        // A refresh the service refuses is a real sign-out.
+        let r2 = rig("rd-revoked");
+        r2.jobs.set_token(Service::RealDebrid, "rdoauth1:CID-FIXTURE:SECRET-FIXTURE:REFRESH-FIXTURE");
+        r2.jobs.add(MAGNET, Service::RealDebrid, AddOptions::default(), 100).unwrap();
+        rd_reply(&r2, "realdebrid.token", 400, r#"{"error":"invalid_grant"}"#);
+        ticks(&r2, 1).await;
+        assert_eq!(only_job(&r2).phase, Phase::SignIn);
+    }
+
+    #[tokio::test]
+    async fn offcloud_cached_magnet_downloads_from_the_explored_link() {
+        let r = rig("oc-happy");
+        let url = "https://fx1.offcloud.com/cloud/download/5f1a2b/movie/a.mkv";
+        r.jobs.set_token(Service::Offcloud, KEY);
+        r.jobs.add(MAGNET, Service::Offcloud, AddOptions::default(), 100).unwrap();
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.cloud", &format!(r#"{{"requestId":"5f1a2b","fileName":"movie","status":"downloaded","originalLink":"{MAGNET}"}}"#));
+        r.net.on("offcloud.history", &format!(r#"[{{"requestId":"5f1a2b","fileName":"movie","status":"downloaded","originalLink":"{MAGNET}"}}]"#));
+        r.net.on("offcloud.explore", &format!(r#"["{url}"]"#));
+        ticks(&r, 5).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Downloading, "{:?}", r.net.log.lock());
+        assert_eq!(r.host.started.lock()[0].0, url);
+        assert_eq!(r.net.count("offcloud.cloud"), 1);
+    }
+
+    #[tokio::test]
+    async fn offcloud_out_of_links_stops_on_a_full_account() {
+        let r = rig("oc-full");
+        r.jobs.set_token(Service::Offcloud, KEY);
+        r.jobs.add(MAGNET, Service::Offcloud, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.history", "[]");
+        r.net.on("offcloud.cloud", r#"{"not_available":"links"}"#);
+        ticks(&r, 2).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Limit, "{:?}", r.net.log.lock());
+        assert_eq!(j.error.unwrap().code, "DEBRID_LIMIT");
     }
 
     #[tokio::test]

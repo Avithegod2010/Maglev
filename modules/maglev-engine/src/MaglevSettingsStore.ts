@@ -105,7 +105,11 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
   return {
     enabled: typeof o.enabled === 'boolean' ? o.enabled : d.enabled,
     downloadWith:
-      o.downloadWith === 'maglev' || o.downloadWith === 'torbox' || o.downloadWith === 'alldebrid'
+      o.downloadWith === 'maglev' ||
+      o.downloadWith === 'torbox' ||
+      o.downloadWith === 'alldebrid' ||
+      o.downloadWith === 'realdebrid' ||
+      o.downloadWith === 'offcloud'
         ? o.downloadWith
         : d.downloadWith,
     notCached: o.notCached === 'fetch' || o.notCached === 'maglev' || o.notCached === 'ask' ? o.notCached : d.notCached,

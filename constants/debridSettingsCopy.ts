@@ -41,23 +41,29 @@ export const debridSettingsCopy = {
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',
   bannerAction: 'Sign in again',
+  /** Under the Services card when an experimental service is listed. */
+  experimentalNote: 'Services marked Experimental are built from their public docs and not yet tested with a real account.',
 } as const;
 
-/** One account sheet. `code` is "code" for TorBox and "PIN" for AllDebrid. */
+/** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud has only a pasted key. */
 export const debridSheetCopy = {
   connectTitle: (service: string) => `Connect ${service}`,
   connectBody: (service: string) => `Sign in on ${service}'s website, or paste your API key.`,
+  /** For a service with no sign-in on its website (Offcloud). */
+  connectBodyKeyOnly: (service: string) => `Paste your ${service} API key.`,
+  experimental: (service: string) =>
+    `Experimental: built from ${service}'s public docs and not yet tested with a real account. Tell us how it goes on GitHub.`,
   signInButton: (service: string) => `Sign in with ${service}`,
   pasteKeyButton: 'Paste API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,
   openBody: (service: string, word: string) => `Open ${service} and enter this ${word}.`,
-  codeWord: { torbox: 'code', alldebrid: 'PIN' },
+  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code' },
   openButton: (service: string) => `Open ${service}`,
   copyButton: (word: string) => `Copy ${word}`,
   copied: (word: string) => (word === 'PIN' ? 'PIN copied.' : 'Code copied.'),
   copyFailed: "Couldn't copy. Select the text and copy it.",
   openFailed: (service: string) => `Couldn't open ${service}. Copy the code and open it yourself.`,
-  footer: 'The code works for 10 minutes.',
+  footer: (minutes: number) => `The code works for ${minutes} minutes.`,
   footerPin: 'The PIN works for 10 minutes.',
   expired: (word: string) => `That ${word} expired.`,
   newCode: (word: string) => `Get a new ${word}`,
@@ -66,7 +72,12 @@ export const debridSheetCopy = {
   noNetwork: (service: string) => `Couldn't reach ${service}. Check your connection.`,
   waiting: 'Waiting for you to approve it…',
   keyLabel: 'API key',
-  keyHelp: { torbox: 'Find it on TorBox under Settings, API key.', alldebrid: 'Find it at alldebrid.com/apikeys.' },
+  keyHelp: {
+    torbox: 'Find it on TorBox under Settings, API key.',
+    alldebrid: 'Find it at alldebrid.com/apikeys.',
+    realdebrid: 'Find your private API token at real-debrid.com/apitoken.',
+    offcloud: 'Find it on Offcloud under Account, API key.',
+  },
   connect: 'Connect',
   keyRefused: (service: string) => `${service} didn't accept this key.`,
   back: 'Back',

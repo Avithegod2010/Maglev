@@ -43,7 +43,7 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
         debrid(promise) { c -> block(c, s) }
     }
 
-    // Debrid services (TorBox, AllDebrid). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
+    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
     // Rust. No answer holds a key. All of it is off the serialized engine thread: the calls reach a service over the net.
     AsyncFunction("debridAccounts") { promise: Promise ->
         debrid(promise) { c -> linkedMapOf("ok" to true, "accounts" to DebridAccounts.accounts(c)) }

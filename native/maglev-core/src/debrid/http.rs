@@ -27,6 +27,10 @@ pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 pub enum Method {
     Get,
     Post,
+    /// Real-Debrid's `torrents/addTorrent`.
+    Put,
+    /// Real-Debrid's `torrents/delete`.
+    Delete,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -37,6 +41,8 @@ pub enum Body {
     Json(String),
     /// A finished multipart body. See [`MultipartBuilder`].
     Multipart { boundary: String, bytes: Vec<u8> },
+    /// A raw body with its own type: Real-Debrid takes a .torrent file as the whole PUT body.
+    Raw { content_type: String, bytes: Vec<u8> },
 }
 
 /// One service call, not yet sent. `Debug` prints only the method and the endpoint label, because `bearer` and a
@@ -110,6 +116,7 @@ impl RequestSpec {
             Body::Form(_) => Some("application/x-www-form-urlencoded".to_string()),
             Body::Json(_) => Some("application/json".to_string()),
             Body::Multipart { boundary, .. } => Some(format!("multipart/form-data; boundary={boundary}")),
+            Body::Raw { content_type, .. } => Some(content_type.clone()),
         }
     }
 
@@ -119,6 +126,7 @@ impl RequestSpec {
             Body::Form(p) => Some(encode_pairs(p).into_bytes()),
             Body::Json(s) => Some(s.clone().into_bytes()),
             Body::Multipart { bytes, .. } => Some(bytes.clone()),
+            Body::Raw { bytes, .. } => Some(bytes.clone()),
         }
     }
 }
@@ -208,6 +216,8 @@ pub async fn send(client: &reqwest::Client, spec: &RequestSpec) -> Result<HttpRe
     let mut rb = match spec.method {
         Method::Get => client.get(url),
         Method::Post => client.post(url),
+        Method::Put => client.put(url),
+        Method::Delete => client.delete(url),
     };
     rb = rb.timeout(spec.timeout);
     if let Some(b) = &spec.bearer {
@@ -265,6 +275,17 @@ impl Limiter {
         Limiter::new(&[(5, 1_000), (300, 60_000)])
     }
 
+    /// Real-Debrid: 200 a minute (the service allows 250, and a refused call still counts). No per-second cap: one add
+    /// is five quick calls (look up, add, status, pick files, status) and must not be split by a wait.
+    pub fn realdebrid_calls() -> Self {
+        Limiter::new(&[(200, 60_000)])
+    }
+
+    /// Offcloud publishes no limit, so Maglev keeps to 10 a second and 60 a minute.
+    pub fn offcloud_calls() -> Self {
+        Limiter::new(&[(10, 1_000), (60, 60_000)])
+    }
+
     /// Take a slot now (`Ok`) or say how many ms to wait (`Err`).
     pub fn acquire(&mut self, now_ms: u64) -> Result<(), u64> {
         let longest = self.windows.iter().map(|w| w.1).max().unwrap_or(0);
@@ -309,11 +330,11 @@ pub fn retry_delay(attempt: u32, retry_after: Option<Duration>, jitter: f64) -> 
 
 // ---- redaction -------------------------------------------------------------------------------------------------
 
-/// Replace the value of `token=`, `apikey=`, `check=` and `Bearer ` in free text with `[key]`. A last line of defence
+/// Replace the value of `token=`, `apikey=`, `key=`, `check=`, `code=`, `client_secret=` and `Bearer ` in free text with `[key]`. A last line of defence
 /// for any text that might reach a log; the clients never put such text there in the first place.
 pub fn redact_secrets(s: &str) -> String {
     let mut out = s.to_string();
-    for marker in ["token=", "apikey=", "check=", "Bearer ", "bearer "] {
+    for marker in ["token=", "apikey=", "key=", "check=", "code=", "client_secret=", "Bearer ", "bearer "] {
         let mut from = 0;
         while let Some(pos) = out[from..].find(marker) {
             let start = from + pos + marker.len();

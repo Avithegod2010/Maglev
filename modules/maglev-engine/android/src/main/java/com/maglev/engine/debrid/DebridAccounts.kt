@@ -88,7 +88,7 @@ object DebridAccounts {
         )
     }
 
-    /** Device code (TorBox) or PIN (AllDebrid). Answers `{user_code, verify_url, expires_in_sec, interval_sec}`. */
+    /** Device code (TorBox, Real-Debrid) or PIN (AllDebrid); Offcloud has none. Answers `{user_code, verify_url, expires_in_sec, interval_sec}`. */
     fun connectStart(service: DebridService): Map<String, Any?> = call { NativeCore.nativeDebridSignInStart(service.wire) }
 
     /**

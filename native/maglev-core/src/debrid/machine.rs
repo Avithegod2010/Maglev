@@ -213,7 +213,7 @@ pub struct Policy {
     pub remove_done: bool,
 }
 
-/// How a service answers "do you have it": TorBox looks without adding; AllDebrid must add and read `ready`.
+/// How a service answers "do you have it": TorBox looks without adding; the others must add and read `ready`.
 pub fn starts_with_lookup(service: Service) -> bool {
     matches!(service, Service::TorBox)
 }
@@ -258,7 +258,7 @@ pub struct Found {
 }
 
 impl Job {
-    /// A job as `YouAddViaDebrid` leaves it: TorBox looks first, AllDebrid goes straight to adding.
+    /// A job as `YouAddViaDebrid` leaves it: TorBox looks first, the others go straight to adding.
     pub fn new(id: String, service: Service, source: String, infohash: String, now_secs: i64) -> Job {
         Job {
             id,
