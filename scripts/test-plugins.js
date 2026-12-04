@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { applySizeProperties, applyKeepRules } = require('../plugins/withSizeReduction');
+const { applySizeProperties, applyKeepRules, applySlimPython } = require('../plugins/withSizeReduction');
 
 const props = applySizeProperties([
   { type: 'property', key: 'expo.useLegacyPackaging', value: 'false' },
@@ -19,6 +19,13 @@ assert(rules.includes('native <methods>'));
 assert(rules.startsWith('# existing\n'));
 assert.strictEqual(applyKeepRules(rules), rules, 'rules not idempotent');
 assert(applyKeepRules('').includes('com.maglev.engine'));
+// The Python runtime slimming hook goes into app/build.gradle once, points at the script, and stops the build loudly.
+{
+  const gradle = applySlimPython('android {\n}\n', '/repo/scripts/slim-python-runtime.py');
+  assert(gradle.includes('/repo/scripts/slim-python-runtime.py') && gradle.includes("'rewrite'"), 'slim hook runs the script');
+  assert(gradle.includes('merge(Debug|Release)NativeLibs') && gradle.includes('throw new GradleException'), 'slim hook fails loudly');
+  assert.strictEqual(applySlimPython(gradle, '/other.py'), gradle, 'slim hook not idempotent');
+}
 // --- backup rules (exclude session/ from Auto Backup) ---
 {
   const { fullBackupXml, dataExtractionXml, applyBackupAttributes } = require('../plugins/withBackupRules');

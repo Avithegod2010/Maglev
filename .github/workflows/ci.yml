@@ -457,6 +457,29 @@ jobs:
             [ "$GOT" = "$WANT" ] || { echo "::error::$NAME has versionCode $GOT, expected $WANT"; exit 1; }
           done
 
+      - name: Verify the bundled Python runtime was slimmed
+        # lib/<abi>/libpython.zip.so (youtubedl-android's Python for yt-dlp) is rewritten at build time by
+        # scripts/slim-python-runtime.py. Every copy in every APK must be free of the removed entries, still hold what
+        # yt-dlp needs, and the arm64 one must be well under the 14.3 MB the unslimmed zip is.
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for entry in $(unzip -Z1 "$apk" 'lib/*/libpython.zip.so'); do
+              ABI=$(echo "$entry" | cut -d/ -f2)
+              OUT="$WORK/$(basename "$apk" .apk)-$ABI.zip"
+              unzip -p "$apk" "$entry" > "$OUT"
+              SIZE=$(stat -c %s "$OUT")
+              echo "$(basename "$apk") $ABI: libpython.zip.so is $SIZE bytes"
+              python3 -I scripts/slim-python-runtime.py check "$OUT"
+              if [ "$ABI" = arm64-v8a ] && [ "$SIZE" -gt 12000000 ]; then
+                echo "::error::$(basename "$apk") $ABI libpython.zip.so is $SIZE bytes; slimmed it is about 11.3 MB"; exit 1
+              fi
+            done
+          done
+          ls "$WORK" | grep -q . || { echo "::error::no libpython.zip.so found in any APK"; exit 1; }
+
       # com.maglev.pr builds are final: `apks` is what a tester installs.
       - name: Upload APKs
         if: env.MAGLEV_APP_VARIANT == 'pr'

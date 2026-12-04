@@ -46,6 +46,45 @@ function applyPackagingExcludes(src) {
   return src.slice(0, at) + PACKAGING_BLOCK + src.slice(at);
 }
 
+// youtubedl-android ships its Python runtime as lib/<abi>/libpython.zip.so (a zip, not a library). Some of what is
+// inside never runs, so the file is rewritten without it by scripts/slim-python-runtime.py, which holds the list of
+// removed entries and why each is safe. The hook sits at the end of mergeDebugNativeLibs and mergeReleaseNativeLibs: that task is the one that
+// collects the AAR's jniLibs, and the strip and package tasks (APK and bundle) read its output. The rewrite is
+// idempotent, so an up-to-date or cached task is fine. The build stops when no libpython.zip.so is found, when python3
+// is missing, or when the script refuses: shipping the full runtime without notice would hide a changed layout.
+const SLIM_MARKER = '// maglev-slim-python';
+const slimPythonBlock = (script) => `
+${SLIM_MARKER}
+tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { mergeTask ->
+    mergeTask.doLast {
+        def runtimes = []
+        mergeTask.outputs.files.files.each { root ->
+            if (root.directory) root.eachFileRecurse { f -> if (f.name == 'libpython.zip.so') runtimes << f }
+        }
+        if (runtimes.isEmpty()) {
+            throw new GradleException("slim-python: no libpython.zip.so in the output of \${mergeTask.path}; the youtubedl-android layout changed, so update plugins/withSizeReduction.js")
+        }
+        runtimes.each { f ->
+            def proc
+            try {
+                proc = new ProcessBuilder(['python3', '-I', ${JSON.stringify(script)}, 'rewrite', f.absolutePath]).redirectErrorStream(true).start()
+            } catch (IOException e) {
+                throw new GradleException("slim-python: could not start python3: \${e.message}")
+            }
+            def out = proc.inputStream.text
+            if (proc.waitFor() != 0) throw new GradleException("slim-python failed on \${f}:\\n\${out}")
+            out.readLines().each { line -> logger.lifecycle(line) }
+        }
+    }
+}
+`;
+
+/** Pure transform for app/build.gradle text: slim the bundled Python runtime. Idempotent. */
+function applySlimPython(src, script) {
+  if (src.includes(SLIM_MARKER)) return src;
+  return src + slimPythonBlock(script);
+}
+
 /** Pure transform for gradle.properties entries (array of {type,key,value}). Idempotent. */
 function applySizeProperties(props) {
   const out = props.filter((p) => !(p.type === 'property' && p.key in PROPS));
@@ -70,6 +109,10 @@ function withSizeReduction(config) {
   });
   config = withAppBuildGradle(config, (c) => {
     c.modResults.contents = applyPackagingExcludes(c.modResults.contents);
+    c.modResults.contents = applySlimPython(
+      c.modResults.contents,
+      path.join(c.modRequest.projectRoot, 'scripts', 'slim-python-runtime.py'),
+    );
     return c;
   });
   config = withDangerousMod(config, [
@@ -88,3 +131,4 @@ module.exports = withSizeReduction;
 module.exports.applySizeProperties = applySizeProperties;
 module.exports.applyKeepRules = applyKeepRules;
 module.exports.applyPackagingExcludes = applyPackagingExcludes;
+module.exports.applySlimPython = applySlimPython;
