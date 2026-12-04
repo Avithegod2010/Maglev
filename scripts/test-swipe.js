@@ -102,7 +102,10 @@ function check(name, cond, extra) {
   check('memo comparators include the swipe props', /swipeEnabled/.test(card.split('function sameCard')[1]) && /swipeEnabled/.test(dl.split('function same(')[1]));
   check('swipe remove keeps files: removeTransfers, never a delete', /removeTransfers\(\[id\], \[\]\)/.test(screen) && /removeTransfers\(\[\], \[id\]\)/.test(screen) && !/onSwipeRemove[\s\S]{0,200}deleteTorrent/.test(screen));
   check('list closes an open row on scroll', /onScrollBeginDrag=\{closeOpenSwipe\}/.test(screen) && /closeOpenSwipe/.test(row));
-  check('screen passes the setting to both cards', (screen.match(/swipeEnabled=\{swipeEnabled\}/g) || []).length === 2);
+  check('screen passes the setting to all three cards', (screen.match(/swipeEnabled=\{swipeEnabled\}/g) || []).length === 3);
+  const debridCard = fs.readFileSync(path.join(root, 'components/transfers/DebridCard.tsx'), 'utf8');
+  check('the debrid card wraps in SwipeRow, offers Remove to accessibility, and its memo reads the swipe props', /<SwipeRow/.test(debridCard) && /swipePlan\(/.test(debridCard) && /name: 'remove'/.test(debridCard) && /swipeEnabled/.test(debridCard.split('function same(')[1]));
+  check('a debrid swipe remove asks first: the screen opens its sheet, never removeTransfers', /onRemove=\{setRemoveJobId\}/.test(screen));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

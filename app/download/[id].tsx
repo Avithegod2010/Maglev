@@ -57,6 +57,7 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
+import { debridErrorCopy } from '../../utils/debridCopy';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 
@@ -87,7 +88,7 @@ export default function DownloadScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { downloads } = useEngineTelemetry();
+  const { downloads, debridJobs } = useEngineTelemetry();
   const { showNotice, pauseDownload, resumeDownload } = useEngineActions();
   const actions = useDownloadActions();
   const blockCtx = useLiveBlockContext();
@@ -340,7 +341,10 @@ export default function DownloadScreen() {
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const caption = downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
-  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf });
+  // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
+  const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
+  const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'

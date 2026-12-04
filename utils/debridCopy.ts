@@ -79,3 +79,127 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
       return { title: `${n} had a problem`, body: 'Something went wrong. Try again, or download with Maglev.', actions: ['tryAgain', 'downloadWithMaglev'] };
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Transfers row and detail screen. Words only; the phase logic is in components/transfers/model.ts.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** What a debrid row or the detail screen can offer. The label is `debridActionLabel`. */
+export type DebridRowActionKind =
+  | 'fetch'
+  | 'maglev'
+  | 'remove'
+  | 'retry'
+  | 'chooseFiles'
+  | 'downloadAll'
+  | 'pause'
+  | 'resume'
+  | 'signIn'
+  | 'resend'
+  | 'disconnect'
+  | 'open'
+  | 'share';
+
+/** The error table's action names, as row actions. */
+export const ERROR_ACTION_KIND: Record<DebridErrorAction, DebridRowActionKind> = {
+  signInAgain: 'signIn',
+  tryAgain: 'retry',
+  downloadWithMaglev: 'maglev',
+  remove: 'remove',
+  disconnect: 'disconnect',
+  sendAgain: 'resend',
+};
+
+export function debridActionLabel(kind: DebridRowActionKind, service: DebridService): string {
+  switch (kind) {
+    case 'fetch':
+      return `Fetch it on ${DEBRID_NAMES[service]}`;
+    case 'maglev':
+      return 'Download with Maglev';
+    case 'remove':
+      return 'Remove';
+    case 'retry':
+      return 'Try again';
+    case 'chooseFiles':
+      return 'Choose files';
+    case 'downloadAll':
+      return 'Download all';
+    case 'pause':
+      return 'Pause';
+    case 'resume':
+      return 'Resume';
+    case 'signIn':
+      return 'Sign in again';
+    case 'resend':
+      return 'Send again';
+    case 'disconnect':
+      return 'Disconnect';
+    case 'open':
+      return 'Open';
+    case 'share':
+      return 'Share';
+  }
+}
+
+/** The status line of a row, one phrase per phase (the error table has the rest). */
+export const debridRowCopy = {
+  via: (service: DebridService) => `via ${DEBRID_NAMES[service]}`,
+  checking: (service: DebridService) => `Checking ${DEBRID_NAMES[service]}`,
+  adding: (service: DebridService) => `Sending to ${DEBRID_NAMES[service]}`,
+  ask: (service: DebridService) => `${DEBRID_NAMES[service]} doesn't have this yet`,
+  limit: (service: DebridService) => `Your ${DEBRID_NAMES[service]} account is full`,
+  fetching: (service: DebridService) => `${DEBRID_NAMES[service]} is fetching it`,
+  noPeers: (service: DebridService) => `${DEBRID_NAMES[service]} can't find anyone sharing this yet`,
+  choose: (service: DebridService) => `Ready on ${DEBRID_NAMES[service]} · Choose files`,
+  ready: (service: DebridService) => `Getting a link from ${DEBRID_NAMES[service]}`,
+  freshLink: (service: DebridService | null) => (service ? `Getting a fresh link from ${DEBRID_NAMES[service]}` : 'Getting a fresh link'),
+  signIn: (service: DebridService) => `Sign in to ${DEBRID_NAMES[service]} again`,
+  failed: (service: DebridService) => `${DEBRID_NAMES[service]} couldn't fetch this`,
+  removing: (service: DebridService) => `Removing from ${DEBRID_NAMES[service]}`,
+  done: 'Downloaded',
+  paused: 'Paused',
+  /** "TorBox isn't answering. Trying again in 2 min." `retryAtMs` is the next try; whole minutes, at least 1. */
+  notAnswering: (service: DebridService, retryAtMs: number | null, nowMs: number) => {
+    const n = DEBRID_NAMES[service];
+    if (retryAtMs == null) return `${n} isn't answering`;
+    const mins = Math.max(1, Math.ceil((retryAtMs - nowMs) / 60_000));
+    return `${n} isn't answering. Trying again in ${mins} min.`;
+  },
+};
+
+/** The detail screen. */
+export const debridDetailCopy = {
+  missingTitle: 'This transfer is gone',
+  missingBody: 'It may have been removed.',
+  back: 'Back to transfers',
+  filesHeading: 'Files',
+  noFiles: 'The file list shows up once the service has the torrent.',
+  askBody: (service: DebridService) => `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there. Or Maglev can download it from peers.`,
+  chooseTitle: 'Choose files',
+  chooseHint: 'Pick what to download. The rest stays on the service.',
+  chooseStart: (count: number, bytes: string) => (count === 0 ? 'Select a file to start' : `Start download · ${bytes}`),
+  allNone: { all: 'All', none: 'None' },
+  copyMagnet: 'Copy magnet link',
+  magnetCopied: 'Magnet link copied',
+  magnetFailed: "Couldn't copy the magnet link",
+  removeTitle: 'Remove this transfer?',
+  removeAlso: (service: DebridService) => `It's also removed from ${DEBRID_NAMES[service]}.`,
+  removeKeep: 'Remove (keep files)',
+  removeDelete: 'Remove and delete files',
+  stillOnService: (service: DebridService) => `It's still on ${DEBRID_NAMES[service]}.`,
+  openService: (service: DebridService) => `Open ${DEBRID_NAMES[service]}`,
+  archives: (n: number, ext: string) => `Saved as they came: ${n} ${ext} ${n === 1 ? 'file' : 'files'}.`,
+  fileSkipped: 'Not downloading',
+  fileWaiting: 'Waiting for a link',
+  handedToMaglev: 'Downloading with Maglev.',
+  actionFailed: "Couldn't do that. Try again.",
+  viaLine: (service: DebridService) => `via ${DEBRID_NAMES[service]}`,
+};
+
+/** Service sites the detail screen can open ("It's still on TorBox"). Plain pages, no account data. */
+export const DEBRID_SITES: Record<DebridService, string> = { torbox: 'https://torbox.app', alldebrid: 'https://alldebrid.com' };
+
+/** What a failed call says: the error table's title for a debrid code, else the plain "couldn't do that". Never the engine's own text. */
+export function debridFailText(code: string | undefined, service: DebridService): string {
+  return code && isDebridCode(code) ? debridErrorCopy(code, service).title : debridDetailCopy.actionFailed;
+}

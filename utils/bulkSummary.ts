@@ -15,21 +15,23 @@ export function bulkSummary(verb: BulkVerb, results: readonly boolean[]): string
   return done > 0 ? notices.bulk.someFailed(done, failed, verb) : notices.bulk.allFailed(failed, INFINITIVE[verb]);
 }
 
-export type SelectionKind = 't' | 'd';
+export type SelectionKind = 't' | 'd' | 'b';
 
-/** Selection keys carry the kind, so a torrent and a link download can never share an id. */
+/** Selection keys carry the kind (`t` torrent, `d` link download, `b` debrid job), so the id spaces never collide. */
 export const selectionKey = (kind: SelectionKind, id: string): string => `${kind}:${id}`;
 
 export function parseSelectionKey(key: string): { kind: SelectionKind; id: string } {
-  return key.startsWith('d:') ? { kind: 'd', id: key.slice(2) } : { kind: 't', id: key.startsWith('t:') ? key.slice(2) : key };
+  if (key.startsWith('d:')) return { kind: 'd', id: key.slice(2) };
+  if (key.startsWith('b:')) return { kind: 'b', id: key.slice(2) };
+  return { kind: 't', id: key.startsWith('t:') ? key.slice(2) : key };
 }
 
-/** The selected ids, split into torrents and link downloads. */
-export function splitSelection(keys: Iterable<string>): { torrents: string[]; downloads: string[] } {
-  const out = { torrents: [] as string[], downloads: [] as string[] };
+/** The selected ids, split into torrents, link downloads and debrid jobs. */
+export function splitSelection(keys: Iterable<string>): { torrents: string[]; downloads: string[]; debrid: string[] } {
+  const out = { torrents: [] as string[], downloads: [] as string[], debrid: [] as string[] };
   for (const k of keys) {
     const { kind, id } = parseSelectionKey(k);
-    (kind === 'd' ? out.downloads : out.torrents).push(id);
+    (kind === 'd' ? out.downloads : kind === 'b' ? out.debrid : out.torrents).push(id);
   }
   return out;
 }

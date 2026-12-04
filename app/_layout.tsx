@@ -167,6 +167,15 @@ function AppNavigation() {
               headerShown: false,
             }}
           />
+          {/* The page of a torrent sent to a debrid service. */}
+          <Stack.Screen
+            name="debrid/[id]"
+            options={{
+              animation: 'ios_from_right',
+              gestureEnabled: true,
+              headerShown: false,
+            }}
+          />
           {/*
             Every other route is declared here too, with the Stack defaults. A route left out of every
             guard is never guarded, and expo-router sends a blocked launch to the first unguarded route
