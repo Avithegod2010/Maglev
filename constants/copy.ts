@@ -149,6 +149,7 @@ export const notices = {
   },
   detail: {
     keepOneFile: 'Keep at least one file.',
+    finishedCantSkip: "Finished files can't be skipped. Use Remove to delete them.",
     priorityFailed: "Couldn't change the file priority.",
     lookingForPeers: 'Looking for more peers.',
     retryIn: (seconds: string | number) => `Try again in ${toName(seconds)} s.`,

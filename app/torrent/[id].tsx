@@ -416,6 +416,20 @@ export default function TorrentDetailScreen() {
   const applyPriority = useCallback(
     async (indices: number[], priority: FilePriority) => {
       if (!id) return;
+      if (priority === 'skip') {
+        // A finished file has nothing left to skip; only Remove can get rid of it.
+        const finished = new Set(files.filter((f) => f.length > 0 && f.progressBytes >= f.length).map((f) => f.index));
+        const unfinished = indices.filter((i) => !finished.has(i));
+        if (unfinished.length < indices.length) {
+          showNotice({ tone: 'info', text: notices.detail.finishedCantSkip });
+          if (unfinished.length === 0) {
+            setPrioTarget(null);
+            setSelection(null);
+            return;
+          }
+          indices = unfinished;
+        }
+      }
       const chosen = new Set(indices);
       const next = files.map((f) => ({ index: f.index, priority: chosen.has(f.index) ? priority : f.priority }));
       if (next.every((e) => e.priority === 'skip')) {
