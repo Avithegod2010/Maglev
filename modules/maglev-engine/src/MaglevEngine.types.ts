@@ -17,10 +17,11 @@ export * from './MaglevSettings.types.ts';
  * Why a torrent is stopped by its own condition. While set the engine keeps
  * the torrent paused; `paused_by` carries the same tag unless the user paused it first.
  */
-export type HealthTag = 'files_missing' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+export type HealthTag = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 
 export const HEALTH_TAGS: readonly HealthTag[] = [
   'files_missing',
+  'files_foreign',
   'files_changed',
   'storage_full',
   'storage_unavailable',
@@ -439,8 +440,10 @@ export interface Snapshot {
   upLimitBps: number;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
-  /** Why the torrent is stopped by its own condition. Null when healthy. */
+  /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing` and `files_foreign` mean it needs your choice. */
   health: HealthTag | null;
+  /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
+  oldFolder?: string | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -1094,7 +1097,11 @@ export interface MaglevEngineApi {
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;
   /** The pending `resolveMetadata` then returns CANCELLED. */
   cancelResolve(infoHash: string): Promise<EngineResult>;
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string }>>;
+  /**
+   * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
+   * or created, and the torrent waits in Needs your choice.
+   */
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1176,12 +1183,17 @@ export interface MaglevEngineApi {
   pickDownloadFolder(): Promise<PickFolderResult>;
   /** Forgets the picked folder, so new downloads save to the default folder again. Files already saved stay where they are. */
   useDefaultDownloadFolder(): Promise<void>;
-  /** Same picker, but the choice does not become the default download folder (used by Move). */
-  pickFolder(): Promise<PickFolderResult>;
+  /**
+   * Same picker, but the choice does not become the default download folder (Move, Pick a folder). `initialPath` opens
+   * the picker at that folder (Pick a folder starts at the torrent's own folder); the person can still choose another one.
+   */
+  pickFolder(initialPath?: string | null): Promise<PickFolderResult>;
   getStorageStatus(): Promise<StorageStatus>;
   openFile(id: string, fileIndex: number): Promise<EngineResult>;
   shareFile(id: string, fileIndex: number): Promise<EngineResult>;
   openFolder(id: string): Promise<EngineResult>;
+  /** Opens the folder a "Pick a folder" answer left the torrent's old files in (`oldFolder`). NOT_FOUND when it is gone. */
+  openOldFolder(id: string): Promise<EngineResult>;
   /** Opens a link download's folder in any state (downloading, paused, finished). Same result as `openFolder`. NOT_FOUND when the id or folder is unknown or no file manager can open it. */
   openDownloadFolder(id: string): Promise<EngineResult>;
   // Scheduler and feeds
