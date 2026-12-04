@@ -215,7 +215,8 @@ export default function AddDownloadScreen() {
     if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
     setSiteDetails(res.details ?? null);
-    setNoVideo(isNoVideoError(res.code) || errorEndsHere(res.code));
+    // A no-video post still offers Maglev's browser, so it takes the generic error view with that button.
+    setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
     setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });

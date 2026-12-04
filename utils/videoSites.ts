@@ -220,8 +220,8 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SITE_NOT_SUPPORTED: "No video Maglev can read here. Open it in Maglev's browser to find the video.",
   SITE_NEEDS_LOGIN: 'This site only shows this video to people who are signed in.',
   SITE_FAILED: "Couldn't read this video. Try again.",
-  /** The page has no video at all (a text or picture post). Nothing to retry and nothing to find in the browser. */
-  SITE_NO_VIDEO: "There's nothing here to download.",
+  /** The page has no video (a picture or text post). Nothing to retry; Maglev's browser can still show the post. */
+  SITE_NO_VIDEO: "There's no video in this post. Open it in Maglev's browser to see it.",
   /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
   SITE_NO_FORMAT: "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy.",
   VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
@@ -283,11 +283,11 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'SITE_NO_FORMAT':
     case 'SITE_STREAM_ONLY':
     case 'SITE_UNAVAILABLE':
+    case 'SITE_NO_VIDEO':
     case 'PLAYLIST_EMPTY':
       return { primary: 'browser', secondary: 'close' };
     case 'SITE_PROTECTED':
     case 'SITE_UPCOMING':
-    case 'SITE_NO_VIDEO':
     case 'LAN_ADDRESS':
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };
