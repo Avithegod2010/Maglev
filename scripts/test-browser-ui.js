@@ -104,6 +104,78 @@ async function main() {
   check('migration: StevenBlack removed stays off', !removedSb.filterLists.includes('stevenblack') && removedSb.customLists.length === 1);
   check('no usable old list falls back to the defaults', prefs.normalizeBrowserPrefs({ blocklistUrls: ['http://x'] }).filterLists.join() === SEVEN);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
+
+  console.log('uBlock Origin catalog');
+  {
+    const ubo = await import('../utils/filters/uboCatalog.ts');
+    const cat = await import('../utils/filters/catalog.ts');
+    const store = await import('../utils/filters/catalogStore.ts');
+    const entry = (o) => ({ content: 'filters', group: 'ads', title: 'A list', contentURL: 'https://x.test/a.txt', cdnURLs: [], ...o });
+    const file = {
+      'good-1': entry({}),
+      'Reg-0': entry({ group: 'regions', title: 'in: IndianList', lang: 'hi bn', contentURL: ['https://raw.githubusercontent.com/o/r/main/l.txt', 'assets/x.txt'] }),
+      easylist: entry({ title: 'EasyList' }),
+      'ublock-badware': entry({ group: 'default' }),
+      'bad id!': entry({}),
+      'http-one': entry({ contentURL: 'http://x.test/a.txt' }),
+      'http-cdn': entry({ cdnURLs: ['https://ok.test/a', 'http://x.test/a'] }),
+      'odd-group': entry({ group: 'weird' }),
+      'not-filters': entry({ content: 'internal' }),
+      'twin-a': entry({ contentURL: 'https://x.test/twin.txt' }),
+      'twin-b': entry({ contentURL: 'https://x.test/twin.txt', preferred: true }),
+      'emoji': entry({ contentURL: 'https://x.test/e.txt', title: '\u{1F1EE}\u{1F1F3}in: Flagged' }),
+    };
+    const r = ubo.validateCatalog(JSON.stringify(file));
+    const ids = r.ok ? r.lists.map((l) => l.id).sort().join() : '';
+    check('catalog: good entries kept, ids prefixed and lower-cased', r.ok && ids === 'ubo:emoji,ubo:good-1,ubo:reg-0,ubo:twin-b', ids);
+    check('catalog: Maglev equivalents, bad ids, http addresses and unknown groups are skipped', !ids.includes('easylist') && !ids.includes('badware') && !ids.includes('bad') && !ids.includes('http') && !ids.includes('odd'));
+    check('catalog: a GitHub raw address wins and bundled paths are ignored', r.ok && r.lists.find((l) => l.id === 'ubo:reg-0').url.startsWith('https://raw.githubusercontent.com/') && r.lists.find((l) => l.id === 'ubo:reg-0').langs.join() === 'hi,bn');
+    check('catalog: flags are removed from titles', r.ok && r.lists.find((l) => l.id === 'ubo:emoji').title === 'in: Flagged' && ubo.displayName('in lk np: IndianList').codes.join() === 'IN,LK,NP');
+    check('catalog: over 512 KB or not an object is refused', ubo.validateCatalog('x'.repeat(513 * 1024)).reason === 'size' && ubo.validateCatalog('[]').reason === 'shape' && ubo.validateCatalog('{').reason === 'json');
+    check('catalog: no id can equal a Maglev id', ubo.withoutBuiltIns([{ id: 'ubo:hagezi-pro' }, { id: 'ubo:ok' }], new Set(['hagezi-pro'])).map((l) => l.id).join() === 'ubo:ok');
+
+    const snap = store.getUboLists();
+    const byId = new Map(snap.map((l) => [l.id, l]));
+    check('snapshot: validated, small, https, prefixed', snap.length > 40 && snap.every((l) => /^ubo:[a-z0-9_-]{1,64}$/.test(l.id) && l.url.startsWith('https://')) && read('constants/uboCatalog.generated.ts').length < 24 * 1024);
+    check('snapshot: hosts files are marked', byId.get('ubo:plowe-0').format === 'hosts' && byId.get('ubo:dpollock-0').format === 'hosts' && byId.get('ubo:urlhaus-1').format === 'standard');
+    check('snapshot: Maglev\'s own lists are not repeated', !snap.some((l) => /^ubo:(easylist|easyprivacy|ublock-(filters|badware|privacy|unbreak|quick-fixes))$/.test(l.id)));
+    check('snapshot: the four defaults exist', ubo.DEFAULT_CATALOG_LISTS.every((id) => byId.has(id)));
+
+    check('locale: tags parse', JSON.stringify(ubo.parseLocale('en-IN')) === '{"language":"en","country":"IN"}' && ubo.parseLocale('hi').country === null && ubo.parseLocale('zh-Hans-CN').country === 'CN' && ubo.parseLocale('').language === null);
+    check('region: Hindi phone gets IndianList', ubo.regionPicks(snap, ubo.parseLocale('hi-IN')).join() === 'ubo:ind-0');
+    check('region: an English phone in India gets IndianList by country', ubo.regionPicks(snap, ubo.parseLocale('en-IN')).join() === 'ubo:ind-0');
+    check('region: English alone gets none', ubo.regionPicks(snap, ubo.parseLocale('en-US')).length === 0);
+    check('region: German gets one list, Arabic its own and not the French one', ubo.regionPicks(snap, ubo.parseLocale('de-DE')).join() === 'ubo:deu-0' && ubo.regionPicks(snap, ubo.parseLocale('ar-EG')).join() === 'ubo:ara-0');
+    check('region: never more than two', ['es', 'pl', 'ru', 'fr', 'nb'].every((l) => ubo.regionPicks(snap, { language: l, country: null }).length <= 2) && ubo.regionPicks(snap, { language: 'es', country: null }).length === 2);
+
+    // Defaults and the region switch on once; a user's "off" is kept through every later run.
+    const start = { filterLists: [...d.filterLists], filterAutoApplied: [] };
+    const first = ubo.autoSwitchOn(start, snap, ubo.parseLocale('hi-IN'));
+    check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 5);
+    const off = { filterLists: first.filterLists.filter((id) => id !== 'ubo:plowe-0' && id !== 'ubo:ind-0'), filterAutoApplied: first.filterAutoApplied };
+    check('auto: a list the user turned off stays off', ubo.autoSwitchOn(off, snap, ubo.parseLocale('hi-IN')) === null);
+    const moved = ubo.autoSwitchOn(off, snap, ubo.parseLocale('de-DE'));
+    check('auto: a new region adds only that list', moved && moved.added.join() === 'ubo:deu-0' && !moved.filterLists.includes('ubo:plowe-0'));
+    check('auto: the defaults are not in the fresh prefs, they come at run time', !d.filterLists.some((id) => id.startsWith('ubo:')) && d.filterAutoApplied.length === 0);
+
+    const cfg = cat.filterConfigOf(['easylist', 'ubo:plowe-0', 'ubo:gone', 'ubo:ind-0'], [], snap, ['ubo:plowe-0', 'easylist']);
+    check('config: catalog lists carry their address and format, unknown ones are dropped', cfg.enabled.join() === 'easylist,ubo:plowe-0,ubo:ind-0' && cfg.catalog.length === 2 && cfg.catalog[0].format === 'hosts' && cfg.quiet.join() === 'ubo:plowe-0');
+
+    // The feed: a commit at least a day old, then jsDelivr, never the raw address.
+    const asked = [];
+    const sha = 'a'.repeat(40);
+    const fetchFn = async (url) => {
+      asked.push(url);
+      if (url.startsWith('https://api.github.com/')) return { ok: true, status: 200, text: async () => JSON.stringify([{ sha }]) };
+      return { ok: true, status: 200, text: async () => '{}' };
+    };
+    const now = Date.UTC(2026, 11, 4, 12, 0, 0);
+    await ubo.fetchCatalogText(fetchFn, now);
+    check('feed: jsDelivr at a commit named by GitHub, until a day ago, never the raw address', asked.length === 2 && asked[0].includes('repos/gorhill/uBlock/commits') && asked[0].includes('until=2026-12-03T12%3A00%3A00Z') && asked[1] === `https://cdn.jsdelivr.net/gh/gorhill/uBlock@${sha}/assets/assets.json` && !asked.some((u) => u.includes('raw.githubusercontent.com')));
+    const none = await ubo.fetchCatalogText(async (url) => ({ ok: true, status: 200, text: async () => (url.startsWith('https://api.github.com/') ? '[]' : 'x') }), now);
+    check('feed: no commit a day old means no fetch', none === null);
+    check('wiring: the screen groups, collapses Regions and says where lists come from', /useUboLists/.test(read('app/settings/browser-blocklists.tsx')) && /regionsOpen/.test(read('app/settings/browser-blocklists.tsx')) && /downloadedNote/.test(read('app/settings/browser-blocklists.tsx')));
+  }
   prefs.updateBrowserPrefs({ desktopMode: true });
   check('update persists in the cache', prefs.getBrowserPrefs().desktopMode === true);
 

@@ -32,7 +32,16 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
                             val url = m["url"] as? String
                             if (id != null && url != null && id.startsWith("custom-")) custom[id] = url
                         }
-                        FilterStore.configure(c, enabled, custom)
+                        val catalog = LinkedHashMap<String, Pair<String, String>>()
+                        (config["catalog"] as? List<*>)?.forEach { item ->
+                            val m = item as? Map<*, *> ?: return@forEach
+                            val id = m["id"] as? String
+                            val url = m["url"] as? String
+                            val format = m["format"] as? String
+                            if (id != null && url != null && format != null) catalog[id] = url to format
+                        }
+                        val quiet = (config["quiet"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                        FilterStore.configure(c, enabled, custom, catalog, quiet)
                         FilterStore.status()
                     } catch (t: Throwable) {
                         Json.failure("INTERNAL", t.message ?: "The filter lists call failed")

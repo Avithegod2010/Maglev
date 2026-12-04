@@ -15,8 +15,9 @@ import { autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsNe
 import { countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListDeps, type TextFetch } from './check.ts';
 import { setAppliedFile } from './store.ts';
 import { configureListWork } from './native.ts';
-import { startFilters } from '../filters/index.ts';
+import { refreshUboCatalog, startFilters } from '../filters/index.ts';
 import type { SourcesFile } from './schema.ts';
+import type { FeedFetch } from '../filters/uboCatalog.ts';
 
 export { getAppliedFile, getListsVersion, subscribeLists, listTrackers, listSubtitleDisabled, listSubtitleMirrors, listSubtitleEntries } from './store.ts';
 
@@ -77,6 +78,8 @@ function applyVerified(file: SourcesFile): number {
 
 /** The filter lists' Update now, in the shape the lists check reports. */
 async function updateFilterLists(): Promise<AdUpdateOutcome> {
+  // uBlock Origin's catalog of lists renews with the lists. A failure leaves the copy in use and is not an update failure.
+  await refreshUboCatalog(((url, init) => fetch(url, init as RequestInit)) as FeedFetch).catch(() => false);
   const res = await filtersUpdateNow();
   if (!res.ok) return { ok: false, code: res.code };
   switch (res.result.kind) {

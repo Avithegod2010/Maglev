@@ -20,6 +20,8 @@ data class FilterList(
     val bundled: Boolean,
     val github: GitHubSource?,
     val floor: Int,
+    /** Taken through jsDelivr at a commit a day old before its own address is tried (see [FilterFetch.fetch]). */
+    val pinnedFirst: Boolean = false,
 )
 
 /**
@@ -51,6 +53,26 @@ object FilterCatalog {
      * (`TRUSTED_ALLOWED` in scripts/build-filter-resources.js).
      */
     val trustedIds: Set<String> = setOf("ubo-filters", "ubo-privacy", "ubo-badware", "ubo-unbreak", "ubo-quick-fixes")
+
+    /** A catalog list's id: `ubo:` and uBlock Origin's id lower-cased. The prefix is what keeps it apart from every id above. */
+    private val CATALOG_ID = Regex("^ubo:[a-z0-9_-]{1,64}$")
+
+    /** The fewest rules a list from uBlock Origin's catalog may have: they range from a few dozen rules to hundreds of thousands. */
+    private const val CATALOG_FLOOR = 10
+
+    /**
+     * A list from uBlock Origin's catalog, which the user switched on: downloaded on the phone, never shipped. Never
+     * trusted ([trustedIds] holds five fixed ids and none starts with `ubo:`), so its rules can't inject a privileged
+     * scriptlet. Null when the id isn't of the catalog's shape, or the address isn't https, or the format is unknown.
+     */
+    fun catalog(id: String, url: String, format: String): FilterList? {
+        if (!CATALOG_ID.matches(id) || !url.startsWith("https://", ignoreCase = true)) return null
+        if (format != "standard" && format != "hosts") return null
+        return FilterList(id, url, format, false, githubOf(url), CATALOG_FLOOR, pinnedFirst = true)
+    }
+
+    /** Whether a list's rules may inject a scriptlet that needs the trusted permission. */
+    fun isTrusted(id: String): Boolean = id in trustedIds
 
     val bundledIds: Set<String> = builtIn.filter { it.bundled }.map { it.id }.toSet()
 
