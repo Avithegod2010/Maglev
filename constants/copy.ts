@@ -1179,6 +1179,8 @@ export const subtitleSettingsCopy = {
     banners: {
       rejectedTitle: "OpenSubtitles didn't accept this key",
       rejectedBody: 'Paste it again or make a new consumer key on opensubtitles.com.',
+      badCredentialsTitle: "Couldn't sign in",
+      badCredentialsBody: 'Check your OpenSubtitles username and password and try again.',
       exhaustedTitle: "You've used today's OpenSubtitles downloads",
       exhaustedBody: (time: string) => `More at ${time}. Search still works without downloading.`,
       offlineTitle: "Couldn't reach OpenSubtitles",

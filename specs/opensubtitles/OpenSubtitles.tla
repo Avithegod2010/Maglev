@@ -96,9 +96,11 @@ StartKeyCheck ==
   /\ keyState \in {"none", "rejected", "working"}
   /\ keyState' = "checking"
   /\ tokenState' = "none"
+  /\ allowance' = "unknown"
+  /\ remaining' = 0
   /\ rejectedObserved' = FALSE
   /\ UNCHANGED <<
-       consent, sourceEnabled, allowance, remaining,
+       consent, sourceEnabled,
        lastRequest, lastQueryKind, downloadedWhileExhausted,
        hashSentInvalid, sentWithoutConsentOrKey
      >>
@@ -156,14 +158,33 @@ RemoveKey ==
        hashSentInvalid, sentWithoutConsentOrKey
      >>
 
+(* Re-checking the saved key keeps the active login token and never refills an exhausted allowance early. *)
+RecheckWorkingKey ==
+  /\ keyState = "working"
+  /\ IF allowance = "exhausted"
+     THEN UNCHANGED <<allowance, remaining>>
+     ELSE /\ allowance' \in {"left", "exhausted"}
+          /\ IF allowance' = "exhausted" THEN remaining' = 0 ELSE remaining' \in 1..MaxQuota
+  /\ UNCHANGED <<
+       consent, sourceEnabled, keyState, tokenState,
+       lastRequest, lastQueryKind, downloadedWhileExhausted,
+       rejectedObserved, hashSentInvalid, sentWithoutConsentOrKey
+     >>
+
 (* ---- Optional login token lifecycle ---- *)
 
 Login ==
   /\ keyState = "working"
   /\ tokenState \in {"none", "expired"}
   /\ tokenState' = "valid"
+  /\ \/ /\ allowance' = "unknown"
+        /\ remaining' = 0
+     \/ /\ allowance' = "left"
+        /\ remaining' \in 1..MaxQuota
+     \/ /\ allowance' = "exhausted"
+        /\ remaining' = 0
   /\ UNCHANGED <<
-       consent, sourceEnabled, keyState, allowance, remaining,
+       consent, sourceEnabled, keyState,
        lastRequest, lastQueryKind, downloadedWhileExhausted,
        rejectedObserved, hashSentInvalid, sentWithoutConsentOrKey
      >>
@@ -269,6 +290,7 @@ Next ==
   \/ ToggleSource(TRUE)
   \/ ToggleSource(FALSE)
   \/ StartKeyCheck
+  \/ RecheckWorkingKey
   \/ KeyCheckPass
   \/ KeyCheckReject
   \/ KeyRevokedAtRuntime

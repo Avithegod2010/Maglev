@@ -38,6 +38,7 @@ export const INITIAL_OPENSUBTITLES_STATE: OpenSubtitlesState = {
 export type OpenSubtitlesEvent =
   | { type: 'KEY_CHECK_START' }
   | { type: 'KEY_CHECK_PASS'; remaining?: number | null; limit?: number | null; resetAt?: number | null }
+  | { type: 'KEY_RECHECK_PASS'; remaining?: number | null; limit?: number | null; resetAt?: number | null }
   | { type: 'KEY_CHECK_REJECT'; error?: string }
   | { type: 'KEY_CHECK_NET_ERROR'; error: string }
   | { type: 'KEY_REVOKED_AT_RUNTIME'; error?: string }
@@ -48,6 +49,7 @@ export type OpenSubtitlesEvent =
       baseUrl: string | null;
       limit: number | null;
       remaining?: number | null;
+      resetAt?: number | null;
       userLevel: string | null;
     }
   | { type: 'LOGOUT' }
@@ -122,19 +124,56 @@ export function sanitizeQueryHash(hash: string | undefined, opts: { complete: bo
 export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtitlesEvent): OpenSubtitlesState {
   switch (event.type) {
     case 'KEY_CHECK_START':
-      return { ...state, keyState: 'checking', lastError: null };
+      // Matches `StartKeyCheck`: replacing a key clears any previous account login and quota state.
+      return {
+        ...state,
+        keyState: 'checking',
+        tokenState: 'none',
+        tokenExpiresAt: null,
+        username: null,
+        userLevel: null,
+        baseUrl: null,
+        allowance: 'unknown',
+        remaining: null,
+        resetAt: null,
+        lastError: null,
+      };
 
     case 'KEY_CHECK_PASS': {
-      const rem = event.remaining ?? state.remaining;
+      const rem = event.remaining !== undefined ? event.remaining : null;
       const lim = event.limit ?? state.limit;
       const exhausted = rem !== null && rem <= 0;
       return {
         ...state,
         keyState: 'working',
-        allowance: exhausted ? 'exhausted' : rem !== null ? 'left' : state.allowance === 'unknown' ? 'unknown' : state.allowance,
-        remaining: rem,
+        allowance: exhausted ? 'exhausted' : rem !== null ? 'left' : 'unknown',
+        remaining: exhausted ? 0 : rem,
         limit: lim,
-        resetAt: event.resetAt !== undefined ? event.resetAt : state.resetAt,
+        resetAt: event.resetAt ?? null,
+        lastError: null,
+      };
+    }
+
+    case 'KEY_RECHECK_PASS': {
+      const lim = event.limit ?? state.limit;
+      if (event.remaining !== undefined && event.remaining !== null) {
+        const exhausted = event.remaining <= 0;
+        return {
+          ...state,
+          keyState: 'working',
+          allowance: exhausted ? 'exhausted' : 'left',
+          remaining: exhausted ? 0 : event.remaining,
+          limit: lim,
+          // Keep an existing known reset time when an exhausted recheck does not supply a new one.
+          resetAt: exhausted ? (event.resetAt ?? state.resetAt) : (event.resetAt ?? null),
+          lastError: null,
+        };
+      }
+      return {
+        ...state,
+        keyState: 'working',
+        limit: lim,
+        resetAt: event.resetAt ?? state.resetAt,
         lastError: null,
       };
     }
@@ -163,7 +202,8 @@ export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtit
     case 'LOGIN_OK': {
       if (state.keyState !== 'working') return state;
       const lim = event.limit ?? state.limit;
-      const rem = event.remaining ?? state.remaining ?? lim;
+      // Never inherit the previous anonymous remaining=0 or reset time after account upgrade.
+      const rem = event.remaining !== undefined ? event.remaining : null;
       const exhausted = rem !== null && rem <= 0;
       return {
         ...state,
@@ -173,8 +213,9 @@ export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtit
         baseUrl: event.baseUrl,
         userLevel: event.userLevel,
         limit: lim,
-        remaining: rem,
-        allowance: exhausted ? 'exhausted' : rem !== null ? 'left' : state.allowance,
+        remaining: exhausted ? 0 : rem,
+        allowance: exhausted ? 'exhausted' : rem !== null ? 'left' : 'unknown',
+        resetAt: event.resetAt ?? null,
         lastError: null,
       };
     }
@@ -204,7 +245,7 @@ export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtit
           allowance: 'exhausted',
           remaining: 0,
           limit: lim,
-          resetAt: event.resetAt !== undefined ? event.resetAt : state.resetAt,
+          resetAt: event.resetAt ?? state.resetAt ?? event.now + 24 * 60 * 60 * 1000,
         };
       }
       return {
@@ -212,7 +253,7 @@ export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtit
         allowance: event.remaining !== null ? 'left' : state.allowance,
         remaining: event.remaining,
         limit: lim,
-        resetAt: event.resetAt !== undefined ? event.resetAt : state.resetAt,
+        resetAt: event.resetAt ?? null,
       };
     }
 
@@ -221,12 +262,12 @@ export function reduceOpenSubtitles(state: OpenSubtitlesState, event: OpenSubtit
         ...state,
         allowance: 'exhausted',
         remaining: 0,
-        resetAt: event.resetAt ?? event.now + 24 * 60 * 60 * 1000,
+        resetAt: event.resetAt ?? state.resetAt ?? event.now + 24 * 60 * 60 * 1000,
       };
 
     case 'QUOTA_RESET_ELAPSED':
       if (state.allowance !== 'exhausted') return state;
-      if (state.resetAt !== null && event.now < state.resetAt) return state;
+      if (state.resetAt === null || event.now < state.resetAt) return state;
       return {
         ...state,
         allowance: 'left',

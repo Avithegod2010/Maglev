@@ -216,10 +216,13 @@ export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: Secret
       } catch {
         return false;
       }
-      // Replacing the API key clears any previous token unless login runs right after.
+      await secrets.remove(OPENSUBTITLES_TOKEN_SECRET).catch(() => {});
       apply({ type: 'KEY_CHECK_START' });
       apply({ type: 'KEY_CHECK_PASS', remaining: info.remaining, limit: info.limit ?? 5, resetAt: info.resetAt });
       return true;
+    },
+    recordRecheck: (info: { remaining?: number | null; limit?: number | null; resetAt?: number | null } = {}): void => {
+      apply({ type: 'KEY_RECHECK_PASS', remaining: info.remaining, limit: info.limit, resetAt: info.resetAt });
     },
     saveLogin: async (
       token: string,
@@ -229,6 +232,7 @@ export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: Secret
         baseUrl: string | null;
         limit: number | null;
         remaining?: number | null;
+        resetAt?: number | null;
         userLevel: string | null;
       },
     ): Promise<boolean> => {

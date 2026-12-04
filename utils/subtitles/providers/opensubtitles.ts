@@ -26,6 +26,8 @@ export const DEFAULT_USER_AGENT = 'Maglev v1.4';
 const SEARCH_CACHE_TTL_MS = 60_000;
 const SEARCH_CACHE_MAX = 40;
 const ANONYMOUS_DAILY_LIMIT = 5;
+const DEFAULT_429_COOLDOWN_MS = 15_000;
+const MAX_429_COOLDOWN_MS = 30 * 60_000;
 
 export type FetchLike = typeof fetch;
 
@@ -266,6 +268,7 @@ export type ProbeKeyResult =
       remaining: number | null;
       resetAt: number | null;
       userLevel: string | null;
+      tokenExpired?: boolean;
     }
   | {
       ok: false;
@@ -273,6 +276,23 @@ export type ProbeKeyResult =
       message: string;
       retryAfterMs?: number | null;
     };
+
+function parseUserQuota(
+  u: Record<string, unknown> | null,
+  fallbackLimit: number | null,
+  now = Date.now(),
+): { limit: number | null; remaining: number | null; resetAt: number | null; userLevel: string | null } {
+  const limit = typeof u?.allowed_downloads === 'number' ? u.allowed_downloads : fallbackLimit;
+  const remaining =
+    typeof u?.remaining_downloads === 'number'
+      ? u.remaining_downloads
+      : typeof u?.downloads_count === 'number' && limit !== null
+        ? Math.max(0, limit - u.downloads_count)
+        : null;
+  const resetAt = parseResetAtMs(u?.reset_time_utc, u?.reset_time, now);
+  const userLevel = typeof u?.level === 'string' ? u.level : null;
+  return { limit, remaining, resetAt, userLevel };
+}
 
 /** Tests an API key (and optional Bearer token) against OpenSubtitles without persisting anything on failure. */
 export async function probeOpenSubtitlesKey(opts: {
@@ -282,11 +302,13 @@ export async function probeOpenSubtitlesKey(opts: {
   userAgent?: string;
   signal?: AbortSignal;
   fetchFn?: FetchLike;
+  now?: number;
 }): Promise<ProbeKeyResult> {
   const key = opts.apiKey.trim();
   if (!key) return { ok: false, status: 401, message: 'Paste your OpenSubtitles API key.' };
   const f = opts.fetchFn ?? fetch;
   const base = normalizeApiBaseUrl(opts.baseUrl);
+  const now = opts.now ?? Date.now();
   try {
     // Public metadata endpoint proves the Api-Key is accepted even when no user login token exists.
     const res = await f(`${base}/infos/formats`, {
@@ -302,7 +324,7 @@ export async function probeOpenSubtitlesKey(opts: {
         ok: false,
         status: 429,
         message: 'Too many requests. Wait a moment and test again.',
-        retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+        retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after'), now),
       };
     }
     if (!res.ok) {
@@ -317,19 +339,16 @@ export async function probeOpenSubtitlesKey(opts: {
       if (userRes.ok) {
         const body = (await userRes.json().catch(() => null)) as Record<string, unknown> | null;
         const u = (body?.data && typeof body.data === 'object' ? body.data : null) as Record<string, unknown> | null;
-        const allowed = typeof u?.allowed_downloads === 'number' ? u.allowed_downloads : null;
-        const rem =
-          typeof u?.remaining_downloads === 'number'
-            ? u.remaining_downloads
-            : typeof u?.downloads_count === 'number' && allowed !== null
-              ? Math.max(0, allowed - u.downloads_count)
-              : null;
+        return { ok: true, ...parseUserQuota(u, null, now) };
+      }
+      if (userRes.status === 401) {
         return {
           ok: true,
-          limit: allowed,
-          remaining: rem,
+          limit: ANONYMOUS_DAILY_LIMIT,
+          remaining: null,
           resetAt: null,
-          userLevel: typeof u?.level === 'string' ? u.level : null,
+          userLevel: null,
+          tokenExpired: true,
         };
       }
     }
@@ -347,22 +366,27 @@ export async function probeOpenSubtitlesKey(opts: {
   }
 }
 
+export type LoginFailureReason = 'credentials' | 'key_rejected' | 'rate_limit' | 'other';
+
 export type LoginResult =
   | {
       ok: true;
       token: string;
       baseUrl: string;
       limit: number | null;
+      remaining: number | null;
+      resetAt: number | null;
       userLevel: string | null;
       expiresAt: number;
     }
   | {
       ok: false;
       status: number | 'net' | 'timeout';
+      reason: LoginFailureReason;
       message: string;
     };
 
-/** Exchanges username + password once via `POST /login` for a 24 h JWT token. Password is never saved. */
+/** Exchanges username + password once via `POST /login` for a 24 h JWT token, then fetches account allowance. Password is never saved. */
 export async function loginOpenSubtitles(opts: {
   apiKey: string;
   username: string;
@@ -384,35 +408,69 @@ export async function loginOpenSubtitles(opts: {
       body: JSON.stringify({ username: opts.username.trim(), password: opts.password }),
     });
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, status: res.status, message: 'Wrong username or password, or API key rejected.' };
+      // Distinguish bad account credentials from a revoked consumer API key before blaming the key.
+      const keyProbe = await probeOpenSubtitlesKey({
+        apiKey: opts.apiKey,
+        baseUrl: base,
+        userAgent: opts.userAgent,
+        signal: opts.signal,
+        fetchFn: f,
+        now,
+      });
+      if (!keyProbe.ok && (keyProbe.status === 401 || keyProbe.status === 403)) {
+        return { ok: false, status: keyProbe.status, reason: 'key_rejected', message: keyProbe.message };
+      }
+      return { ok: false, status: res.status, reason: 'credentials', message: 'Check your OpenSubtitles username and password.' };
     }
     if (res.status === 429) {
-      return { ok: false, status: 429, message: 'Too many requests. Wait a minute and try again.' };
+      return { ok: false, status: 429, reason: 'rate_limit', message: 'Too many requests. Wait a minute and try again.' };
     }
     if (!res.ok) {
-      return { ok: false, status: res.status, message: "OpenSubtitles couldn't sign in right now." };
+      return { ok: false, status: res.status, reason: 'other', message: "OpenSubtitles couldn't sign in right now." };
     }
     const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     const token = typeof json?.token === 'string' ? json.token.trim() : '';
     if (!token) {
-      return { ok: false, status: 500, message: 'OpenSubtitles sent an unexpected sign-in response.' };
+      return { ok: false, status: 500, reason: 'other', message: 'OpenSubtitles sent an unexpected sign-in response.' };
     }
     const user = (json?.user && typeof json.user === 'object' ? json.user : null) as Record<string, unknown> | null;
-    const allowed = typeof user?.allowed_downloads === 'number' ? user.allowed_downloads : 20;
-    const userLevel = typeof user?.level === 'string' ? user.level : null;
+    const initial = parseUserQuota(user, 20, now);
     const baseUrl = normalizeApiBaseUrl(typeof json?.base_url === 'string' ? json.base_url : base);
+    let quota = initial;
+    try {
+      const userRes = await f(`${baseUrl}/infos/user`, {
+        method: 'GET',
+        signal: opts.signal,
+        headers: requestHeaders({ apiKey: opts.apiKey, token, userAgent: opts.userAgent }),
+      });
+      if (userRes.ok) {
+        const userBody = (await userRes.json().catch(() => null)) as Record<string, unknown> | null;
+        const u = (userBody?.data && typeof userBody.data === 'object' ? userBody.data : null) as Record<string, unknown> | null;
+        const parsed = parseUserQuota(u, initial.limit, now);
+        quota = {
+          limit: parsed.limit ?? initial.limit,
+          remaining: parsed.remaining ?? initial.remaining,
+          resetAt: parsed.resetAt ?? initial.resetAt,
+          userLevel: parsed.userLevel ?? initial.userLevel,
+        };
+      }
+    } catch {
+      // Best-effort quota fetch: signing in still succeeds with unknown remaining rather than stale anonymous 0.
+    }
     return {
       ok: true,
       token,
       baseUrl,
-      limit: allowed,
-      userLevel,
+      limit: quota.limit,
+      remaining: quota.remaining,
+      resetAt: quota.resetAt,
+      userLevel: quota.userLevel,
       expiresAt: now + 24 * 60 * 60 * 1000,
     };
   } catch (e) {
     const name = e instanceof Error ? e.name : '';
-    if (name === 'AbortError') return { ok: false, status: 'timeout', message: 'Sign-in took too long. Try again.' };
-    return { ok: false, status: 'net', message: "Couldn't reach OpenSubtitles. Check your connection." };
+    if (name === 'AbortError') return { ok: false, status: 'timeout', reason: 'other', message: 'Sign-in took too long. Try again.' };
+    return { ok: false, status: 'net', reason: 'other', message: "Couldn't reach OpenSubtitles. Check your connection." };
   }
 }
 
@@ -434,6 +492,13 @@ interface CacheEntry {
 
 export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleProvider {
   const cache = new Map<string, CacheEntry>();
+  let rateLimitedUntil = 0;
+
+  const recordRateLimit = (res: Response, now: number): void => {
+    const parsedMs = parseRetryAfterMs(res.headers.get('retry-after'), now);
+    const waitMs = parsedMs === null ? DEFAULT_429_COOLDOWN_MS : Math.min(MAX_429_COOLDOWN_MS, Math.max(1_000, parsedMs));
+    rateLimitedUntil = Math.max(rateLimitedUntil, now + waitMs);
+  };
 
   const readCache = (key: string, now: number): SubtitleCandidate[] | null => {
     const hit = cache.get(key);
@@ -485,6 +550,9 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       const cacheKey = `${apiKey.slice(-6)}|${url}`;
       const cached = readCache(cacheKey, now);
       if (cached) return cached;
+      if (now < rateLimitedUntil) {
+        throw new ProviderError('http', 'Too many requests', 429);
+      }
 
       const f = deps.fetchFn ?? fetch;
       let res: Response;
@@ -518,6 +586,7 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       }
 
       if (res.status === 429) {
+        recordRateLimit(res, now);
         throw new ProviderError('http', 'Too many requests', 429);
       }
 
@@ -556,6 +625,9 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       }
       const token = await store.getToken(now);
       const base = normalizeApiBaseUrl(prefs.baseUrl ?? ctx.baseUrl);
+      if (now < rateLimitedUntil) {
+        throw new ProviderError('http', 'Too many requests', 429);
+      }
       const f = deps.fetchFn ?? fetch;
 
       let res: Response;
@@ -597,6 +669,7 @@ export function createOpenSubtitlesProvider(deps: CreateProviderDeps): SubtitleP
       }
 
       if (res.status === 429) {
+        recordRateLimit(res, now);
         throw new ProviderError('http', 'Too many requests', 429);
       }
 

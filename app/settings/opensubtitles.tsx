@@ -84,8 +84,13 @@ export default function OpenSubtitlesSettings() {
     haptic('commit');
     setChecking(true);
     setBanner(null);
-    const existingToken = osPrefs.hasKey && editingKey === false ? await openSubtitlesPrefs.getToken() : null;
-    const res = await probeOpenSubtitlesKey({ apiKey: trimmed, token: existingToken, baseUrl: osPrefs.baseUrl });
+    const isRecheck = osPrefs.hasKey && !editingKey;
+    const existingToken = isRecheck ? await openSubtitlesPrefs.getToken() : null;
+    const res = await probeOpenSubtitlesKey({
+      apiKey: trimmed,
+      token: existingToken,
+      baseUrl: isRecheck ? osPrefs.baseUrl : null,
+    });
     setChecking(false);
     if (!res.ok) {
       haptic('fail');
@@ -97,15 +102,27 @@ export default function OpenSubtitlesSettings() {
       }
       return;
     }
-    const saved = await openSubtitlesPrefs.saveTestedKey(trimmed, {
-      remaining: res.remaining,
-      limit: res.limit,
-      resetAt: res.resetAt,
-    });
-    if (!saved) {
-      haptic('fail');
-      setBanner({ tone: 'danger', title: copy.banners.saveFailedTitle, body: copy.banners.saveFailedBody });
-      return;
+    if (isRecheck) {
+      if (res.tokenExpired) {
+        await openSubtitlesPrefs.markTokenExpired();
+      }
+      openSubtitlesPrefs.recordRecheck({
+        remaining: res.remaining,
+        limit: res.limit,
+        resetAt: res.resetAt,
+      });
+    } else {
+      const saved = await openSubtitlesPrefs.saveTestedKey(trimmed, {
+        remaining: res.remaining,
+        limit: res.limit,
+        resetAt: res.resetAt,
+      });
+      if (!saved) {
+        haptic('fail');
+        setBanner({ tone: 'danger', title: copy.banners.saveFailedTitle, body: copy.banners.saveFailedBody });
+        return;
+      }
+      setAccountMode('anon');
     }
     haptic('done');
     setEditingKey(false);
@@ -143,8 +160,11 @@ export default function OpenSubtitlesSettings() {
     setSigningIn(false);
     if (!res.ok) {
       haptic('fail');
-      if (res.status === 401 || res.status === 403) {
+      if (res.reason === 'key_rejected') {
+        await openSubtitlesPrefs.markRejected(res.message);
         setBanner({ tone: 'danger', title: copy.banners.rejectedTitle, body: copy.banners.rejectedBody });
+      } else if (res.reason === 'credentials' || res.status === 401 || res.status === 403) {
+        setBanner({ tone: 'danger', title: copy.banners.badCredentialsTitle, body: copy.banners.badCredentialsBody });
       } else {
         setBanner({ tone: 'danger', title: copy.banners.offlineTitle, body: copy.banners.offlineBody });
       }
@@ -155,6 +175,8 @@ export default function OpenSubtitlesSettings() {
       expiresAt: res.expiresAt,
       baseUrl: res.baseUrl,
       limit: res.limit,
+      remaining: res.remaining,
+      resetAt: res.resetAt,
       userLevel: res.userLevel,
     });
     if (!stored) {

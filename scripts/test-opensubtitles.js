@@ -236,6 +236,133 @@ function makeMemoryStores() {
   }
   check('HTTP 403 revokes key so it never stays working', rejectedThrown && store.get().keyState === 'rejected');
 
+  console.log('\nGreptile regression checks (PR #493 review fixes)');
+  // 1. P1: signing in after exhausting anonymous quota clears stale 0 and fetches account allowance.
+  const m1 = makeMemoryStores();
+  const s1 = P.createOpenSubtitlesPrefsStore(m1.kv, m1.secrets);
+  await s1.saveTestedKey('key_anon_1', { limit: 5, remaining: 1 });
+  s1.markExhausted(now + 3600_000, now);
+  check('anonymous exhaustion blocks download before login', !M.canDownloadOpenSubtitles(s1.get(), { consentAccepted: true, sourceEnabled: true, now }));
+  const loginRes = await OS.loginOpenSubtitles({
+    apiKey: 'key_anon_1',
+    username: 'alice',
+    password: 'pw',
+    now,
+    fetchFn: async (url) => {
+      if (String(url).endsWith('/login')) {
+        return new Response(
+          JSON.stringify({ token: 'tok20', base_url: 'vip-api.opensubtitles.com', user: { allowed_downloads: 20, level: 'Free' } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (String(url).endsWith('/infos/user')) {
+        return new Response(
+          JSON.stringify({ data: { allowed_downloads: 20, remaining_downloads: 18, reset_time_utc: new Date(now + 7200_000).toISOString(), level: 'Free' } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  check('loginOpenSubtitles fetches /infos/user remaining downloads', loginRes.ok && loginRes.remaining === 18 && loginRes.limit === 20);
+  if (loginRes.ok) {
+    await s1.saveLogin(loginRes.token, {
+      username: 'alice',
+      expiresAt: loginRes.expiresAt,
+      baseUrl: loginRes.baseUrl,
+      limit: loginRes.limit,
+      remaining: loginRes.remaining,
+      resetAt: loginRes.resetAt,
+      userLevel: loginRes.userLevel,
+    });
+  }
+  check('signing in after anonymous exhaustion unblocks downloads with account remaining=18', s1.get().allowance === 'left' && s1.get().remaining === 18 && M.canDownloadOpenSubtitles(s1.get(), { consentAccepted: true, sourceEnabled: true, now }));
+
+  // Also ensure LOGIN_OK without remaining still clears anonymous exhaustion rather than keeping 0.
+  let stNoRem = M.reduceOpenSubtitles(M.INITIAL_OPENSUBTITLES_STATE, { type: 'KEY_CHECK_PASS', limit: 5, remaining: 0, resetAt: now + 3600_000 });
+  stNoRem = M.reduceOpenSubtitles(stNoRem, {
+    type: 'LOGIN_OK',
+    username: 'alice',
+    expiresAt: now + 86_400_000,
+    baseUrl: 'https://api.opensubtitles.com/api/v1',
+    limit: 20,
+    remaining: null,
+    userLevel: 'Free',
+  });
+  check('LOGIN_OK with remaining=null never retains anonymous 0/exhausted', stNoRem.allowance === 'unknown' && stNoRem.remaining === null && M.canDownloadOpenSubtitles(stNoRem, { consentAccepted: true, sourceEnabled: true, now }));
+
+  // 2. P2: replacing a key clears previous login token/account, whereas re-checking keeps valid login & exhausted resetAt.
+  const futureReset = now + 5400_000;
+  s1.markExhausted(futureReset, now);
+  s1.recordRecheck({ limit: null, remaining: null, resetAt: null });
+  check('re-check keeps valid login token and preserves exhausted resetAt', s1.get().tokenState === 'valid' && s1.get().allowance === 'exhausted' && s1.get().resetAt === futureReset && (await s1.getToken(now)) === 'tok20');
+  await s1.saveTestedKey('brand_new_key_999', { limit: 5, remaining: null, resetAt: null });
+  check('replacing key clears old login token, username, baseUrl, and SecretStore token', s1.get().tokenState === 'none' && s1.get().username === null && s1.get().baseUrl === null && (await s1.getToken(now)) === null && !m1.secretData.has(P.OPENSUBTITLES_TOKEN_SECRET));
+
+  // 3. P2: exhausted state with unknown resetAt never refills early on refreshReset.
+  let stUnknownReset = M.reduceOpenSubtitles(M.INITIAL_OPENSUBTITLES_STATE, { type: 'KEY_CHECK_PASS', limit: 5, remaining: 1 });
+  stUnknownReset = { ...stUnknownReset, allowance: 'exhausted', remaining: 0, resetAt: null };
+  stUnknownReset = M.reduceOpenSubtitles(stUnknownReset, { type: 'QUOTA_RESET_ELAPSED', now: now + 999_999_999 });
+  check('exhausted quota with resetAt=null never refills early on QUOTA_RESET_ELAPSED', stUnknownReset.allowance === 'exhausted' && stUnknownReset.remaining === 0);
+
+  // 4. P2: HTTP 429 Retry-After enforces shared cooldown across search and download.
+  let rlClock = now;
+  let rlHits = 0;
+  await s1.saveTestedKey('rl_key_1', { limit: 5, remaining: 5 });
+  const rlProv = OS.createOpenSubtitlesProvider({
+    getStore: () => s1,
+    hasConsent: () => true,
+    isSourceEnabled: () => true,
+    now: () => rlClock,
+    fetchFn: async () => {
+      rlHits++;
+      if (rlHits === 1) return new Response('Slow down', { status: 429, headers: { 'Retry-After': '30' } });
+      return new Response(JSON.stringify(osJson), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  let got429 = false;
+  try {
+    await rlProv.search(movieQ, { baseUrl: OS.OPENSUBTITLES_DEFAULT_BASE_URL, signal: new AbortController().signal });
+  } catch (e) {
+    got429 = e.status === 429;
+  }
+  const qOther = Search.buildQuery({ fileName: 'Arrival.2016.1080p.mkv', videoBytes: 3_000_000, hash: '1111222233334444' }, ['en']);
+  let blockedSearch = false;
+  let blockedDl = false;
+  try {
+    await rlProv.search(qOther, { baseUrl: OS.OPENSUBTITLES_DEFAULT_BASE_URL, signal: new AbortController().signal });
+  } catch (e) {
+    blockedSearch = e.status === 429;
+  }
+  try {
+    await rlProv.download(hits[0], { baseUrl: OS.OPENSUBTITLES_DEFAULT_BASE_URL, signal: new AbortController().signal });
+  } catch (e) {
+    blockedDl = e.status === 429;
+  }
+  check('429 Retry-After=30 blocks follow-up search & download with 0 HTTP calls during cooldown', got429 && blockedSearch && blockedDl && rlHits === 1);
+  rlClock += 30_001;
+  const afterCooldown = await rlProv.search(qOther, { baseUrl: OS.OPENSUBTITLES_DEFAULT_BASE_URL, signal: new AbortController().signal });
+  check('requests resume cleanly once Retry-After cooldown expires', afterCooldown.length === 2 && rlHits === 2);
+
+  // 5. P2: wrong password on /login reports credentials error, not rejected API key.
+  const badPw = await OS.loginOpenSubtitles({
+    apiKey: 'good_key',
+    username: 'alice',
+    password: 'wrong',
+    fetchFn: async (url) => {
+      if (String(url).endsWith('/login')) return new Response('Unauthorized', { status: 401 });
+      if (String(url).endsWith('/infos/formats')) return new Response('{"data":{}}', { status: 200 });
+      return new Response('{}', { status: 404 });
+    },
+  });
+  const badKey = await OS.loginOpenSubtitles({
+    apiKey: 'revoked_key',
+    username: 'alice',
+    password: 'pw',
+    fetchFn: async () => new Response('Forbidden', { status: 403 }),
+  });
+  check('wrong password reports reason=credentials while revoked key reports reason=key_rejected', !badPw.ok && badPw.reason === 'credentials' && !badKey.ok && badKey.reason === 'key_rejected');
+
   console.log(failed === 0 ? '\nopensubtitles: all checks passed' : `\nopensubtitles: ${failed} check(s) failed`);
   process.exit(failed === 0 ? 0 : 1);
 })();

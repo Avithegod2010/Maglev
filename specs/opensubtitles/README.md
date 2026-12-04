@@ -38,3 +38,14 @@ stateDiagram-v2
 | `RejectedWorking.cfg` | Keeps `working` status after `401`/`403` | `RejectedNotWorking` |
 | `HashOnTyped.cfg` | Sends `moviehash` for typed or unfinished files | `NoHashOnTypedOrIncomplete` |
 | `NoConsentGate.cfg` | Sends OpenSubtitles requests without consent or working key | `NoRequestWithoutKeyAndConsent` |
+
+## Action to code map
+
+| Model action | Code in `opensubtitlesMachine.ts` / `opensubtitlesPrefs.ts` |
+|---|---|
+| `StartKeyCheck` / `KeyCheckPass` | `KEY_CHECK_START` / `KEY_CHECK_PASS` via `saveTestedKey` (clears old login & quota) |
+| `RecheckWorkingKey` | `KEY_RECHECK_PASS` via `recordRecheck` (keeps valid login & exhausted `resetAt`) |
+| `KeyCheckReject` / `KeyRevokedAtRuntime` | `KEY_CHECK_REJECT` / `KEY_REVOKED_AT_RUNTIME` via `markRejected` |
+| `Login` / `TokenExpire` / `Logout` | `LOGIN_OK` (uses account allowance, never anonymous 0) / `TOKEN_EXPIRED` / `LOGOUT` |
+| `SearchCompleteHash` / `SearchByName` | `canSearchOpenSubtitles` + `sanitizeQueryHash` |
+| `DownloadOk` / `DownloadQuota406` / `QuotaReset` | `canDownloadOpenSubtitles` / `QUOTA_EXHAUSTED` / `QUOTA_RESET_ELAPSED` (requires known `resetAt`) |
