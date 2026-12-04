@@ -40,8 +40,9 @@ use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settin
 use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
-    classify_files, folder_scannable, health_change, refresh_mtimes, rollup, scan_owns, settle_recheck,
-    snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk, SnapshotStep,
+    classify_files, folder_scannable, health_change, lost_while_closed, refresh_mtimes, rollup, scan_owns,
+    settle_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
+    SnapshotStep, StartFile,
 };
 use crate::meta::{write_atomic, MetaStore, PendingAdd, TorrentMeta};
 use crate::priority::{
@@ -50,7 +51,7 @@ use crate::priority::{
 };
 use crate::scheduler::{
     accumulate_seed_ms, carry_resolving_since, derive_state, finished_is_real, is_health_tag, is_waiting_for_peers,
-    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
+    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
     HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE, PAUSED_BY_SEED_LIMIT, PAUSED_BY_USER,
 };
 use crate::readiness::{file_readiness, have_piece, torrent_bytes, FileBytes};
@@ -68,7 +69,7 @@ use crate::trackers::{
     TrackerStore, validate_tracker_url,
 };
 use crate::types::{
-    can_open_for_write, pick_writable_folder, subfolder_for, AddOptions, Detail, ErrorInfo, FileDetail, FileEntry, Metadata, PeerDetail,
+    can_open_for_write, choose_torrent_dir, foreign_file_in, subfolder_for, AddOptions, Detail, ErrorInfo, FileDetail, FileEntry, Metadata, PeerDetail,
     Snapshot, TrackerDetail,
 };
 
@@ -359,10 +360,24 @@ struct Resolved {
     torrent_bytes: Bytes,
 }
 
+/// What `add_resolved` did with a resolved torrent.
+#[derive(Debug, PartialEq)]
+enum AddOutcome {
+    /// In the session. The type folder it was sorted into, and whether sorting fell back to the root.
+    Added { sorted_into: Option<String>, sort_fallback: bool },
+    /// Held for the user's folder choice (`hold_for_choice`): an earlier install's files are in its folder,
+    /// and nothing was added to the session.
+    Held,
+}
+
 #[derive(Serialize)]
 pub struct AddResult {
     pub id: String,
     pub info_hash: String,
+    /// `files_foreign` when the torrent's folder holds its files from an earlier install: it waits for the
+    /// user's folder choice and nothing was added to the session. Missing otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_choice: Option<String>,
 }
 
 /// Answer of `nativeAddTrackers`.
@@ -437,6 +452,8 @@ type BlocklistCountEntry = (String, u64, Option<SystemTime>, Option<usize>);
 
 pub struct MaglevEngine {
     runtime: Mutex<Option<Runtime>>,
+    /// Where the session, the meta file and held `.torrent` files live.
+    session_dir: PathBuf,
     handle: Handle,
     session: Arc<Session>,
     api: Api,
@@ -553,7 +570,7 @@ fn join_warnings(existing: Option<String>, new: String) -> String {
     }
 }
 
-fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool) -> SessionOptions {
+fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, hold: &HashSet<Id20>) -> SessionOptions {
     // Network off: no DHT, no listening socket, no UPnP, no local discovery, no trackers. The
     // torrents are all held by the VPN rule; the session only exists so the list, settings and files keep working.
     let dht = if cfg.enable_dht && !network_off {
@@ -616,8 +633,115 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool) -> S
         disable_local_service_discovery: !cfg.enable_lsd || network_off,
         ipv4_only: true,
         blocklist_url,
+        hold_on_restore: hold.clone(),
         ..Default::default()
     }
+}
+
+/// Where a torrent held for the user's folder choice keeps its `.torrent` until it is added.
+fn held_torrent_path(session_dir: &Path, id: &str) -> PathBuf {
+    session_dir.join("held").join(format!("{id}.torrent"))
+}
+
+/// The persisted torrents whose files with verified pieces are gone from disk, with those file indices.
+/// Read from librqbit's own files (`session.json`, `<hash>.torrent`, `<hash>.bitv`) before the session
+/// starts, because starting it opens every included file and would make the deleted ones again, empty,
+/// and the torrent would start over from zero. Only torrents with verified data are looked at, and a
+/// folder that can't be read (an unmounted card) is skipped: "can't look" never reads as deleted.
+fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, Id20, Vec<u32>)> {
+    let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
+    let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
+    let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
+    let mut out = Vec::new();
+    for st in torrents.values() {
+        let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
+        let Ok(hash) = Id20::from_str(&id) else { continue };
+        let Some(m) = meta.get(&id) else { continue };
+        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING);
+        if m.max_progress_bytes == 0 && !known_missing {
+            continue;
+        }
+        let Some(folder) = st.get("output_folder").and_then(|v| v.as_str()).map(PathBuf::from) else { continue };
+        if !folder_scannable(&folder) {
+            continue;
+        }
+        let only: Option<Vec<usize>> = st.get("only_files").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { continue };
+        let bitfield = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
+        let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { continue };
+        let Ok(info) = t.info.data.validate() else { continue };
+        let files: Vec<StartFile> = info
+            .iter_file_details_ext()
+            .enumerate()
+            .filter(|(i, fd)| {
+                !fd.details.attrs().padding && fd.details.len > 0 && only.as_ref().is_none_or(|o| o.contains(i))
+            })
+            .map(|(i, fd)| StartFile {
+                index: i as u32,
+                pieces: fd.pieces.clone(),
+                on_disk: stat_path(&folder.join(fd.details.filename.to_pathbuf())),
+            })
+            .collect();
+        let mut lost = lost_while_closed(&files, &bitfield);
+        // Files an earlier run already found gone had their pieces cleared by that run's check, so the
+        // bitfield no longer shows them; they are still gone until the user chooses.
+        if known_missing {
+            for i in &m.lost_files {
+                let absent = files.iter().any(|f| f.index == *i && f.on_disk == OnDisk::Absent);
+                if absent && !lost.contains(i) {
+                    lost.push(*i);
+                }
+            }
+        }
+        if !lost.is_empty() {
+            lost.sort_unstable();
+            out.push((id, hash, lost));
+        }
+    }
+    out
+}
+
+/// The folder the user picked, as an absolute path.
+fn picked_dir(dir: &str) -> Result<PathBuf, EngineError> {
+    let d = dir.trim();
+    let p = PathBuf::from(d);
+    if d.is_empty() || !p.is_absolute() {
+        return Err(EngineError::new(ErrorCode::InvalidArgument, "Pick a folder"));
+    }
+    Ok(p)
+}
+
+/// The answer when the folder the user picked holds the torrent's files from an earlier install.
+fn foreign_folder_error() -> EngineError {
+    EngineError::new(
+        ErrorCode::Permission,
+        "Files from an earlier install are in that folder. Maglev can't write to them.",
+    )
+}
+
+/// `(name, file count, relative paths of the included non-padding files)` of a `.torrent`.
+fn torrent_files(bytes: &[u8], only: Option<&[u32]>) -> Result<(String, usize, Vec<String>), EngineError> {
+    let bad = || EngineError::internal("This torrent's info couldn't be read. Remove it and add it again.");
+    let t = librqbit::torrent_from_bytes(bytes).map_err(|_| bad())?;
+    let info = t.info.data.validate().map_err(|_| bad())?;
+    let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
+    let mut count = 0usize;
+    let mut rel = Vec::new();
+    for (i, d) in info.iter_file_details().enumerate() {
+        count += 1;
+        if d.attrs().padding {
+            continue;
+        }
+        if only.is_none_or(|o| o.contains(&(i as u32))) {
+            rel.push(d.filename.to_string());
+        }
+    }
+    Ok((name, count, rel))
+}
+
+/// The old folder a "Pick a folder" answer left behind, while it is still there.
+fn old_folder_of(m: &TorrentMeta) -> Option<String> {
+    m.old_folder.clone().filter(|f| Path::new(f).is_dir())
 }
 
 impl MaglevEngine {
@@ -662,6 +786,26 @@ impl MaglevEngine {
             }
         };
         meta.data.config = Some(cfg.clone());
+        // Files deleted while Maglev was closed: the torrent stops in Needs your choice, and librqbit is told
+        // not to make the files again when it restores the session.
+        let mut hold: HashSet<Id20> = HashSet::new();
+        let lost = lost_while_closed_all(&session_dir, &meta);
+        for (id, hash, files) in &lost {
+            hold.insert(*hash);
+            meta.update(id, |m| {
+                m.health = Some(HEALTH_FILES_MISSING.to_string());
+                m.lost_files = files.clone();
+                if m.paused_by.is_none() {
+                    m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
+                }
+                m.queued = false;
+            });
+        }
+        if !lost.is_empty() {
+            if let Err(e) = meta.save() {
+                warn!("could not save maglev meta: {e}");
+            }
+        }
         // Nothing runs until Kotlin's first governance pass has released this hold.
         let mut blocked = meta.data.blocked.clone();
         if !blocked.iter().any(|r| r == STARTUP_HOLD) {
@@ -687,7 +831,7 @@ impl MaglevEngine {
 
         let first = runtime.block_on(Session::new_with_opts(
             default_dir.clone(),
-            build_options(&cfg, &session_dir, network_off),
+            build_options(&cfg, &session_dir, network_off, &hold),
         ));
         let session = match first {
             Ok(s) => s,
@@ -700,7 +844,7 @@ impl MaglevEngine {
                     let retry_cfg = free_port_config(&cfg);
                     match runtime.block_on(Session::new_with_opts(
                         default_dir.clone(),
-                        build_options(&retry_cfg, &session_dir, network_off),
+                        build_options(&retry_cfg, &session_dir, network_off, &hold),
                     )) {
                         Ok(s) => {
                             warn!(
@@ -759,6 +903,7 @@ impl MaglevEngine {
 
         let engine = Arc::new(MaglevEngine {
             runtime: Mutex::new(Some(runtime)),
+            session_dir: session_dir.clone(),
             handle,
             api: Api::new(session.clone(), None),
             session,
@@ -954,6 +1099,7 @@ impl MaglevEngine {
             up_limit_bps,
             move_progress: moving.map(|e| e.progress.fraction()),
             health: m.health.clone(),
+            old_folder: old_folder_of(m),
             included_bytes: if exact.is_some() { total_bytes } else { included_bytes(h) },
             main_file: main_file(h),
             resolving_secs: None,
@@ -1010,6 +1156,7 @@ impl MaglevEngine {
             up_limit_bps,
             move_progress: Some(e.progress.fraction()),
             health: m.health.clone(),
+            old_folder: old_folder_of(m),
             included_bytes: e.total_bytes,
             main_file: None,
             resolving_secs: None,
@@ -1046,7 +1193,7 @@ impl MaglevEngine {
             paused_by,
             finished: false,
             progress_bytes: 0,
-            total_bytes: 0,
+            total_bytes: p.total_bytes,
             held_bytes: 0,
             uploaded_bytes: 0,
             down_bps: 0,
@@ -1069,6 +1216,7 @@ impl MaglevEngine {
             up_limit_bps,
             move_progress: None,
             health: m.health.clone(),
+            old_folder: old_folder_of(m),
             included_bytes: 0,
             main_file: None,
             resolving_secs: resolving,
@@ -1507,7 +1655,8 @@ impl MaglevEngine {
         }
     }
 
-    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<(Option<String>, bool), EngineError> {
+    /// Adds a resolved torrent to the session, or holds it for the user's folder choice (see `hold_for_choice`).
+    async fn add_resolved(&self, r: &Resolved, opts: &AddOptions) -> Result<AddOutcome, EngineError> {
         // Per-file choices replace `only_files` when both are given.
         let planned: Option<PriorityPlan> = match &opts.file_priorities {
             Some(entries) => {
@@ -1524,7 +1673,8 @@ impl MaglevEngine {
                 .map(|v| v.iter().map(|i| *i as usize).collect()),
         };
         let sort_cfg = self.config.lock().sort_by_type.clone();
-        let should_sort = opts.sort.unwrap_or(sort_cfg.enabled);
+        // A folder the user picked for a held torrent is used as it is: no type folder, no `<name>` subfolder.
+        let should_sort = !opts.folder_exact && opts.sort.unwrap_or(sort_cfg.enabled);
         // Names frozen at Add win over the current config, so a rename in between changes nothing.
         let sort_folders = opts.sort_folders.clone().unwrap_or_else(|| sort_cfg.folders.clone());
         let explicit_root = opts.output_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
@@ -1559,21 +1709,29 @@ impl MaglevEngine {
         } else {
             (explicit_root.map(PathBuf::from), None, false)
         };
-        let output_folder = base_dir.map(|base| {
-            let (dir, name) = match subfolder_for(&r.name, r.file_count) {
-                Some(s) => (base.join(&s), s),
-                None => (base.clone(), r.name.trim().to_string()),
-            };
-            // Files left by an earlier install belong to another UID (Android 11+) and cannot be
-            // opened for writing. Download into a free "<name> (n)" folder instead of failing.
-            let rel: Vec<String> = r.files.iter().map(|f| f.path.clone()).collect();
-            let dir = if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-                dir
-            } else {
-                pick_writable_folder(&dir, &base, &name, &rel, &can_open_for_write)
-            };
-            dir.to_string_lossy().into_owned()
-        });
+        let output_folder = match base_dir {
+            Some(base) => {
+                let dir = match subfolder_for(&r.name, r.file_count) {
+                    Some(s) if !opts.folder_exact => base.join(s),
+                    _ => base,
+                };
+                // Files left by an earlier install belong to another UID (Android 11+) and can't be opened
+                // for writing. The torrent waits for the user's choice; it never moves to another folder or
+                // starts over on its own. Skipped files are never opened, so they don't count.
+                let rel: Vec<String> = r
+                    .files
+                    .iter()
+                    .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
+                    .map(|f| f.path.clone())
+                    .collect();
+                if foreign_file_in(&dir, &rel, &can_open_for_write) {
+                    self.hold_for_choice(r, opts, &dir)?;
+                    return Ok(AddOutcome::Held);
+                }
+                Some(dir.to_string_lossy().into_owned())
+            }
+            None => None,
+        };
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -1604,7 +1762,7 @@ impl MaglevEngine {
                 }
                 // Covers limits given with the add and limits stored while a magnet was still resolving.
                 self.apply_saved_limits(&r.info_hash, &handle);
-                Ok((sorted_into, sort_fallback))
+                Ok(AddOutcome::Added { sorted_into, sort_fallback })
             }
             Ok(AddTorrentResponse::AlreadyManaged(_, _)) => {
                 Err(EngineError::duplicate(r.info_hash.clone()))
@@ -1614,6 +1772,53 @@ impl MaglevEngine {
             }
             Err(e) => Err(classify_add_error(&format!("{e:#}"))),
         }
+    }
+
+    /// Keeps a torrent out of the session until the user chooses a folder, because `dir` holds its files
+    /// from an earlier install. Its `.torrent` is saved under `<sessionDir>/held/` and its record becomes a
+    /// pending entry tagged `files_foreign`, stopped. Nothing in `dir` is opened, created or moved.
+    /// Lock order: the meta lock only, released before `save_meta` writes the file.
+    fn hold_for_choice(&self, r: &Resolved, opts: &AddOptions, dir: &Path) -> Result<(), EngineError> {
+        let id = r.info_hash.to_ascii_lowercase();
+        let path = held_torrent_path(&self.session_dir, &id);
+        write_atomic(&path, &r.torrent_bytes)
+            .map_err(|_| EngineError::internal("Maglev couldn't save this torrent. Try again."))?;
+        let pending = PendingAdd {
+            source: path.to_string_lossy().into_owned(),
+            name: Some(r.name.clone()),
+            only_files: opts.only_files.clone(),
+            output_folder: Some(dir.to_string_lossy().into_owned()),
+            sequential: opts.sequential,
+            file_priorities: opts.file_priorities.clone(),
+            error: None,
+            // The folder is already decided (type folder included); sorting again would change it.
+            sort: Some(false),
+            category: None,
+            sort_folders: None,
+            folder_exact: true,
+            total_bytes: r.total_bytes,
+        };
+        {
+            let mut meta = self.meta.lock();
+            if !meta.contains(&id) {
+                meta.insert(&id, TorrentMeta { added_at: now_secs(), timing: Timing::new(), ..Default::default() });
+            }
+            meta.update(&id, |m| {
+                m.pending = Some(pending);
+                m.health = Some(HEALTH_FILES_FOREIGN.to_string());
+                m.paused_by = Some(HEALTH_FILES_FOREIGN.to_string());
+                m.queued = false;
+                m.resolving_since_ms = None;
+            });
+        }
+        if opts.down_limit_bps.is_some() || opts.up_limit_bps.is_some() {
+            self.remember_limits(
+                &id,
+                TorrentLimits::new(opts.down_limit_bps.unwrap_or(0), opts.up_limit_bps.unwrap_or(0)),
+            );
+        }
+        self.save_meta();
+        Ok(())
     }
 
     pub(crate) fn is_known(&self, id: &str, hash: Id20) -> bool {
@@ -1696,6 +1901,8 @@ impl MaglevEngine {
                     category: opts.category.clone(),
                     sort_folders: (opts.sort == Some(true))
                         .then(|| self.config.lock().sort_by_type.folders.clone()),
+                    folder_exact: false,
+                    total_bytes: 0,
                 };
                 self.meta.lock().insert(&id, initial_meta(Some(pending.clone())));
                 self.save_meta();
@@ -1712,6 +1919,7 @@ impl MaglevEngine {
                 Ok(AddResult {
                     info_hash: id.clone(),
                     id,
+                    needs_choice: None,
                 })
             }
             Source::Url(_) | Source::File(_) => {
@@ -1733,24 +1941,27 @@ impl MaglevEngine {
                 let added = self
                     .run(Duration::from_secs(60), self.add_resolved(&resolved, &opts))
                     .and_then(|r| r);
-                match added {
-                    Ok((sorted_into, sort_fallback)) => {
+                let held = match added {
+                    Ok(AddOutcome::Added { sorted_into, sort_fallback }) => {
                         self.meta.lock().update(&id, |m| {
                             m.sorted_into = sorted_into;
                             m.sort_fallback = sort_fallback;
                         });
                         self.save_meta();
+                        false
                     }
+                    Ok(AddOutcome::Held) => true,
                     Err(e) => {
                         self.meta.lock().remove(&id);
                         self.save_meta();
                         return Err(e);
                     }
-                }
+                };
                 let _ = self.run(OP_TIMEOUT, self.tick_soon());
                 Ok(AddResult {
                     info_hash: id.clone(),
                     id,
+                    needs_choice: held.then(|| HEALTH_FILES_FOREIGN.to_string()),
                 })
             }
         }
@@ -1766,7 +1977,7 @@ impl MaglevEngine {
     }
 
     async fn run_pending(self: Arc<Self>, id: String, pending: PendingAdd) {
-        let outcome: Result<(Option<String>, bool), EngineError> = async {
+        let outcome: Result<AddOutcome, EngineError> = async {
             let src = parse_source(&pending.source)?;
             // Counts the peers the DHT returns, so the pending row can say how many it has found.
             // Dropped when the lookup ends or the task is aborted. Keyed by the pending id (the normalised hex
@@ -1789,6 +2000,7 @@ impl MaglevEngine {
                 sort: pending.sort,
                 category: pending.category.clone(),
                 sort_folders: pending.sort_folders.clone(),
+                folder_exact: pending.folder_exact,
             };
             self.add_resolved(&resolved, &opts).await
         }
@@ -1796,7 +2008,9 @@ impl MaglevEngine {
         {
             let mut meta = self.meta.lock();
             match outcome {
-                Ok((sorted_into, sort_fallback)) => {
+                // Held for the user's folder choice: `hold_for_choice` already wrote the record.
+                Ok(AddOutcome::Held) => {}
+                Ok(AddOutcome::Added { sorted_into, sort_fallback }) => {
                     meta.update(&id, |m| {
                         m.pending = None;
                         m.resolving_since_ms = None;
@@ -1804,6 +2018,11 @@ impl MaglevEngine {
                         m.sorted_into = sorted_into;
                         m.sort_fallback = sort_fallback;
                     });
+                    // A torrent that was held is in the session now; its saved copy is no longer needed.
+                    let held = held_torrent_path(&self.session_dir, &id);
+                    if Path::new(&pending.source) == held.as_path() {
+                        let _ = std::fs::remove_file(&held);
+                    }
                 }
                 Err(e) if e.code == ErrorCode::Duplicate => {
                     meta.update(&id, |m| {
@@ -1846,6 +2065,16 @@ impl MaglevEngine {
                     m.pending = None;
                     m.resolving_since_ms = None;
                 });
+                continue;
+            }
+            // Held for the user's folder choice: it waits, untouched, until the user answers.
+            let held = self
+                .meta
+                .lock()
+                .get(&id)
+                .map(|m| m.health.as_deref() == Some(HEALTH_FILES_FOREIGN))
+                .unwrap_or(false);
+            if held {
                 continue;
             }
             p.error = None;
@@ -1956,6 +2185,12 @@ impl MaglevEngine {
                     "Files were changed after downloading. Recheck them first.",
                 ))
             }
+            Some(HEALTH_FILES_FOREIGN) => {
+                return Err(EngineError::new(
+                    ErrorCode::Unsupported,
+                    "Files from an earlier install are in this folder. Choose a folder first.",
+                ))
+            }
             Some(HEALTH_STORAGE_UNAVAILABLE) => {
                 return Err(EngineError::new(
                     ErrorCode::Unsupported,
@@ -1971,8 +2206,9 @@ impl MaglevEngine {
         }
         if let Some(hh) = &h {
             if let Some(err) = self.files_missing(&id, hh) {
+                // Needs your choice: stopped, nothing made again, until the user picks what to do.
                 self.meta.lock().update(&id, |m| {
-                    m.last_error = Some(err.clone());
+                    m.health = Some(HEALTH_FILES_MISSING.to_string());
                     m.queued = false;
                 });
                 self.save_meta();
@@ -2187,6 +2423,7 @@ impl MaglevEngine {
             })??;
         }
         let in_meta = self.meta.lock().remove(&id).is_some();
+        let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_priorities(&id);
         self.forget_limits(&id);
         self.forget_trackers(&id);
@@ -3238,7 +3475,8 @@ impl MaglevEngine {
             .get(id)
             .map(|m| m.max_progress_bytes > 0)
             .unwrap_or(false);
-        if !had_progress {
+        let lost = self.lost_files(id);
+        if !had_progress && lost.is_empty() {
             return None;
         }
         let only = h.only_files();
@@ -3252,7 +3490,9 @@ impl MaglevEngine {
                     !fi.attrs.padding
                         && fi.len > 0
                         && only.as_ref().map(|o| o.contains(&i)).unwrap_or(true)
-                        && (progress.is_empty() || progress.get(i).copied().unwrap_or(0) > 0)
+                        && (progress.is_empty()
+                            || progress.get(i).copied().unwrap_or(0) > 0
+                            || lost.contains(&(i as u32)))
                         && !folder.join(&fi.relative_filename).exists()
                 })
             })
@@ -3355,10 +3595,11 @@ impl MaglevEngine {
                     if stale {
                         return;
                     }
-                    if let Some(err) = self.files_missing(&id, h) {
+                    // Files gone: Needs your choice, never a silent restart that makes them again.
+                    if self.files_missing(&id, h).is_some() {
                         self.meta.lock().update(&id, |m| {
                             if m.user_gen == expected {
-                                m.last_error = Some(err);
+                                m.health = Some(HEALTH_FILES_MISSING.to_string());
                                 m.queued = false;
                             }
                         });
@@ -3670,13 +3911,19 @@ impl MaglevEngine {
             .get(id)
             .map(|m| m.max_progress_bytes > 0)
             .unwrap_or(false);
-        if !had_progress && stats.progress_bytes == 0 {
+        // Files found gone when the engine started have no verified bytes left in librqbit's count, but
+        // they did have data: they stay missing until the user chooses.
+        let lost = self.lost_files(id);
+        if !had_progress && stats.progress_bytes == 0 && lost.is_empty() {
             return None;
         }
         if !folder_scannable(h.output_folder()) {
             return None;
         }
-        let probes = self.probe_files(h, stats);
+        let mut probes = self.probe_files(h, stats);
+        for p in probes.iter_mut().filter(|p| lost.contains(&p.index)) {
+            p.had_data = true;
+        }
         let mut snapshot = self.filehealth.lock().get(id).map(|s| s.by_index());
         // Only a size change counts as changed. A file that kept its size but got a new
         // modified time (media scanner, file manager, player) gets its stamp refreshed in this pass.
@@ -3761,10 +4008,23 @@ impl MaglevEngine {
     }
 
     fn set_meta_health(&self, id: &str, tag: Option<&str>) {
+        self.meta.lock().update(id, |m| {
+            m.health = tag.map(str::to_string);
+            if tag != Some(HEALTH_FILES_MISSING) {
+                m.lost_files.clear();
+            }
+        });
+        self.save_meta();
+    }
+
+    /// The files found gone at engine start, while the torrent still waits for the user's choice.
+    fn lost_files(&self, id: &str) -> Vec<u32> {
         self.meta
             .lock()
-            .update(id, |m| m.health = tag.map(str::to_string));
-        self.save_meta();
+            .get(id)
+            .filter(|m| m.health.as_deref() == Some(HEALTH_FILES_MISSING))
+            .map(|m| m.lost_files.clone())
+            .unwrap_or_default()
     }
 
     /// `scan_file_health()`: looks at the files of every torrent and sets or clears
@@ -4100,17 +4360,20 @@ impl MaglevEngine {
         })
     }
 
-    /// `nativeResolveFiles`: what the user chose for files that went missing or changed.
-    /// `stop`, `again`, `folder` (for missing files) and `recheck` (for changed files).
+    /// `nativeResolveFiles`: what the user chose for files that went missing or changed, and the
+    /// Needs your choice answers. `stop`, `again` (Use same folder), `folder` (Pick a folder) and
+    /// `recheck` (for changed files). A torrent held before it was added takes only `folder`.
     pub fn resolve_files(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         action: &str,
         indices_json: &str,
         dir: &str,
     ) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        let h = self.find(hash).ok_or_else(EngineError::not_found)?;
+        let Some(h) = self.find(hash) else {
+            return self.resolve_held(&id, action, dir);
+        };
         let busy = |why: &str| EngineError::new(ErrorCode::InvalidState, why);
         if self.moves.lock().contains_key(&id) {
             return Err(busy("This torrent is moving. Wait for the move to finish."));
@@ -4155,44 +4418,55 @@ impl MaglevEngine {
                 self.set_meta_health(&id, None);
             }
             "folder" => {
-                let dir = dir.trim();
-                let dir_path = PathBuf::from(dir);
-                if dir.is_empty() || !dir_path.is_absolute() {
-                    return Err(EngineError::new(ErrorCode::InvalidArgument, "Pick a folder"));
-                }
-                let stats = h.stats();
-                let (_, states) = self
-                    .judge_files(&id, &h, &stats)
-                    .ok_or_else(|| busy("Wait until the torrent has been checked."))?;
-                let missing: Vec<usize> = states
-                    .iter()
-                    .filter(|(_, s)| *s == FileState::Missing)
-                    .map(|(i, _)| *i as usize)
-                    .collect();
-                if !missing.is_empty() {
-                    let all_there = h
-                        .with_metadata(|md| {
-                            missing.iter().all(|i| {
-                                md.file_infos.get(*i).map_or(false, |fi| {
-                                    matches!(
-                                        stat_path(&dir_path.join(&fi.relative_filename)),
-                                        OnDisk::Present(_)
-                                    )
-                                })
-                            })
-                        })
-                        .unwrap_or(false);
-                    if !all_there {
+                self.refuse_folder_change_if_debrid_owns(&id)?;
+                let picked = picked_dir(dir)?;
+                let current = h.output_folder().to_path_buf();
+                let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+                let (file_count, rel) = h
+                    .with_metadata(|md| {
+                        let rel: Vec<String> = md
+                            .file_infos
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, fi)| !fi.attrs.padding && only.as_ref().is_none_or(|o| o.contains(i)))
+                            .map(|(_, fi)| fi.relative_filename.to_string_lossy().into_owned())
+                            .collect();
+                        (md.file_infos.len(), rel)
+                    })
+                    .map_err(|_| busy("Wait until the torrent has been checked."))?;
+                let name = h.name().unwrap_or_default();
+                let target = choose_torrent_dir(&picked, &name, file_count, &rel, &|p| p.exists());
+                if target == current {
+                    // The same folder helps only once the files are back; otherwise the choice stays open.
+                    let stats = h.stats();
+                    let still_gone = self
+                        .judge_files(&id, &h, &stats)
+                        .map(|(_, states)| states.iter().any(|(_, s)| *s == FileState::Missing))
+                        .unwrap_or(true);
+                    if still_gone {
                         return Err(EngineError::new(
                             ErrorCode::FilesMissing,
-                            "Those files aren't in that folder.",
+                            "Those files still aren't in that folder.",
                         ));
                     }
-                    // Same as Move without copying: add the torrent back at the new folder and check it.
+                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+                } else {
+                    // Checked like an add: never write into an earlier install's files or a folder Maglev
+                    // can't write, so the torrent is never left without a folder.
+                    if foreign_file_in(&target, &rel, &can_open_for_write) {
+                        return Err(foreign_folder_error());
+                    }
+                    probe_writable(&target).map_err(|_| {
+                        EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one.")
+                    })?;
+                    // Same as Move without copying: add the torrent back at the new folder and check it, so
+                    // pieces already there are kept. The old files stay where they are.
                     self.run(
                         DELETE_TIMEOUT,
-                        self.recheck_async(&id, hash, &h, Some(dir_path.to_string_lossy().into_owned())),
+                        self.recheck_async(&id, hash, &h, Some(target.to_string_lossy().into_owned())),
                     )??;
+                    let old = current.to_string_lossy().into_owned();
+                    self.meta.lock().update(&id, |m| m.old_folder = Some(old));
                 }
                 self.set_meta_health(&id, None);
             }
@@ -4208,6 +4482,81 @@ impl MaglevEngine {
             }
         }
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        Ok(())
+    }
+
+    /// Pick a folder for a torrent held before it was added (`files_foreign`). The chosen folder is
+    /// checked like an add: the same folder again, or an earlier install's files there, keep it held and
+    /// answer `PERMISSION`, so the dialog can come back. Otherwise the torrent is added there and checked;
+    /// the earlier install's files stay where they are.
+    ///
+    /// Lock order: the debrid store is asked first with no engine lock held; the meta lock is taken twice,
+    /// briefly, and never across disk work. The second section re-checks that the torrent is still held with
+    /// the same `.torrent` before it switches it, so two answers at once can't both add it.
+    fn resolve_held(self: &Arc<Self>, id: &str, action: &str, dir: &str) -> Result<(), EngineError> {
+        self.refuse_folder_change_if_debrid_owns(id)?;
+        let pending = {
+            let meta = self.meta.lock();
+            let m = meta.get(id).ok_or_else(EngineError::not_found)?;
+            if m.health.as_deref() != Some(HEALTH_FILES_FOREIGN) {
+                return Err(EngineError::not_found());
+            }
+            m.pending.clone().ok_or_else(EngineError::not_found)?
+        };
+        if action != "folder" {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Pick a folder for this torrent first."));
+        }
+        let picked = picked_dir(dir)?;
+        let bytes = std::fs::read(&pending.source)
+            .map_err(|_| EngineError::internal("This torrent's info is gone. Remove it and add it again."))?;
+        let (name, file_count, rel) = torrent_files(&bytes, pending.only_files.as_deref())?;
+        let target = choose_torrent_dir(&picked, &name, file_count, &rel, &|p| p.exists());
+        let old = pending.output_folder.clone().unwrap_or_default();
+        if target.as_path() == Path::new(&old) || foreign_file_in(&target, &rel, &can_open_for_write) {
+            return Err(foreign_folder_error());
+        }
+        probe_writable(&target)
+            .map_err(|_| EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."))?;
+        let source = pending.source.clone();
+        let mut next = pending;
+        next.output_folder = Some(target.to_string_lossy().into_owned());
+        next.folder_exact = true;
+        next.error = None;
+        let mut switched = false;
+        self.meta.lock().update(id, |m| {
+            let still_held = m.health.as_deref() == Some(HEALTH_FILES_FOREIGN)
+                && m.pending.as_ref().is_some_and(|p| p.source == source);
+            if !still_held {
+                return;
+            }
+            switched = true;
+            m.pending = Some(next.clone());
+            m.health = None;
+            if m.paused_by.as_deref() == Some(HEALTH_FILES_FOREIGN) {
+                m.paused_by = None;
+            }
+            m.queued = true;
+            m.old_folder = (!old.is_empty()).then(|| old.clone());
+        });
+        if !switched {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This torrent already has a folder."));
+        }
+        self.save_meta();
+        self.spawn_pending(id.to_string(), next);
+        Ok(())
+    }
+
+    /// A torrent a debrid job still fetches keeps its folder: the job's own downloads write there. A job that
+    /// handed the torrent over ("Download directly") no longer counts, so a torrent held at that hand-over can
+    /// still be given a folder. Asked with no engine lock held, because the debrid store takes its own lock and
+    /// may call back into the engine.
+    fn refuse_folder_change_if_debrid_owns(&self, id: &str) -> Result<(), EngineError> {
+        if self.debrid.owns_hash(id) {
+            return Err(EngineError::new(
+                ErrorCode::InvalidState,
+                "A debrid service is downloading this torrent. Its folder can't change.",
+            ));
+        }
         Ok(())
     }
 
@@ -4678,6 +5027,136 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Duplicate);
         assert_eq!(err.message, EngineError::duplicate_in_debrid("x").message);
         assert!(engine.meta.lock().get(&resolved.info_hash.to_ascii_lowercase()).is_none());
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A single-file `.torrent` whose file is already in `dl`, read-only: an earlier install's file, as this
+    /// install sees it (it can't be opened for writing). Returns the torrent's path, its id and the file.
+    #[cfg(unix)]
+    fn foreign_setup(engine: &Arc<MaglevEngine>, base: &Path) -> (PathBuf, String, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let bytes: &[u8] = b"d4:infod6:lengthi16384e4:name5:f.bin12:piece lengthi16384e6:pieces20:ffffffffffffffffffffee";
+        let tpath = base.join("f.torrent");
+        std::fs::write(&tpath, bytes).unwrap();
+        let resolved = engine
+            .run(Duration::from_secs(10), engine.resolve_source(&Source::File(tpath.to_string_lossy().into_owned()), "", None))
+            .unwrap()
+            .unwrap();
+        let file = base.join("dl").join("f.bin");
+        std::fs::write(&file, b"old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        (tpath, resolved.info_hash.to_ascii_lowercase(), file)
+    }
+
+    #[cfg(unix)]
+    fn unlock(file: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644));
+    }
+
+    // An earlier install's file in the torrent's folder: the add holds the torrent for the user's choice. No numbered
+    // folder, nothing in the session, the file untouched. The same folder is refused; another folder adds it there.
+    #[cfg(unix)]
+    #[test]
+    fn a_foreign_file_holds_the_torrent_until_a_folder_is_picked() {
+        let (engine, base) = debrid_test_engine("foreign-hold");
+        let (tpath, id, file) = foreign_setup(&engine, &base);
+        if can_open_for_write(&file) {
+            // Running as root: read-only files are still writable, so there is nothing to check.
+            unlock(&file);
+            let _ = engine.shutdown();
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let dl = base.join("dl");
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+        let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+        assert_eq!(added.needs_choice.as_deref(), Some(HEALTH_FILES_FOREIGN));
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        assert!(engine.find(hash).is_none(), "a held torrent never enters the session");
+        assert!(!dl.join("f.bin (1)").exists(), "no numbered folder");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert!(held_torrent_path(&engine.session_dir, &id).exists());
+        {
+            let meta = engine.meta.lock();
+            let m = meta.get(&id).unwrap();
+            assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_FOREIGN));
+            let p = m.pending.as_ref().unwrap();
+            assert!(p.folder_exact && p.total_bytes == 16384);
+            let (state, by, _) = pending_view(m.health.as_deref(), m.paused_by.as_deref(), false, None, now_ms());
+            assert_eq!((state, by.as_deref()), (TorrentState::Paused, Some(HEALTH_FILES_FOREIGN)));
+        }
+        // Only `folder` answers a held torrent, and its own folder again is refused.
+        assert_eq!(engine.resolve_files(&id, "again", "[0]", "").unwrap_err().code, ErrorCode::InvalidArgument);
+        let same = engine.resolve_files(&id, "folder", "[]", &dl.to_string_lossy()).unwrap_err();
+        assert_eq!(same.code, ErrorCode::Permission);
+        assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_FOREIGN));
+        // Another folder: the torrent is added there, and the old folder is remembered for the page.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        engine.resolve_files(&id, "folder", "[]", &other.to_string_lossy()).unwrap();
+        {
+            let meta = engine.meta.lock();
+            let m = meta.get(&id).unwrap();
+            assert_eq!(m.health, None);
+            assert_eq!(m.old_folder.as_deref(), Some(dl.to_string_lossy().as_ref()));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while engine.find(hash).is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let h = engine.find(hash).expect("added at the picked folder");
+        assert_eq!(h.output_folder(), other.as_path());
+        assert_eq!(std::fs::read(&file).unwrap(), b"old", "the earlier install's file stays as it was");
+        unlock(&file);
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // "Download directly" on a debrid job that meets an earlier install's files is a background add: held, no
+    // answer that asks (the hand-over returns only the id), and the folder can then be chosen, because the job
+    // that handed it over no longer owns it.
+    #[cfg(unix)]
+    #[test]
+    fn a_debrid_hand_over_onto_foreign_files_is_held() {
+        let (engine, base) = debrid_test_engine("foreign-debrid");
+        let (tpath, id, file) = foreign_setup(&engine, &base);
+        if can_open_for_write(&file) {
+            unlock(&file);
+            let _ = engine.shutdown();
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+        let mut j = debrid_job(7, crate::debrid::machine::Phase::Cloud);
+        j.source = tpath.to_string_lossy().into_owned();
+        j.infohash = id.clone();
+        j.folder = base.join("dl").to_string_lossy().into_owned();
+        let job_id = j.id.clone();
+        engine.debrid.insert_for_test(j);
+        assert!(engine.debrid.owns_hash(&id));
+        assert_eq!(engine.debrid.hand_to_torrent(&job_id).unwrap(), id);
+        let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+        assert!(engine.find(hash).is_none());
+        assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_FOREIGN));
+        assert!(!engine.debrid.owns_hash(&id), "the job handed the torrent over");
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        engine.resolve_files(&id, "folder", "[]", &other.to_string_lossy()).unwrap();
+        unlock(&file);
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // A torrent a debrid job still fetches keeps its folder.
+    #[test]
+    fn a_folder_change_is_refused_while_a_debrid_job_owns_the_torrent() {
+        let (engine, base) = debrid_test_engine("foreign-owned");
+        let j = debrid_job(9, crate::debrid::machine::Phase::Cloud);
+        let hash = j.infohash.clone();
+        engine.debrid.insert_for_test(j);
+        let err = engine.resolve_files(&hash, "folder", "[]", &base.to_string_lossy()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidState);
         let _ = engine.shutdown();
         let _ = std::fs::remove_dir_all(&base);
     }

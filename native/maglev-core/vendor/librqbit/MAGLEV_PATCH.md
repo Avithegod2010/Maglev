@@ -238,3 +238,20 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 A private torrent uses only one tracker, picked from the set (`src/session.rs:1581-1586`), so Maglev refuses to edit the list of a private torrent.
 
 To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`).
+
+## Keep files deleted while the app was closed (hunk 27)
+
+Why: on restore, `Session::new_with_opts` adds every persisted torrent, and `add_torrent` runs `FilesystemStorage::init`, which opens
+every included file with `create(true)`. A file deleted while Maglev was closed came back empty, the fastresume check then failed and the
+torrent started over from 0% with no message. Maglev now checks each persisted torrent's files against its saved bitfield before the session
+starts (`engine.rs`, `lost_while_closed`) and asks the user instead.
+
+- `src/session.rs` `SessionOptions::hold_on_restore: HashSet<Id20>` (default empty). `new_with_opts` takes it at the start; the restore loop
+  sets `paused = true` and `keep_missing_files = true` on the `AddTorrentOptions` of each torrent in the set.
+- `src/session.rs` `AddTorrentOptions::keep_missing_files: bool` (`#[serde(skip)]`, so not persisted), copied into the new
+  `ManagedTorrentOptions::keep_missing_files` (`src/torrent_state/mod.rs`) in `add_torrent`.
+- `src/storage/filesystem/fs.rs` `FilesystemStorage::init`: with the flag, an included file that does not exist gets `OpenedFile::new_lazy`
+  (hunk 25) instead of being created. The initial check reads it as missing pieces, `ensure_file_length` logs a warning for it (it never
+  creates), and its first write creates it, which only happens after the user's choice, because the torrent stays paused until then.
+
+A torrent re-added by Maglev (Recheck, Move, Pick a folder) goes through `add_torrent` without the flag and creates its files as before.

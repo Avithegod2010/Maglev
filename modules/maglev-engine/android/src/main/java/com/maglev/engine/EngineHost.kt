@@ -129,6 +129,11 @@ object EngineHost {
     private const val IDLE_POLL_MS = 5000L
     /** With the app out of sight, telemetry goes to JS at most this often. Coming back emits at once. */
     private const val BACKGROUND_EMIT_MS = 5000L
+    /**
+     * While Maglev is on screen its torrents' files are scanned this often, so a file deleted in split screen or while
+     * Maglev stays open shows up within a minute, alongside the pass Rust runs every 30 ticks.
+     */
+    private const val FOREGROUND_SCAN_MS = 45_000L
 
     @Volatile private var ctx: Context? = null
 
@@ -169,6 +174,9 @@ object EngineHost {
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
     private val pollLock = Any()
+    /** The repeating on-screen file scan ([startForegroundScans]); null while the app is in the background. */
+    private var foregroundScanJob: Job? = null
+    private val foregroundScanLock = Any()
 
     /**
      * Serializes init, ensureStarted, headlessStart and shutdownEngine. Without it an init that runs while a shutdown is in flight
@@ -700,6 +708,7 @@ object EngineHost {
     /** The activity left the screen: telemetry to JS slows to [BACKGROUND_EMIT_MS]. The service and governance are unaffected. */
     fun onBackground() {
         appInForeground = false
+        stopForegroundScans()
     }
 
     fun onForeground() {
@@ -711,6 +720,7 @@ object EngineHost {
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
         onForegroundHealth()
+        startForegroundScans()
         val p = prefs(c)
         if (p.getBoolean(KEY_FGS_TIMEOUT, false)) {
             scope.launch {
@@ -1356,7 +1366,7 @@ object EngineHost {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
-            val heldByFiles = health == "files_changed" || health == "files_missing"
+            val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
                 val folder = t["output_folder"] as? String
@@ -2978,6 +2988,18 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
+    /** Opens the folder a "Pick a folder" answer left a torrent's old files in (`old_folder` in the snapshot). */
+    fun openOldFolder(id: String): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val d = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(d)) return d
+        @Suppress("UNCHECKED_CAST")
+        val folder = (d["snapshot"] as? Map<String, Any?>)?.get("old_folder") as? String
+            ?: return Json.failure("NOT_FOUND", "The old folder isn't there any more")
+        val err = FileActions.openFolder(c, folder)
+        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+    }
+
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
     fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -3008,6 +3030,27 @@ object EngineHost {
         val c = ctx ?: return
         if (RestartEntry.onAppOpen(c)) emit("onNotificationAction", mapOf("action" to "stopped_by_android", "message" to RestartEntry.STOPPED_NOTICE))
         if (initialized) scope.launch { scanFileHealth() }
+    }
+
+    /**
+     * Scans every [FOREGROUND_SCAN_MS] while the app is on screen. One loop on the control thread runs the scans one after
+     * another, and Rust skips a scan that starts while another runs, so scans never overlap. A pass with the engine not
+     * initialized does nothing and the loop waits for the next one. Stopped by [onBackground].
+     */
+    private fun startForegroundScans() = synchronized(foregroundScanLock) {
+        if (foregroundScanJob?.isActive == true) return@synchronized
+        foregroundScanJob = scope.launch {
+            while (isActive) {
+                delay(FOREGROUND_SCAN_MS)
+                if (!appInForeground) break
+                if (initialized) scanFileHealth()
+            }
+        }
+    }
+
+    private fun stopForegroundScans() = synchronized(foregroundScanLock) {
+        foregroundScanJob?.cancel()
+        foregroundScanJob = null
     }
 
     private val debridAlerted = HashMap<String, String>()
