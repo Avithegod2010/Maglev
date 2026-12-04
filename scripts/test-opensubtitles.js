@@ -363,6 +363,134 @@ function makeMemoryStores() {
   });
   check('wrong password reports reason=credentials while revoked key reports reason=key_rejected', !badPw.ok && badPw.reason === 'credentials' && !badKey.ok && badKey.reason === 'key_rejected');
 
+  console.log('\nHardening checks (base URL, key rejection, User-Agent)');
+  const DEF = OS.OPENSUBTITLES_DEFAULT_BASE_URL;
+  const okHosts = {
+    'vip-api.opensubtitles.com': 'https://vip-api.opensubtitles.com/api/v1',
+    'https://api.opensubtitles.com/api/v1': 'https://api.opensubtitles.com/api/v1',
+    'https://OpenSubtitles.com/': 'https://opensubtitles.com/api/v1',
+    'https://vip-api.opensubtitles.com': 'https://vip-api.opensubtitles.com/api/v1',
+  };
+  check(
+    'base URL accepts https opensubtitles.com and its subdomains',
+    Object.entries(okHosts).every(([raw, want]) => OS.normalizeApiBaseUrl(raw) === want),
+    Object.entries(okHosts).map(([raw]) => OS.normalizeApiBaseUrl(raw)),
+  );
+  const badHosts = [
+    'https://evilopensubtitles.com',
+    'https://opensubtitles.com.evil.net',
+    'https://evil.net/opensubtitles.com',
+    'https://evil.net?x=.opensubtitles.com',
+    'http://api.opensubtitles.com/api/v1',
+    'https://user@api.opensubtitles.com',
+    'https://api.opensubtitles.com@evil.net',
+    'https://user:pw@api.opensubtitles.com',
+    'https://api.opensubtitles.com:8443/api/v1',
+    'https://api.opensubtitles.com:443',
+    'https://api.opensubtitles.com\\@evil.net',
+    'https://.opensubtitles.com',
+    'ftp://api.opensubtitles.com',
+    'evil.net',
+  ];
+  check('base URL rejects look-alike hosts, http, userinfo and ports', badHosts.every((raw) => OS.normalizeApiBaseUrl(raw) === DEF), badHosts.map((raw) => OS.normalizeApiBaseUrl(raw)));
+
+  // A stored or mirror-supplied hostile base URL must never receive the Api-Key or Bearer token.
+  const hostSeen = [];
+  const spyFetch = async (url) => {
+    hostSeen.push(String(url));
+    return new Response('{"data":[]}', { status: 200 });
+  };
+  const evilStores = makeMemoryStores();
+  const evilStore = P.createOpenSubtitlesPrefsStore(evilStores.kv, evilStores.secrets);
+  await evilStore.saveTestedKey('key_for_evil', { limit: 5, remaining: 5 });
+  for (const evil of ['https://evilopensubtitles.com/api/v1', 'http://api.opensubtitles.com/api/v1', 'https://api.opensubtitles.com:8443/api/v1', 'https://u@api.opensubtitles.com']) {
+    hostSeen.length = 0;
+    const evilProv = OS.createOpenSubtitlesProvider({ getStore: () => evilStore, hasConsent: () => true, isSourceEnabled: () => true, fetchFn: spyFetch, now: () => clock });
+    await evilProv.search(movieQ, { baseUrl: evil, signal: new AbortController().signal }).catch(() => {});
+    check(`search never sends the key to ${evil}`, hostSeen.length > 0 && hostSeen.every((u) => new URL(u).origin === 'https://api.opensubtitles.com'), hostSeen);
+  }
+  const storedEvil = { ...evilStore.get(), baseUrl: 'https://opensubtitles.com.evil.net/api/v1' };
+  hostSeen.length = 0;
+  const storedProv = OS.createOpenSubtitlesProvider({
+    getStore: () => ({ ...evilStore, get: () => storedEvil }),
+    hasConsent: () => true,
+    isSourceEnabled: () => true,
+    fetchFn: spyFetch,
+    now: () => clock,
+  });
+  await storedProv.search(movieQ, { baseUrl: DEF, signal: new AbortController().signal }).catch(() => {});
+  check('a hostile stored base URL falls back to the default host', hostSeen.length > 0 && hostSeen.every((u) => new URL(u).host === 'api.opensubtitles.com'), hostSeen);
+  hostSeen.length = 0;
+  const probeEvil = await OS.probeOpenSubtitlesKey({ apiKey: 'k', baseUrl: 'https://evilopensubtitles.com', fetchFn: spyFetch });
+  check('probe never sends the key to a look-alike host', hostSeen.every((u) => new URL(u).host === 'api.opensubtitles.com') && probeEvil.ok);
+  hostSeen.length = 0;
+  const loginEvil = await OS.loginOpenSubtitles({
+    apiKey: 'k',
+    username: 'a',
+    password: 'p',
+    fetchFn: async (url) => {
+      hostSeen.push(String(url));
+      if (String(url).endsWith('/login')) return new Response(JSON.stringify({ token: 't', base_url: 'evil.net', user: {} }), { status: 200 });
+      return new Response('{}', { status: 200 });
+    },
+  });
+  check('login ignores a hostile base_url in the response', loginEvil.ok && loginEvil.baseUrl === DEF && hostSeen.every((u) => new URL(u).host === 'api.opensubtitles.com'), { loginEvil, hostSeen });
+
+  // 403/401 without a token must be confirmed by the key probe before the key is called rejected.
+  const mkAuthFetch = (probeStatus, mainStatus, log) => async (url) => {
+    const u = String(url);
+    log.push(u);
+    if (u.endsWith('/infos/formats')) return new Response('{"data":{}}', { status: probeStatus });
+    return new Response('blocked', { status: mainStatus });
+  };
+  for (const mainStatus of [403, 401]) {
+    const s = makeMemoryStores();
+    const st2 = P.createOpenSubtitlesPrefsStore(s.kv, s.secrets);
+    await st2.saveTestedKey('cdn_key', { limit: 5, remaining: 5 });
+    const log = [];
+    const prov = OS.createOpenSubtitlesProvider({ getStore: () => st2, hasConsent: () => true, isSourceEnabled: () => true, fetchFn: mkAuthFetch(200, mainStatus, log), now: () => clock });
+    let threw = null;
+    await prov.search(movieQ, { baseUrl: DEF, signal: new AbortController().signal }).catch((e) => {
+      threw = e;
+    });
+    check(`search ${mainStatus} with a healthy probe keeps the key working`, threw && st2.get().keyState === 'working' && log.some((u) => u.endsWith('/infos/formats')), { threw: threw && threw.code, state: st2.get().keyState });
+    const log2 = [];
+    const badProv = OS.createOpenSubtitlesProvider({ getStore: () => st2, hasConsent: () => true, isSourceEnabled: () => true, fetchFn: mkAuthFetch(403, mainStatus, log2), now: () => clock + 120_000 });
+    await badProv.search(movieQ, { baseUrl: DEF, signal: new AbortController().signal }).catch(() => {});
+    check(`search ${mainStatus} with a bad-key probe marks the key rejected`, st2.get().keyState === 'rejected', st2.get().keyState);
+  }
+  {
+    const s = makeMemoryStores();
+    const st3 = P.createOpenSubtitlesPrefsStore(s.kv, s.secrets);
+    await st3.saveTestedKey('cdn_key', { limit: 5, remaining: 5 });
+    const cand = { id: OS.encodeCandidateId ? OS.encodeCandidateId(1, 'a.srt') : null };
+    const dlSearch = OS.createOpenSubtitlesProvider({
+      getStore: () => st3,
+      hasConsent: () => true,
+      isSourceEnabled: () => true,
+      fetchFn: async () => new Response('{"data":[{"id":"1","attributes":{"language":"en","release":"x","files":[{"file_id":77,"file_name":"a.srt"}]}}]}', { status: 200 }),
+      now: () => clock,
+    });
+    const rows = await dlSearch.search(movieQ, { baseUrl: DEF, signal: new AbortController().signal }).catch(() => []);
+    const target = rows[0] ?? cand;
+    const mk = (probeStatus) =>
+      OS.createOpenSubtitlesProvider({ getStore: () => st3, hasConsent: () => true, isSourceEnabled: () => true, fetchFn: mkAuthFetch(probeStatus, 403, []), now: () => clock + 500_000 });
+    await mk(200).download(target, { baseUrl: DEF, signal: new AbortController().signal }).catch(() => {});
+    check('download 403 with a healthy probe keeps the key working', rows.length > 0 && st3.get().keyState === 'working', st3.get().keyState);
+    await mk(403).download(target, { baseUrl: DEF, signal: new AbortController().signal }).catch(() => {});
+    check('download 403 with a bad-key probe marks the key rejected', st3.get().keyState === 'rejected', st3.get().keyState);
+  }
+
+  check('userAgentFor follows the given version', OS.userAgentFor('2.7.1') === 'Maglev v2.7.1' && OS.userAgentFor(' ') === OS.DEFAULT_USER_AGENT);
+  OS.setOpenSubtitlesVersion('9.8.7');
+  const uaSeen = [];
+  await OS.probeOpenSubtitlesKey({ apiKey: 'k', fetchFn: async (url, init) => (uaSeen.push(init.headers['User-Agent']), new Response('{}', { status: 200 })) });
+  check('requests send the registered app version in User-Agent', uaSeen[0] === 'Maglev v9.8.7', uaSeen);
+  OS.setOpenSubtitlesVersion('');
+  uaSeen.length = 0;
+  await OS.probeOpenSubtitlesKey({ apiKey: 'k', fetchFn: async (url, init) => (uaSeen.push(init.headers['User-Agent']), new Response('{}', { status: 200 })) });
+  check('User-Agent falls back to the default when no version is registered', uaSeen[0] === OS.DEFAULT_USER_AGENT, uaSeen);
+
   console.log(failed === 0 ? '\nopensubtitles: all checks passed' : `\nopensubtitles: ${failed} check(s) failed`);
   process.exit(failed === 0 ? 0 : 1);
 })();
