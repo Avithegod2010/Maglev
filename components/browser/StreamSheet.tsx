@@ -12,7 +12,7 @@ import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, RadioCard, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
-import { downloadHeaders } from './FoundDownload';
+import { streamHeaders } from './FoundDownload';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
 import { SaveToChoice, useSaveRoot } from './SaveToChoice';
 import { saveFolder } from './saveTo';
@@ -90,7 +90,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     accepted.current = null;
     void (async () => {
       const outcome = await probeStreamWithAgents(
-        { headersFor: downloadHeaders, probeStream, resolveFreshStreamLink, cookieFor: getCookies },
+        { headersFor: streamHeaders, probeStream, resolveFreshStreamLink, cookieFor: getCookies },
         { url, pageUrl: item.pageUrl || pageUrl, referer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent },
         () => mine !== token.current,
       );
@@ -165,7 +165,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     // The pair the probe was answered with, so the download is fetched the way the probe was.
     const ok = accepted.current;
     const startUrl = ok?.url ?? it.url;
-    const headers = await downloadHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
+    const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
     const res = await startDownload(startUrl, {
       headers,
       ...pageUrlOption(it.pageUrl || pageUrl),

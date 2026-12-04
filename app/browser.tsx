@@ -765,8 +765,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.page = e;
         if (e.loading) {
           d.crashed = false;
-          d.refused = null;
+          // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
+          // the view's own flag below instead of clearing here.
+          if (d.refused !== 'ssl') d.refused = null;
         }
+        if (e.sslRefused) d.refused = 'ssl';
+        else if (e.sslRefused === false && d.refused === 'ssl') d.refused = null;
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.

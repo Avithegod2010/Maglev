@@ -47,6 +47,7 @@ const ALLOW = {
   "browser-site-rules: Block automatic redirects": "per-site choice, indexed through the shared site manager",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
   "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
+  "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",
 };
 // Row component props that hold a user-facing label.
 const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };

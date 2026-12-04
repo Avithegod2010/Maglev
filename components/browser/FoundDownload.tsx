@@ -10,6 +10,7 @@ import { banners, foundTray, mobileDataLine, notices } from '../../constants/cop
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { hostOf } from '../../utils/browserUrl';
+import { buildDownloadHeaders } from './downloadHeaders';
 import { Banner, Button, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
@@ -42,43 +43,14 @@ export interface DownloadTarget {
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
-/** "https://host" for a page link, or '' when it has none. Sent as the Origin. */
-function originOf(url: string): string {
-  const m = /^(https?:\/\/(?:[^/?#@]*@)?(?:\[[^\]]+\]|[^/?#]+))/i.exec((url ?? '').trim());
-  return m ? m[1].replace(/\/\/[^/@]*@/, '//') : '';
+/** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
+export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer'>): Promise<NonNullable<DownloadOptions['headers']>> {
+  return buildDownloadHeaders(t, getCookies);
 }
 
-/**
- * Headers that make the download look like the request the WebView actually sent: the cookies, the referer,
- * the origin and the user agent. `Cookie` is the target link's own cookie; `Cookies` holds the WebView jar's
- * cookies per host (link, request referer, and outer page), and the engine sends each host its own on every
- * playlist, key and segment request.
- */
-export async function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  const headers: NonNullable<DownloadOptions['headers']> = {};
-  const cookie = await getCookies(t.url);
-  if (cookie) headers.Cookie = cookie;
-  const cookies: { host: string; cookie: string }[] = [];
-  const seen = new Set<string>();
-  // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
-  for (const u of [t.url, t.referer, t.pageUrl]) {
-    if (!u) continue;
-    const host = hostOf(u);
-    if (!host || seen.has(host)) continue;
-    seen.add(host);
-    const c = u === t.url ? cookie : await getCookies(u);
-    if (c) cookies.push({ host, cookie: c });
-  }
-  if (cookies.length) headers.Cookies = cookies;
-  // Cross-origin iframe players send the iframe's own Referer/Origin, never the outer page's.
-  const referer = t.referer || t.pageUrl;
-  if (referer) {
-    headers.Referer = referer;
-    const origin = originOf(referer);
-    if (origin) headers.Origin = origin;
-  }
-  if (t.userAgent) headers['User-Agent'] = t.userAgent;
-  return headers;
+/** The same for a stream (HLS or DASH), whose requests also carry the page's `Origin`. */
+export function streamHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer'>): Promise<NonNullable<DownloadOptions['headers']>> {
+  return buildDownloadHeaders(t, getCookies, { stream: true });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */

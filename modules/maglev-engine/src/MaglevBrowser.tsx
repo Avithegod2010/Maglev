@@ -58,6 +58,8 @@ export type BrowserPageEvent = {
   userAgent: string;
   /** "Reload without blocking" is on for this visit. Absent from builds before 1.4. */
   visitExempt?: boolean;
+  /** The last main-frame load was refused for its certificate (the page shown is the one before it). */
+  sslRefused?: boolean;
 };
 
 /**

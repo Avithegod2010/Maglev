@@ -226,7 +226,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var lastFlush = 0L
     private var progress = 0
     private var loading = false
-    private var sslFailed = false
+    /** The address of the main-frame request WebView made last (every redirect hop too). Background thread writes. */
+    @Volatile private var mainRequestUrl: String? = null
+    /** The address whose certificate was refused as a main-frame load; null when none. Main thread. */
+    private var sslRefusedUrl: String? = null
     private var lastSentPage = -1
     private var lastSentTotal = -1
 
@@ -1150,7 +1153,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "canGoForward" to w.canGoForward(),
                 "loading" to loading,
                 "progress" to progress,
-                "secure" to (url.startsWith("https://", ignoreCase = true) && !sslFailed),
+                "secure" to (url.startsWith("https://", ignoreCase = true) && sslRefusedUrl != url),
+                "sslRefused" to (sslRefusedUrl != null),
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
             ),
@@ -1198,7 +1202,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tracker.clear()
         blockedPage.set(0)
         hlsSeen = false
-        sslFailed = false
         newNonce()
         lastSentPage = 0
         onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get()))
@@ -1659,6 +1662,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val host = uri.host
             val url = uri.toString()
             if (request.isForMainFrame) {
+                mainRequestUrl = url
                 if (blockingOn(host)) {
                     // A page waits (at most one budget, silently) for an engine built from the lists on now, so it never
                     // loads unblocked. If even the APK's lists can't build, it shows "Blocking couldn't start".
@@ -1704,6 +1708,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return scheme != "http" && scheme != "https" && uri.toString() != "about:blank"
             }
             redirectInFlight = request.isRedirect
+            // A server redirect never reaches shouldInterceptRequest, so the page's current address is taken here too:
+            // a certificate error on the redirect's target must still show the refusal.
+            mainRequestUrl = uri.toString()
+            // A link the user tapped (or a navigation with a gesture) is theirs; a script's jump is not.
             if (!request.isRedirect) {
                 pendingUserNav = request.hasGesture() || (recentTap() && entryTapUses++ == 0)
                 if (pendingUserNav) vouchCarry = true // the new document inherits the tap vouch
@@ -1826,6 +1834,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (destroyed) return
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            if (url != null) mainRequestUrl = url
+            // A new load ends the last refusal; its own certificate error, if any, comes after this.
+            sslRefusedUrl = null
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.
@@ -1909,8 +1920,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 fallBackToHttp(error.url)
                 return
             }
-            sslFailed = true
-            refuse(error.url ?: view.url ?: "", "ssl")
+            // Only the page WebView is loading counts. A certificate problem on an image, script or frame inside a page
+            // (an ad host that is let through, say) fails that one load and says nothing about the page or its lock.
+            val failed = error.url ?: return
+            if (failed.substringBefore('#') != mainRequestUrl?.substringBefore('#')) return
+            sslRefusedUrl = failed
+            emitPage()
+            refuse(failed, "ssl")
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

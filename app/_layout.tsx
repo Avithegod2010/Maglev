@@ -213,6 +213,7 @@ function AppNavigation() {
           <Stack.Screen name="settings/network" />
           <Stack.Screen name="settings/network-advanced" />
           <Stack.Screen name="settings/notifications" />
+          <Stack.Screen name="settings/opensubtitles" />
           <Stack.Screen name="settings/power" />
           <Stack.Screen name="settings/scheduling" />
           <Stack.Screen name="settings/search-providers" />

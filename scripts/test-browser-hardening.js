@@ -161,7 +161,7 @@ check('kotlin: https-first on typed loads and link or redirect navigations', /ht
 check('kotlin: the fallback runs before the SSL refusal and only for the upgrade', (() => {
   const i = view.indexOf('override fun onReceivedSslError');
   const body = view.slice(i, i + 700);
-  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(error.url');
+  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
 check('kotlin: main-frame errors fall back only for the pending upgrade', /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)/.test(view) && /request\.isForMainFrame && pending\.owns\(request\.url/.test(view));
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));

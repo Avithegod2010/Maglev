@@ -9,7 +9,7 @@ import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constant
 import { Banner, Button, Chip, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
-import { enabledProviders } from '../../utils/subtitles/providers';
+import { enabledProviders, providerEnabled } from '../../utils/subtitles/providers';
 import { buildQuery, searchSubtitles, type PreparedSubtitle } from '../../utils/subtitles/search';
 import { acceptPrivacy, effectiveLanguages, needsPrivacyNotice } from '../../utils/subtitles/prefs';
 import { LANGUAGES, languageName } from '../../utils/subtitles/languages';
@@ -53,6 +53,11 @@ import {
 import { looksLikeAnime } from '../../utils/subtitles/offSources';
 import { useSubtitleOffSources } from './useSubtitleEntry';
 import { SUBTITLE_PROVIDERS } from '../../utils/subtitles/providers';
+import { useOpenSubtitlesPrefs } from '../../utils/subtitles/opensubtitlesApp';
+import { effectiveAllowance } from '../../utils/subtitles/opensubtitlesMachine';
+import { formatResetClock } from '../../utils/subtitles/opensubtitlesPrefs';
+import { openSubtitlesProvider } from '../../utils/subtitles/providers/opensubtitles';
+import { subtitleSettingsCopy } from '../../constants/copy';
 import {
   downloadAndSave,
   errorFromThrown,
@@ -115,7 +120,10 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   const lastOpen = useRef<{ videoPath: string; state: SheetState } | null>(null);
   if (state.phase !== 'closed' && openFor.current) lastOpen.current = { videoPath: openFor.current, state };
 
+  const osPrefs = useOpenSubtitlesPrefs();
+  const osAllowance = effectiveAllowance(osPrefs, Date.now());
   const sub = settings.subtitles;
+  const osSourceOn = sub.enabled && providerEnabled(openSubtitlesProvider, sub, listSubtitleEntries());
   const providers = useMemo(
     () => enabledProviders(sub, listSubtitleEntries()),
     // The signed list can change without the settings changing.
@@ -377,6 +385,11 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         setAway(providers.map((p) => p.id).join(','));
         router.push('/settings/subtitle-sources' as never);
         break;
+      case 'opensubtitles-settings':
+        blurred.current = false;
+        setAway(providers.map((p) => p.id).join(','));
+        router.push('/settings/opensubtitles' as never);
+        break;
       case 'other-source':
         close();
         router.push('/settings/subtitles' as never);
@@ -608,6 +621,22 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {/* The end of the search: one quiet line under the rows. */}
         {status === 'rows' && state.searchDone ? <Text style={styles.hint}>{searchEndLine(state.sources.length, rows.length, noAnswer)}</Text> : null}
 
+        {osSourceOn && osPrefs.keyState === 'rejected' && listed ? (
+          <Banner
+            tone="danger"
+            title={subtitleSettingsCopy.opensubtitles.sheet.rejectedTitle}
+            actionLabel={subtitleSettingsCopy.opensubtitles.sheet.openSettings}
+            onAction={() => runAction('opensubtitles-settings')}
+          />
+        ) : osSourceOn && osAllowance.state === 'exhausted' && listed ? (
+          <Banner
+            tone="warning"
+            title={subtitleSettingsCopy.opensubtitles.sheet.quotaUsedUp(formatResetClock(osAllowance.resetAt))}
+            actionLabel={subtitleSettingsCopy.opensubtitles.sheet.openSettings}
+            onAction={() => runAction('opensubtitles-settings')}
+          />
+        ) : null}
+
         {state.error && listed ? (
           <Banner tone="danger" title={state.error.message} actionLabel={state.error.action} onAction={() => runAction(state.error!.actionKind)} />
         ) : null}
@@ -615,6 +644,9 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         {state.keepBothNote && busy ? <Text style={styles.hint}>{KEEP_BOTH_NOTE}</Text> : null}
         {/* One muted line under the results. */}
         {note && listed && status === 'rows' ? <Text style={styles.hint}>{note}</Text> : null}
+        {osSourceOn && osPrefs.keyState === 'working' && osAllowance.remaining !== null && osAllowance.limit !== null && listed && status === 'rows' ? (
+          <Text style={styles.hint}>{subtitleSettingsCopy.opensubtitles.sheet.quotaLeft(osAllowance.remaining, osAllowance.limit)}</Text>
+        ) : null}
 
         {/* The Download bar, in the same place throughout: greyed until a row is chosen, gone when nothing was found. */}
         {showsDownload(state) ? (
