@@ -1309,6 +1309,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
               body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
               onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
             />
           </View>
         ) : null}
