@@ -226,6 +226,7 @@ export const DEFAULT_CATALOG_LISTS: readonly string[] = [
   `${UBO_PREFIX}adguard-popup-overlays`,
   `${UBO_PREFIX}adguard-mobile-app-banners`,
   `${UBO_PREFIX}adguard-spyware-url`,
+  `${UBO_PREFIX}adguard-cookies`,
 ];
 
 /** A region list's id starts with the country it is for, as an ISO 3166 alpha-3 code (or `spa`, `ara`). */

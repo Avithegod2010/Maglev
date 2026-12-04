@@ -409,7 +409,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The eight lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
+/// The lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
 /// this adblock-rust and pass the canaries. CI sets `MAGLEV_FILTER_LISTS` to that folder; without it the test
 /// has nothing to read, says so and passes.
 #[test]
@@ -964,4 +964,49 @@ fn bundled_resources_load_and_run_ubo_scriptlets() {
     let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET").expect("a redirect");
     assert!(got.starts_with("data:application/javascript;base64,"), "{got}");
     assert!(cosmetic_with(&e, "https://example.com/").script.is_empty());
+}
+
+/// Maglev's own list, read from the file the APK carries: the One Tap prompt is blocked on other sites and nowhere else,
+/// the regular sign-in button keeps working, and every line is one adblock-rust can read.
+#[test]
+fn maglev_fixes_block_the_one_tap_prompt_and_nothing_else() {
+    let text = include_str!("../../../../modules/maglev-engine/filters/maglev-fixes.txt");
+    let i = inspect_texts(text, "standard", None);
+    assert_eq!(i.bad_lines, 0, "every line of maglev-fixes.txt must parse");
+    let e = compile_texts(&[("maglev-fixes", text, "standard")]);
+    let one_tap = "https://accounts.google.com/gsi/iframe/select?client_id=1.apps.googleusercontent.com&ux_mode=popup";
+    assert!(blocks(&e, one_tap, "https://news.example/story", "subdocument"));
+    // Google's own pages, the button's iframe and the script behind the button are untouched.
+    assert!(!blocks(&e, one_tap, "https://accounts.google.com/", "subdocument"));
+    assert!(!blocks(&e, "https://accounts.google.com/gsi/button?client_id=1", "https://news.example/story", "subdocument"));
+    assert!(!blocks(&e, "https://accounts.google.com/gsi/client", "https://news.example/story", "script"));
+    assert!(!blocks(&e, "https://accounts.google.com/o/oauth2/v2/auth?client_id=1", "https://news.example/story", "subdocument"));
+}
+
+#[test]
+fn maglev_fixes_hide_the_app_and_sign_in_prompts_on_their_sites_only() {
+    let text = include_str!("../../../../modules/maglev-engine/filters/maglev-fixes.txt");
+    let e = compile_texts(&[("maglev-fixes", text, "standard")]);
+    let all = |url: &str| {
+        let c = cosmetic_with(&e, url);
+        let mut v = c.hide;
+        v.extend(c.procedural);
+        v
+    };
+    let has = |v: &[String], needle: &str| v.iter().any(|s| s.contains(needle));
+    let ie = all("https://indianexpress.com/section/india/");
+    assert!(has(&ie, ".ie-read-in-app"), "{ie:?}");
+    let ht = all("https://www.hindustantimes.com/india-news");
+    for sel in ["#loginIntervention", "#GOTpopupEcho", ".openAppButtonEcho"] {
+        assert!(has(&ht, sel), "{sel} missing: {ht:?}");
+    }
+    let n18 = all("https://www.news18.com/india/");
+    assert!(has(&n18, ".nwspovrl"), "{n18:?}");
+    assert!(has(&n18, "overflow: auto !important"), "{n18:?}");
+    // The site rules reach no other site.
+    let other = all("https://example.org/");
+    for site_only in [".ie-read-in-app", "#loginIntervention", ".nwspovrl", "overflow: auto"] {
+        assert!(!has(&other, site_only), "{site_only} leaked: {other:?}");
+    }
+    assert!(!has(&ie, ".nwspovrl") && !has(&ht, ".ie-read-in-app"));
 }

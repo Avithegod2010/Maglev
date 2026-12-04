@@ -1,5 +1,5 @@
 /**
- * Fetches the seven default filter lists the APK carries, so the browser blocks from the first launch, offline.
+ * Fetches the default filter lists the APK carries (and copies Maglev's own), so the browser blocks from the first launch, offline.
  *
  *   node scripts/build-filter-lists.js              write modules/maglev-engine/android/src/main/assets/filters/
  *   node scripts/build-filter-lists.js <dir>        write to <dir> instead
@@ -41,6 +41,9 @@ const LISTS = [
   { id: 'ubo-quick-fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/quick-fixes.txt'], min: 100 },
   { id: 'hagezi-pro', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt', gh: ['hagezi/dns-blocklists', 'main', 'adblock/pro.txt'], min: 90000 },
 ];
+
+/** Maglev's own list: committed in this repository, copied as it is, never fetched. The phone refreshes it from `main`. */
+const OWN_LISTS = [{ id: 'maglev-fixes', file: path.join(__dirname, '..', 'modules/maglev-engine/filters/maglev-fixes.txt'), min: 5 }];
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const INCLUDE = /^!#include\s+(\S+)\s*$/;
@@ -117,6 +120,15 @@ async function main() {
     total += size;
     gz += zipped;
     console.log(`${list.id}: ${rules} rule lines, ${(size / 1024).toFixed(0)} KB (${(zipped / 1024).toFixed(0)} KB gzip) from ${url}`);
+  }
+  for (const own of OWN_LISTS) {
+    const text = fs.readFileSync(own.file, 'utf8');
+    const rules = text.split('\n').filter((l) => l.trim() && !l.startsWith('!') && !l.startsWith('[')).length;
+    if (rules < own.min) throw new Error(`${own.id}: only ${rules} rule lines, expected at least ${own.min}`);
+    const body = `! maglev-updated-at: ${at}\n${text.endsWith('\n') ? text : text + '\n'}`;
+    fs.writeFileSync(path.join(OUT, `${own.id}.txt`), body);
+    total += Buffer.byteLength(body);
+    console.log(`${own.id}: ${rules} rule lines, from ${path.relative(path.join(__dirname, '..'), own.file)}`);
   }
   console.log(`All lists: ${(total / 1048576).toFixed(2)} MB, ${(gz / 1048576).toFixed(2)} MB gzip, in ${OUT}`);
 }
