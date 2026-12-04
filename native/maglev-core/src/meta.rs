@@ -188,6 +188,32 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// A kill between the temp write and the rename of `write_atomic` leaves `maglev*.json.tmp` behind. Deletes those in
+/// `dir` (not below it) once they are older than `min_age`: a younger one may belong to a write still running. Only
+/// Maglev's own names are touched. Returns how many went.
+pub fn sweep_stale_tmp(dir: &Path, min_age: std::time::Duration) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !(name.starts_with("maglev") && name.ends_with(".json.tmp")) {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= min_age);
+        if old && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +321,19 @@ mod tests {
         // The stall clock is not saved: a reload starts a fresh window.
         assert_eq!(m.stalled_since_ms, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_stale_tmp_removes_only_old_maglev_temp_files() {
+        let dir = temp_dir("sweep-tmp");
+        for n in ["maglev_meta.json.tmp", "maglev-limits.json.tmp", "maglev_meta.json", "other.json.tmp"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+        }
+        // Nothing is a day old yet: a write may still be running.
+        assert_eq!(sweep_stale_tmp(&dir, std::time::Duration::from_secs(86_400)), 0);
+        assert_eq!(sweep_stale_tmp(&dir, std::time::Duration::ZERO), 2);
+        assert!(dir.join("maglev_meta.json").exists());
+        assert!(dir.join("other.json.tmp").exists());
+        assert!(!dir.join("maglev_meta.json.tmp").exists());
     }
 }

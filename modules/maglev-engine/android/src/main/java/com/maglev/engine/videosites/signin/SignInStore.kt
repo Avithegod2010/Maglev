@@ -36,6 +36,7 @@ object SignInStore {
     private const val SITES = "sites.json"
     private const val ENC = "cookies.enc"
     private const val INFO = "cookies.json"
+    private const val STAGED = ".new"
     private const val ALIAS = "maglev_signin"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORM = "AES/GCM/NoPadding"
@@ -199,8 +200,40 @@ object SignInStore {
     private fun encFile(c: Context) = File(SignInFiles.dir(c), ENC)
     private fun infoFile(c: Context) = File(SignInFiles.dir(c), INFO)
 
+    /**
+     * An import writes two files that belong together. Both are staged under `.new` names first (each written whole, then
+     * renamed into the staged name), then renamed over the real ones, the encrypted file first. A kill leaves one of:
+     * only the staged encrypted file (the info never got staged: dropped, the old pair stays), both staged (rolled
+     * forward), or only the staged info (the encrypted file already moved: rolled forward). Runs under the lock, before
+     * anything reads the pair, and costs two `exists` checks when nothing is staged.
+     */
+    private fun settleImport(c: Context): Unit = synchronized(SignInFiles.lock) {
+        val encNew = File(SignInFiles.dir(c), ENC + STAGED)
+        val infoNew = File(SignInFiles.dir(c), INFO + STAGED)
+        if (!encNew.exists() && !infoNew.exists()) return@synchronized Unit
+        try {
+            if (infoNew.isFile) {
+                if (encNew.isFile && !encNew.renameTo(encFile(c))) throw java.io.IOException("rename failed")
+                if (!infoNew.renameTo(infoFile(c))) throw java.io.IOException("rename failed")
+            } else {
+                encNew.delete()
+            }
+            Unit
+        } catch (_: Throwable) {
+            // Left staged: the next read tries again. The old pair is untouched until a rename succeeds.
+            Unit
+        }
+    }
+
+    /** Engine start: settles a half import, and deletes a day-old `.tmp` that a killed atomic write left behind. */
+    fun sweepTmp(c: Context) {
+        settleImport(c)
+        com.maglev.engine.util.StaleTmp.sweep(SignInFiles.dir(c), listOf(".json.tmp", ".enc.tmp", ".new.tmp"))
+    }
+
     /** What `cookies.json` says (no values), or null when nothing was imported. */
     fun fileInfo(c: Context): FileInfo? = synchronized(SignInFiles.lock) {
+        settleImport(c)
         val text = SignInFiles.readText(infoFile(c))
         if (text == null) {
             null
@@ -259,6 +292,7 @@ object SignInStore {
      */
     fun readFileCookies(c: Context): List<Cookie> {
         val raw: ByteArray = synchronized(SignInFiles.lock) {
+            settleImport(c)
             val enc = encFile(c)
             if (!enc.isFile) {
                 if (fileInfo(c)?.unreadable == true) throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
@@ -306,6 +340,8 @@ object SignInStore {
         locked {
             val e = encFile(c)
             val i = infoFile(c)
+            File(SignInFiles.dir(c), ENC + STAGED).delete()
+            File(SignInFiles.dir(c), INFO + STAGED).delete()
             if ((e.exists() && !e.delete()) || (i.exists() && !i.delete())) throw unavailable()
         }
         SignInFiles.clearReadCache(c)
@@ -401,10 +437,22 @@ object SignInStore {
         val sites = parsed.cookies.mapNotNull { SignInSites.siteOf(it.domain) }.distinct().sorted()
         val packed = try { encrypt(plain) } catch (t: Throwable) { throw unavailable(t = t) }
         locked {
-            SignInFiles.writeAtomic(encFile(c), packed)
+            settleImport(c)
             val info = JSONObject().put("importedAt", System.currentTimeMillis()).put("sites", JSONArray(sites))
                 .put("cookies", parsed.cookies.size).put("unreadable", false)
-            SignInFiles.writeAtomic(infoFile(c), info.toString().toByteArray(Charsets.UTF_8))
+            // Stage both, then move both: a kill never leaves a new encrypted file beside the old info (see settleImport).
+            val encNew = File(SignInFiles.dir(c), ENC + STAGED)
+            val infoNew = File(SignInFiles.dir(c), INFO + STAGED)
+            try {
+                SignInFiles.writeAtomic(encNew, packed)
+                SignInFiles.writeAtomic(infoNew, info.toString().toByteArray(Charsets.UTF_8))
+            } catch (t: Throwable) {
+                encNew.delete()
+                infoNew.delete()
+                throw t
+            }
+            settleImport(c)
+            if (infoNew.exists() || encNew.exists()) throw unavailable()
         }
         SignInFiles.clearReadCache(c)
         return ImportResult(sites, parsed.cookies.size, parsed.skipped)

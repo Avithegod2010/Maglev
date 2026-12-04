@@ -535,6 +535,23 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ktDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('kotlin: the background job and the playlist queue add a playlist row through VideoStreams', read(`${ktDir}videosites/VideoJobs.kt`).includes('VideoStreams.add(') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('VideoStreams.add('));
   check('kotlin: the trimmed read keeps manifest_url for DASH', read(`${ktDir}videosites/VideoSites.kt`).includes('"manifest_url"'));
+  // ---- Edge cases (1.4) ----
+  const queueSrc = read(`${ktDir}videosites/PlaylistQueue.kt`);
+  const jobsSrc = read(`${ktDir}videosites/VideoJobs.kt`);
+  const copySrc = read('constants/copy.ts');
+  const chooseSrc = read('app/choose-videos.tsx');
+  check('queue: one add takes at most 500 videos, in Kotlin and on the Choose videos screen, and the screen says so', queueSrc.includes('MAX_ENTRIES = 500') && queueSrc.includes('.take(MAX_ENTRIES)') && copySrc.includes('addLimit: 500') && chooseSrc.includes('.slice(0, C.addLimit)') && chooseSrc.includes('C.capNote('));
+  check('queue: the runner looks again after it lets go, so a queue saved as it left is not left waiting', /drained = loop\(c\)/.test(queueSrc) && /if \(drained && nextRunning\(c\) != null\) kick\(c\)/.test(queueSrc) && /return true/.test(queueSrc));
+  check('job: the runner looks again after it lets go, so a Try again as it left is not left waiting', /if \(clean && .*in BUSY.*kick\(c, id\)/.test(jobsSrc));
+  check('queue: every result after a Stop is written only while the queue runs (Stop wins over a read that finishes late)', /private fun update\([^)]*\)[^=]*= synchronized\(VideoWork\.lock\) \{[^}]*optString\("state"\) != "running"\) return false/s.test(queueSrc) && queueSrc.includes('if (fresh.optString("state") != "running") return'));
+  const mp3Src = read(`${ktDir}storage/Mp3Route.kt`);
+  check('mp3: the final name is claimed with an exclusive create just before the rename, so another file is never overwritten', mp3Src.includes('output.createNewFile()') && mp3Src.indexOf('output.createNewFile()') < mp3Src.indexOf('tmp.renameTo(output)'));
+  const storeSrc = read(`${ktDir}videosites/signin/SignInStore.kt`);
+  check('cookies import: both files are staged whole, then moved, and a half pair is settled on the next read', storeSrc.includes('private fun settleImport') && storeSrc.includes('ENC + STAGED') && storeSrc.includes('INFO + STAGED') && /fun readFileCookies[\s\S]*?settleImport\(c\)/.test(storeSrc) && !/writeAtomic\(encFile\(c\), packed\)/.test(storeSrc));
+  const viewSrc = read(`${ktDir}browser/MaglevBrowserView.kt`);
+  check('private browsing: a profile whose setProfile threw is handed back by name, so it is deleted', viewSrc.includes('PrivateProfiles.viewClosed(name)') && viewSrc.includes('PrivateProfiles.viewClosed(kept)') && !/PrivateProfiles\.viewClosed\(\)/.test(viewSrc));
+  const engineSrc = read(`${ktDir}EngineHost.kt`);
+  check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && read('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
   const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
   check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));

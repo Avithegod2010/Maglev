@@ -1299,6 +1299,11 @@ export const PLAYLIST_COPY = {
   unavailable: "Can't be downloaded",
   pickAtLeastOne: 'Pick at least one video',
   download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  /** One add takes this many videos (the engine keeps the same cap), so a long playlist goes in several adds. */
+  addLimit: 500,
+  /** Shown under the picks when more than `addLimit` are picked: the first ones go in, the rest wait for another add. */
+  capNote: (limit: number, picked: number) =>
+    `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} videos are added at once. Pick the rest again afterwards.`,
   starting: 'Starting…',
   startFailed: "Couldn't start the list. Try again.",
   /** A queue that is running: `at` is the video being added. */

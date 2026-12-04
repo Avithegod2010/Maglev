@@ -637,6 +637,8 @@ impl MaglevEngine {
         // The default folder may be unavailable (permission not granted yet); torrents carry their own folder.
         let _ = std::fs::create_dir_all(&default_dir);
 
+        // Half-written temp files of Maglev's own atomic writes that a kill left behind, once they are a day old.
+        crate::meta::sweep_stale_tmp(&session_dir, std::time::Duration::from_secs(24 * 60 * 60));
         let mut meta = MetaStore::load(&session_dir);
         let priorities = PriorityStore::load(&session_dir);
         let limits = LimitsStore::load(&session_dir);
