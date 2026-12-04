@@ -26,7 +26,18 @@ check('assistant setting off removes the assistant tab', same(t.visibleTabs(d, {
 const saved = { order: ['index', 'search', 'feeds', 'settings', 'assistant'], hidden: [] };
 const kept = t.normalizeTabPrefs(saved);
 check('saved prefs from before Browser: order kept, Browser appended', same(kept.order, ['index', 'search', 'feeds', 'settings', 'assistant', 'browse']));
-check('saved prefs from before Browser: Feeds stays on, Browser stays off', same(kept.hidden, ['browse']));
+check('saved prefs from before Browser: normalize leaves Feeds on', same(kept.hidden, []));
+// One-time migration: existing installs get Browser between Feeds and Settings.
+const mig = t.migrateTabPrefs(kept.hidden.includes('browse') ? kept : { order: kept.order, hidden: ['browse'] });
+check('migration shows Browser right after Feeds, before Settings', same(mig.order, ['index', 'search', 'feeds', 'browse', 'settings', 'assistant']) && !mig.hidden.includes('browse'));
+check('migration keeps Feeds hidden state and Assistant place', same(t.migrateTabPrefs({ order: ['index', 'search', 'feeds', 'settings', 'assistant', 'browse'], hidden: ['feeds', 'browse'] }), { order: ['index', 'search', 'feeds', 'browse', 'settings', 'assistant'], hidden: ['feeds'] }));
+check('migration without Feeds before Settings inserts Browser before Settings', same(t.migrateTabPrefs({ order: ['index', 'settings', 'feeds', 'search', 'assistant', 'browse'], hidden: ['browse'] }).order, ['index', 'browse', 'settings', 'feeds', 'search', 'assistant']));
+check('migration leaves a Browser already on where it is', (() => { const p = { order: ['index', 'browse', 'search', 'feeds', 'settings', 'assistant'], hidden: [] }; return t.migrateTabPrefs(p) === p; })());
+check('migrated prefs show the five tabs', same(t.visibleTabs(mig, { assistantEnabled: false }), ['index', 'search', 'feeds', 'browse', 'settings']));
+check('migration does not repeat in the pure helpers: a later hide sticks through normalize', t.normalizeTabPrefs(t.setTabShown(mig, 'browse', false)).hidden.includes('browse'));
+const store = read('components/tabs/tabPrefsStore.ts');
+check('store runs the migration once, behind its own marker', /MIGRATED_KEY/.test(store) && /migrateTabPrefs\(/.test(store) && /kvSet\(MIGRATED_KEY, '1'\)/.test(store) && /if \(parsed && !migrated\)/.test(store));
+check('every save sets the marker, so a later hide is kept', /kvSet\(KEY, JSON\.stringify\(value\)\);\s*kvSet\(MIGRATED_KEY/.test(store));
 check('saved prefs without a hidden list do not hide Feeds', !t.normalizeTabPrefs({ order: ['index', 'search', 'feeds', 'settings', 'assistant', 'browse'] }).hidden.includes('feeds'));
 check('saved prefs with Browser on stay on', same(t.normalizeTabPrefs({ order: ['index', 'search', 'feeds', 'settings', 'assistant', 'browse'], hidden: [] }).hidden, []));
 check('saved prefs with Feeds hidden stay hidden', t.normalizeTabPrefs({ order: ['index', 'search', 'feeds', 'settings', 'assistant', 'browse'], hidden: ['feeds'] }).hidden.includes('feeds'));
@@ -37,7 +48,7 @@ check('normalize({}) is defaults', same(t.normalizeTabPrefs({}), d));
 check('normalize(garbage) is defaults', same(t.normalizeTabPrefs('x'), d));
 const old = t.normalizeTabPrefs({ order: ['settings', 'index'], hidden: [] });
 check('missing ids are appended in default order', same(old.order, ['settings', 'index', 'search', 'feeds', 'assistant', 'browse']));
-check('a new id (browse) is hidden when absent from a stored order', old.hidden.includes('browse') && !old.hidden.includes('feeds'));
+check('a new id (browse) is appended and not hidden by normalize; Feeds untouched', !old.hidden.includes('browse') && !old.hidden.includes('feeds'));
 check('unknown ids are dropped', same(t.normalizeTabPrefs({ order: ['nope', 'index', 'index', 'search'] }).order.slice(0, 2), ['index', 'search']));
 check('duplicates are dropped', t.normalizeTabPrefs({ order: ['index', 'index'] }).order.length === 6);
 const locked = t.normalizeTabPrefs({ order: d.order, hidden: ['index', 'settings', 'feeds', 'bogus'] });

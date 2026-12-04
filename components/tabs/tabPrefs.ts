@@ -20,11 +20,11 @@ const DEFAULT_ORDER: readonly TabId[] = ['index', 'search', 'browse', 'settings'
 const HIDDEN_BY_DEFAULT: readonly TabId[] = ['feeds'];
 
 /**
- * What an install that already saved prefs gets for a tab it has not seen. Browser arrived after Feeds
- * was on the bar, so it must stay off there; turning it on is the user's choice. Feeds is never listed
- * here: an install that has it must keep it. A future tab that should start off goes here too.
+ * What an install that already saved prefs gets for a tab it has not seen. Empty today: Browser's
+ * arrival is handled once by `migrateTabPrefs`. A future tab that should start off for existing
+ * installs goes here.
  */
-const OFF_FOR_EXISTING: readonly TabId[] = ['browse'];
+const OFF_FOR_EXISTING: readonly TabId[] = [];
 
 export interface TabPrefs {
   /** Every tab id, in bar order (hidden ones keep their place). */
@@ -52,6 +52,21 @@ export function normalizeTabPrefs(raw: unknown): TabPrefs {
   const newcomers = TAB_IDS.filter((id) => !storedOrder.includes(id) && OFF_FOR_EXISTING.includes(id));
   const hidden = unique([...(storedHidden ?? OFF_FOR_EXISTING), ...newcomers]).filter((id) => !LOCKED_TABS.includes(id));
   return { order, hidden };
+}
+
+/**
+ * One-time step for installs that saved prefs before the Browser tab was offered: show it, right after
+ * Feeds (or right before Settings when Feeds does not come before Settings). A Browser the user already
+ * turned on is left where it is. The caller records that this ran, so a later hide sticks.
+ */
+export function migrateTabPrefs(prefs: TabPrefs): TabPrefs {
+  if (!prefs.hidden.includes('browse')) return prefs;
+  const rest: TabId[] = prefs.order.filter((id) => id !== 'browse');
+  const feeds = rest.indexOf('feeds');
+  const settings = rest.indexOf('settings');
+  const at = feeds >= 0 && settings >= 0 && feeds < settings ? feeds + 1 : settings >= 0 ? settings : rest.length;
+  rest.splice(at, 0, 'browse');
+  return { order: rest, hidden: prefs.hidden.filter((id) => id !== 'browse') };
 }
 
 export function setTabShown(prefs: TabPrefs, id: TabId, shown: boolean): TabPrefs {
