@@ -183,7 +183,7 @@ function normalizeSiteList(v: unknown): string[] {
  * Default lists that earlier 1.4 builds shipped without. Prefs saved by those builds have no `builtInApplied`; they get
  * these switched on once, and every other default is taken as already seen, so a list the user turned off stays off.
  */
-const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro'];
+const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes'];
 
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {

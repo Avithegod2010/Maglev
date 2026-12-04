@@ -135,14 +135,26 @@ const LOCAL_LIKE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::|\/|\?|#|$)/i;
  * What the user typed in the address bar. A web link loads as is, a magnet link goes to Add torrent,
  * a bare host gets a scheme, and anything else becomes a search on the chosen engine.
  * Only http and https load. Other schemes (javascript:, file:, intent:) turn into a search.
+ *
+ * `httpsFirst` is the "Try https first" setting. When it is on, a bare host gets `http://`: the view tries https first
+ * and falls back to http when https fails (a certificate that doesn't cover the name, no https server), the way
+ * browsers treat an address typed without a scheme. Only an address typed with `https://` refuses a bad certificate.
+ * When it is off, or the host has a port, a bare host gets `https://`, as it always did.
  */
-export function toBrowserUrl(text: string, engine: string = 'duckduckgo', customs: readonly CustomEngine[] = []): BrowserTarget {
+export function toBrowserUrl(
+  text: string,
+  engine: string = 'duckduckgo',
+  customs: readonly CustomEngine[] = [],
+  httpsFirst = false,
+): BrowserTarget {
   const t = (text ?? '').trim();
   if (!t) return { kind: 'empty' };
   if (/^magnet:/i.test(t)) return { kind: 'magnet', uri: t };
   if (/^https?:\/\/[^\s/?#]+\S*$/i.test(t)) return { kind: 'url', url: t };
   if (!/\s/.test(t) && HOST_LIKE.test(t)) {
-    return { kind: 'url', url: `${LOCAL_LIKE.test(t) ? 'http' : 'https'}://${t}` };
+    // A port other than the default is never tried as https first, so such an address keeps its old `https://`.
+    const tryFirst = httpsFirst && !/^[^/?#]*:\d/.test(t);
+    return { kind: 'url', url: `${LOCAL_LIKE.test(t) || tryFirst ? 'http' : 'https'}://${t}` };
   }
   return { kind: 'url', url: searchUrlFor(resolveEngine(engine, customs).template, t) };
 }

@@ -143,7 +143,15 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(failed, 'failedLoad missing');
   assert(/isFrameRequest\(headers\)/.test(failed[0]) && /"text\/html", "utf-8"/.test(failed[0]), 'a blocked frame gets an HTML page, not the failure');
   assert(!/noContent\(\)/.test(failed[0]), 'frames are not answered with an empty 204');
-  assert(/"Sec-Fetch-Dest"[\s\S]*?"iframe"[\s\S]*?"frame"/.test(view), 'frames are told apart by Sec-Fetch-Dest');
+  assert(/fun isFrameRequest\(headers: Map<String, String>\?\): Boolean = RequestType\.isFrame\(headers\)/.test(view), 'a blocked frame is recognised the way its type is guessed');
+  // WebView's intercepted headers usually lack Sec-Fetch-Dest, so a frame is also known by its navigation headers;
+  // taken for `other`, a player's frame that a list allows only as `$subdocument` fails and its video never starts.
+  const rtype = stripKotlinComments(read(`${BROWSER}/filters/RequestType.kt`));
+  const isFrame = /fun isFrame\(headers: Map<String, String>\?\): Boolean \{[\s\S]*?\n    \}/.exec(rtype);
+  assert(isFrame, 'RequestType.isFrame missing');
+  assert(/"Sec-Fetch-Dest"[\s\S]*?"iframe"[\s\S]*?"frame"/.test(isFrame[0]), 'Sec-Fetch-Dest decides when WebView passes it');
+  assert(/"Upgrade-Insecure-Requests"/.test(isFrame[0]) && /"application\/xhtml\+xml"/.test(isFrame[0]), 'navigation headers decide when it does not');
+  assert(/"text\/html" -> return if \(isFrame\(headers\)\) "subdocument" else "other"/.test(rtype), 'an HTML request is a frame only when isFrame says so');
   assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
@@ -229,9 +237,9 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(store.includes('BrowserGovernance.blockedReason'), 'governance check');
 });
 
-check('the APK carries the eight filter lists, fetched at build time', () => {
+check('the APK carries the nine filter lists, eight fetched at build time, one copied from the repo', () => {
   const script = read('scripts/build-filter-lists.js');
-  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'hagezi-pro']) {
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'hagezi-pro', 'maglev-fixes']) {
     assert(script.includes(`id: '${id}'`), `${id} not fetched`);
   }
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');

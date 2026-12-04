@@ -409,7 +409,7 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The eight lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
+/// The lists as the APK carries them (`node scripts/build-filter-lists.js` writes them) compile with
 /// this adblock-rust and pass the canaries. CI sets `MAGLEV_FILTER_LISTS` to that folder; without it the test
 /// has nothing to read, says so and passes.
 #[test]
@@ -725,6 +725,42 @@ fn network_rules_block_third_party_scripts_in_every_phone_request_shape() {
     assert!(!blocks(&e, "https://adblockertest.pages.dev/assets/bait/ads.js", page, "script"));
 }
 
+/// A news site's video player loads Google's ad SDK, which runs in its own frame; the player waits for that SDK to
+/// answer (an ad, or "no ad" when the ad request is blocked) before it plays the video. EasyList blocks the SDK's host
+/// and allows the script for named sites and the frame for everyone, but the frame only as `$subdocument`. Taken for
+/// `other` (WebView rarely passes Sec-Fetch-Dest, so it must be told by its navigation headers), the frame fails, the
+/// SDK never answers and the video spins forever. These are the requests such a player makes, as the phone judges them.
+#[test]
+fn an_ad_sdk_frame_allowed_as_a_subdocument_loads_and_the_video_plays() {
+    let e = compile_texts(&[(
+        "easylist",
+        "||imasdk.googleapis.com^\n\
+         ||g.doubleclick.net^\n\
+         ||2mdn.net^$~media,third-party\n\
+         @@||imasdk.googleapis.com/js/sdkloader/ima3.js$domain=news.example\n\
+         @@||imasdk.googleapis.com/js/core/bridge*.html$subdocument,domain=~blocked.example\n",
+        "standard",
+    )]);
+    let page = "https://www.news.example/news/videos/c0000000000o";
+    // The SDK script and its frame load; the frame only when it is judged as a frame.
+    assert!(!blocks(&e, "https://imasdk.googleapis.com/js/sdkloader/ima3.js", page, "script"));
+    let frame = "https://imasdk.googleapis.com/js/core/bridge3.801.1_en.html";
+    assert!(!blocks(&e, frame, page, "subdocument"));
+    assert!(blocks(&e, frame, page, "other"), "as `other` the frame is refused: the bug this guards");
+    // The ad request and the ad's own script stay blocked, so no ad plays.
+    let vast = "https://pubads.g.doubleclick.net/gampad/ads?sz=640x360&iu=%2F1234%2Fnews%2Fvideo&env=vp&gdfp_req=1&output=xml_vmap1";
+    assert!(blocks(&e, vast, page, "other"));
+    assert!(blocks(&e, "https://s0.2mdn.net/instream/video/client.js", page, "script"));
+    // The video itself: its media selection, manifest and segments.
+    for (url, kind) in [
+        ("https://open.live.news-cdn.example/mediaselector/6/select/version/3.0/mediaset/mobile-phone-main/cvid/urn:pid:p0000000/format/json/cors/1", "other"),
+        ("https://vod-dash-ww-live.akamaized.net/usp/auth/vod/piff_abr_full_hd/p0000000/vf_p0000000.ism/mobile_wifi_main_hd_abr_v2_dash_master.mpd", "other"),
+        ("https://vod-dash-ww.live.cf.news-cdn.example/usp/auth/vod/piff_abr_full_hd/p0000000/vf_p0000000.ism/dash/vf_p0000000-video=5070000-1.m4s", "media"),
+    ] {
+        assert!(!blocks(&e, url, page, kind), "{url}");
+    }
+}
+
 /// uBO's URL tracking list writes its generic rules as `$to=~a|~b,removeparam=name`; a navigation to any other site
 /// loses the parameter.
 #[test]
@@ -738,6 +774,11 @@ fn removeparam_generic_rules_with_to_exclusions_strip_tracking_parameters() {
     assert_eq!(rewrite_with(&e, url, url), Some("https://www.news.example/a?keep=1".to_string()));
     let skipped = "https://skip.example/a?utm_source=x&keep=1";
     assert_eq!(rewrite_with(&e, skipped, skipped), None);
+    // An address typed into the address bar is judged the same way: the view cleans it before it loads.
+    let typed = "https://example.com/?utm_source=x&fbclid=y&keep=1";
+    assert_eq!(rewrite_with(&e, typed, typed), Some("https://example.com/?keep=1".to_string()));
+    let http = "http://example.com/?fbclid=y";
+    assert_eq!(rewrite_with(&e, http, http), Some("http://example.com/".to_string()));
 }
 
 /// A list whose lines the engine can't all read still compiles and counts them: uBO's URL tracking list has 6.7%
@@ -964,4 +1005,49 @@ fn bundled_resources_load_and_run_ubo_scriptlets() {
     let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET").expect("a redirect");
     assert!(got.starts_with("data:application/javascript;base64,"), "{got}");
     assert!(cosmetic_with(&e, "https://example.com/").script.is_empty());
+}
+
+/// Maglev's own list, read from the file the APK carries: the One Tap prompt is blocked on other sites and nowhere else,
+/// the regular sign-in button keeps working, and every line is one adblock-rust can read.
+#[test]
+fn maglev_fixes_block_the_one_tap_prompt_and_nothing_else() {
+    let text = include_str!("../../../../modules/maglev-engine/filters/maglev-fixes.txt");
+    let i = inspect_texts(text, "standard", None);
+    assert_eq!(i.bad_lines, 0, "every line of maglev-fixes.txt must parse");
+    let e = compile_texts(&[("maglev-fixes", text, "standard")]);
+    let one_tap = "https://accounts.google.com/gsi/iframe/select?client_id=1.apps.googleusercontent.com&ux_mode=popup";
+    assert!(blocks(&e, one_tap, "https://news.example/story", "subdocument"));
+    // Google's own pages, the button's iframe and the script behind the button are untouched.
+    assert!(!blocks(&e, one_tap, "https://accounts.google.com/", "subdocument"));
+    assert!(!blocks(&e, "https://accounts.google.com/gsi/button?client_id=1", "https://news.example/story", "subdocument"));
+    assert!(!blocks(&e, "https://accounts.google.com/gsi/client", "https://news.example/story", "script"));
+    assert!(!blocks(&e, "https://accounts.google.com/o/oauth2/v2/auth?client_id=1", "https://news.example/story", "subdocument"));
+}
+
+#[test]
+fn maglev_fixes_hide_the_app_and_sign_in_prompts_on_their_sites_only() {
+    let text = include_str!("../../../../modules/maglev-engine/filters/maglev-fixes.txt");
+    let e = compile_texts(&[("maglev-fixes", text, "standard")]);
+    let all = |url: &str| {
+        let c = cosmetic_with(&e, url);
+        let mut v = c.hide;
+        v.extend(c.procedural);
+        v
+    };
+    let has = |v: &[String], needle: &str| v.iter().any(|s| s.contains(needle));
+    let ie = all("https://indianexpress.com/section/india/");
+    assert!(has(&ie, ".ie-read-in-app"), "{ie:?}");
+    let ht = all("https://www.hindustantimes.com/india-news");
+    for sel in ["#loginIntervention", "#GOTpopupEcho", ".openAppButtonEcho"] {
+        assert!(has(&ht, sel), "{sel} missing: {ht:?}");
+    }
+    let n18 = all("https://www.news18.com/india/");
+    assert!(has(&n18, ".nwspovrl"), "{n18:?}");
+    assert!(has(&n18, "overflow: auto !important"), "{n18:?}");
+    // The site rules reach no other site.
+    let other = all("https://example.org/");
+    for site_only in [".ie-read-in-app", "#loginIntervention", ".nwspovrl", "overflow: auto"] {
+        assert!(!has(&other, site_only), "{site_only} leaked: {other:?}");
+    }
+    assert!(!has(&ie, ".nwspovrl") && !has(&ht, ".ie-read-in-app"));
 }

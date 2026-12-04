@@ -29,7 +29,18 @@ async function main() {
   check('magnet is a marker', t('magnet:?xt=urn:btih:abc').kind === 'magnet' && t('magnet:?xt=urn:btih:abc').uri === 'magnet:?xt=urn:btih:abc');
   check('bare host gets https', t('example.com/x').url === 'https://example.com/x');
   check('bare host with port', t('example.com:8080/x').url === 'https://example.com:8080/x');
-  check('localhost and IPs get http', t('localhost:3000').url === 'http://localhost:3000' && t('192.168.1.5/a').url === 'http://192.168.1.5/a');
+  // With "Try https first" on, a bare host goes through the view's https try, which falls back to http on a bad
+  // certificate; an address typed with https:// is never downgraded.
+  const tf = (s) => u.toBrowserUrl(s, 'duckduckgo', [], true);
+  check('https first: a bare host is tried through the upgrade', tf('example.com').url === 'http://example.com' && tf('www.example.com/a?b=1').url === 'http://www.example.com/a?b=1');
+  check('https first: a typed https:// address stays https', tf('https://example.com').url === 'https://example.com' && tf('HTTPS://example.com/x').url === 'HTTPS://example.com/x');
+  check('https first: a host with a port keeps https', tf('example.com:8443/x').url === 'https://example.com:8443/x');
+  check('https first: local names stay http and words still search', tf('localhost:3000').url === 'http://localhost:3000' && tf('big buck bunny').url.startsWith('https://html.duckduckgo.com/'));
+  check('the address bar and incoming links pass the https-first setting', (() => {
+    const src = fs.readFileSync(path.join(root, 'app', 'browser.tsx'), 'utf8');
+    return (src.match(/toBrowserUrl\([^)]*prefs\.httpsFirst\)/g) || []).length === 2;
+  })());
+  check('localhost and IPs get http',t('localhost:3000').url === 'http://localhost:3000' && t('192.168.1.5/a').url === 'http://192.168.1.5/a');
   check('words search DuckDuckGo by default', t('big buck bunny').url === 'https://html.duckduckgo.com/html/?q=big%20buck%20bunny');
   check('single word searches', t('ubuntu').url.startsWith('https://html.duckduckgo.com/html/?q=ubuntu'));
   check('engines', t('a b', 'google').url === 'https://www.google.com/search?q=a%20b' && t('a b', 'bing').url.startsWith('https://www.bing.com/search?q=') && t('a b', 'brave').url.startsWith('https://search.brave.com/search?q='));
@@ -90,15 +101,16 @@ async function main() {
   console.log('prefs');
   const d = prefs.defaultBrowserPrefs();
   const SB = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
-  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,hagezi-pro';
+  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,hagezi-pro,maglev-fixes';
   check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.filterLists.join() === SEVEN && d.customLists.length === 0);
   const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], filterLists: ['easylist'], customLists: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
-  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,hagezi-pro' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
+  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,hagezi-pro,maglev-fixes' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
   // 1.3 and older saved list addresses: moved once, as the design's table says.
   const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
   // Saved by an earlier 1.4 build: the list added since comes on once; a later "off" is kept.
   const up = prefs.normalizeBrowserPrefs({ filterLists: ['easylist'] });
-  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,hagezi-pro' && up.builtInApplied.includes('hagezi-pro'));
+  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,hagezi-pro,maglev-fixes' && up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('maglev-fixes'));
+  check('upgrade: Maglev fixes is a bundled built-in, on by default, and the user can turn it off for good', (await import('../utils/filters/catalog.ts')).FILTER_LISTS.some((l) => l.id === 'maglev-fixes' && l.bundled) && !prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist', 'hagezi-pro'] }).filterLists.includes('maglev-fixes'));
   const off = prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist'] });
   check('upgrade: turned off afterwards, it stays off', off.filterLists.join() === 'easylist');
   check('migration: the old default becomes the eight lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
@@ -144,7 +156,7 @@ async function main() {
     check('snapshot: validated, small, https, prefixed', snap.length > 40 && snap.every((l) => /^ubo:[a-z0-9_-]{1,64}$/.test(l.id) && l.url.startsWith('https://')) && read('constants/uboCatalog.generated.ts').length < 24 * 1024);
     check('snapshot: hosts files are marked', byId.get('ubo:plowe-0').format === 'hosts' && byId.get('ubo:dpollock-0').format === 'hosts' && byId.get('ubo:urlhaus-1').format === 'standard');
     check('snapshot: Maglev\'s own lists are not repeated', !snap.some((l) => /^ubo:(easylist|easyprivacy|ublock-(filters|badware|privacy|unbreak|quick-fixes))$/.test(l.id)));
-    check('snapshot: the seven defaults exist', ubo.DEFAULT_CATALOG_LISTS.every((id) => byId.has(id)));
+    check('snapshot: the eight defaults exist', ubo.DEFAULT_CATALOG_LISTS.every((id) => byId.has(id)));
 
     check('locale: tags parse', JSON.stringify(ubo.parseLocale('en-IN')) === '{"language":"en","country":"IN"}' && ubo.parseLocale('hi').country === null && ubo.parseLocale('zh-Hans-CN').country === 'CN' && ubo.parseLocale('').language === null);
     check('region: Hindi phone gets IndianList', ubo.regionPicks(snap, ubo.parseLocale('hi-IN')).join() === 'ubo:ind-0');
@@ -156,11 +168,11 @@ async function main() {
     // Defaults and the region switch on once; a user's "off" is kept through every later run.
     const start = { filterLists: [...d.filterLists], filterAutoApplied: [] };
     const first = ubo.autoSwitchOn(start, snap, ubo.parseLocale('hi-IN'));
-    check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 8);
+    check('auto: first run switches on the defaults and the region', first && ubo.DEFAULT_CATALOG_LISTS.every((id) => first.filterLists.includes(id)) && first.filterLists.includes('ubo:ind-0') && first.added.length === 9);
     check('auto: switching on records nothing as applied (that waits for the phone to have the list)', first.filterAutoApplied === undefined);
     // A first download that fails goes back off in the prefs; with nothing recorded, the next session offers it again.
     const reverted = { filterLists: [...d.filterLists], filterAutoApplied: [] };
-    check('auto: a switch that went back is offered again next session', ubo.autoSwitchOn(reverted, snap, ubo.parseLocale('hi-IN')).added.length === 8);
+    check('auto: a switch that went back is offered again next session', ubo.autoSwitchOn(reverted, snap, ubo.parseLocale('hi-IN')).added.length === 9);
     check('auto: but not again in the same session (skip set)', ubo.autoSwitchOn(reverted, snap, ubo.parseLocale('hi-IN'), new Set(first.added)) === null);
     check('auto: markApplied adds each id once', ubo.markApplied(['a'], ['a', 'b', 'b']).join() === 'a,b');
     const landed = { filterLists: first.filterLists, filterAutoApplied: ubo.markApplied([], first.added) };
@@ -174,16 +186,19 @@ async function main() {
     check('toggle: a user switching a default off before it ever landed also keeps it off', ubo.autoSwitchOn(ubo.withToggle(reverted, 'ubo:plowe-0', false), snap, ubo.parseLocale('hi-IN')).added.every((id) => id !== 'ubo:plowe-0'));
     const moved = ubo.autoSwitchOn(userOff, snap, ubo.parseLocale('de-DE'));
     check('auto: a new region adds only that list', moved && moved.added.join() === 'ubo:deu-0' && !moved.filterLists.includes('ubo:plowe-0'));
-    // A phone that already ran the first four defaults gets the three newer ones once, and nothing it turned off returns.
+    // A phone that already ran the first four defaults gets the four newer ones once, and nothing it turned off returns.
     const olds = ['ubo:urlhaus-1', 'ubo:plowe-0', 'ubo:adguard-mobile', 'ubo:ublock-cookies-easylist'];
-    const newer = ['ubo:adguard-popup-overlays', 'ubo:adguard-mobile-app-banners', 'ubo:adguard-spyware-url'];
+    const newer = ['ubo:adguard-popup-overlays', 'ubo:adguard-mobile-app-banners', 'ubo:adguard-spyware-url', 'ubo:adguard-cookies'];
     const existing = { filterLists: [...d.filterLists, ...olds.filter((id) => id !== 'ubo:plowe-0')], filterAutoApplied: olds };
     const upgraded = ubo.autoSwitchOn(existing, snap, { language: null, country: null });
-    check('auto: an existing phone gets the three new default lists once', upgraded && upgraded.added.join() === newer.join() && ubo.DEFAULT_CATALOG_LISTS.includes(newer[0]) && newer.every((id) => byId.has(id)));
+    check('auto: an existing phone gets the four new default lists once', upgraded && upgraded.added.join() === newer.join() && ubo.DEFAULT_CATALOG_LISTS.includes(newer[0]) && newer.every((id) => byId.has(id)));
     check('auto: the list an existing user turned off does not come back', upgraded && !upgraded.filterLists.includes('ubo:plowe-0'));
-    // The three land on the phone, then the user turns one of them off.
+    // The four land on the phone, then the user turns one of them off.
     const offNew = ubo.withToggle({ filterLists: upgraded.filterLists, filterAutoApplied: ubo.markApplied(existing.filterAutoApplied, upgraded.added) }, 'ubo:adguard-popup-overlays', false);
     check('auto: a new default turned off stays off, and nothing more is added', ubo.autoSwitchOn(offNew, snap, { language: null, country: null }) === null);
+    const offCookies = ubo.withToggle({ filterLists: upgraded.filterLists, filterAutoApplied: ubo.markApplied(existing.filterAutoApplied, upgraded.added) }, 'ubo:adguard-cookies', false);
+    check('auto: AdGuard cookie notices turned off by the user stays off', !offCookies.filterLists.includes('ubo:adguard-cookies') && ubo.autoSwitchOn(offCookies, snap, { language: null, country: null }) === null);
+    check('auto: once it landed, AdGuard cookie notices is not offered again', ubo.autoSwitchOn({ filterLists: upgraded.filterLists, filterAutoApplied: ubo.markApplied(existing.filterAutoApplied, upgraded.added) }, snap, { language: null, country: null }) === null);
     check('gpc: the pref is on by default and only an explicit off turns it off', d.globalPrivacyControl === true);
     // A default whose first download was refused never reached the phone: it is not recorded, so the next run offers it again; and a
     // fresh install ends with every default on, once each.
@@ -191,7 +206,7 @@ async function main() {
     const again = ubo.autoSwitchOn(refusedState, snap, { language: null, country: null });
     check('auto: a default that never landed (refused first download) is offered again, alone', again && again.added.join() === 'ubo:adguard-spyware-url');
     const fresh = ubo.autoSwitchOn({ filterLists: [...d.filterLists], filterAutoApplied: [] }, snap, { language: null, country: null });
-    check('auto: a fresh install gets all seven defaults exactly once', fresh && ubo.DEFAULT_CATALOG_LISTS.length === 7 && ubo.DEFAULT_CATALOG_LISTS.every((id) => fresh.filterLists.filter((x) => x === id).length === 1));
+    check('auto: a fresh install gets all eight defaults exactly once, AdGuard cookie notices among them', fresh && ubo.DEFAULT_CATALOG_LISTS.length === 8 && fresh.filterLists.includes('ubo:adguard-cookies') && ubo.DEFAULT_CATALOG_LISTS.every((id) => fresh.filterLists.filter((x) => x === id).length === 1));
     check('auto: the defaults are not in the fresh prefs, they come at run time', !d.filterLists.some((id) => id.startsWith('ubo:')) && d.filterAutoApplied.length === 0);
 
     const cfg = cat.filterConfigOf(['easylist', 'ubo:plowe-0', 'ubo:gone', 'ubo:ind-0'], [], snap, ['ubo:plowe-0', 'easylist']);

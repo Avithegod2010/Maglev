@@ -785,6 +785,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Built in",
   ),
   e(
+    "browser-list-maglev-fixes",
+    "Maglev fixes",
+    "browser-blocklists",
+    "Browser · Filter lists",
+    ["maglev fixes", "one tap", "google sign in", "open in app", "app banner", "pop-ups", "filter list"],
+    "Built in",
+  ),
+  e(
     "browser-list-hagezi-pro",
     "HaGeZi Pro: trackers and telemetry",
     "browser-blocklists",

@@ -49,6 +49,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlin.concurrent.thread
 import android.util.Log
 import android.widget.FrameLayout
 import com.maglev.engine.videosites.signin.PrivateMarker
@@ -193,6 +194,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         fun owns(url: String?): Boolean = HttpsFirst.hostOf(url)?.let { HttpsFirst.bareHost(it) in hosts } == true
     }
     private var upgrade: HttpsTry? = null
+    // Bumped by every load the user starts (startLoad, a followed redirect, Back, Forward, Reload, Stop), so a load that
+    // waited for the lists (startLoad) doesn't start after the user went elsewhere. Main thread.
+    private var startToken = 0
     // Failed https addresses whose error page WebView has not put in its history yet. The error page commits a moment
     // after the fallback starts, so it is marked "skip on Back" when it is recorded, not when the fallback begins.
     // Cleared once the http page that replaced them is recorded.
@@ -687,6 +691,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun goBack() {
         if (destroyed) return
+        startToken++
         // Back leaves fullscreen first (onPage.canGoBack is true while a video is fullscreen).
         if (customView != null) {
             exitFullscreen()
@@ -703,6 +708,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun goForward() {
         if (destroyed || !webView.canGoForward()) return
+        startToken++
         cancelUpgrade()
         val backForward = webView.copyBackForwardList()
         navigationUrl = backForward.getItemAtIndex(backForward.currentIndex + 1)?.url
@@ -711,6 +717,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun reload() {
         if (destroyed) return
+        startToken++
         // A reload during an https try reloads the https address: give it a fresh clock so it can still fall back.
         armUpgradeTimeout()
         if (webView.url != null) {
@@ -756,6 +763,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun stop() {
         if (destroyed) return
+        startToken++
         navigationUrl = null
         webView.stopLoading()
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
@@ -798,12 +806,43 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         startLoad(url)
     }
 
-    /** The load itself, shared by typed and link loads. The caller has already checked the URL. */
+    /**
+     * The load itself, shared by typed and link loads. The caller has already checked the URL. A load Maglev starts with
+     * loadUrl never passes shouldOverrideUrlLoading, so the tracking parameters a `$removeparam` rule strips are taken
+     * off here, before the https try: the page, the address bar and history all get the clean address. Right after a
+     * cold start the lists may not be ready yet; the load then waits for them off the main thread, as the page's own
+     * request would, so the first page opened from another app is cleaned too.
+     */
     private fun startLoad(url: String) {
         // A private view whose marker couldn't be written loads nothing: its cookies would go unnoticed.
         if (privateRefused) return
         // Once the view has loaded something, a saved state may no longer be restored.
         restoreTried = true
+        val token = ++startToken
+        if (cleanable(url) && !FilterStore.ready()) {
+            thread(name = "maglev-clean-url", isDaemon = true) {
+                try {
+                    FilterStore.awaitPage(context)
+                } catch (_: Throwable) {
+                }
+                mainHandler.post { if (!destroyed && token == startToken) beginLoad(withoutTracking(url)) }
+            }
+            return
+        }
+        beginLoad(withoutTracking(url))
+    }
+
+    /** A GET page address the lists may clean: http(s) with blocking on for its site. Main thread. */
+    private fun cleanable(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val scheme = uri.scheme?.lowercase()
+        return (scheme == "http" || scheme == "https") && blockingOn(uri.host?.lowercase())
+    }
+
+    /** [url] without the tracking parameters a `$removeparam` rule strips, or [url] itself. Main thread. */
+    private fun withoutTracking(url: String): String = if (cleanable(url)) FilterStore.rewriteUrl(url, url) ?: url else url
+
+    private fun beginLoad(url: String) {
         // A new load: its own script redirects are part of the page until it has finished once.
         loadedOnce = false
         redirectInFlight = false
@@ -835,21 +874,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val url = raw.trim()
+        startToken++
         val reason = mainFrameRefusal(Uri.parse(url), asked = true)
         if (reason != null) {
             refuse(url, reason)
         } else {
             cancelUpgrade()
-            val https = httpsTryFor(url)
+            val clean = withoutTracking(url)
+            val https = httpsTryFor(clean)
             val host = HttpsFirst.hostOf(https)
             if (https != null && host != null) {
-                upgrade = HttpsTry(host, https, url)
+                upgrade = HttpsTry(host, https, clean)
                 armUpgradeTimeout()
                 followAllowUrl = https
                 loadMain(https)
             } else {
-                followAllowUrl = url
-                loadMain(url)
+                followAllowUrl = clean
+                loadMain(clean)
             }
         }
         promise.resolve(null)
@@ -2275,10 +2316,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return if (BLOCK_AS_NETWORK_ERROR) WebResourceResponse(null, null, FailingStream()) else WebResourceResponse("text/plain", "utf-8", null)
         }
 
-        private fun isFrameRequest(headers: Map<String, String>?): Boolean {
-            val dest = headerValue(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()
-            return dest == "iframe" || dest == "frame"
-        }
+        private fun isFrameRequest(headers: Map<String, String>?): Boolean = RequestType.isFrame(headers)
 
         private const val EMPTY_FRAME =
             "<!doctype html><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{margin:0;background:transparent}</style>"

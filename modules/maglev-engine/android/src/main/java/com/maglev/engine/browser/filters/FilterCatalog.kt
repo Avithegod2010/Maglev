@@ -41,6 +41,8 @@ object FilterCatalog {
         FilterList("ubo-unbreak", "${UBO}unbreak.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/unbreak.txt"), 800),
         FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 50),
         FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", true, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
+        // Maglev's own rules (sign-in pop-ups, "open in app" banners). Untrusted like every list outside [trustedIds]: plain network and cosmetic rules.
+        FilterList("maglev-fixes", "https://raw.githubusercontent.com/Kaos599/Maglev/main/modules/maglev-engine/filters/maglev-fixes.txt", "standard", true, GitHubSource("Kaos599/Maglev", "main", "modules/maglev-engine/filters/maglev-fixes.txt"), 5),
         FilterList("stevenblack", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "hosts", false, GitHubSource("StevenBlack/hosts", "master", "hosts"), 20_000),
     )
 
@@ -102,7 +104,7 @@ object FilterCatalog {
     val bundledIds: Set<String> = builtIn.filter { it.bundled }.map { it.id }.toSet()
 
     /** Lists the blocked page names first when several hold a rule for the same address: the most specific reason. */
-    val reasonOrder: List<String> = listOf("ubo-badware", "easyprivacy", "ubo-privacy", "easylist", "ubo-filters", "ubo-quick-fixes", "ubo-unbreak", "hagezi-pro", "stevenblack")
+    val reasonOrder: List<String> = listOf("ubo-badware", "easyprivacy", "ubo-privacy", "easylist", "ubo-filters", "ubo-quick-fixes", "ubo-unbreak", "maglev-fixes", "hagezi-pro", "stevenblack")
 
     /** The fewest rules a list address added before 1.4 may have: these were hosts files, often short. */
     private const val CUSTOM_FLOOR = 10

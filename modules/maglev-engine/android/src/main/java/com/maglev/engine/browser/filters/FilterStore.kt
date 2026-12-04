@@ -316,6 +316,12 @@ object FilterStore {
         return true
     }
 
+    /** True when [awaitPage] would return at once: an engine built from the lists switched on now is in use. */
+    fun ready(): Boolean {
+        if (!NativeCore.loaded) return true
+        return synchronized(lock) { pendingNext == null && canOpenLocked() }
+    }
+
     /** One request against the engine in use: 1 block, 0 allow, -1 no engine, -2 an address it can't read. */
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
         if (!NativeCore.loaded) return -1
