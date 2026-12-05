@@ -242,8 +242,8 @@ pub struct TorrentStateLive {
 
     /// MAGLEV PATCH: the extra peers over mobile data, on top of `peer_semaphore` (see `maglev_mobile`).
     maglev_mobile_semaphore: Arc<Semaphore>,
-    /// MAGLEV PATCH: bytes of pieces that a peer on mobile data completed and that passed their hash check. Counted
-    /// per verified piece, not per block, so blocks that are cancelled or fail the check never count.
+    /// MAGLEV PATCH: bytes from peers on mobile data in pieces that passed their hash check. Blocks that are
+    /// cancelled, duplicate or fail the check never count.
     maglev_mobile_bytes: AtomicU64,
     /// MAGLEV PATCH: piece requests from peers on mobile data that were dropped instead of served.
     maglev_mobile_refused: AtomicU64,
@@ -2115,8 +2115,8 @@ impl TorrentStateLive {
     /// or a web seed) sent; `received` of its bytes came over the network (a web seed does not
     /// ask for the zeros of padding files). Fails with [`crate::webseed::PieceHashFailed`] when
     /// the piece it completed failed the hash check (the piece is back in the queue then).
-    /// MAGLEV PATCH: `mobile` is true for a peer on mobile data; a piece it completes counts in
-    /// `maglev_mobile_bytes` once it passes the check.
+    /// MAGLEV PATCH: `mobile` is true for a peer on mobile data; its written blocks count in `maglev_mobile_bytes`
+    /// once their piece passes the check.
     pub(crate) async fn process_received_chunk(
         &self,
         addr: PeerHandle,
@@ -2200,7 +2200,18 @@ impl TorrentStateLive {
 
             let full_piece_download_time = {
                 let mut g = state.lock_write("mark_chunk_downloaded");
+                // MAGLEV PATCH: only a chunk written for the first time adds to the piece's mobile share.
+                let fresh_mobile = mobile && !g.get_pieces_mut()?.chunks().maglev_chunk_written(chunk_info);
                 let chunk_marking_result = g.get_pieces_mut()?.mark_chunk_downloaded(piece);
+                if fresh_mobile
+                    && matches!(
+                        chunk_marking_result,
+                        Some(ChunkMarkingResult::Completed | ChunkMarkingResult::NotCompleted)
+                    )
+                {
+                    g.get_pieces_mut()?
+                        .maglev_add_mobile(chunk_info.piece_index, u64::from(chunk_info.size));
+                }
                 trace!(?piece, chunk_marking_result=?chunk_marking_result);
 
                 match chunk_marking_result {
@@ -2241,6 +2252,13 @@ impl TorrentStateLive {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");
+                        // MAGLEV PATCH: a stolen piece keeps its chunks, so its mobile share is counted per chunk,
+                        // and it is added under this lock before the progress moves: a reader never sees the
+                        // piece in the progress without its mobile share.
+                        let n = g.get_pieces_mut()?.maglev_take_mobile(chunk_info.piece_index);
+                        if n > 0 {
+                            state.maglev_mobile_bytes.fetch_add(n, Ordering::Release);
+                        }
                         g.get_pieces_mut()?
                             .mark_piece_hash_ok(chunk_info.piece_index);
                     }
@@ -2263,9 +2281,6 @@ impl TorrentStateLive {
                         .stats
                         .have_bytes
                         .fetch_add(piece_len, Ordering::Relaxed);
-                    if mobile {
-                        state.maglev_mobile_bytes.fetch_add(piece_len, Ordering::Relaxed);
-                    }
                     #[allow(clippy::cast_possible_truncation)]
                     state.stats.total_piece_download_ms.fetch_add(
                         full_piece_download_time.as_millis() as u64,

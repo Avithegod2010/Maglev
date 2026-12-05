@@ -322,8 +322,11 @@ M5. `src/torrent_state/live/mod.rs`, peer adder: `enum OutgoingSlot { Wifi, Mobi
 M6. Same file, `PeerHandler.maglev_mobile`: `on_download_request` drops (and counts in `maglev_mobile_refused`) a
     mobile peer's requests; `ut_metadata` requests from it are ignored and our extended handshake offers it
     `ut_metadata` id 0 (BEP 10 "not supported"; the `m` dictionary can't omit a key); no PEX task is started for it;
-    a piece it completes counts in `maglev_mobile_bytes` once it passes its hash check (`process_received_chunk` takes
-    a `mobile` flag; web seeds pass false). New `pub fn maglev_mobile_stats() -> (bytes, refused)`.
+    each chunk it writes for the first time adds to its piece's mobile share in the chunk tracker
+    (`maglev_add_mobile`; reset with the piece's chunks in `mark_piece_broken_if_not_have`), and the share moves to
+    `maglev_mobile_bytes` under the `mark_piece_downloaded` lock, before the progress moves, when the piece passes its
+    hash check (`process_received_chunk` takes a `mobile` flag; web seeds pass false). New
+    `pub fn maglev_mobile_stats() -> (bytes, refused)`.
 M7. Same file, `maglev_watch_mobile_peer`, raced with the requester and the connection: ends a mobile peer when the
     torrent finished (not needed), when `proxy_url()` is gone, or when it is not a seed and kept us choked for
     `CHOKED_DROP` (an error, so the address is retried later with backoff, possibly over Wi-Fi).
