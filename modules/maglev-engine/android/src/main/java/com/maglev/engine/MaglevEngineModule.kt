@@ -1025,6 +1025,11 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.stop(it, id) }
         }
 
+        // Start all after a restore: the queue stops holding its adds and the downloads it already added are resumed.
+        AsyncFunction("videoQueueStartAll") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.startAll(it, id) }
+        }
+
         AsyncFunction("videoWorkList") { promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.VideoWork.list(it) }
         }

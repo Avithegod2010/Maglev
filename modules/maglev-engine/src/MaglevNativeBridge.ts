@@ -764,6 +764,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
     return sim.videoQueueStop(id);
   }
+  public videoQueueStartAll(id: string): Promise<EngineResult<{ started: number }>> {
+    if (NativeModule) return this.callNative('videoQueueStartAll', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ started: number }>);
+    return sim.videoQueueStartAll(id);
+  }
   // Sign-in for video sites. Like the other video-site calls they skip `route`; the simulator has no account to use.
   private signInCall<T>(method: string, ...args: unknown[]): Promise<EngineResult<T>> {
     if (NativeModule) return this.callNative(method, ...args);

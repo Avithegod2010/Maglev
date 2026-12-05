@@ -133,6 +133,8 @@ object PlaylistQueue {
             )
         }
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
+        // Restore: every download this queue adds waits paused. Saved with the queue, so Android closing Maglev keeps it.
+        if (spec["paused"] == true) q.put("paused", true)
         // The grant first, then the queue (a grant after it could be lost to Android closing Maglev in between, and the queue
         // would run again with no yes). A grant that can't be written means no queue: never one that silently has no yes.
         if (useAccount && usedSite != null) {
@@ -152,6 +154,30 @@ object PlaylistQueue {
         BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         kick(c)
         return mapOf("ok" to true, "id" to id)
+    }
+
+    /**
+     * `videoQueueStartAll`: under [VideoWork.lock] the queue stops holding its adds (the add step reads the flag under the same
+     * lock, so an entry is either added paused and listed here, or added after the flag went and running), and the ids of
+     * the downloads it already added are taken. They are resumed after the lock is released. A queue that is gone or was
+     * never held still resumes nothing harmful: every id it lists was added by it.
+     */
+    fun startAll(c: Context, id: String): Map<String, Any?> {
+        val ids = try {
+            synchronized(VideoWork.lock) {
+                val q = VideoWork.load(c, id) ?: return mapOf("ok" to true, "started" to 0)
+                if (q.optBoolean("paused", false)) {
+                    q.remove("paused")
+                    VideoWork.save(c, q)
+                }
+                entries(q).filter { it.optString("result") == "added" }.mapNotNull { it.optString("downloadId").ifEmpty { null } }
+            }
+        } catch (t: Throwable) {
+            return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
+        }
+        var started = 0
+        for (d in ids) if (EngineHost.resumeDownload(d)["ok"] == true) started++
+        return mapOf("ok" to true, "started" to started)
     }
 
     /** `videoQueueStop`: kills the read in flight and gives every entry left `stopped`. */
@@ -479,11 +505,13 @@ object PlaylistQueue {
                 // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post, like its photos.
                 val named = if (e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
                 val batch = batchOf(qid)
+                // Read from the fresh copy under the lock, so a Start all that landed meanwhile is seen.
+                val hold = holdOf(fresh)
                 val res = if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, batch)
+                    AudioAdd.add(info, audio, url, folder, cover, batch, hold)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder, batch = batch) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, batch, named = named))
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, hold, batch = batch) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, batch, named = named) + hold)
                 }
                 val x = entries(fresh).first { it.optString("id") == eid }
                 when {
@@ -499,6 +527,9 @@ object PlaylistQueue {
         }
         if (full || diskFull()) storageFull(c, qid)
     }
+
+    /** The add option that keeps a restored queue's download paused, read from the queue as just loaded under the lock. */
+    private fun holdOf(q: JSONObject): Map<String, Any?> = if (q.optBoolean("paused", false)) mapOf("paused" to true) else emptyMap()
 
     /** A photo entry: every entry of a Photo queue, or one marked `photo` in a queue of a post's photos and videos. */
     private fun isPhoto(q: JSONObject, e: JSONObject): Boolean = q.optString("quality") == "photo" || e.optString("kind") == "photo"
@@ -527,7 +558,7 @@ object PlaylistQueue {
             val fresh = VideoWork.load(c, qid) ?: return
             if (fresh.optString("state") != "running") return
             val folder = q.optString("folder").ifEmpty { null }
-            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder))
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder) + holdOf(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }

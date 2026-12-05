@@ -221,7 +221,7 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
   if (r.resetSortFolders.length > 0) {
     lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));
   }
-  const addedAny = r.addedTorrentIds.length + r.addedDownloadIds.length > 0;
+  const addedAny = r.addedTorrentIds.length + r.addedDownloadIds.length + r.addedQueueIds.length > 0;
   return (
     <>
       <Banner tone="success" title={copy.doneTitle} />

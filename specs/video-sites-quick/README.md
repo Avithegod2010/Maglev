@@ -114,6 +114,8 @@ Queue (`PlaylistQueue.tla`):
 | `AllPickedAccountedFor` | When the queue ends, every picked entry has a result. |
 | `ListStoppedNeverAdded` | An entry the list stopped itself before was never added. |
 | `AddedIsInTransfers` | An entry that says "added" is in Transfers. The photos of one Instagram post are entries of one queue, so a photo is never counted as saved because another photo of the same post was. |
+| `HeldMeansNothingRuns` | A queue a restore started held (`paused` in the saved queue) adds every download paused: nothing it added runs until Start all. |
+| `StartedWereAdded` | Only downloads the queue added are ever started by it. |
 | `QueueFinishes` (liveness) | A running queue always ends: done, stopped or full. Each entry's read has a 90 s limit, so one stuck site can't hold it. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -147,13 +149,14 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `JobResumeBlind.cfg` | After a restart, a job left at "adding" adds again (the first draft had no step for this). | `JobAddedOnce` breaks in 7 steps: the add reached the engine just before Android closed Maglev. |
 | `StreamToPageRead.cfg` | Today's `pickFile`: a found stream on a video-site page goes back to a read of the page. | `NoBrowserLoop` breaks in 7 steps: stream-only error, browser, play, tap the stream, the same error. |
 | `UnknownCloses.cfg` | An unknown error code closes the card. | `ErrorMapping` breaks in 3 steps. |
-| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 4,318 states (three entries, one unavailable). |
-| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 4,318 states. |
+| `PlaylistQueue.cfg` | The shipped queue. | All rules hold in 8,636 states (three entries, one unavailable; the queue held or not). |
+| `PlaylistQueueLive.cfg` | The shipped queue, liveness. | Holds in 8,636 states. |
 | `MemoryQueue.cfg` | #367's loop inside a screen. | `AllPickedAccountedFor` breaks in 3 steps: you start the queue and Android closes Maglev. |
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 9 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 15 steps: two entries are added onto a full disk. |
 | `ResumeBlind.cfg` | After a restart, an entry left at "adding" is added again. A lookup that compares the raw page link, while the engine saved it with a secret-looking query cut off, misses the same way. | `ProcessDeathMidAdd` breaks in 15 steps: the add reached the engine just before Android closed Maglev. |
 | `SharedPageLink.cfg` | The photos of one Instagram post are queue entries that all carry the post's own link. The shipped queue gives each one the post link with its place in it (`?img_index=N`). | `AddedIsInTransfers` breaks in 17 steps: a photo is left at "adding" when Android closes Maglev, and after the restart the look finds another photo of the post and calls it added. |
+| `IgnoresHold.cfg` | A restored queue adds its downloads without the pause. | `HeldMeansNothingRuns` breaks in 8 steps: every restored video starts at once. |
 | `NoItemLimit.cfg` | An entry's read has no time limit. | `QueueFinishes` breaks: a site that never answers holds the queue for ever. |
 
 ## Actions and the code they stand for
@@ -167,6 +170,7 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 | `YouOpenPicker`, `YouToggle` | Choose videos (Select all, Clear and Pick a range are several toggles). |
 | `YouTapDownload` | `PlaylistQueue.start`: the queue saved under the lock. |
 | `YouRetryWithAccount` | `PlaylistQueue.retryWithAccount` (bridge `videoQueueRetryWithAccount`): under the lock, on a done queue, the queue's `signIn` becomes `auto`, the entries that ended on `SITE_NEEDS_LOGIN` or `SIGN_IN_MISSING` and the ones the list stopped go back to waiting, and the queue runs again. Not offered when the list stopped itself for another reason (a rate limit, private browsing, the cookies file, a browser that can't share its sign-in). The account's grant is modelled in [`specs/video-sites-cookies/QueueAccount.tla`](../video-sites-cookies/QueueAccount.tla). |
+| `YouStartAll` | `PlaylistQueue.startAll` (bridge `videoQueueStartAll`): under the lock the saved queue loses `paused` and the ids of the entries already `added` are taken; they are resumed after the lock is released. The add step reads `paused` from the queue it just loaded under the same lock, so an entry is either added paused and listed, or added after and running. Android closing Maglev between the flag and the resumes leaves some paused in Transfers, each resumable by hand. |
 | `YouStop` | `PlaylistQueue.stop`: under the lock, every entry left `stopped`; then `VideoSites.cancel` on the read. |
 | `KillLands` | The read throws CANCELLED; `runEntry` returns. |
 | `QueueChecksPause` | `loop`: `diskFull()` (a download paused with `storage_full`), then `storageFull` under the lock. |
