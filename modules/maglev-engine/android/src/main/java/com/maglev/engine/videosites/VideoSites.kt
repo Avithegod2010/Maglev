@@ -551,7 +551,7 @@ object VideoSites {
             read.answer = withPolicy(
                 context, read,
                 plain = { photosOr(context, read) { videoOnce(context, read, null) } },
-                account = { site, need -> viaAccount(context, read, site, need) { acct -> videoOnce(context, read, acct) } },
+                account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
             )
         } catch (e: VideoSitesException) {
             read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e

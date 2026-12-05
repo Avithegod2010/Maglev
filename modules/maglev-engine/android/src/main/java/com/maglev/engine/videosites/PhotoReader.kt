@@ -127,6 +127,8 @@ object PhotoReader {
     private fun reachable(url: String): Boolean {
         if (!url.startsWith("https://", ignoreCase = true)) return false
         val conn = URL(url).openConnection() as HttpURLConnection
+        // A redirect could lead to a local address the host check never saw: it counts as not reachable.
+        conn.instanceFollowRedirects = false
         conn.connectTimeout = TIMEOUT_MS
         conn.readTimeout = TIMEOUT_MS
         conn.setRequestProperty("User-Agent", UA)
@@ -267,7 +269,8 @@ object PhotoReader {
         if (!embed.optString("\$type").startsWith("app.bsky.embed.images")) return null
         val images = embed.optJSONArray("images") ?: return null
         // `fullsize` is a re-encoded copy; the file as uploaded is the blob on the author's own server (PDS).
-        val pds = pdsOf(did)
+        // The directory is optional: when it can't be reached the post still has its copies.
+        val pds = try { pdsOf(did) } catch (_: Exception) { null }
         val blobs = blobsOf(post.optJSONObject("record")?.optJSONObject("embed"))
         val items = ArrayList<Item>()
         for (i in 0 until images.length()) {
@@ -280,8 +283,9 @@ object PhotoReader {
             // offered only when its server answers now, so a server that is down or refuses leaves the copy, which then works.
             val original = if (pds != null && blob != null) "$pds/xrpc/com.atproto.sync.getBlob?did=${enc(did)}&cid=${enc(blob.first)}#format=${blob.second}" else null
             val usable = original?.takeIf { reachable(it.substringBefore('#')) }
-            // The original is listed last so it wins a tie of sizes with the copy (the builders keep the last on a tie).
-            items += Item(listOfNotNull(Size(img.optString("fullsize"), w, h), usable?.let { Size(it, w, h) }))
+            // A reachable original is the only choice: left beside the copy, the builders' "a jpg wins a tie" rule would pick the
+            // re-encoded jpg over a png or webp original of the same size.
+            items += Item(listOf(Size(usable ?: img.optString("fullsize"), w, h)))
         }
         val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
         val text = post.optJSONObject("record")?.optString("text", "")
@@ -297,7 +301,8 @@ object PhotoReader {
             val sv = services.optJSONObject(i) ?: continue
             if (sv.optString("type") != "AtprotoPersonalDataServer") continue
             val end = sv.optString("serviceEndpoint").trimEnd('/')
-            if (Regex("^https://[\\w.-]+$").matches(end)) return end
+            // The host comes from the author's own document: never one on the local network.
+            if (Regex("^https://[\\w.-]+$").matches(end) && !com.maglev.engine.browser.LocalHost.isLanHost(end.removePrefix("https://"))) return end
         }
         return null
     }
