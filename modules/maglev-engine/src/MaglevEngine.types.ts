@@ -142,8 +142,6 @@ export interface TorrentDetailData extends TorrentTelemetry {
   streamUrl?: string;
 }
 
-export type PieceMatrix = Uint8Array; // 256 bytes (16x16)
-
 // ---------------------------------------------------------------------------
 // Native engine types, camelCase on the JS side.
 // NativeConfig is the exception: it is passed to Rust as-is, so it keeps snake_case keys.
