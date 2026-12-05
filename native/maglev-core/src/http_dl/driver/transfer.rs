@@ -10,12 +10,14 @@ impl Downloads {
         let outcome = self.do_probe(&id).await;
         match outcome {
             Ok(()) => {
+                // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
+                // the pause and be lost (`resume` takes the same lock).
+                let _start = self.start_lock.lock();
                 let (start_paused, space_ok) = self
                     .update(&id, |r, _| (r.start_paused, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
                     .unwrap_or((false, true));
                 // The slot is checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
-                    let _start = self.start_lock.lock();
                     let slot_free = self.has_free_slot(&self.inner.lock());
                     let gov_allows = self.gov_allows_for(&id);
                     let ev = if start_paused {

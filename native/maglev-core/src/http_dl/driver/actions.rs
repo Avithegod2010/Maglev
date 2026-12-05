@@ -201,14 +201,20 @@ impl Downloads {
     }
 
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
-        let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
-        if matches!(s, State::Paused(_)) {
+        self.state_of(id).ok_or_else(EngineError::not_found)?;
+        {
+            // Added with `paused: true` and its first link check not yet through: the check pauses it when it ends. The
+            // check ends under this same lock, so either it already paused the download (handled below) or it finds
+            // the hold gone and starts the download as any other.
+            let _start = self.start_lock.lock();
+            if matches!(self.state_of(id), Some(State::Resolving | State::Queued)) {
+                self.update(id, |r, _| r.start_paused = false);
+                return Ok(());
+            }
+        }
+        if matches!(self.state_of(id), Some(State::Paused(_))) {
             self.dispatch(id, Event::UserResume);
             self.pump();
-        } else if s == State::Resolving {
-            // Added with `paused: true` and its first link check still running: the check would pause it when it ends.
-            // Resume takes that hold away, so the download starts when the check does.
-            self.update(id, |r, _| r.start_paused = false);
         }
         Ok(())
     }
