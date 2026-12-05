@@ -10,6 +10,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale } from '../ui';
 import type { Parts } from '../../utils/stats/format';
+import { useCountUp } from './CountUp';
 
 export type ValueTone = 'normal' | 'dim' | 'danger';
 
@@ -19,15 +20,18 @@ export function BigValue({ parts, text, tone = 'normal' }: { parts?: Parts[] | n
   const s = useMemo(() => makeStyles(colors), [colors]);
   const color = tone === 'danger' ? colors.danger : tone === 'dim' ? colors.textFaint : colors.text;
   const unitColor = tone === 'danger' ? colors.danger : colors.textMuted;
+  // Hooks first: every number in the value counts up with the screen (a no-op outside Stats).
+  const counted = useCountUp(text ?? '');
+  const countedParts = useCountUp(parts ? parts.map((p) => p.n).join('\u0001') : '').split('\u0001');
   if (!parts && text == null) return <Text style={[s.big, { color: colors.textFaint }]}>—</Text>;
   return (
     <Text style={[s.big, { color }]} numberOfLines={1}>
       {text != null
-        ? text
+        ? counted
         : parts!.map((p, i) => (
             <Text key={i}>
               {i > 0 ? ' ' : ''}
-              {p.n}
+              {countedParts[i] ?? p.n}
               <Text style={[s.unit, { color: unitColor }]}>{` ${p.unit}`}</Text>
             </Text>
           ))}

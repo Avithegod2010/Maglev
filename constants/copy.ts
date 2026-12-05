@@ -100,6 +100,8 @@ export const notices = {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
+    notFound: "Couldn't find this site. Check the address.",
+    redirectNotFound: "This site sent you to a missing page. Go back or retry.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
     linkCopied: 'Link copied.',
@@ -734,6 +736,8 @@ export const sortByTypeCopy = {
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
+  /** The name of the queue a restore hands its video downloads to. */
+  restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
   includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded.' },
@@ -749,7 +753,7 @@ export const backupCopy = {
   parts: {
     settings: 'Settings',
     search: 'Search sources',
-    feeds: 'Feeds and rules',
+    feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
     assistant: 'Assistant',
     torrents: 'Torrents',
@@ -767,6 +771,10 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
+  expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
+  signInAgain: (name: string) => `Sign in again to ${name}`,
+  openDebrid: 'Open Debrid services',
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
@@ -778,6 +786,43 @@ export const backupCopy = {
   done: 'Done',
 } as const;
 
+// region photos
+/**
+ * Photo, the third choice beside Video and Audio for a post with photos (Instagram): on Download options, and on the
+ * Quick card (share/QuickShareText.kt holds the card's words; scripts/test-video-sites.js keeps them equal).
+ */
+export const photoCopy = {
+  label: 'Photo',
+  listLabel: 'Photos',
+  row: (position: number) => `Photo ${position}`,
+  size: (width: number | null, height: number | null) => (width && height ? `${width} × ${height}` : 'Full size'),
+  one: (width: number | null, height: number | null) => (width && height ? `Photo · ${width} × ${height}` : 'Photo'),
+  youllGetOne: (width: number | null, height: number | null) => (width && height ? `You'll get the photo · ${width} × ${height}` : "You'll get the photo"),
+  youllGetSome: (n: number) => (n === 1 ? "You'll get 1 photo" : `You'll get ${n} photos`),
+  cardAll: (n: number) => `You'll get all ${n} photos`,
+  oneByOne: 'Full size, saved one after another.',
+  picked: (k: number, n: number) => `${k} of ${n} picked`,
+  pickAll: 'Pick all',
+  clearAll: 'Clear all',
+  pickOne: 'Pick at least one photo.',
+  /** The file names of a carousel: the name you type, then each photo's place in the post. */
+  namesHint: (ext: string) => `Each photo gets its number: 2.${ext}, 3.${ext}…`,
+  /** All: a post with photos and videos, every item saved, photos as photos and videos as video. Where such a post opens. */
+  allLabel: 'All',
+  itemsLabel: 'Photos and videos',
+  videoRow: (position: number) => `Video ${position}`,
+  youllGetItems: (photos: number, videos: number) =>
+    photos === 0
+      ? `You'll get ${videos === 1 ? '1 video' : `${videos} videos`}`
+      : videos === 0
+        ? `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`}`
+        : `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`} and ${videos === 1 ? '1 video' : `${videos} videos`}`,
+  allOneByOne: (quality: string) =>
+    quality === 'best' ? 'Photos full size, videos at their best, saved one after another.' : `Photos full size, videos up to ${quality}, saved one after another.`,
+  itemNamesHint: 'Each photo and video gets its place in the post as its number.',
+  pickOneItem: 'Pick at least one photo or video.',
+} as const;
+// endregion photos
 // region snapchat
 /**
  * Snapchat's read errors. Its reader breaks whenever Snapchat changes its pages and catches up when the video reader
@@ -835,6 +880,17 @@ export const quickShareCopy = {
     `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
+  /**
+   * The bar a share shows with Download right away on (share/QuickShareBar.kt): "Adding to Maglev" with Undo and Open,
+   * its muted line is the site and what will be saved (`video.upTo`, the audio format), never a claim about the video.
+   */
+  bar: {
+    startsLater: 'It starts when you open the app.',
+    already: 'Already adding this video',
+    cancelled: 'Cancelled',
+    undo: 'Undo',
+    open: 'Open',
+  },
   /** The Quick card for a video link (share/QuickVideoFlow.kt) and its background job's notices (VideoJobs.kt). */
   video: {
     experimental: 'Experimental',
@@ -860,6 +916,16 @@ export const quickShareCopy = {
     tooLongBody: "Try again, or open it in Maglev's browser.",
     noSpaceTitle: 'Not enough space for this video',
     alreadyBody: "It's in Transfers.",
+    /** A background job whose add the engine refused because the download folder can't be written. */
+    storageTitle: "Maglev can't save to your download folder",
+    storageBody: 'Pick the folder again in Storage settings.',
+    openStorage: 'Open storage settings',
+    show: 'Show',
+    /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
+    askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
+    change: 'Change',
+    /** Under the title when Download right away is on but notifications are off, so the card opened. */
+    needsNotifications: 'Download right away needs notifications. Turn them on in Settings.',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,
@@ -1472,6 +1538,8 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
+  /** On a job's banner while it waits, reads or adds: stops it. */
+  cancelJob: 'Cancel',
 } as const;
 
 // region sign-in
@@ -1676,6 +1744,20 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Settings › Video sites: "When you share a link", the first card on the page. */
+export const videoSitesCopy = {
+  shareAction: {
+    label: 'When you share a link',
+    card: 'Show the card',
+    download: 'Download right away',
+    captionCard: 'The card shows what you shared. Pick a quality or tap Download.',
+    captionDownload: 'Video links start downloading with the settings below. A playlist still opens the card.',
+    captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
+    captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
+    turnOnNotifications: 'Turn on notifications',
+  },
+} as const;
+
 /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
 export const longerFileCopy = {
   title: 'A file with the same name is already here and is bigger than this one.',
@@ -1710,3 +1792,39 @@ export const audioCopy = {
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
+
+/** Stop Maglev: the row in Settings and in the Transfers menu, and its confirmation. */
+export const notificationsCopy = {
+  stopTitle: 'Stop Maglev',
+  stopBody: 'Stops every download and closes Maglev.',
+  stopConfirmTitle: 'Stop Maglev?',
+  stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
+  stopConfirmAction: 'Stop',
+  stopFailed: "Couldn't stop Maglev. Try again.",
+  stopRetry: 'Try again',
+} as const;
+
+// ---------------------------------------------------------------------------------------------
+// small touches (#531): refresh, copied, link recognised
+// ---------------------------------------------------------------------------------------------
+/** The still version of the refresh train: nothing moves, so one word says it is working. */
+export const refreshCopy = {
+  checking: 'Checking',
+};
+
+/** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
+export const copiedCopy = {
+  link: 'Link copied',
+  code: (word: string) => `${word} copied`,
+};
+
+/** The line under the Add a link field: what Maglev recognised, before the person taps anything. */
+export const recognisedCopy = {
+  line: (what: string) => `Recognised: ${what}`,
+  /** A video page: "YouTube video". Posts and songs are named by the site's own word. */
+  video: (site: string) => `${site} video`,
+  post: (site: string) => `${site} post`,
+  song: (site: string) => `${site} song`,
+  /** Any other address. */
+  other: (host: string) => `Link to ${host}`,
+};

@@ -22,7 +22,8 @@ import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
-import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
+import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
 import { riskyNotice } from '../utils/watch/logic';
@@ -758,6 +759,11 @@ export default function AddTorrentScreen() {
     [meta, deferredFileQuery],
   );
   const hasFileQuery = deferredFileQuery.trim().length > 0;
+  // The file list has just arrived: its first rows slide in one after another. Rows that mount later (scrolling) do not.
+  const arrivedAt = useRef<number | null>(null);
+  if (meta && (phase === 'preview' || phase === 'adding')) arrivedAt.current ??= Date.now();
+  else arrivedAt.current = null;
+  const fresh = arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000;
   const handleFileLongPress = useCallback((i: number) => {
     haptic('tap');
     setPrioIndex(i);
@@ -931,9 +937,10 @@ export default function AddTorrentScreen() {
         <FlatList
           data={visibleFiles}
           keyExtractor={(f) => String(f.index)}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <AddFileRow
               file={item}
+              arrivalIndex={fresh ? index : undefined}
               checked={selected.has(item.index)}
               first={firsts.has(item.index)}
               fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
@@ -1152,6 +1159,7 @@ export default function AddTorrentScreen() {
 
   // ---------- Input (and Invalid, Added) ----------
   const canSubmit = text.trim().length > 0 && phase !== 'added';
+  const recognised = recognisedLink(text);
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
@@ -1164,7 +1172,7 @@ export default function AddTorrentScreen() {
         minLines={3}
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && submit(text)}
-        help="A video, web page, file, magnet or .torrent link"
+        help={recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
         error={phase === 'invalid' && message ? message : undefined}
         accessibilityLabel="Link"
       />

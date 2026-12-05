@@ -350,7 +350,7 @@ jobs:
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
 
       - name: Restore C++ compile cache (ccache)
-        uses: hendrikmuhs/ccache-action@v1.2.25
+        uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           # One cache for every build: dev now builds all three ABIs, and an arm64-only build finds its objects in it.
           key: android-all-abis
@@ -607,7 +607,7 @@ jobs:
           test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
 
       - name: Restore C++ compile cache (ccache)
-        uses: hendrikmuhs/ccache-action@v1.2.25
+        uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           # Shares the `apk` job's all-abis cache (same sources, same flags). Only `apk` saves it, so the two jobs
           # never write the same key.

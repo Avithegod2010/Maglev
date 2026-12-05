@@ -9,6 +9,7 @@ import android.util.Log
 import com.maglev.engine.browser.LocalHost
 import com.maglev.engine.videosites.AudioAdd
 import com.maglev.engine.videosites.AudioLadder
+import com.maglev.engine.videosites.PlaylistQueue
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoSiteInfo
@@ -83,6 +84,10 @@ class QuickVideoFlow(
     private val quality = QuickSharePrefs.videoQuality(app)
     /** The Quick card's switch: starts on the Save as setting and changes this download only. */
     private var audio = QuickSharePrefs.videoType(app) == "audio"
+    /** Photo on the switch: the post's photos, saved full size through the playlist queue. Only offered when the read has photos. */
+    private var photo = false
+    /** All on the switch: every item of a post with photos and videos, photos as photos and videos as video. Where such a post opens. */
+    private var all = false
     private val phoneLanguage = QuickSharePrefs.soundLanguage(app)
     private val audioPrefs = QuickSharePrefs.audio(app)
 
@@ -110,6 +115,13 @@ class QuickVideoFlow(
     /** Download or More options was tapped: the card is on its way out and ignores any answer. */
     private var leaving = false
     private var addFailed = false
+    /**
+     * A muted line the share adds when Download right away is on but the card opened anyway because notifications are
+     * off: a failure after the bar would have nowhere to show.
+     */
+    var shareNote: String? = null
+    /** Download right away is on and Video quality is Ask each time: a line under the chips says how to skip the card. */
+    var askHint = false
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
@@ -135,6 +147,24 @@ class QuickVideoFlow(
         }
         VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
         startRead(fresh = false)
+    }
+
+    /** The share couldn't write its job: the card it opened instead says so, and Download tries again. */
+    fun writeFailed() {
+        addFailed = true
+        host.render()
+    }
+
+    /** The lines the share path adds to a reading or read card. */
+    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (askHint && asks) QuickShareText.ASK_HINT else null)
+
+    /** Change, beside the Ask each time hint: Settings › Video sites with Video quality in view. */
+    private fun changeButton(): List<VButton> = if (askHint && asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
+
+    fun changeSettings() {
+        if (leaving) return
+        leaving = true
+        host.launch("maglev://settings/video-sites?focus=video-sites-quality", null)
     }
 
     /** Kills the card's read and forgets it: `YouClose`, a second share, Try again and the hard limit all go through here. */
@@ -212,20 +242,45 @@ class QuickVideoFlow(
         host.render()
     }
 
+    private enum class Kind { ALL, VIDEO, AUDIO, PHOTO }
+
     /**
-     * The Video | Audio switch (0 is Video, 1 is Audio). It changes this download only, and needs no new read: the
-     * video row and the audio row both come from the read the card already has.
+     * The All | Video | Audio | Photo switch: [i] is the place of the half tapped among the kinds the read has ([kinds]). It
+     * changes this download only, and needs no new read: every row comes from the read the card already has.
      */
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
-        val next = i == 1
-        if (next == audio) return
-        audio = next
+        val next = kinds().getOrNull(i) ?: return
+        if (next == kind()) return
+        setKind(next)
         host.render()
     }
 
-    /** "Ask each time" applies to pictures only: Audio has no heights to ask about. */
-    private val asks get() = quality == "ask" && !audio
+    private fun setKind(k: Kind) {
+        all = k == Kind.ALL
+        audio = k == Kind.AUDIO
+        photo = k == Kind.PHOTO
+    }
+
+    private fun kind(): Kind = if (all) Kind.ALL else if (photo) Kind.PHOTO else if (audio) Kind.AUDIO else Kind.VIDEO
+
+    /**
+     * The kinds the switch offers, in its order: only what the post has. A video (a reel) is Video and Audio, never Photo:
+     * its cover is not a photo. Photos only is Photo alone. Photos and videos together add All. Before the read, Video
+     * and Audio (a card can't know about photos yet).
+     */
+    private fun kinds(): List<Kind> = listOfNotNull(
+        Kind.ALL.takeIf { isMixed() }, Kind.VIDEO.takeIf { hasVideo() }, Kind.AUDIO.takeIf { hasAudio() }, Kind.PHOTO.takeIf { hasPhoto() },
+    )
+
+    /** True when the read found photos in the post (Instagram). False before the read. */
+    private fun hasPhoto(): Boolean = video?.info?.photos?.isNotEmpty() == true
+
+    /** A post with photos and videos (and a video Maglev can save): All is offered and is where the card opens. */
+    private fun isMixed(): Boolean = video?.info?.mixed == true && hasVideo()
+
+    /** "Ask each time" applies to pictures only: Audio has no heights to ask about, a photo is saved full size, and All uses the setting's height. */
+    private val asks get() = quality == "ask" && !audio && !photo && !all
 
     /** True when the read has a row that saves as audio. A card that hasn't read yet assumes it does. */
     private fun hasAudio(): Boolean = video?.let { it.plan != null || it.info.options.any { o -> o.audioOnly } } ?: true
@@ -233,8 +288,8 @@ class QuickVideoFlow(
     /** True when the read has a picture row. A card that hasn't read yet assumes it does. */
     private fun hasVideo(): Boolean = video?.info?.options?.any { !it.audioOnly } ?: true
 
-    /** The Video | Audio switch is only a choice when the read has both kinds. */
-    private fun hasSwitch(): Boolean = hasAudio() && hasVideo()
+    /** The switch is only a choice when the read has two kinds or more. */
+    private fun hasSwitch(): Boolean = kinds().size > 1
 
     /** The rows "Ask each time" lists as chips: with the switch on the card, Audio is the switch's job, not a chip's. */
     private fun askIndexes(): List<Int> =
@@ -243,6 +298,8 @@ class QuickVideoFlow(
     private fun downloadEnabled(): Boolean {
         if (leaving) return false
         if (phase !in ACTION_PHASES) return false
+        if (photo) return phase == Phase.VIDEO && hasPhoto()
+        if (all) return phase == Phase.VIDEO && isMixed()
         if (audio && phase == Phase.VIDEO && !hasAudio()) return false
         return !asks || (phase == Phase.VIDEO && picked != null)
     }
@@ -265,6 +322,7 @@ class QuickVideoFlow(
      */
     fun download(anyway: Boolean = false) {
         if (!downloadEnabled()) return
+        if (photo || all) { downloadItems(all); return }
         leaving = true
         addFailed = false
         clocks(false)
@@ -283,6 +341,56 @@ class QuickVideoFlow(
                 if (id != null) {
                     // The read is the job's now: closing the card must not kill it.
                     if (cardHolder != null) { holder = null; readId = 0 }
+                    host.toast(QuickShareText.ADDING_TO_MAGLEV)
+                    host.finishCard()
+                } else {
+                    leaving = false
+                    addFailed = true
+                    host.render()
+                }
+            }
+        }
+    }
+
+    /**
+     * Download on Photo or All: every photo of the post (and on All every video too) goes to the playlist queue, written to
+     * disk before the card closes. Each entry is the post link with the item's place (`img_index`): a photo reads the post
+     * once (the read cache answers the rest) and saves the photo at that place; a video reads its own place. A later fresh
+     * link is found by place too.
+     */
+    private fun downloadItems(withVideos: Boolean) {
+        val v = video ?: return
+        val photos = v.info.photos
+        if (photos.isEmpty()) return
+        val videos = if (withVideos) v.info.videoItems else emptyList()
+        val count = photos.size + videos.size
+        leaving = true
+        addFailed = false
+        clocks(false)
+        host.render()
+        val link = url
+        val base = VideoSiteInfo.cleanTitle(v.info.title).ifEmpty { QuickShareText.PHOTO }
+        worker.execute {
+            val items = photos.map { p -> p.position to true } + videos.map { it.position to false }
+            val entries = items.sortedBy { it.first }.map { (position, isPhoto) ->
+                val e = mapOf(
+                    "id" to (if (isPhoto) "photo-$position" else "video-$position"),
+                    "title" to if (count > 1) "$base $position" else base,
+                    "url" to photoPage(link, position, count),
+                )
+                if (withVideos) e + ("kind" to (if (isPhoto) "photo" else "video")) else e
+            }
+            val spec = mapOf(
+                "title" to (v.info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
+                "quality" to (if (withVideos) allQuality(quality) else "photo"),
+                "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
+            )
+            // The read used your account for a site you have not listed: each entry reads the post again, so the queue needs the grant.
+            val askSite = v.askSite
+            val granted = if (askSite != null) spec + mapOf("usedSite" to askSite, "useAccount" to true) else spec
+            val res = try { PlaylistQueue.start(app, granted) } catch (t: Throwable) { mapOf("ok" to false) }
+            ui.post {
+                if (res["ok"] == true) {
                     host.toast(QuickShareText.ADDING_TO_MAGLEV)
                     host.finishCard()
                 } else {
@@ -398,8 +506,8 @@ class QuickVideoFlow(
         if (trimmed.optString("_type") == "playlist") return Result.Failed(PLAYLIST)
         val info = VideoSiteInfo.build(trimmed, phoneLanguage) { VideoHosts.siteOf(VideoHosts.all(app), it) != null }
         // A page no site-specific reader knows: no formats at all is just a page, not a video Maglev can't save.
-        if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0) return Result.Failed(VideoSites.NOT_SUPPORTED)
-        if (info.options.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
+        if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && info.photos.isEmpty()) return Result.Failed(VideoSites.NOT_SUPPORTED)
+        if (info.options.isEmpty() && info.photos.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
         fun low(bytes: Long?): QuickShareAdd.LowSpace? =
             bytes?.let { try { QuickShareAdd.lowSpace(it) } catch (t: Throwable) { null } }
         // A read with your account worked: ask about the site once, unless it is listed or you already said No.
@@ -446,7 +554,17 @@ class QuickVideoFlow(
                 video = r
                 // A read with only one kind decides the mode: audio-only pages (SoundCloud) save as audio whatever Save as says,
                 // and a silent video can't be saved as audio.
-                if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
+                // The choices match the post: photos only open on Photo, photos and videos on All, a video (or a sound) on
+                // Video or Audio as before; Photo is never picked for a video, whose cover is not a photo.
+                when {
+                    !hasVideo() && !hasAudio() && hasPhoto() -> setKind(Kind.PHOTO)
+                    isMixed() -> setKind(Kind.ALL)
+                    else -> {
+                        all = false
+                        photo = false
+                        if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
+                    }
+                }
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
                 if (picture == null) r.info.thumbnail?.let { fetchPicture(it) }
@@ -597,7 +715,7 @@ class QuickVideoFlow(
                 VideoCardState(
                     site, if (list) Icon.QUEUE else Icon.VIDEO, null, title, if (slow) null else status, !slow,
                     if (slow) Notice(Icon.CLOCK, QuickShareText.SLOW_TITLE, QuickShareText.SLOW_BODY, null, error = true) else null,
-                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), emptyList(), emptyList(),
+                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
                     if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
                     // Download and More options stay on, also after 60 s: the read keeps going.
                     if (list) listOf(close) else listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving), downloadButton()),
@@ -605,12 +723,12 @@ class QuickVideoFlow(
                         VButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN, primary = false),
                         VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER, primary = false),
                     // A guess on an unlisted page can be called off: Close stops the read with the card.
-                    ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else emptyList(),
+                    ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else changeButton(),
                     null,
                     if (list) emptyList() else segment(),
                 )
             }
-            Phase.VIDEO -> {
+            Phase.VIDEO -> if (photo || all) photoCard(site, folder) else {
                 val v = video!!
                 val info = v.info
                 val ask = asks
@@ -626,6 +744,7 @@ class QuickVideoFlow(
                 val want = quality.removeSuffix("p").toIntOrNull()
                 val tallest = info.options.filter { !it.audioOnly }.maxOfOrNull { it.height ?: 0 } ?: 0
                 if (!audio && !ask && want != null && pick?.height != null && pick.height < want && pick.height == tallest) lines += QuickShareText.TALLEST
+                lines += shareLines()
                 val low = if (ask) null else if (audio) v.lowAudio else v.lowVideo
                 val row = if (low != null) {
                     listOf(
@@ -642,23 +761,16 @@ class QuickVideoFlow(
                     else -> null
                 }
                 VideoCardState(
-                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: VideoSiteInfo.fileName(info, info.options[0]).substringBeforeLast('.'),
+                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
                     null, false, null,
                     if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, row,
-                    if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
+                    if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else changeButton(),
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),
-                    question = v.askSite?.takeIf { !askDone && !leaving }?.let { askedSite ->
-                        Question(
-                            QuickShareText.askNextTime(askedSite),
-                            if (askedSite == SignInSites.YOUTUBE) QuickShareText.YT_RISK else null,
-                            VButton(CardAction.ASK_YES, QuickShareText.YES, primary = true),
-                            VButton(CardAction.ASK_NO, QuickShareText.NO, primary = false),
-                        )
-                    },
+                    question = nextTimeQuestion(v),
                 )
             }
         }
@@ -776,7 +888,53 @@ class QuickVideoFlow(
         }
     }
 
-    private fun segment(): List<VChip> = listOf(VChip(QuickShareText.VIDEO, !audio), VChip(QuickShareText.AUDIO, audio))
+    private fun segment(): List<VChip> = kinds().map { k ->
+        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
+    }
+
+    /** A title for a read with none: the first row's file name, or the first photo's. */
+    private fun titleFallback(info: VideoSiteInfo.Info): String =
+        (info.options.firstOrNull()?.let { VideoSiteInfo.fileName(info, it) } ?: info.photos.firstOrNull()?.let { VideoSiteInfo.photoFileName(info, it) } ?: "")
+            .substringBeforeLast('.')
+
+    /**
+     * The card on Photo ("You'll get the photo · 1080 × 1350", "You'll get all 5 photos") or on All ("You'll get 3 photos
+     * and 2 videos").
+     */
+    private fun photoCard(site: String, folder: String?): VideoCardState {
+        val v = video!!
+        val info = v.info
+        val photos = info.photos
+        val line = when {
+            all -> QuickShareText.youllGetEverything(photos.size, info.videoItems.size)
+            photos.size == 1 -> QuickShareText.youllGetPhoto(photos[0].width, photos[0].height)
+            else -> QuickShareText.youllGetAllPhotos(photos.size)
+        }
+        val lines = when {
+            all -> listOf(QuickShareText.allOneByOne(allQuality(quality)))
+            photos.size > 1 -> listOf(QuickShareText.PHOTOS_ONE_BY_ONE)
+            else -> emptyList()
+        }
+        return VideoCardState(
+            site, Icon.VIDEO, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
+            null, false, null, line, lines, emptyList(),
+            if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
+            listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving), downloadButton()),
+            emptyList(), null,
+            if (hasSwitch()) segment() else emptyList(),
+            question = nextTimeQuestion(v),
+        )
+    }
+
+    /** "Use your account automatically next time?", asked once after a read that used your account for a site not on the list. */
+    private fun nextTimeQuestion(v: Result.Video): Question? = v.askSite?.takeIf { !askDone && !leaving }?.let { askedSite ->
+        Question(
+            QuickShareText.askNextTime(askedSite),
+            if (askedSite == SignInSites.YOUTUBE) QuickShareText.YT_RISK else null,
+            VButton(CardAction.ASK_YES, QuickShareText.YES, primary = true),
+            VButton(CardAction.ASK_NO, QuickShareText.NO, primary = false),
+        )
+    }
 
     private fun downloadButton(): VButton {
         val label = if (asks && !(phase == Phase.VIDEO && picked != null)) QuickShareText.PICK_QUALITY else QuickShareText.DOWNLOAD
@@ -839,6 +997,16 @@ class QuickVideoFlow(
             val r = s % 60
             return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, r) else String.format(java.util.Locale.US, "%d:%02d", m, r)
         }
+
+        /**
+         * The page link a photo is saved with: the post with its place (`img_index`) when the post has more than one photo
+         * or the photo isn't the first item, else the post alone. Mirrors `photoPage` in utils/videoSites.ts.
+         */
+        fun photoPage(url: String, position: Int, count: Int): String =
+            if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
+
+        /** The queue quality All saves a post's videos at: the Video quality setting, "best" (up to 1080p) for a taller one or Ask each time. */
+        fun allQuality(setting: String): String = if (setting in setOf("1080p", "720p", "480p", "360p")) setting else "best"
 
         /** The playlist id of a single video that's part of one (`watch?v=…&list=…`), never an automatic mix (`RD…`). */
         fun playlistOf(url: String): String? {

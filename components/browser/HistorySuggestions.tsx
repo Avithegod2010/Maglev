@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, spacing, touch, type } from '../../constants/theme';
-import { addressCopy, historyCopy } from '../../constants/copy';
+import { addressCopy, copiedCopy, historyCopy } from '../../constants/copy';
 import { engineName } from '../../constants/browserSettingsCopy';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { resolveEngine, searchUrlFor, toBrowserUrl } from '../../utils/browserUrl';
@@ -10,7 +10,7 @@ import { listHistory, suggestHistory, type HistoryEntry } from '../../utils/hist
 import { useBookmarks, filterBookmarks, normalizeUrl } from '../../utils/browser/bookmarks';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { IconButton, PressableScale } from '../ui';
-import { animateTo, useReduceMotion } from '../motion';
+import { animateTo, useCopied, useReduceMotion } from '../motion';
 import { MAX_IDLE_BOOKMARKS, mergeSuggestions } from './suggestionMerge';
 
 /** Wait this long after the last keystroke before asking the store. */
@@ -45,7 +45,8 @@ export interface HistorySuggestionsProps {
   onPick: (value: string) => void;
   /** Put an address in the field without opening it. */
   onFill: (url: string) => void;
-  onCopy: (url: string) => void;
+  /** Resolves true once the link is on the clipboard: the check shows only then. */
+  onCopy: (url: string) => Promise<boolean>;
   onShare: (url: string) => void;
   /** Put the page address in the field with the caret at the end. */
   onEdit: () => void;
@@ -60,6 +61,7 @@ export interface HistorySuggestionsProps {
  * (they are the user's own saved pages). Scrolling the list hides the keyboard and keeps the surface.
  */
 export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onPick, onFill, onCopy, onShare, onEdit }: HistorySuggestionsProps) {
+  const [copiedNow, flashCopied] = useCopied();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduceMotion = useReduceMotion();
@@ -212,7 +214,14 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onP
                   {shown(pageUrl)}
                 </Text>
               </View>
-              <IconButton icon="copy" accessibilityLabel={addressCopy.copyLink} onPress={() => onCopy(pageUrl)} />
+              <IconButton
+                icon={copiedNow ? 'check' : 'copy'}
+                color={copiedNow ? colors.accentText : undefined}
+                accessibilityLabel={addressCopy.copyLink}
+                onPress={() => {
+                  void onCopy(pageUrl).then((ok) => ok && flashCopied(copiedCopy.link));
+                }}
+              />
               <IconButton icon="share" accessibilityLabel={addressCopy.share} onPress={() => onShare(pageUrl)} />
               <IconButton icon="pencil" accessibilityLabel={addressCopy.edit} onPress={onEdit} />
             </View>

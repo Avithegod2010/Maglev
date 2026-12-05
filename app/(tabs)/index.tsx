@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,15 +20,17 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleStates';
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
+import { RefreshTrain } from '../../components/transfers/RefreshTrain';
 import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { playTorrentById } from '../../components/detail/playActions';
+import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
 import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
-import { Banner, Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
+import { Banner, Button, EmptyBlock, IconButton, Sheet, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
@@ -117,7 +119,14 @@ export default function TransfersScreen() {
     resumeDownload,
     removeDownload,
     getFreeSpace,
+    refreshTransfers,
   } = useEngineActions();
+  const [refreshing, setRefreshing] = useState(false);
+  // Starts the re-read at once and ends with it: the train never holds the list.
+  const pullRefresh = useCallback(() => {
+    setRefreshing(true);
+    void refreshTransfers().finally(() => setRefreshing(false));
+  }, [refreshTransfers]);
   const focused = useIsFocused();
   const downloadActions = useDownloadActions();
   const subtitleAvail = useSubtitleAvailability();
@@ -159,6 +168,8 @@ export default function TransfersScreen() {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [fileError, setFileError] = useState<string | null>(null);
@@ -608,6 +619,7 @@ export default function TransfersScreen() {
               color={searchOpen ? colors.accentText : undefined}
               onPress={toggleSearch}
             />
+            <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} />
           </>
         }
       />
@@ -696,6 +708,8 @@ export default function TransfersScreen() {
               />
             </View>
           ) : (
+            <>
+            <RefreshTrain refreshing={refreshing} />
             <FlashList
               data={items}
               keyExtractor={keyOfItem}
@@ -703,11 +717,16 @@ export default function TransfersScreen() {
               renderItem={renderItem}
               extraData={selectedIds}
               onScrollBeginDrag={closeOpenSwipe}
+              refreshControl={
+                // The platform spinner is invisible: the Maglev train above the list is the indicator.
+                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+              }
               ItemSeparatorComponent={Separator}
               contentContainerStyle={listContentStyle}
               maintainVisibleContentPosition={NO_ANCHOR}
               showsVerticalScrollIndicator={false}
             />
+            </>
           )}
         </ProgressMotionContext.Provider>
       )}
@@ -755,6 +774,15 @@ export default function TransfersScreen() {
           void debrid.clearFinished(debridRows.filter((r) => finished.debrid.includes(r.job.id)));
         }}
       />
+      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="More">
+        <StopMaglevRow
+          onPress={() => {
+            setMoreOpen(false);
+            setStopOpen(true);
+          }}
+        />
+      </Sheet>
+      <StopMaglevDialog visible={stopOpen} onClose={() => setStopOpen(false)} />
       <SortSheet
         visible={sortOpen}
         sort={sort}
