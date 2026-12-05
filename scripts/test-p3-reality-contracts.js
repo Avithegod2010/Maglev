@@ -14,6 +14,7 @@
  */
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -126,7 +127,7 @@ contract('C-ENG-1', 'P0',
   () => {
     const rel = 'native/maglev-core/src/engine.rs';
     assert(exists(rel), `${rel} exists`);
-    const src = code(rel);
+    const src = readRustModule(rel, (s) => stripComments(s, true));
     assert(/\buse\s+librqbit\b/.test(src), 'engine.rs contains `use librqbit` in code');
     for (const m of ['12_500_000', '3_400_000', 'payload.mkv', 'downloaded + delta']) {
       assert(!src.includes(m), `engine.rs has no simulator marker "${m}"`);
@@ -525,7 +526,7 @@ contract('C-NAV-1', 'P0', 'A hidden tab sets href:null without tabBarButton', ()
 
 // The assistant's logic stays pure and testable in node: only the tool runner may reach the engine or React Native.
 contract('C-PORT-1', 'P1', 'A busy listening port falls back to a free port with a warning (issue #76)', () => {
-  const src = code('native/maglev-core/src/engine.rs');
+  const src = readRustModule('native/maglev-core/src/engine.rs', (s) => stripComments(s, true));
   const msg = 'Port {port} is used by another app, so Maglev picked a free port for now. Change it in Settings > Network > Incoming port if you need a fixed one.';
   assert(src.includes(msg), 'engine.rs holds the exact warning text');
   assert(/cfg\.listen_port\s*!=\s*0\s*&&\s*is_addr_in_use\(/.test(src), 'retry only when a fixed port was busy');

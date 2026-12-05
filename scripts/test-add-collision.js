@@ -4,6 +4,7 @@
 // proven by the Rust unit tests `foreign_files_are_found_and_never_numbered_around` and
 // `a_picked_folder_becomes_the_torrent_folder` (CI runs `cargo test`); this keeps the call sites honest.
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let failed = 0;
@@ -11,7 +12,7 @@ function check(name, cond) {
   if (cond) console.log(`  ok   ${name}`);
   else { failed++; console.error(`  FAIL ${name}`); }
 }
-const engine = read('native/maglev-core/src/engine.rs');
+const engine = readRustModule('native/maglev-core/src/engine.rs');
 const types = read('native/maglev-core/src/types.rs');
 const add = engine.slice(engine.indexOf('async fn add_resolved'), engine.indexOf('fn is_known'));
 check('add_resolved checks for foreign files and holds the torrent', add.includes('foreign_file_in(') && add.includes('can_open_for_write') && add.includes('self.hold_for_choice('));

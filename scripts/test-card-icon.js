@@ -2,6 +2,7 @@
 // File-type icon on Transfers cards: which glyph, the UI-only setting, and the wiring. Needs Node 22.18+.
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -60,7 +61,7 @@ function check(name, cond) {
   check('the memo compares mainFile', /x\.mainFile === y\.mainFile/.test(card.split('function sameCard')[1]));
   const map = read('modules/maglev-engine/src/snapshotMapping.ts');
   check('the mapping carries main_file', /mainFile: s\.mainFile \?\? null/.test(map));
-  const rs = read('native/maglev-core/src/types.rs') + read('native/maglev-core/src/engine.rs');
+  const rs = read('native/maglev-core/src/types.rs') + readRustModule('native/maglev-core/src/engine.rs');
   check('Rust snapshot has main_file and sets it in every snapshot', /pub main_file: Option<String>/.test(rs) && (rs.match(/main_file: (main_file\(h\)|None),/g) || []).length === 3);
   check('no hex in the cards', !/#[0-9A-Fa-f]{6}\b/.test(card + dl));
   if (failed) {
