@@ -121,9 +121,18 @@ export default function AddDownloadScreen() {
     if (id) void maglevEngine.videoSitesCancel(id);
   }, []);
 
-  useEffect(() => cancelRead, [cancelRead]);
+  // Set once the person leaves, so a finished button settle does not send them to Transfers afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+      cancelRead();
+    };
+  }, [cancelRead]);
 
   const close = useCallback(() => {
+    leftRef.current = true;
     cancelRead();
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -491,6 +500,7 @@ export default function AddDownloadScreen() {
           else if (!joined && !subs.on && subs.settingsOn) markNotThisOne([ask]);
         }
         await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }
@@ -542,6 +552,7 @@ export default function AddDownloadScreen() {
       if (res.ok) {
         haptic('commit');
         await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }

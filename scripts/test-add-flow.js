@@ -28,7 +28,7 @@ const inputStart = addTorrent.indexOf('// ---------- Input');
 const inputBlock = inputStart >= 0 ? addTorrent.slice(inputStart) : addTorrent.slice(-2500);
 check('entry screen is titled "Add a link"', /<Screen title="Add a link"/.test(inputBlock));
 check('entry screen is not titled "Add torrent"', !/<Screen title="Add torrent"/.test(inputBlock));
-check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /help="A video, web page, file, magnet or \.torrent link"/.test(addTorrent) && !addTorrent.includes('info hash"'));
+check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /: 'A video, web page, file, magnet or \.torrent link'\}/.test(addTorrent) && !addTorrent.includes('info hash"'));
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
@@ -55,6 +55,8 @@ check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');
   check('recognised: empty, text and magnets say nothing', recognisedLink('') === null && recognisedLink('hello world') === null && recognisedLink('magnet:?xt=urn:btih:abc') === null && recognisedLink('foo') === null);
   check('recognised: Add a link shows it as the field help', /help=\{recognised \? recognisedCopy\.line\(recognised\) : undefined\}/.test(fs.readFileSync('app/add-download.tsx', 'utf8')));
+  check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /help=\{recognised \? recognisedCopy\.line\(recognised\) : '/.test(read('app/add-torrent.tsx')));
+  check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 })().then(() => { if (failed) process.exit(1); });
 
 if (failed) {

@@ -342,7 +342,17 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     return () => clearTimeout(t);
   }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
 
+  // Set once the person leaves, so a finished button settle does not send them to Transfers afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+    };
+  }, []);
+
   const close = useCallback(() => {
+    leftRef.current = true;
     cancelRead();
     if (router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -463,6 +473,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         // The subtitles are fetched in the background and saved next to the video when it finishes.
         if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id, accountModeRef.current === 'off' ? 'off' : 'auto');
         await settleMorph();
+        if (leftRef.current) return;
         router.dismissTo('/');
         return;
       }
