@@ -256,33 +256,35 @@ function TransferCardImpl({
           <IconButton icon="file-video" disabled={actionBusy} accessibilityLabel={playCopy.a11y(t.name)} onPress={() => onPlay?.(t.id)} />
         </View>
       ) : null}
-      {action && !selectionMode ? (
+      {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          <IconButton
-            icon={action.icon}
-            disabled={buttonBusy}
-            accessibilityLabel={`${action.label} ${t.name}`}
-            onPress={() => {
-              switch (action.kind) {
-                case "pause":
-                  return onPause(t.id);
-                case "keepTrying":
-                  return onKeepTrying?.(t.id);
-                case "open":
-                  return onOpen?.(t.id);
-                case "resumeAnyway":
-                  return onResumeAnyway?.(t.id);
-                case "freeSpace":
-                  return router.push("/free-space");
-                case "choose":
-                  return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
-                case "setting":
-                  return action.route ? router.push(action.route as never) : undefined;
-                default:
-                  return onResume(t.id);
-              }
-            }}
-          />
+          {action ? (
+            <IconButton
+              icon={action.icon}
+              disabled={buttonBusy}
+              accessibilityLabel={`${action.label} ${t.name}`}
+              onPress={() => {
+                switch (action.kind) {
+                  case "pause":
+                    return onPause(t.id);
+                  case "keepTrying":
+                    return onKeepTrying?.(t.id);
+                  case "open":
+                    return onOpen?.(t.id);
+                  case "resumeAnyway":
+                    return onResumeAnyway?.(t.id);
+                  case "freeSpace":
+                    return router.push("/free-space");
+                  case "choose":
+                    return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
+                  case "setting":
+                    return action.route ? router.push(action.route as never) : undefined;
+                  default:
+                    return onResume(t.id);
+                }
+              }}
+            />
+          ) : null}
           {finishing ? <FinishFlip key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}

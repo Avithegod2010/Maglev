@@ -119,6 +119,7 @@ async function main() {
   })() && /return lastTick === null \|\| now - lastTick >= FINISH_TICK_GAP_MS/.test(hap));
   const flip = srcOf('components/transfers/FinishFlip.tsx');
   check('finish flip: reads reduce motion and calls the tick only through finishTick', /useMotion/.test(flip) && /finishTick\(focused\)/.test(flip) && /useIsFocused/.test(flip) && !/haptic\(/.test(flip));
+  check('finish flip: a finished card with no action still shows the check (the flip is not inside the action branch)', /\(action \|\| finishing\) && !selectionMode/.test(srcOf('components/TransferCard.tsx')));
   check('finish flip: TransferCard shows it for the finish transition, also with motion off', /<FinishFlip/.test(srcOf('components/TransferCard.tsx')) && !/isFinishTransition\(prev, next\) && !m\.disabled/.test(srcOf('components/TransferCard.tsx')));
   const morph = srcOf('components/ui/MorphButton.tsx');
   check('morph button: stepped squeeze, reads reduce motion', /MORPH_STEPS/.test(morph) && /useMotion/.test(morph));
