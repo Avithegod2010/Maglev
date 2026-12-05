@@ -19,7 +19,7 @@ Issue: #508. Not built yet. This page is the design the code will follow. Where 
 13. [Is a model worth it](#is-a-model-worth-it)
 14. [Work split](#work-split)
 15. [Phone checks](#phone-checks)
-16. [Open questions](#open-questions)
+16. [Owner answers](#owner-answers)
 17. [Sources](#sources)
 
 ## The problem
@@ -35,7 +35,7 @@ Read from AOSP `main` (see [Sources](#sources)):
 - **Web link resolution.** A filter counts as "handles all web links" when `IntentFilter.handleAllWebDataURI()` is true: the filter has `CATEGORY_APP_BROWSER`, or it has `ACTION_VIEW`, `CATEGORY_BROWSABLE`, an `http` or `https` scheme and **no host**. For an unverified link, Android keeps only those matches (`CrossProfileIntentResolverEngine`).
 - **Default browser role.** `BrowserRoleBehavior` queries `VIEW` + `BROWSABLE` + data `http:` with `MATCH_DEFAULT_ONLY`, and keeps exported matches with `handleAllWebDataURI`. So the filter also needs `DEFAULT`, must list `http` (https alone fails that probe), and must carry **no mime type** (the probe has none, so a typed filter never matches).
 - **Disabled components** are not matched by either query (no `MATCH_DISABLED_COMPONENTS`).
-- **The role is requestable.** `roles.xml` does not mark BROWSER `requestable="false"`, so `RoleManager.createRequestRoleIntent(ROLE_BROWSER)` should work where the role is shown. Not used in this design (see [Open questions](#open-questions)). `RoleManager.isRoleHeld(ROLE_BROWSER)` tells Maglev whether it is the default (API 29+).
+- **The role is requestable.** `roles.xml` does not mark BROWSER `requestable="false"`, so `RoleManager.createRequestRoleIntent(ROLE_BROWSER)` should work where the role is shown. Not used in this design (see [Owner answers](#owner-answers)). `RoleManager.isRoleHeld(ROLE_BROWSER)` tells Maglev whether it is the default (API 29+).
 - **Other browsers** (Firefox, DuckDuckGo, Fulguris, Kiwi) all use one filter with `VIEW`, `DEFAULT`, `BROWSABLE`, schemes and nothing else, and keep typed filters separate. None toggles it at runtime; Firefox toggles only launcher aliases, as Maglev does for app icons.
 
 ## The options
