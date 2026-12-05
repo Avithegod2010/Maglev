@@ -94,6 +94,18 @@ pub fn gained(base: &mut Option<u64>, counting: bool, now: u64) -> u64 {
     }
 }
 
+/// How many of the `got` verified bytes came from mobile peers. `seen` is (the last reading of the mobile counter,
+/// mobile bytes not yet matched to verified ones). The counter grows with each block as it arrives, but `got` only
+/// when a whole piece passes its check, so a piece spread over several passes keeps its mobile blocks owed until it
+/// is verified. A counter that went down is a new live state (pause and resume): the blocks owed went with it.
+pub fn mobile_share(seen: &mut (u64, u64), now_mobile: u64, got: u64) -> u64 {
+    let (last, owed) = *seen;
+    let owed = if now_mobile >= last { owed + (now_mobile - last) } else { now_mobile };
+    let share = owed.min(got);
+    *seen = (now_mobile, owed - share);
+    share
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +195,24 @@ mod tests {
         assert_eq!(gained(&mut base, true, 6_100), 100);
         assert_eq!(gained(&mut base, true, 0), 0); // restart from zero
         assert_eq!(gained(&mut base, true, 70), 70);
+    }
+
+    #[test]
+    fn mobile_blocks_of_a_piece_spread_over_passes_stay_mobile() {
+        let mut seen = (0, 0);
+        // Two passes of mobile blocks before the piece is checked: nothing verified yet.
+        assert_eq!(mobile_share(&mut seen, 8_000, 0), 0);
+        assert_eq!(mobile_share(&mut seen, 16_000, 0), 0);
+        // The piece passes along with 4 000 Wi-Fi bytes: all 16 000 mobile bytes count as mobile.
+        assert_eq!(mobile_share(&mut seen, 16_000, 20_000), 16_000);
+        assert_eq!(seen, (16_000, 0));
+        // Only Wi-Fi bytes in this pass.
+        assert_eq!(mobile_share(&mut seen, 16_000, 5_000), 0);
+        // A resume starts the counter at 0 again; blocks owed from before are dropped.
+        assert_eq!(mobile_share(&mut seen, 3_000, 1_000), 1_000);
+        assert_eq!(seen, (3_000, 2_000));
+        assert_eq!(mobile_share(&mut seen, 0, 0), 0);
+        assert_eq!(seen, (0, 0));
     }
 
     #[test]

@@ -502,8 +502,9 @@ pub struct MaglevEngine {
     /// Last progress reading per torrent, to count downloaded bytes between passes. Not persisted: bytes already on
     /// disk at a restart are never counted.
     progress_seen: Mutex<HashMap<String, Option<u64>>>,
-    /// Last reading of each torrent's piece bytes from peers on mobile data (Boost), to move them to the mobile side.
-    boost_seen: Mutex<HashMap<String, u64>>,
+    /// Last reading of each torrent's piece bytes from peers on mobile data (Boost), and those not yet verified, to
+    /// move them to the mobile side.
+    boost_seen: Mutex<HashMap<String, (u64, u64)>>,
     /// When each torrent that cannot get data last wrote its reachability line to logcat.
     peer_diag: Mutex<crate::peer_diag::PeerDiagLog>,
 }
@@ -3915,10 +3916,7 @@ impl MaglevEngine {
                     let boosted = {
                         let now_mobile = h.live().map(|l| l.maglev_mobile_stats().0).unwrap_or(0);
                         let mut seen = self.boost_seen.lock();
-                        let last = seen.insert(id.clone(), now_mobile).unwrap_or(0);
-                        // A pause and resume builds a new live state, whose count starts at 0 again.
-                        let delta = if now_mobile >= last { now_mobile - last } else { now_mobile };
-                        delta.min(got)
+                        crate::timing::mobile_share(seen.entry(id.clone()).or_default(), now_mobile, got)
                     };
                     m.timing.add_down(got - boosted, metered);
                     m.timing.add_down(boosted, true);
