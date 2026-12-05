@@ -123,6 +123,9 @@ async function main() {
     const other = mk('o', { pageUrl: 'https://old.test/ep2', pageTitle: 'Old Episode 2' });
     const filled = f.fillPageTitle([direct, other], 'https://mux.test/x/x.m3u8', 'Mux test stream');
     check('a late title names the files of that page', filled[0].pageTitle === 'Mux test stream');
+    const sn = f.mergeFound([], [mk('sn', { stream: 'hls', ext: 'txt', name: 'deeznuts.txt', kind: 'video', url: 'https://cdnx.test/s/deeznuts.txt', pageUrl: 'https://animex.test/watch/1', pageTitle: '', source: 'stream-sniff' })]);
+    check('a stream named after the site takes the title when it arrives', sn[0].name === 'animex.test' && f.fillPageTitle(sn, 'https://animex.test/watch/1', 'Dandadan Episode 3 - AnimeX')[0].name === 'Dandadan Episode 3 - AnimeX');
+    check('a real playlist name survives a late title', f.fillPageTitle([direct], direct.pageUrl, 'Mux test stream')[0].name === 'x.m3u8');
     check('another page\'s files keep their own title', filled[1].pageTitle === 'Old Episode 2');
     check('a title never replaces a usable one', f.fillPageTitle([other], 'https://old.test/ep2', 'Something else')[0].pageTitle === 'Old Episode 2');
     check('an address-like title is not used', f.fillPageTitle([direct], direct.pageUrl, direct.pageUrl)[0].pageTitle === '');

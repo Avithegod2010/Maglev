@@ -226,7 +226,7 @@ export function isNewDocument(prevUrl: string | null | undefined, nextUrl: strin
 
 /**
  * Gives files found before the page's title arrived (or while it still read as an address) the title of the page they
- * were found on. Only an item of this very document is touched, and one that already has a usable title keeps it, so a
+ * were found on, and renames a stream that was only named after the site. Only an item of this very document is touched, and one that already has a usable title keeps it, so a
  * title never carries over from another page.
  */
 export function fillPageTitle(items: readonly FoundItem[], pageUrl: string, title: string | null | undefined): FoundItem[] {
@@ -237,7 +237,9 @@ export function fillPageTitle(items: readonly FoundItem[], pageUrl: string, titl
   const next = items.map((i) => {
     if (documentOf(i.pageUrl) !== now || usablePageTitle(i.pageTitle, i.pageUrl)) return i;
     changed = true;
-    return { ...i, pageTitle: usable };
+    const titled = { ...i, pageTitle: usable };
+    // A stream named after the site while its page had no title takes the real title; a real playlist name stays.
+    return { ...titled, name: foundStreamItemName(titled) };
   });
   return changed ? next : (items as FoundItem[]);
 }
