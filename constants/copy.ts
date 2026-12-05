@@ -1657,4 +1657,6 @@ export const notificationsCopy = {
   stopConfirmTitle: 'Stop Maglev?',
   stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
   stopConfirmAction: 'Stop',
+  stopFailed: "Couldn't stop Maglev. Try again.",
+  stopRetry: 'Try again',
 } as const;

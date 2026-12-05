@@ -22,28 +22,39 @@ export function StopMaglevRow({ onPress }: { onPress: () => void }) {
 export function StopMaglevDialog({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { colors } = useTheme();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const close = () => {
+    setFailed(false);
+    onClose();
+  };
+  // On success the app closes by itself, so the dialog stays until then. A failure keeps it open with a way to retry.
   const stop = async () => {
     setBusy(true);
+    setFailed(false);
     try {
-      await maglevEngine.stopMaglev();
+      const r = await maglevEngine.stopMaglev();
+      if (!r.ok) setFailed(true);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
-      onClose();
     }
   };
   return (
     <Dialog
       visible={visible}
-      onClose={onClose}
+      onClose={close}
       title={notificationsCopy.stopConfirmTitle}
       actions={
         <>
-          <Button label={notificationsCopy.stopConfirmAction} variant="dangerFilled" fullWidth loading={busy} onPress={() => void stop()} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={failed ? notificationsCopy.stopRetry : notificationsCopy.stopConfirmAction} variant="dangerFilled" fullWidth loading={busy} onPress={() => void stop()} />
+          <Button label="Cancel" variant="secondary" fullWidth onPress={close} />
         </>
       }
     >
-      <Text style={{ ...type.body, color: colors.textMuted }}>{notificationsCopy.stopConfirmBody}</Text>
+      <Text style={{ ...type.body, color: failed ? colors.danger : colors.textMuted }}>
+        {failed ? notificationsCopy.stopFailed : notificationsCopy.stopConfirmBody}
+      </Text>
     </Dialog>
   );
 }
