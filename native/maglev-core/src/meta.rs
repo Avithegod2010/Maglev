@@ -80,6 +80,10 @@ pub struct TorrentMeta {
     /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
     /// while that folder exists.
     pub old_folder: Option<String>,
+    /// Why a `files_foreign` hold waits: `longer` when a file of the same name in the folder is bigger than the
+    /// torrent's file, None for an earlier install's files. Only read while `health` is `files_foreign`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<String>,
     /// Wall-clock milliseconds when a magnet started looking for its metadata.
     /// Set when the magnet is added, cleared when the metadata arrives.
     pub resolving_since_ms: Option<i64>,

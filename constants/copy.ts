@@ -1269,6 +1269,7 @@ export const highlightCopy = {
 // region network advanced
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
+  addNetworkSubmit: 'Add',
   rowTitle: 'Advanced',
   rowSubtitle: 'Port, peer finding, proxy and block list.',
   pageTitle: 'Advanced network',
@@ -1282,6 +1283,61 @@ export const networkAdvancedCopy = {
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
 } as const;
 // endregion network advanced
+
+// region boost
+/** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
+export const networkCopy = {
+  boost: {
+    header: 'Boost',
+    title: 'Boost',
+    subtitle: 'Use Wi-Fi and mobile data together for faster downloads.',
+    caption: 'Some parts of each download come over mobile data. It uses more battery, and stops at your limit, while roaming and while a VPN is on.',
+    limitLabel: 'Mobile data limit',
+    periodLabel: 'Count it',
+    perDay: 'Per day',
+    perMonth: 'Per month',
+    monthStartTitle: 'Month starts on',
+    monthStartSheetTitle: 'Month starts on',
+    monthStartSheetBody: 'Enter the day of the month your plan renews, from 1 to 31. A day past the end of a short month means its last day.',
+    monthStartInvalid: 'Enter a whole number from 1 to 31.',
+    chargingTitle: 'Only while charging',
+    chargingSubtitle: 'Boost pauses when the phone is not charging.',
+    usedDay: 'Used today',
+    usedMonth: 'Used this month',
+    reset: 'Reset count',
+    disabledVpnOnly: "Boost can't run while Only download over a VPN is on.",
+    disabledProxy: "Boost can't run while a proxy is set.",
+    disabledWifiOnly: "Boost can't run while Wi-Fi only is on.",
+    sheetTitle: 'Turn on Boost?',
+    sheetBody: 'Boost uses your mobile data and more battery while it runs. It stops at your limit, while roaming, and while a VPN is on.',
+    sheetNote: 'Some sites only work on one connection. Those stay on Wi-Fi.',
+    sheetConfirm: 'Turn on',
+    sheetCancel: 'Cancel',
+    stripOn: 'Boost on',
+    stripStarting: 'Boost is starting',
+    stripWaiting: 'Waiting for mobile data',
+    stripUnavailable: "Mobile data isn't available",
+    stripUnavailableLine: 'Turn on mobile data to boost.',
+    stripPaused: 'Boost paused',
+    stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
+    stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
+    stripVpn: 'Boost is off while a VPN is on',
+    stripVpnLine: 'Your VPN keeps your address hidden.',
+    stripRoaming: 'Boost is off while roaming',
+    stripHot: 'Your phone is warm. Boost comes back when it cools.',
+    stripBatterySaver: 'Battery saver is on.',
+    stripCharging: 'Boost runs only while charging.',
+    stripDataSaver: 'Boost is off',
+    stripDataSaverLine: 'Data Saver is on for Maglev.',
+    stop: 'Stop',
+    changeLimit: 'Change limit',
+    openSettings: 'Open settings',
+    onMobileData: 'on mobile data',
+    connectionsOnMobile: (n: number) => `${n} on mobile data`,
+    oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
+  },
+} as const;
+// endregion boost
 
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
@@ -1330,7 +1386,8 @@ export const siteSheetCopy = {
   redirectBlocked: 'Redirect blocked',
   redirectChoices: 'Blocked redirects',
   redirectUnavailable: 'Opening again is unavailable',
-  redirectFrom: (host: string) => `From ${host}`,
+  // {host} is filled in where it is shown, so a translation can place it anywhere in the sentence.
+  redirectFrom: 'From {host}',
   redirectOpenOnce: 'Open once',
   redirectApp: 'Another app',
   clear: 'Clear data for this site',
@@ -1656,6 +1713,12 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
+} as const;
+
+/** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
+export const longerFileCopy = {
+  title: 'A file with the same name is already here and is bigger than this one.',
+  body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
 } as const;
 
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */

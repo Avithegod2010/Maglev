@@ -21,7 +21,10 @@
      Maglev between using bytes and writing the count down.
    - One part is never written by two tasks: after a 403 the mobile task stops
      before Wi-Fi takes the part.
-   - When nothing is downloading, Maglev holds no request for mobile data. *)
+   - When nothing is downloading, Maglev holds no request for mobile data.
+   - A torrent opens extra peers over mobile data for downloading only:
+     nothing is uploaded over mobile data, no peer connects in over it, and
+     a private torrent never uses it. *)
 
 EXTENDS Naturals, FiniteSets
 
@@ -48,10 +51,17 @@ VARIABLES
   used,       \* units really spent on mobile data, across restarts (what the carrier counts)
   saved,      \* the count on disk
   lease,      \* units written down as used but not spent yet (memory)
-  mem         \* the in-memory count, used only by the rejected "countAfterSpend" design
+  mem,        \* the in-memory count, used only by the rejected "countAfterSpend" design
+  tpeer,      \* a torrent's extra peer on mobile data: "none", "connecting", "run" or "stopping"
+  tFinished,  \* the torrent has every piece it wants (seeding only)
+  tPrivate,   \* the torrent has the private flag
+  upMobile    \* some upload went out over mobile data (to a mobile peer, or a peer that connected in over it)
 
 vars == <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell,
-          done, locked, used, saved, lease, mem>>
+          done, locked, used, saved, lease, mem, tpeer, tFinished, tPrivate, upMobile>>
+
+\* The torrent's variables, for the actions that do not touch them.
+TVars == <<tpeer, tFinished, tPrivate, upMobile>>
 
 TypeOK ==
   /\ app \in {"up", "dead"}
@@ -63,6 +73,8 @@ TypeOK ==
   /\ done \in [Parts -> BOOLEAN]
   /\ locked \in BOOLEAN
   /\ used \in Nat /\ saved \in 0..Cap /\ lease \in 0..Lease /\ mem \in Nat
+  /\ tpeer \in {"none", "connecting", "run", "stopping"}
+  /\ tFinished \in BOOLEAN /\ tPrivate \in BOOLEAN /\ upMobile \in BOOLEAN
 
 Init ==
   /\ app = "up" /\ deaths = 0
@@ -74,8 +86,14 @@ Init ==
   /\ done = [p \in Parts |-> FALSE]
   /\ locked = FALSE
   /\ used = 0 /\ saved = 0 /\ lease = 0 /\ mem = 0
+  /\ tpeer = "none" /\ tFinished = FALSE /\ tPrivate \in BOOLEAN /\ upMobile = FALSE
 
-Active == \E p \in Parts : ~done[p]
+\* What the engine reports as "something Boost may help": a link download with
+\* parts left that is not locked to Wi-Fi, or a torrent still downloading that
+\* is not private. Seeding only does not count.
+LinkWants == (\E p \in Parts : ~done[p]) /\ ~locked
+TorrentWants == ~tFinished /\ ~tPrivate
+Active == LinkWants \/ TorrentWants
 
 CapHit ==
   IF DESIGN = "countAfterSpend" THEN mem >= Cap
@@ -87,6 +105,7 @@ CapHit ==
 Killable == IF DESIGN = "registerAfterConnect" THEN {"run"} ELSE {"connecting", "run"}
 
 Kill(c) == [p \in Parts |-> IF c[p] \in Killable THEN "stopping" ELSE c[p]]
+KillPeer(t) == IF t \in Killable THEN "stopping" ELSE t
 
 Keep == <<deaths, vpn, roaming, cellUp>>
 
@@ -96,22 +115,26 @@ Keep == <<deaths, vpn, roaming, cellUp>>
 VpnChanges ==
   /\ vpn' = ~vpn /\ pending' = TRUE
   /\ UNCHANGED <<app, deaths, roaming, cellUp, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 RoamingChanges ==
   /\ roaming' = ~roaming /\ pending' = TRUE
   /\ UNCHANGED <<app, deaths, vpn, cellUp, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* Mobile data goes away (signal lost, data turned off) or comes back.
 \* Losing it breaks the sockets on it (CellSocketBreaks).
 CellChanges ==
   /\ cellUp' = ~cellUp /\ pending' = TRUE
   /\ UNCHANGED <<app, deaths, vpn, roaming, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 CellSocketBreaks(p) ==
   /\ ~cellUp
   /\ cell[p] \in {"connecting", "run"}
   /\ cell' = [cell EXCEPT ![p] = "none"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* Android closes Maglev. Memory and sockets go; the request for mobile data
 \* is dropped by Android with the process. Disk (done, locked, saved) stays,
@@ -122,7 +145,9 @@ AndroidKills ==
   /\ wifi' = [p \in Parts |-> "none"]
   /\ cell' = [p \in Parts |-> "none"]
   /\ req' = FALSE /\ handleOn' = FALSE /\ lease' = 0
+  /\ tpeer' = "none"
   /\ UNCHANGED <<vpn, roaming, cellUp, pending, done, locked, used, saved, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
 
 \* The service restarts (START_STICKY). Kotlin acts again from scratch.
 Restart ==
@@ -130,6 +155,7 @@ Restart ==
   /\ app' = "up" /\ pending' = TRUE
   /\ mem' = IF DESIGN = "countAfterSpend" THEN saved ELSE mem
   /\ UNCHANGED <<deaths, vpn, roaming, cellUp, req, handleOn, wifi, cell, done, locked, used, saved, lease>>
+  /\ UNCHANGED TVars
 
 -----------------------------------------------------------------------------
 \* Kotlin: BoostController.evaluate, one step under its lock. It reads what
@@ -139,22 +165,26 @@ Restart ==
 
 KotlinActs ==
   /\ app = "up" /\ pending
-  /\ LET want == Active /\ ~vpn /\ ~roaming /\ ~CapHit /\ ~locked
+  /\ LET want == Active /\ ~vpn /\ ~roaming /\ ~CapHit
          on   == want /\ cellUp
      IN /\ req' = want
         /\ handleOn' = on
         /\ cell' = IF ~on /\ DESIGN # "clearOnly" THEN Kill(cell) ELSE cell
+        /\ tpeer' = IF ~on /\ DESIGN # "clearOnly" THEN KillPeer(tpeer) ELSE tpeer
   /\ pending' = FALSE
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, wifi, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
 
-\* Rust tells Kotlin when the limit is reached or the download is locked to
-\* Wi-Fi, so Kotlin re-evaluates (an engine event).
-Owed == (handleOn \/ req) /\ (CapHit \/ locked \/ ~Active)
+\* Rust tells Kotlin when the limit is reached, the download is locked to
+\* Wi-Fi or nothing is left to boost (the last torrent finished), so Kotlin
+\* re-evaluates (the status poll).
+Owed == (handleOn \/ req) /\ (CapHit \/ ~Active)
 
 EngineAsks ==
   /\ app = "up" /\ ~pending /\ Owed
   /\ pending' = TRUE
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 -----------------------------------------------------------------------------
 \* Rust: the parts
@@ -164,25 +194,30 @@ WifiStart(p) ==
   /\ wifi[p] = "none" /\ cell[p] = "none"
   /\ wifi' = [wifi EXCEPT ![p] = "run"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 WifiFinishes(p) ==
   /\ wifi[p] = "run"
   /\ wifi' = [wifi EXCEPT ![p] = "none"]
   /\ done' = [done EXCEPT ![p] = TRUE]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, cell, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* A part starts on mobile data: reads the handle and registers itself in one
-\* step (the registry lock), then connects.
+\* step (the registry lock), then connects. Registration is also refused once
+\* the limit is used up, before Kotlin has heard about it.
 CellStart(p) ==
-  /\ app = "up" /\ handleOn /\ ~locked /\ ~done[p]
+  /\ app = "up" /\ handleOn /\ ~locked /\ ~done[p] /\ ~CapHit
   /\ wifi[p] = "none" /\ cell[p] = "none"
   /\ cell' = [cell EXCEPT ![p] = "connecting"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 CellOpens(p) ==
   /\ cell[p] = "connecting"
   /\ cell' = [cell EXCEPT ![p] = "run"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* Before spending, write units down as used (fsync, then rename). The
 \* rejected design counts in memory and writes the count down later.
@@ -193,6 +228,7 @@ Reserve ==
      IN /\ saved' = saved + n
         /\ lease' = n
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, mem>>
+  /\ UNCHANGED TVars
 
 CellSpends(p) ==
   /\ cell[p] = "run"
@@ -205,6 +241,7 @@ CellSpends(p) ==
             /\ UNCHANGED mem
   /\ used' = used + 1
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, saved>>
+  /\ UNCHANGED TVars
 
 \* The rejected design writes its in-memory count down every so often.
 SaveCount ==
@@ -212,12 +249,14 @@ SaveCount ==
   /\ saved # mem /\ mem <= Cap
   /\ saved' = mem
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, lease, mem>>
+  /\ UNCHANGED TVars
 
 CellFinishes(p) ==
   /\ cell[p] = "run"
   /\ cell' = [cell EXCEPT ![p] = "none"]
   /\ done' = [done EXCEPT ![p] = TRUE]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* The server refuses the part on mobile data: the link works from one address
 \* only. The download is locked to Wi-Fi (written to its sidecar), and every
@@ -233,18 +272,97 @@ Cell403(p) ==
           ELSE /\ cell' = c
                /\ UNCHANGED wifi
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, done, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
 
 \* A told-to-stop task stops at its next await and drops its socket.
 CellStops(p) ==
   /\ cell[p] = "stopping"
   /\ cell' = [cell EXCEPT ![p] = "none"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED TVars
+
+
+-----------------------------------------------------------------------------
+\* Rust: a torrent's extra peer on mobile data. librqbit dials it through
+\* Boost's relay, so it registers, is killed and is counted exactly like a
+\* link part. It is only for downloading: Maglev never unchokes it, never
+\* serves its requests, and refuses a peer that connects in over mobile data.
+
+TorrentPeerStart ==
+  /\ app = "up" /\ handleOn /\ ~CapHit
+  /\ ~tPrivate /\ ~tFinished
+  /\ tpeer = "none"
+  /\ tpeer' = "connecting"
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
+
+TorrentPeerOpens ==
+  /\ tpeer = "connecting"
+  /\ tpeer' = "run"
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
+
+\* Every byte on the relay, both ways, comes out of the lease first.
+TorrentPeerSpends ==
+  /\ tpeer = "run"
+  /\ IF DESIGN = "countAfterSpend"
+       THEN /\ mem < Cap
+            /\ mem' = mem + 1
+            /\ UNCHANGED lease
+       ELSE /\ lease > 0
+            /\ lease' = lease - 1
+            /\ UNCHANGED mem
+  /\ used' = used + 1
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, saved>>
+  /\ UNCHANGED TVars
+
+\* The mobile peer (or a peer that reached Maglev over mobile data) asks for a
+\* piece. The shipped design never unchokes a mobile peer and drops the request
+\* (and refuses incoming connections on mobile data), so nothing happens. The
+\* rejected design treats it like any other peer and sends the piece.
+UploadAsked ==
+  /\ app = "up"
+  /\ tpeer = "run" \/ (handleOn /\ cellUp)
+  /\ DESIGN = "unchokeMobile"
+  /\ upMobile' = TRUE
+  /\ used' = used + 1
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, saved, lease, mem>>
+  /\ UNCHANGED <<tpeer, tFinished, tPrivate>>
+
+\* The torrent has all it wants. Its mobile peer is dropped (the peer watchdog);
+\* the engine stops reporting it, so Kotlin lets mobile data go.
+TorrentFinishes ==
+  /\ app = "up" /\ ~tFinished
+  /\ tFinished' = TRUE
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tpeer, tPrivate, upMobile>>
+
+TorrentDropsMobile ==
+  /\ tFinished /\ tpeer \in {"connecting", "run"}
+  /\ tpeer' = "stopping"
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
+
+TorrentPeerStops ==
+  /\ tpeer = "stopping"
+  /\ tpeer' = "none"
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
+
+\* Mobile data gone: the relay's socket breaks, and the peer with it.
+TorrentPeerBreaks ==
+  /\ ~cellUp /\ tpeer \in {"connecting", "run"}
+  /\ tpeer' = "none"
+  /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, cell, done, locked, used, saved, lease, mem>>
+  /\ UNCHANGED <<tFinished, tPrivate, upMobile>>
 
 Next ==
   \/ VpnChanges \/ RoamingChanges \/ CellChanges
   \/ AndroidKills \/ Restart
   \/ KotlinActs \/ EngineAsks
   \/ Reserve \/ SaveCount
+  \/ TorrentPeerStart \/ TorrentPeerOpens \/ TorrentPeerSpends \/ UploadAsked
+  \/ TorrentFinishes \/ TorrentDropsMobile \/ TorrentPeerStops \/ TorrentPeerBreaks
   \/ \E p \in Parts :
        \/ CellSocketBreaks(p)
        \/ WifiStart(p) \/ WifiFinishes(p)
@@ -262,13 +380,14 @@ Small == used <= Cap + 1
 
 \* Kotlin has acted on the latest change, the engine has nothing left to tell
 \* it, and every stop that was asked for is done.
-Settled == app = "up" /\ ~pending /\ ~Owed /\ \A p \in Parts : cell[p] # "stopping"
+Settled == app = "up" /\ ~pending /\ ~Owed /\ (\A p \in Parts : cell[p] # "stopping") /\ tpeer # "stopping"
 
 \* Once settled with a VPN on or while roaming, nothing is on mobile data and
 \* mobile data is not even requested.
 NothingOnMobileWhenUnsafe ==
   Settled /\ (vpn \/ roaming) =>
     /\ \A p \in Parts : cell[p] = "none"
+    /\ tpeer = "none"
     /\ ~req /\ ~handleOn
 
 \* The mobile data used never passes the limit, across Android closing Maglev.
@@ -285,5 +404,13 @@ LockedStaysOnWifi == locked => \A p \in Parts : cell[p] \in {"none", "stopping"}
 ReleasedWhenIdle == Settled /\ ~Active => ~req /\ ~handleOn
 
 \* Limit reached: no request held, nothing on mobile data.
-ReleasedAtLimit == Settled /\ CapHit => ~req /\ \A p \in Parts : cell[p] = "none"
+ReleasedAtLimit == Settled /\ CapHit => ~req /\ tpeer = "none" /\ \A p \in Parts : cell[p] = "none"
+
+\* Nothing is ever uploaded over mobile data: not to a peer reached over it,
+\* not to a peer that connected in over it.
+NoUploadOnMobile == ~upMobile
+
+\* A private torrent never has a peer on mobile data. A seeding-only torrent
+\* never starts one.
+PrivateStaysOnWifi == tPrivate => tpeer = "none"
 =============================================================================

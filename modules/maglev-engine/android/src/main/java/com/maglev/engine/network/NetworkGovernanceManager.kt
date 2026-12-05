@@ -82,6 +82,11 @@ class NetworkGovernanceManager(
     var captivePortal: Boolean = false
         private set
 
+    /** The default network is Wi-Fi or Ethernet (metered or not). Boost only adds mobile data on top of these. */
+    @Volatile
+    var wifiOrEthernet: Boolean = false
+        private set
+
     /** The default network has TRANSPORT_VPN. */
     @Volatile
     var vpn: Boolean = false
@@ -108,6 +113,7 @@ class NetworkGovernanceManager(
                 validated = true
                 captivePortal = false
                 vpn = false
+                wifiOrEthernet = false
                 gainedFor = null
                 onChanged()
             }
@@ -140,6 +146,7 @@ class NetworkGovernanceManager(
             validated = true
             captivePortal = false
             vpn = false
+            wifiOrEthernet = false
             onChanged()
         } else {
             update(network, caps, announce)
@@ -158,6 +165,8 @@ class NetworkGovernanceManager(
         validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         captivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
         vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        wifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         val gained = validated && gainedFor != network
         gainedFor = if (validated) network else null
         unmeteredLink = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&

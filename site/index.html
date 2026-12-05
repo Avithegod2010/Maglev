@@ -545,6 +545,14 @@
         "@type": "Answer",
         "text": "Open an issue on GitHub, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
       }
+    },
+    {
+      "@type": "Question",
+      "name": "Does Boost use my mobile data?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default."
+      }
     }
   ]
 }
@@ -796,6 +804,20 @@
         <li>Backup and restore in one file (settings, sources, feeds, bookmarks, transfers and optional stats; API keys are never exported)</li>
         <li>Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About</li>
         <li>No analytics or ads SDKs</li>
+      </ul>
+    </article>
+    <article class="ft plain" id="boost">
+      <div class="ft-text">
+        <h3>Boost: Wi-Fi and mobile data together</h3>
+        <p>With Boost on (Settings → Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.</p>
+      </div>
+      <ul class="specs cols">
+        <li>Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster</li>
+        <li>Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi</li>
+        <li>A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)</li>
+        <li>Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot</li>
+        <li>Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish</li>
+        <li>Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi</li>
       </ul>
     </article>
     </div>
@@ -1057,6 +1079,10 @@
     <details>
       <summary><span class="q">How do I report a bug or ask for a feature?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Open an issue on <a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Does Boost use my mobile data?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default.</p></div>
     </details>
   </div>
 </section>
