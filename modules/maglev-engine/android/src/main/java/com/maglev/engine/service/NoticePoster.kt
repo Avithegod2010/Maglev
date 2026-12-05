@@ -212,6 +212,9 @@ object NoticePoster {
     private fun submit(id: Int, prio: Prio, interval: Long, req: Request) {
         onThread {
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
+            // Android 14 and later let the user swipe the service's notification away while the service runs. The
+            // summary comes every poll, so an unchanged one that is no longer on screen is posted again.
+            if (id == Notifications.ID_ONGOING && req.key == e.lastKey && !isShowing(id)) e.lastKey = null
             if (req.key == e.lastKey) {
                 // Same as what shows: nothing to post, and whatever waited with other content is stale.
                 e.wanted = null
@@ -282,6 +285,14 @@ object NoticePoster {
                 e.waitingSince = t
             }
         }
+    }
+
+    private fun isShowing(id: Int): Boolean = try {
+        val nm = ctx?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        // Unknown counts as showing: a failed lookup must not turn into a post every second.
+        nm?.activeNotifications?.any { it.id == id } ?: true
+    } catch (_: Exception) {
+        true
     }
 
     private fun activeBandIds(c: Context): List<Int> = try {
