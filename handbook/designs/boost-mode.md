@@ -1,6 +1,6 @@
 # Boost: use Wi-Fi and mobile data together
 
-Issue: #515. Links and video sites are being built (units 1 to 4); torrents later. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
+Issue: #515. Links and video sites (units 1 to 4) and torrents (unit 5) are being built. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
 
 The rules that involve Android, Kotlin and Rust acting at once (a VPN coming up, the data limit across Android closing Maglev, a part refused on mobile data) are modelled in [specs/boost-mode/](../../specs/boost-mode/README.md).
 
@@ -192,16 +192,18 @@ The Transfers line can tell people "This site works on one connection", see [Wha
 
 ## Torrents
 
-A patch to the vendored librqbit `StreamConnector` (`vendor/librqbit/src/stream_connect.rs`), listed in `MAGLEV_PATCH.md`.
+A patch to the vendored librqbit (`src/maglev_mobile.rs`, the peer adder and peer handler in `src/torrent_state/live/mod.rs`, `stream_connect.rs`, `peer_connection.rs`, `listen.rs`), listed in `MAGLEV_PATCH.md` (hunks M1-M8). The app side is `native/maglev-core/src/boost_torrent.rs`.
 
-- **Outgoing only, TCP only.** When `HANDLE` is set, the connector may open extra outgoing TCP connections through `connect_on`. uTP stays on Wi-Fi (it would need a second UDP socket bound to mobile data).
-- **Extra, not instead.** Mobile peers have their own budget: up to 20 per session, spread over the downloading torrents, outside the per-torrent peer limit. Wi-Fi peers are never dropped to make room.
-- **Seeds first.** A peer that PEX marks as a seed (`added.f` 0x02), or that sends a full bitfield, is preferred for mobile data. A mobile peer that is not a seed and keeps us choked for 60 seconds is dropped and another is tried. Peers that are not seeds share mostly with peers that upload to them, and a mobile peer never uploads, so seeds are where the gain is.
-- **Never upload.** Each peer connection is tagged with its network. A mobile peer is never unchoked, gets an upload quota of 0, and gets no piece data. Messages it needs (interested, requests, have) still go out; they are small and counted.
-- **Listener, DHT, trackers, LSD and PEX stay on Wi-Fi.** Trackers only learn the Wi-Fi address. Incoming peers on mobile data would not get through the carrier's NAT anyway.
+- **Through the relay, outgoing only, TCP only.** A mobile peer is a SOCKS5 connection to Boost's relay (`relay_url`), whose upstream socket comes from `connect_on`. So a torrent peer registers, is cancelled by `setNetwork(0)` and is counted against the limit (both ways, before the bytes move) in exactly the same place as a link part. uTP stays on Wi-Fi (it would need a second UDP socket bound to mobile data).
+- **Extra, not instead.** Each torrent has its own mobile slots: a quarter of its peer limit, 1 to 8, and at most 20 across the session, outside the per-torrent peer limit. An address goes to a mobile slot only when Wi-Fi has no room for it right now (its peer limit or half-open cap is full), so Wi-Fi never ends up with fewer peers.
+- **Seeds first.** A mobile peer that is not a seed and keeps us choked for 60 seconds is dropped, and its slot goes to the next address (the dropped peer may come back later over Wi-Fi). Peers that are not seeds share mostly with peers that upload to them, and a mobile peer never uploads, so seeds are where the gain is.
+- **Never upload.** Each peer connection is tagged with its network (`ConnectionKind::Mobile`). A mobile peer is never sent an unchoke, its piece requests are dropped (and counted), piece data is never written to it, it is offered no metadata (`ut_metadata` id 0) and is sent no PEX. Messages we need (interested, requests, have, our bitfield) still go out; they are small and counted.
+- **No incoming peers on mobile data.** While Boost holds mobile data, an accepted TCP connection whose socket mark carries the mobile network's id is closed at once: Android marks incoming packets with their network's id, and an accepted socket takes that mark.
+- **Listener, DHT, trackers, LSD and PEX stay on Wi-Fi.** Trackers only learn the Wi-Fi address; our listen port is not advertised in the extended handshake.
 - **Private torrents are skipped** (the `private` flag). A private tracker may treat a second address it was never told about as account sharing.
 - **Seeding only** does not count as "something is downloading". A torrent that has finished never uses mobile data.
-- `set_network(0)` cancels mobile peers through the same registry as link parts. Pieces in flight on them are re-requested from other peers; a piece is only kept after its hash checks out, so nothing half-written is kept.
+- `set_network(0)` cancels mobile peers through the same registry as link parts (the relay closes the socket). Pieces in flight on them are re-requested from other peers; a piece is only kept after its hash checks out, so nothing half-written is kept. A finished torrent lets its mobile peers go within 5 seconds.
+- **Counts.** The torrent page shows **Peers** as `48/120`, with `6 on mobile data` on a small line under it. Piece bytes from mobile peers go to the mobile side of the timing row whatever the default network is, counted when their piece passes its check (a piece can arrive over several engine passes).
 
 Gains vary more than for links. A torrent limited by the swarm (few seeds, slow peers) gains nothing from a second line; a well-seeded torrent on slow Wi-Fi gains the most.
 
@@ -343,13 +345,14 @@ The model is [specs/boost-mode/BoostMode.tla](../../specs/boost-mode/BoostMode.t
 
 | Design | Result |
 |---|---|
-| `BoostMode.cfg` (this design) | All rules hold in all 9,516 states. |
+| `BoostMode.cfg` (this design) | All rules hold in all 73,008 states. |
 | `ClearOnly.cfg`: on a VPN, only forget the handle | `NothingOnMobileWhenUnsafe` breaks in 4 steps. |
 | `RegisterAfterConnect.cfg`: a connection joins the cancel list once open | `NothingOnMobileWhenUnsafe` breaks in 4 steps. |
 | `CountAfterSpend.cfg`: count in memory, write it every few seconds | `UnderLimit` breaks in 11 steps. |
 | `HandOverAtOnce.cfg`: Wi-Fi takes a refused part at once | `OneWriter` breaks in 4 steps. |
+| `UnchokeMobile.cfg`: a torrent peer on mobile data is treated like any other (unchoked, requests served) | `NoUploadOnMobile` breaks in 2 steps. |
 
-The speed share between networks, the tail rule, torrents' seed preference and the strip's wording do not change what is allowed, so they stay out of the model.
+The model has one torrent with one mobile peer next to the link parts: it registers, spends and is killed like a part, may be private, finishes, and is asked to upload (`NoUploadOnMobile`, `PrivateStaysOnWifi`). The speed share between networks, the tail rule, torrents' seed preference and the strip's wording do not change what is allowed, so they stay out of the model.
 
 ## Ten ways it breaks
 
@@ -458,7 +461,7 @@ A pull request for this feature must keep these. Name the ones it touches in the
 11. The Transfers card does not change height or gain a badge. The strip shows only while Boost is on and something downloads on Wi-Fi.
 12. Every new string is in `constants/copy.ts` and its Kotlin mirror, and the copy checks pass. Icons are Pixelarticons. Every button is at least 44 × 44 dp. No dot, no animation on the strip, no coloured edge.
 13. The settings have search entries and round-trip through backup.
-14. `node scripts/check-models.js specs/boost-mode` passes, and the four rejected designs fail as expected.
+14. `node scripts/check-models.js specs/boost-mode` passes, and the five rejected designs fail as expected.
 
 ## Phone checks
 
@@ -489,7 +492,7 @@ The owner decided each one (December 2026). Where a decision differs from a sect
 3. **When a month starts.** The person picks the day the month restarts, 1 to 31, default 1. A day past the end of a month counts as that month's last day.
 4. **What Stop does.** It pauses Boost for the downloads running now. The setting stays on, and Boost comes back the next time downloads start from idle.
 5. **Boost only while charging.** An extra switch in the Boost card, **Only while charging**, off by default. With it on and the phone not charging, Boost pauses.
-6. **Torrents in the first version?** No: links and video sites first (units 1 to 4), torrents later (unit 5). Until then torrents never use mobile data from Boost and never make Boost ask for it.
+6. **Torrents in the first version?** Links and video sites came first (units 1 to 4), torrents as unit 5. A torrent that is downloading and not private now counts as something Boost may help, and opens a few extra download-only peers over mobile data (see [Torrents](#torrents)).
 7. **Where the setting lives.** Settings › Network.
 8. **Wi-Fi only and Boost both on.** Not allowed: with Wi-Fi only on, Boost can't run. The toggle is disabled with a short caption saying why, the same as for Only download over a VPN and a proxy.
 

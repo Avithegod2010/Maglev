@@ -42,6 +42,10 @@ pub struct ChunkTracker {
     // Quick to retrieve stats, that MUST be in sync with the BFs
     // above (have/selected).
     hns: HaveNeededSelected,
+
+    // MAGLEV PATCH: per piece not yet checked, the bytes of its written chunks that came from peers on mobile data.
+    // Cleared whenever the piece's chunks are reset, taken when it passes its hash check.
+    maglev_mobile_pending: std::collections::HashMap<ValidPieceIndex, u64>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
@@ -178,6 +182,7 @@ impl ChunkTracker {
             have: have_pieces,
             hns: HaveNeededSelected::default(),
             per_file_bytes: vec![0; file_infos.len()],
+            maglev_mobile_pending: Default::default(),
         };
         ct.recalculate_per_file_bytes(file_infos);
         ct.hns = ct.calc_hns();
@@ -258,6 +263,7 @@ impl ChunkTracker {
     }
 
     pub fn mark_piece_broken_if_not_have(&mut self, index: ValidPieceIndex) {
+        self.maglev_mobile_pending.remove(&index);
         if self
             .have
             .as_slice()
@@ -304,6 +310,21 @@ impl ChunkTracker {
     }
 
     // return true if the whole piece is marked downloaded
+    /// MAGLEV PATCH: whether this chunk is already written (a second copy of it adds nothing).
+    pub fn maglev_chunk_written(&self, chunk: &ChunkInfo) -> bool {
+        self.chunk_status.get(chunk.absolute_index as usize).map(|b| *b).unwrap_or(false)
+    }
+
+    /// MAGLEV PATCH: `n` bytes of a written chunk of `piece` came from a peer on mobile data.
+    pub fn maglev_add_mobile(&mut self, piece: ValidPieceIndex, n: u64) {
+        *self.maglev_mobile_pending.entry(piece).or_default() += n;
+    }
+
+    /// MAGLEV PATCH: the mobile bytes of `piece`, which just passed its hash check.
+    pub fn maglev_take_mobile(&mut self, piece: ValidPieceIndex) -> u64 {
+        self.maglev_mobile_pending.remove(&piece).unwrap_or(0)
+    }
+
     pub fn mark_chunk_downloaded(
         &mut self,
         piece: &Piece<ByteBuf<'_>>,
