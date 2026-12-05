@@ -181,7 +181,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   for (const fn of ['pauseAllFromNotification', 'resumeAllFromNotification']) {
     const b = body(fn);
     const guard = b.indexOf('engineReadyForAction(');
-    const work = b.search(/pauseAll\(\)|resumeAll\(\)/);
+    const work = b.search(/pauseAll\(\)|resumeAll\((onlyPausedByAll = true)?\)/);
     if (!(guard >= 0 && work > guard)) { console.error(`  FAIL ${fn} starts the engine before acting`); process.exitCode = 1; }
     else console.log(`  ok   ${fn} starts the engine before acting`);
   }
@@ -238,7 +238,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const poster = fs.readFileSync(path.join(dir, 'service/NoticePoster.kt'), 'utf8');
   ok('ongoing(): there is no Shut down on the notification', !/Shut down|ACTION_SHUTDOWN/.test(ongoing));
   ok('ongoing(): Pause all only when something runs', /val pauseAll = s\.busy > 0/.test(model) && /if \(n\.pauseAll\) b\.addAction\(0, DownloadNoticeText\.PAUSE_ALL/.test(ongoing));
-  ok('ongoing(): Resume all only when the user paused something', /val resumeAll = s\.pausedByUser > 0/.test(model) && /if \(n\.resumeAll\) b\.addAction\(0, DownloadNoticeText\.RESUME_ALL/.test(ongoing));
+  ok('ongoing(): Resume all only when Pause all stopped something', /val resumeAll = s\.pausedByAll > 0/.test(model) && /if \(n\.resumeAll\) b\.addAction\(0, DownloadNoticeText\.RESUME_ALL/.test(ongoing));
   const batch = fnBody(notif, 'fun batchDone(');
   ok('the batch-done notice is a CH_COMPLETED notice: no Pause/Resume/Shut down', batch.includes('CH_COMPLETED') && !/Pause all|Resume all|Shut down/.test(batch));
   ok('the foreground service always starts with the actionful ongoing() notification',

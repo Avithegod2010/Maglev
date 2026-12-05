@@ -50,6 +50,11 @@ data class TransferSummary(
     val boostText: String? = null,
     /** Boost is running or waiting for mobile data, so Stop boost is offered. */
     val boostStoppable: Boolean = false,
+    /**
+     * Of [pausedByUser], the ones Pause all stopped. Resume all starts these and nothing else: a download you paused
+     * by hand stays paused.
+     */
+    val pausedByAll: Int = 0,
 ) {
     val active: Int get() = downloading + seeding
 
@@ -135,12 +140,18 @@ object Notifications {
 
     /**
      * Android 16 only: whether the expanded rows go in the content text under the segmented bar. A notification has one
-     * style and `ProgressStyle` has no rows, so this relies on the shade showing several lines of its text. When it
-     * doesn't, set this to false: the bar carries the detail and the title already says how many are on the way.
+     * style and `ProgressStyle` has no rows or expand chevron: Android 16 shows the title, about two lines of text (a
+     * third is cut with "…") and the bar. Rows there would push out the line that matters, so the bar carries the detail
+     * and the title already says how many are on the way, how fast and how long. Android 15 and older keep the rows in
+     * their expandable big text.
      */
-    const val ROWS_UNDER_PROGRESS_STYLE = true
+    const val ROWS_UNDER_PROGRESS_STYLE = false
 
-    /** The accent in every theme. Android darkens it on a light shade by itself. */
+    /**
+     * The accent in every theme. From Android 12 it tints only the small icon (contrast-adjusted for the shade): action
+     * text and the plain bar take the system's own accent unless the notification is colorized, and a colorized one
+     * fills its whole background and can't be a Live Update. So the actions keep the system colour on purpose.
+     */
     private const val LIME = 0xFFCCFF00.toInt()
 
     /** The Android 16 notification with a segmented bar. */
@@ -355,8 +366,11 @@ object Notifications {
      * A note about one finished file (its subtitles couldn't be placed). The finish itself was told by the batch's
      * one sound, so this stays quiet. Two or more showing at once get a group summary.
      */
+    /** The id of [notifyNote]'s notice for a download, so removing the download can take it away. */
+    fun noteId(id: String): Int = 5000 + (id.hashCode() and 0xFFFF)
+
     fun notifyNote(context: Context, id: String, name: String, openFile: PendingIntent?, note: String) {
-        val nid = 5000 + (id.hashCode() and 0xFFFF)
+        val nid = noteId(id)
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
             .setSmallIcon(R.drawable.ic_tile_maglev)
             .setContentTitle(name)

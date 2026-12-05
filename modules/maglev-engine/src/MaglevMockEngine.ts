@@ -935,6 +935,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return ok();
   }
 
+  public async stopMaglev(): Promise<EngineResult> {
+    return this.shutdown();
+  }
+
   /** Dev only: magnet resolves that are still pending, so activity and cancel can be simulated. */
   private pendingResolves = new Map<string, { startedAt: number; cancel: () => void }>();
 
@@ -1123,6 +1127,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return Promise.resolve({ ok: true, queues: [], jobs: [] });
   }
   public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
+  public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });
   }
   public videoSitesVersion(): Promise<string | null> {
@@ -1592,7 +1599,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  public async openNotificationSettings(_channel?: 'completed'): Promise<void> {}
+  public async openNotificationSettings(_channel?: 'completed' | 'problems'): Promise<void> {}
 
   public async setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     const bw = this.settings.bandwidth;

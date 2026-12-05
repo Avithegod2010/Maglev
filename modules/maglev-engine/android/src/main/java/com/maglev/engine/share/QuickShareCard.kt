@@ -31,6 +31,8 @@ enum class CardAction {
     // Sign-in for video sites: Sign in to {site}, Try again with my account, Open (Download options), Use a cookies file
     // and Open cookies file (the settings page), Open settings (Privacy and site data), and the next-time question's answers.
     SIGN_IN, TRY_ACCOUNT, OPEN_OPTIONS, OTHER_WAYS, PRIVATE_SETTINGS, ASK_YES, ASK_NO,
+    // Change, beside the Ask each time hint a card shows when Download right away is on.
+    CHANGE_SETTINGS,
 }
 
 enum class Glyph { MAGNET, FILE, PAGE, WARNING }

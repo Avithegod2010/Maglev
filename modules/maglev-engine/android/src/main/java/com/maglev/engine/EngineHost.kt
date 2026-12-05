@@ -99,6 +99,8 @@ object EngineHost {
     private const val KEY_ALIVE_AT = "last_alive_at"
     private const val KEY_USER_SHUTDOWN = "user_shutdown"
     private const val KEY_USER_PAUSED_ALL = "user_paused_all"
+    /** Keys (`t:<id>`, `d:<id>`) of what Pause all stopped: the only ones the notification's Resume all starts. */
+    private const val KEY_PAUSED_BY_ALL = "paused_by_all"
     private const val KEY_LIMIT_DOWN = "limitDownBps"
     private const val KEY_LIMIT_UP = "limitUpBps"
     private const val SCHEDULE_STOP_DELAY_MS = 10_000L
@@ -224,6 +226,10 @@ object EngineHost {
     @Volatile private var noticeFollowed: Set<String> = emptySet()
     /** Per finished item: its "Open" action, built when it finished, taken when the batch's one notice names it. */
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
+    /** Keys the batch-done notice showing now names, so removing or deleting the last of them takes the notice away. */
+    private val batchDoneKeys = ConcurrentHashMap.newKeySet<String>()
+    /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
+    @Volatile private var pausedByAllKeys: Set<String>? = null
     @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
     @Volatile private var typeFoldersProbed = false
     private var lastTileModel: TileModel? = null
@@ -875,7 +881,9 @@ object EngineHost {
             ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
             notifyDebridStops(debridJobs)
         }
+        val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { com.maglev.engine.videosites.VideoWork.readingJobs(it) } ?: emptyList())
         val summary = summarize(transfers, res["streaming"] == true)
+            .copy(pausedByAll = DownloadNoticeModel.pausedByAllCount(items, pausedByAll()))
         lastSummary = summary
         refreshTile(summary)
         val nowMs = SystemClock.elapsedRealtime()
@@ -887,7 +895,6 @@ object EngineHost {
             body["serviceBlocked"] = serviceBlocked
             emit("onTelemetry", body)
         }
-        val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { com.maglev.engine.videosites.VideoWork.readingJobs(it) } ?: emptyList())
         lastNoticeItems = items
         // Pruning and picking only here, after a good list call, so a half-started engine can't wipe the user's follows.
         // What the summary leaves out of its count is exactly what gets its own notice (swiped away or over the limit
@@ -975,7 +982,11 @@ object EngineHost {
                     finished.add(id)
                     when (lookAtDownload(c, id, d)) {
                         DownloadFileCheck.Seen.PRESENT -> if (missingDownloads.remove(id)) changed = true
-                        DownloadFileCheck.Seen.ABSENT -> if (missingDownloads.add(id)) changed = true
+                        DownloadFileCheck.Seen.ABSENT -> if (missingDownloads.add(id)) {
+                            changed = true
+                            // Its file is gone: a "Saved" notice whose Open points at it must not stay.
+                            dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
+                        }
                         DownloadFileCheck.Seen.UNKNOWN -> {}
                     }
                 }
@@ -1379,7 +1390,8 @@ object EngineHost {
                     holdForPaused = true
                     if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
                 }
-                "resume" -> if (torrent) call { NativeCore.nativeResume(id) } else call { NativeCore.nativeResumeDownload(id) }
+                // A resume by hand: the download is no longer Pause all's for the summary's Resume all to start.
+                "resume" -> if (torrent) resumeTorrent(id) else resumeDownload(id)
                 "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true, onlyUnfinished = true)
             }
             pollNow()
@@ -1393,8 +1405,22 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
+        // The new notice replaces the old one in place, so only its own items can take it away.
+        batchDoneKeys.clear()
+        batchDoneKeys.addAll(done.saved.map { it.key })
         NoticePoster.postBatchDone(done, open)
         done.saved.forEach { finishOpen.remove(it.key) }
+    }
+
+    /**
+     * The item behind [key] was removed or its file deleted. The batch-done notice goes when it named only this item,
+     * or when every item it named is gone: its Open would point at a file that isn't there. The quiet note about the
+     * item's subtitles goes too. A notice that still names other saved files stays.
+     */
+    private fun dropFinishedNotice(key: String, id: String) {
+        finishOpen.remove(key)
+        if (batchDoneKeys.remove(key) && batchDoneKeys.isEmpty()) NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+        ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
     }
 
     private fun ensureServiceStarted(c: Context) {
@@ -1457,7 +1483,8 @@ object EngineHost {
     fun resumeAllFromNotification() {
         scope.launch {
             if (!engineReadyForAction("resume_all")) return@launch
-            resumeAll()
+            // Only what Pause all stopped: a download you paused by hand stays paused.
+            resumeAll(onlyPausedByAll = true)
             holdForPaused = false
             emit("onNotificationAction", mapOf("action" to "resume_all"))
             pollNow()
@@ -1478,10 +1505,15 @@ object EngineHost {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
         var n = 0
+        // What this tap stops, so Resume all can start exactly that. Something you had paused by hand is left out.
+        val stopped = HashSet<String>()
         for (t in Json.list(list["torrents"])) {
             if ((t["state"] as? String) in setOf("DOWNLOADING", "SEEDING", "QUEUED", "INITIALIZING") || heldByRule(t) || parkedSeed(t)) {
                 val id = t["id"] as? String ?: continue
-                if (isOk(call { NativeCore.nativePause(id) })) n++
+                if (isOk(call { NativeCore.nativePause(id) })) {
+                    n++
+                    stopped.add(DownloadNoticeModel.keyOfTorrent(id))
+                }
             }
         }
         for (d in Json.list(list["downloads"])) {
@@ -1490,11 +1522,39 @@ object EngineHost {
             val heldByRule = st == "paused" && d["paused_by"] != null && d["paused_by"] != "user"
             if (st in setOf("downloading", "queued", "resolving") || heldByRule) {
                 val id = d["id"] as? String ?: continue
-                if (isOk(call { NativeCore.nativePauseDownload(id) })) n++
+                if (isOk(call { NativeCore.nativePauseDownload(id) })) {
+                    n++
+                    stopped.add(DownloadNoticeModel.keyOfDownload(id))
+                }
             }
         }
+        // A second Pause all adds to the first: both sets wait for the same Resume all.
+        if (stopped.isNotEmpty()) savePausedByAll(pausedByAll() + stopped)
         pollNow()
         return linkedMapOf("ok" to true, "count" to n)
+    }
+
+    /** The keys Pause all stopped and nothing has started since. */
+    private fun pausedByAll(): Set<String> {
+        pausedByAllKeys?.let { return it }
+        val read = ctx?.let { prefs(it).getStringSet(KEY_PAUSED_BY_ALL, null)?.toSet() } ?: emptySet()
+        pausedByAllKeys = read
+        return read
+    }
+
+    @Synchronized
+    private fun savePausedByAll(keys: Set<String>) {
+        pausedByAllKeys = keys
+        ctx?.let { prefs(it).edit().putStringSet(KEY_PAUSED_BY_ALL, HashSet(keys)).apply() }
+    }
+
+    /**
+     * [key] was started by hand or removed: it is no longer Pause all's to start. Without this, a download you resumed
+     * and then paused again by hand would be started by the next Resume all.
+     */
+    fun forgetPausedByAll(key: String) {
+        val held = pausedByAll()
+        if (key in held) savePausedByAll(held - key)
     }
 
     /**
@@ -1524,15 +1584,27 @@ object EngineHost {
      * pauses them again on Rust's next tick. Torrents paused by a rule since stay paused until their gate opens,
      * and so do torrents held by a file health tag.
      */
-    fun resumeAll(): Map<String, Any?> {
+    fun resumeAll(onlyPausedByAll: Boolean = false): Map<String, Any?> {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
         var n = 0
-        for (t in Json.list(list["torrents"])) {
+        val torrentRows = Json.list(list["torrents"])
+        val downloadRows = Json.list(list["downloads"])
+        // From the notification or the tile, only what Pause all stopped starts. When none of that is still paused (the
+        // tile's Resume after pauses by hand only), the tap means everything you paused, as it always did.
+        val held = pausedByAll()
+        val pausedByYou = torrentRows.filter { it["state"] == "PAUSED" && (it["paused_by"] == null || it["paused_by"] == "user") }
+            .mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) } +
+            downloadRows.filter { it["state"] == "paused" && (it["paused_by"] == null || it["paused_by"] == "user") }
+                .mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfDownload) }
+        val only = if (onlyPausedByAll && pausedByYou.any { it in held }) held else null
+        for (t in torrentRows) {
             val by = t["paused_by"]
             // A torrent held by a file health tag needs Recheck, not Resume: skip it.
             val health = t["health"]
             val heldByFiles = health == "files_changed" || health == "files_missing" || health == "files_foreign"
+            val tid = t["id"] as? String
+            if (only != null && (tid == null || DownloadNoticeModel.keyOfTorrent(tid) !in only)) continue
             if (t["state"] == "PAUSED" && (by == null || by == "user") && !heldByFiles) {
                 val id = t["id"] as? String ?: continue
                 val folder = t["output_folder"] as? String
@@ -1555,12 +1627,15 @@ object EngineHost {
                 }
             }
         }
-        for (d in Json.list(list["downloads"])) {
+        for (d in downloadRows) {
             if (d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")) {
                 val id = d["id"] as? String ?: continue
+                if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
                 if (isOk(call { NativeCore.nativeResumeDownload(id) })) n++
             }
         }
+        // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
+        savePausedByAll(emptySet())
         pollNow()
         return linkedMapOf("ok" to true, "count" to n)
     }
@@ -1647,6 +1722,8 @@ object EngineHost {
             ctx?.let { StorageManager.clearCopied(it, id) }
             if (copying.contains(id)) cancelledCopies.add(id)
             copyFailedAt.remove(id)
+            forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+            dropFinishedNotice(DownloadNoticeModel.keyOfTorrent(id), id)
         }
         pollNow()
         return res
@@ -1741,6 +1818,8 @@ object EngineHost {
                 .filter { f -> indices.contains((f["index"] as? Number)?.toInt()) }
                 .mapNotNull { it["path"] as? String }
         } else emptyList()
+        // Their files are gone: a "Saved" notice for this torrent must not keep an Open that points at them.
+        dropFinishedNotice(DownloadNoticeModel.keyOfTorrent(id), id)
         // A finished torrent that downloads boundary pieces again after this is not completing a new download.
         synchronized(prevFinished) {
             if (prevFinished[id] == true) quietCompletion[id] = SystemClock.elapsedRealtime()
@@ -2640,13 +2719,28 @@ object EngineHost {
     }
 
     fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also { pollNow() }
-    fun resumeDownload(id: String) = call { NativeCore.nativeResumeDownload(id) }.also { pollNow() }
+    fun resumeDownload(id: String) = call { NativeCore.nativeResumeDownload(id) }.also {
+        forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
+        pollNow()
+    }
+
+    /** Resume one torrent by hand. */
+    fun resumeTorrent(id: String) = call { NativeCore.nativeResume(id) }.also {
+        forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+        pollNow()
+    }
 
     /** Resume one torrent and exempt it from the rule pauses. */
-    fun resumeAnyway(id: String): Map<String, Any?> = resumeExempt { NativeCore.nativeResumeAnyway(id) }
+    fun resumeAnyway(id: String): Map<String, Any?> {
+        forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+        return resumeExempt { NativeCore.nativeResumeAnyway(id) }
+    }
 
     /** The same for a link download. */
-    fun resumeDownloadAnyway(id: String): Map<String, Any?> = resumeExempt { NativeCore.nativeResumeDownloadAnyway(id) }
+    fun resumeDownloadAnyway(id: String): Map<String, Any?> {
+        forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
+        return resumeExempt { NativeCore.nativeResumeDownloadAnyway(id) }
+    }
 
     /**
      * The exempt item is real work. `setWanted(true)` clears an earlier user stop, and the next poll counts the
@@ -2751,6 +2845,8 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
+            dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }
         pollNow()
         return res

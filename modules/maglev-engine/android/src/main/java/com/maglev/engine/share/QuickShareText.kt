@@ -64,6 +64,20 @@ object QuickShareText {
     const val NO_SPACE_TITLE = "Not enough space for this video"
     const val ALREADY_BODY = "It's in Transfers."
     const val SHOW = "Show"
+    // Download right away: the bar, and the lines a card shows when the share opened it anyway. Mirrors
+    // `quickShareCopy.bar` and `quickShareCopy.video` in constants/copy.ts.
+    const val BAR_STARTS_LATER = "It starts when you open the app."
+    const val BAR_ALREADY = "Already adding this video"
+    const val BAR_CANCELLED = "Cancelled"
+    const val UNDO = "Undo"
+    const val ASK_HINT = "You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites."
+    const val CHANGE = "Change"
+    const val NEEDS_NOTIFICATIONS = "Download right away needs notifications. Turn them on in Settings."
+    /** The bar's muted line before anything is read: the site and what will be saved, never a claim about the video. */
+    fun barLine(site: String, what: String) = "$site · $what"
+    const val STORAGE_TITLE = "Maglev can't save to your download folder"
+    const val STORAGE_BODY = "Pick the folder again in Storage settings."
+    const val OPEN_STORAGE = "Open storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
     const val NEEDS_TITLE_SHORT = "Needs your account"
@@ -93,6 +107,17 @@ object QuickShareText {
     const val SWITCH_LABEL = "Save as"
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
+    const val PHOTO = "Photo"
+    /** On Photo: one photo with its size when the read gave one, or every photo of a carousel. As `photoCopy` in constants/copy.ts. */
+    fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
+    fun youllGetAllPhotos(n: Int) = "You'll get all $n photos"
+    const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
+    /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */
+    const val ALL = "All"
+    fun youllGetEverything(photos: Int, videos: Int) =
+        "You'll get " + (if (photos == 1) "1 photo" else "$photos photos") + " and " + (if (videos == 1) "1 video" else "$videos videos")
+    fun allOneByOne(quality: String) =
+        if (quality == "best") "Photos full size, videos at their best, saved one after another." else "Photos full size, videos up to $quality, saved one after another."
 
     /** The quality line before the read, in Audio: the format, never a claim about the video. */
     const val M4A_AUDIO = "M4A audio"
@@ -215,9 +240,25 @@ object VideoErrorSteps {
         else -> ErrorStep.RETRY to ErrorStep.BROWSER
     }
 
-    /** The one action a background job's notification offers: the main one, or the second when the main is Close. */
-    fun jobAction(code: String?): ErrorStep? {
-        val (main, second) = of(code)
-        return if (main != ErrorStep.CLOSE) main else second?.takeIf { it != ErrorStep.CLOSE }
+    /**
+     * The one action a background job's notification and its Transfers line offer, as `VideoJob.action` names it.
+     * Mirrors `videoJobAction` in utils/videoSites.ts. Every code has one: where the card would only close, a job that
+     * may be out by now offers Try again, a post with nothing to save opens it in Maglev's browser, and the rest Show
+     * (Transfers, where the line explains and can be dismissed). A full or lost download folder opens Storage settings.
+     */
+    fun jobAction(code: String?): String = when (code) {
+        "SITE_UPCOMING" -> "try_again"
+        "SITE_PROTECTED", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
+        "PERMISSION", "DISK_FULL" -> "storage"
+        else -> {
+            val (main, second) = of(code)
+            when (if (main != ErrorStep.CLOSE) main else second ?: ErrorStep.CLOSE) {
+                ErrorStep.BROWSER -> "open_browser"
+                ErrorStep.RETRY -> "try_again"
+                ErrorStep.UPDATE -> "update"
+                ErrorStep.OPEN -> "open"
+                ErrorStep.CLOSE -> "show"
+            }
+        }
     }
 }
