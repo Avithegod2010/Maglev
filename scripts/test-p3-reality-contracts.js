@@ -1,8 +1,10 @@
 /**
- * Maglev Phase 3 — Reality Contracts (red-phase TDD suite)
+ * Maglev reality contracts.
  *
- * These contracts describe what a REAL, shippable torrent client must satisfy.
- * They are expected to FAIL until the corresponding work lands.
+ * Source-level checks that the app is a real, shippable torrent client: the engine and its Rust gates, persistence,
+ * the foreground service, permissions, safety, search, settings, navigation and the assistant wiring.
+ * Every contract passes today; one is skipped when no local libmaglev_core.so exists (CI's Rust Android job checks it).
+ * A failure here is a regression.
  *
  * Usage:
  *   node scripts/test-p3-reality-contracts.js
@@ -554,7 +556,7 @@ contract('C-ASSIST-8', 'P1', 'Assistant modules import neither react-native nor 
 
 function main() {
   console.log('\n======================================================');
-  console.log('   MAGLEV PHASE 3 — REALITY CONTRACTS (red-phase TDD)  ');
+  console.log('   MAGLEV PHASE 3 — REALITY CONTRACTS             ');
   console.log('======================================================');
   const results = [];
   for (const c of contracts) {
