@@ -8,11 +8,14 @@
  */
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { dayKey } from './time.ts';
-import type { DayCounts, StatsKind, StatsRecord } from './types.ts';
+import type { DayCounts, DayExtras, StatsKind, StatsRecord } from './types.ts';
 import { zeroDay } from './types.ts';
 import type { Origin } from './source.ts';
 import type { StatsPrefs } from './prefs.ts';
 import type { StatsStore } from './store.ts';
+import { deriveStats } from './derive.ts';
+import { mediaOf, photoFormatOf } from './media.ts';
+import { takeBlocked } from './blocker.ts';
 
 export { dayKey } from './time.ts';
 
@@ -37,6 +40,8 @@ export interface StatsItem {
   id: string;
   kind: StatsKind;
   name: string;
+  /** The file the cards classify: a torrent's main file when known, else the name. */
+  fileName: string;
   size: number;
   /** For link origin lookups. Empty for a torrent. */
   urlDisplay: string;
@@ -59,7 +64,7 @@ export function toItems(torrents: readonly Snapshot[], downloads: readonly Downl
   for (const t of torrents) {
     const x = t as Snapshot & TimingFields;
     out.push({
-      id: t.id, kind: 'torrent', name: t.name, size: n(t.includedBytes) || n(t.totalBytes), urlDisplay: '',
+      id: t.id, kind: 'torrent', name: t.name, fileName: t.mainFile || t.name, size: n(t.includedBytes) || n(t.totalBytes), urlDisplay: '',
       errored: t.state === 'ERROR' || t.error != null,
       activeSecs: n(x.activeSecs), finishedAt: n(x.finishedAt), sessionBytes: n(x.sessionBytes), uploaded: n(t.uploadedBytes),
       bytesWifi: n(x.bytesWifi), bytesMobile: n(x.bytesMobile), addedAt: n(t.addedAt),
@@ -69,7 +74,7 @@ export function toItems(torrents: readonly Snapshot[], downloads: readonly Downl
   for (const d of downloads) {
     const x = d as DownloadSnapshot & TimingFields;
     out.push({
-      id: d.id, kind: d.stream ? 'stream' : 'link', name: d.name, size: n(d.size) || n(d.downloaded), urlDisplay: d.urlDisplay,
+      id: d.id, kind: d.stream ? 'stream' : 'link', name: d.name, fileName: d.name, size: n(d.size) || n(d.downloaded), urlDisplay: d.urlDisplay,
       errored: d.state === 'error' || d.error != null,
       activeSecs: n(x.activeSecs), finishedAt: n(x.finishedAt), sessionBytes: n(x.sessionBytes), uploaded: 0,
       bytesWifi: n(x.bytesWifi), bytesMobile: n(x.bytesMobile), addedAt: n(d.addedAt),
@@ -113,6 +118,8 @@ export interface WritePlan {
   finished: StatsRecord[];
   /** Counter movement since the baseline, for the day of `now`. */
   delta: DayCounts;
+  /** The part of `delta.downloaded` that torrents moved. */
+  torrentDownloaded: number;
   /** True when something happened that should be written now: a finish, a failure or a cancel. */
   hasEvents: boolean;
 }
@@ -127,6 +134,7 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
   const next: Baseline = {};
   const delta = zeroDay();
   const finished: StatsRecord[] = [];
+  let torrentDownloaded = 0;
   const entryOf = (i: StatsItem, r: number, c: { d: number; w: number; m: number }): BaselineEntry => ({
     d: i.sessionBytes, u: i.uploaded, w: i.bytesWifi, m: i.bytesMobile, fin: i.finishedAt, err: i.errored ? 1 : 0, r, cd: c.d, cw: c.w, cm: c.m,
   });
@@ -134,7 +142,7 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
   if (baseline === null) {
     // Nothing is counted at the first look. An unfinished item's bytes so far wait for its finish; a finished one never counts.
     for (const i of items) next[i.id] = entryOf(i, 0, i.finishedAt > 0 ? { d: i.sessionBytes, w: i.bytesWifi, m: i.bytesMobile } : { d: 0, w: 0, m: 0 });
-    return { baseline: next, finished, delta, hasEvents: false };
+    return { baseline: next, finished, delta, torrentDownloaded: 0, hasEvents: false };
   }
 
   for (const i of items) {
@@ -148,12 +156,14 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
     delta.uploaded += step(p.u, i.uploaded);
     delta.wifi += sw;
     delta.mobile += sm;
+    if (i.kind === 'torrent') torrentDownloaded += sd;
     if (p.fin === 0 && i.finishedAt > 0) {
       // Finished: count whatever of its bytes is not in the day totals yet.
       const xd = Math.max(0, i.sessionBytes - c.d);
       const xw = Math.max(0, i.bytesWifi - c.w);
       const xm = Math.max(0, i.bytesMobile - c.m);
       delta.downloaded += xd;
+      if (i.kind === 'torrent') torrentDownloaded += xd;
       delta.wifi += xw;
       delta.mobile += xm;
       c.d += xd;
@@ -165,10 +175,15 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
     if (p.err && !i.errored && i.finishedAt === 0) retries += 1;
     if (p.fin === 0 && i.finishedAt > 0) {
       const o = ctx.origin(i.kind, i.id, i.urlDisplay);
+      const x = deriveStats(i, o);
+      const file = i.fileName || i.name;
+      const media = mediaOf(file, x.format);
       finished.push({
         id: i.id, kind: i.kind, name: i.name, size: i.size, category: o.category, source: o.source,
         activeSecs: i.activeSecs, sessionBytes: i.sessionBytes, uploaded: i.uploaded, bytesWifi: i.bytesWifi, bytesMobile: i.bytesMobile,
         addedAt: i.addedAt, finishedAt: i.finishedAt, retries,
+        via: x.via, host: x.host, media, format: x.format ?? (media === 'photo' ? photoFormatOf(file) : null), durationSecs: x.durationSecs, batch: x.batch,
+        boostMobileBytes: x.boostMobileBytes, noSite: x.noSite,
       });
     }
     next[i.id] = entryOf(i, retries, c);
@@ -181,7 +196,7 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
     else next[id] = baseline[id];
   }
   const hasEvents = finished.length > 0 || delta.failed > 0 || delta.cancelled > 0;
-  return { baseline: next, finished, delta, hasEvents };
+  return { baseline: next, finished, delta, torrentDownloaded, hasEvents };
 }
 
 /** One write a minute, but a finish, a failure or a cancel is written at once. */
@@ -190,9 +205,8 @@ export function shouldFlush(lastFlushAt: number, now: number, hasEvents: boolean
 }
 
 export interface RecorderDeps {
-  store: Pick<StatsStore, 'addDaily' | 'recordFinished'> & Partial<Pick<StatsStore, 'foldOld'>>;
+  store: Pick<StatsStore, 'commitPlan' | 'getBaseline' | 'setBaseline' | 'gen'>;
   prefs: () => StatsPrefs;
-  baselineIO: { load: () => Baseline | null; save: (b: Baseline | null) => void };
   origin: PlanContext['origin'];
   now: () => number;
   tz?: () => number | undefined;
@@ -206,6 +220,12 @@ export interface RecorderDeps {
 export interface LiveCounts {
   days: Record<string, Partial<DayCounts>>;
   running: boolean;
+}
+
+/** One day's additions in a commit. */
+export interface DayWrite {
+  day: string;
+  counts: Partial<DayCounts & DayExtras>;
 }
 
 const isZero = (d: DayCounts) => Object.values(d).every((v) => v === 0);
@@ -227,28 +247,37 @@ export function createRecorder(deps: RecorderDeps) {
   let busy: Promise<void> = Promise.resolve();
   /** Item-seconds counted but not written, by local day. Whole seconds are written; the fraction stays. */
   const pending = new Map<string, number>();
-  let latest: { plan: WritePlan; now: number; tz: number | undefined } | null = null;
+  let latest: { plan: WritePlan; now: number; tz: number | undefined; gen: number } | null = null;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
 
-  async function commit(plan: WritePlan, now: number, tz: number | undefined): Promise<void> {
-    for (const rec of plan.finished) await deps.store.recordFinished(rec, tz);
+  /**
+   * One finish write: the rows, the day counts, the blocker count and the baseline go to the store as a single transaction
+   * (store.commitPlan). Memory (`pending`, `baseline`) only moves after it commits, so a failed write is simply tried again.
+   */
+  async function commit(plan: WritePlan, now: number, tz: number | undefined, gen: number): Promise<void> {
     const today = dayKey(now, tz);
+    const blocked = takeBlocked();
     const days = new Set<string>([...pending.keys()]);
-    if (!isZero(plan.delta)) days.add(today);
+    if (!isZero(plan.delta) || plan.torrentDownloaded > 0 || blocked > 0) days.add(today);
+    const writes: DayWrite[] = [];
     for (const day of days) {
       const whole = Math.floor(pending.get(day) ?? 0);
-      const counts = day === today ? { ...plan.delta, activeSecs: whole } : { activeSecs: whole };
+      const counts: DayWrite['counts'] =
+        day === today ? { ...plan.delta, activeSecs: whole, torrentDownloaded: plan.torrentDownloaded, blocked } : { activeSecs: whole };
       if (Object.values(counts).every((v) => v === 0)) continue;
-      await deps.store.addDaily(day, counts);
-      const rest = (pending.get(day) ?? 0) - whole;
+      writes.push({ day, counts });
+    }
+    const written = await deps.store.commitPlan({ gen, tz, finished: plan.finished, days: writes, baseline: plan.baseline });
+    latest = null;
+    if (!written) return; // Forget history ran after this plan was made: its writes must not bring old history back.
+    for (const { day } of writes) {
+      const rest = (pending.get(day) ?? 0) - Math.floor(pending.get(day) ?? 0);
       if (rest > 0) pending.set(day, rest);
       else pending.delete(day);
     }
     baseline = plan.baseline;
-    deps.baselineIO.save(baseline);
     lastFlushAt = now;
-    latest = null;
     deps.removed?.clear();
   }
 
@@ -259,12 +288,12 @@ export function createRecorder(deps: RecorderDeps) {
       latest = null;
       if (baseline !== null) {
         baseline = null;
-        deps.baselineIO.save(null);
+        await deps.store.setBaseline(null);
       }
       emit();
       return;
     }
-    if (baseline === undefined) baseline = deps.baselineIO.load();
+    if (baseline === undefined) baseline = await deps.store.getBaseline();
     const now = deps.now();
     const tz = deps.tz?.();
     const items = toItems(torrents, downloads);
@@ -274,13 +303,15 @@ export function createRecorder(deps: RecorderDeps) {
     if (secs > 0) pending.set(dayKey(now, tz), (pending.get(dayKey(now, tz)) ?? 0) + secs);
     const plan = planWrites(baseline, items, { now, tz, origin: deps.origin, removed: deps.removed });
     if (baseline === null) {
+      // First look: only a baseline is saved, nothing is counted.
+      await deps.store.setBaseline(plan.baseline);
       baseline = plan.baseline;
-      deps.baselineIO.save(baseline);
       lastFlushAt = now;
       return;
     }
-    latest = { plan, now, tz };
-    if (shouldFlush(lastFlushAt, now, plan.hasEvents)) await commit(plan, now, tz);
+    const gen = deps.store.gen();
+    latest = { plan, now, tz, gen };
+    if (shouldFlush(lastFlushAt, now, plan.hasEvents)) await commit(plan, now, tz, gen);
     emit();
   }
 
@@ -294,10 +325,10 @@ export function createRecorder(deps: RecorderDeps) {
     flush(): Promise<void> {
       busy = busy
         .then(async () => {
-          if (latest) await commit(latest.plan, latest.now, latest.tz);
+          if (latest) await commit(latest.plan, latest.now, latest.tz, latest.gen);
           else if (pending.size > 0 && baseline) {
             const now = deps.now();
-            await commit({ baseline, finished: [], delta: zeroDay(), hasEvents: false }, now, deps.tz?.());
+            await commit({ baseline, finished: [], delta: zeroDay(), torrentDownloaded: 0, hasEvents: false }, now, deps.tz?.(), deps.store.gen());
           }
           emit();
         })

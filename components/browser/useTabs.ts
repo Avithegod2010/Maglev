@@ -56,11 +56,6 @@ export function isMainSignInTab(id: string): boolean {
   return !!t && !t.child;
 }
 
-/** The ids of every live sign-in tab for `site`, the main tab and its pop-up children. */
-export function signInTabIds(site: string): string[] {
-  return [...signInTabs].filter(([id, t]) => t.site === site && !!tabStore.getState()?.tabs.some((x) => x.id === id)).map(([id]) => id);
-}
-
 /** Forgets sign-in tabs that no longer exist (closed by Back, the switcher or a wipe). */
 function pruneSignIn(): void {
   const st = tabStore.getState();

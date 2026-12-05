@@ -27,6 +27,13 @@ class VideoSiteInfoTest {
         assertTrue(VideoSiteInfo.pick(info, "audio")?.audioOnly == true)
         val opts = VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null)
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
+        // The Stats tag says video, the quality saved and the run it belongs to.
+        val tag = opts["stats"] as Map<*, *>
+        assertEquals("video", tag["via"])
+        assertEquals("1080p", tag["format"])
+        assertEquals(null, tag["batch"])
+        assertEquals("0123456789ab", (VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null, "0123456789ab")["stats"] as Map<*, *>)["batch"])
+        assertEquals("mp3", (VideoSiteInfo.addOptions(info, info.options.last(), "https://www.youtube.com/watch?v=x", null, null, "mp3")["stats"] as Map<*, *>)["format"])
     }
 
     /** A JioSaavn song: two plain m4a files with no codec named (128 and 320 kbps). It is Audio only, the 320 one. */

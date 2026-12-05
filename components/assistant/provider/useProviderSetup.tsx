@@ -286,5 +286,3 @@ export function useProviderSetup(opts?: { onExpireCards?: () => void }) {
     saved: { preset: prefs.presetId, model: prefs.model, modelName: prefs.modelName, baseUrl: prefs.baseUrl },
   };
 }
-
-export type ProviderSetup = ReturnType<typeof useProviderSetup>;

@@ -3,19 +3,18 @@
  * and offers the store to the Stats screen and to backup. Never throws into callers.
  */
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
-import { kvGet, kvSet } from '../prefs/kv.ts';
 import { openStatsDb } from './db.ts';
 import { getStatsPrefs } from './prefs.ts';
-import { createRecorder, type Baseline, type LiveCounts } from './recorder.ts';
+import { createRecorder, type LiveCounts } from './recorder.ts';
 import { originTags } from './sourceStore.ts';
 import { createStatsStore, type StatsStore } from './store.ts';
-
-const BASELINE_KEY = 'maglev.stats.baseline.v1';
 
 let storePromise: Promise<StatsStore> | null = null;
 let recorder: ReturnType<typeof createRecorder> | null = null;
 let lastDownloads: DownloadSnapshot[] | null = null;
 const removedIds = new Set<string>();
+/** True once a stale baseline was cleared while Stats are off, so the check runs once. */
+let offCleared = false;
 const liveListeners = new Set<() => void>();
 
 /** Call when the engine confirms the user removed these items: an unfinished one counts as cancelled. */
@@ -55,25 +54,6 @@ export function getStatsStore(): Promise<StatsStore> {
   return storePromise;
 }
 
-const baselineIO = {
-  load: (): Baseline | null => {
-    try {
-      const raw = kvGet(BASELINE_KEY);
-      const v = raw ? JSON.parse(raw) : null;
-      return v && typeof v === 'object' && !Array.isArray(v) ? (v as Baseline) : null;
-    } catch {
-      return null;
-    }
-  },
-  save: (b: Baseline | null) => {
-    try {
-      kvSet(BASELINE_KEY, b ? JSON.stringify(b) : '');
-    } catch {
-      // The next write tries again.
-    }
-  },
-};
-
 /**
  * Call with every engine telemetry or list result. `downloads` undefined means "same as last time"; until a downloads list has
  * been seen nothing is recorded, so a torrent-only event can never make every link download look cancelled.
@@ -83,7 +63,11 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
     if (downloads) lastDownloads = [...downloads];
     if (!lastDownloads) return;
     if (!getStatsPrefs().keepStats && !recorder) {
-      if (kvGet(BASELINE_KEY)) baselineIO.save(null);
+      if (!offCleared) {
+        const store = await getStatsStore();
+        if ((await store.getBaseline()) !== null) await store.setBaseline(null);
+        offCleared = true;
+      }
       return;
     }
     if (!recorder) {
@@ -91,7 +75,6 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
       recorder = createRecorder({
         store,
         prefs: getStatsPrefs,
-        baselineIO,
         origin: (kind, id, urlDisplay) => originTags.lookup(kind, id, urlDisplay),
         now: () => Date.now(),
         removed: removedIds,
