@@ -1578,15 +1578,18 @@ object EngineHost {
         }
         if (!TorrentFetcher.isWeb(source)) return source to null
         // The core sends its own traffic through the user's proxy; this copy has to as well, or the link's server sees the phone.
-        val (socks, badProxy) = TorrentFetcher.socksFrom(savedProxyUrl())
+        val config = savedConfig() ?: return source to Json.failure("NETWORK", "The proxy settings could not be read.")
+        val (socks, badProxy) = TorrentFetcher.socksFrom(config["proxy_url"] as? String)
         if (badProxy != null) return source to badProxy
         val (path, failure) = TorrentFetcher.fetch(c, source, socks)
         return if (path != null) path to null else source to failure
     }
 
-    private fun savedProxyUrl(): String? {
+    /** The settings the core runs with, or null when they cannot be read: a fetch then stops rather than risk going out past a proxy. */
+    private fun savedConfig(): Map<String, Any?>? {
         if (!NativeCore.loaded) return null
-        return call { NativeCore.nativeGetEffectiveConfig() }["proxy_url"] as? String
+        val eff = call { NativeCore.nativeGetEffectiveConfig() }
+        return if (isOk(eff) && eff.containsKey("sort_by_type")) eff else null
     }
 
     private fun isLocalUri(source: String): Boolean =
