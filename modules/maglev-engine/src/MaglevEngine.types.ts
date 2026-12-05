@@ -157,8 +157,6 @@ export interface TorrentDetailData extends TorrentTelemetry {
   streamUrl?: string;
 }
 
-export type PieceMatrix = Uint8Array; // 256 bytes (16x16)
-
 // ---------------------------------------------------------------------------
 // Native engine types, camelCase on the JS side.
 // NativeConfig is the exception: it is passed to Rust as-is, so it keeps snake_case keys.
@@ -252,6 +250,8 @@ export type EngineErrorCode =
   /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
   | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
+  /** The link is an HLS or DASH playlist, to be saved through the stream sheet. */
+  | 'IS_STREAM'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
   | 'LAN_ADDRESS'
@@ -1011,6 +1011,8 @@ export interface UrlProbe {
   size: number | null;
   resumable: boolean;
   urlDisplay: string;
+  /** The server's Content-Type. Names a file whose link has no extension. */
+  contentType?: string | null;
 }
 export interface TorrentCompletedEvent {
   id: string;
