@@ -651,6 +651,8 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, ipv6
                 connect_timeout: Some(PEER_CONNECT_TIMEOUT),
                 ..Default::default()
             }),
+            // Plain until the Encryption setting is mapped here and restarts the session.
+            maglev_encryption: librqbit::mse::Policy::Disable,
         }),
         ratelimits: LimitsConfig {
             upload_bps: nonzero_bps(cfg.upload_limit_bps),

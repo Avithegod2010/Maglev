@@ -37,6 +37,9 @@ pub trait PeerConnectionHandler {
     fn on_connected(&self, _connection_time: Duration) {}
     /// MAGLEV PATCH: which transport won the outgoing connect race (counted per torrent).
     fn maglev_on_connect_kind(&self, _kind: ConnectionKind) {}
+    /// MAGLEV PATCH: the peer's handshake was accepted; `encrypted` says how the stream runs,
+    /// `fell_back` that an encrypted try failed first and this is the plain redial.
+    fn maglev_on_encrypted(&self, _encrypted: bool, _fell_back: bool) {}
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
@@ -193,6 +196,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         // What the peer supports is in the peer's handshake, not in ours.
         let handshake_supports_extended = incoming.handshake.supports_extended();
 
+        // MAGLEV PATCH: peer connection encryption.
+        self.handler
+            .maglev_on_encrypted(incoming.maglev_encrypted, false);
         self.handler
             .on_handshake(incoming.handshake, incoming.kind)
             .map_err(Error::Anyhow)?;
@@ -214,7 +220,6 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         outgoing_chan: tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
         have_broadcast: tokio::sync::broadcast::Receiver<ValidPieceIndex>,
     ) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
         let rwtimeout = self
             .options
             .read_write_timeout
@@ -225,32 +230,50 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             .connect_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
 
-        let now = Instant::now();
-        let (ckind, mut read, mut write) = with_timeout(
-            "connecting",
-            connect_timeout,
-            self.connector.connect(self.addr),
+        // MAGLEV PATCH: connect and send our handshake, encrypted or plain as the session's
+        // policy says, with at most one plain redial. The callback runs right after each socket
+        // opens, before any handshake byte, so the half-open slot is freed and the connect
+        // counted exactly when they were before encryption existed.
+        let handshake = Handshake::new(self.info_hash, self.peer_id);
+        let mse = self.connector.maglev_mse();
+        let crate::mse::policy::Attempt {
+            kind: ckind,
+            mut read,
+            write,
+            encrypted,
+            fell_back,
+            plain_from_memory,
+        } = crate::mse::policy::connect_outgoing(
+            mse,
+            &*self.connector,
+            self.addr,
+            &handshake,
+            crate::mse::policy::Timeouts {
+                connect: connect_timeout,
+                rw: rwtimeout,
+            },
+            |kind, elapsed| {
+                self.handler.on_connected(elapsed);
+                self.handler.maglev_on_connect_kind(kind);
+            },
         )
         .await?;
 
         async move {
-            self.handler.on_connected(now.elapsed());
-            self.handler.maglev_on_connect_kind(ckind);
-
-            let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
-            let handshake = Handshake::new(self.info_hash, self.peer_id);
-            let hsz = handshake.serialize_unchecked_len(&mut *write_buf);
-            with_timeout(
-                "writing",
-                rwtimeout,
-                write
-                    .write_all(&write_buf[..hsz])
-                    .map_err(Error::WriteHandshake),
-            )
-            .await?;
+            let write_buf = Box::new([0u8; MAX_MSG_LEN]);
 
             let mut read_buf = ReadBuf::new();
-            let h = read_buf.read_handshake(&mut read, rwtimeout).await?;
+            let h = match read_buf.read_handshake(&mut read, rwtimeout).await {
+                Ok(h) => h,
+                Err(e) => {
+                    // MAGLEV PATCH: the memory said plain and plain failed too; the peer may
+                    // have switched to requiring encryption, so the next try is encrypted.
+                    if plain_from_memory {
+                        mse.forget(self.addr);
+                    }
+                    return Err(e);
+                }
+            };
             let handshake_supports_extended = h.supports_extended();
             trace!(
                 peer_id=?h.peer_id,
@@ -263,6 +286,12 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
             if h.peer_id == self.peer_id {
                 return Err(Error::ConnectingToOurselves);
+            }
+
+            // MAGLEV PATCH: peer connection encryption.
+            self.handler.maglev_on_encrypted(encrypted, fell_back);
+            if fell_back {
+                mse.plain_worked(self.addr, Instant::now());
             }
 
             self.handler.on_handshake(h, ckind).map_err(Error::Anyhow)?;

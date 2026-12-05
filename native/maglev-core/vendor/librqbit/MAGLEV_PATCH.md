@@ -330,13 +330,51 @@ E1. `src/lib.rs:66-67`: `pub mod mse;`.
 E2. `Cargo.toml:157-159` (`crypto-bigint` 0.7) and `:245-247` (`rc4` 0.2); both MIT OR Apache-2.0 (RustCrypto).
     SHA-1 goes through the existing `sha1w` wrapper; `rand` was already a dependency.
 E3. `src/error.rs:44-50`: `Error::EncryptionRefused` (we require it, the peer did not do it) and
-    `Error::EncryptionBusy` (incoming shed before any key exchange). `maglev_diag::classify` still sorts them into its
-    catch-all until the diag hunk adds an outcome for them.
+    `Error::EncryptionBusy` (incoming shed before any key exchange). `maglev_diag::classify` sorts the first into
+    `Outcome::EncryptionRefused` (see hunk 29 below); the incoming diag counts the second as `shed`.
+E4. `src/stream_connect.rs:42-44`, `:53` (`ConnectionOptions`, `Default`): field `maglev_encryption: mse::Policy`,
+    default `Disable`, so upstream behaviour is unchanged unless the caller asks.
+E5. `src/stream_connect.rs:72-73` (`StreamConnectorArgs`), `:144-145`, `:171`, `:175-179` (`StreamConnector`, `new`,
+    accessor): field `maglev_mse: Arc<mse::MseContext>` and `pub(crate) fn maglev_mse()`. `MseContext` has a hand
+    written `Debug` (policy only) and `Default` (`Disable`), which the derives of both structs need.
+E6. `src/session.rs:784-790`: the session builds one `MseContext` from `opts.connect.maglev_encryption` (Disable when
+    `connect` is unset) and hands it to the connector.
+E7. `src/peer_connection.rs:40-42`: `PeerConnectionHandler::maglev_on_encrypted(encrypted, fell_back)`, default no-op.
+E8. `src/peer_connection.rs:233-263`, `:266-276`, `:291-296` (`manage_peer_outgoing`): the connect and our handshake
+    move into `mse::policy::connect_outgoing`. Its callback runs right after each socket opens, before any handshake
+    byte, and calls `on_connected` and `maglev_on_connect_kind` there, so the half-open slot is freed and the connect
+    counted exactly when they were before (and again for a plain redial). Then the peer's handshake is read and
+    checked as before; a failed read after a plain-from-memory try calls `forget(addr)`; an accepted one calls
+    `maglev_on_encrypted` and, after a fallback, `plain_worked(addr)`. Plain streams come back unwrapped.
+E9. `src/peer_connection.rs:199-201` (`manage_peer_incoming`): `maglev_on_encrypted(incoming.maglev_encrypted, false)`
+    before `on_handshake`.
+E10. `src/session.rs:585-586` (`CheckedIncomingConnection.maglev_encrypted`), `:973`, `:999-1027`, `:1057`
+    (`check_incoming_connection`): `read_buf.read_handshake(..)` becomes `mse::policy::accept_incoming(..)` with the
+    session's context, after the block list and allow list as before. The torrents' info hashes are read from
+    `db.torrents` only when an encrypted peer reaches the step that needs them. `handshake_result` sees the result as
+    before; an encrypted success also calls `maglev_incoming.encrypted()`, because both successes are `Ok(())` there.
+E11. `src/torrent_state/live/mod.rs:1278-1287` (`PeerHandler`): `maglev_on_encrypted` bumps the torrent's
+    `encrypted` and `plain_fallbacks` counters, for outgoing peers only like the other per-torrent connect counters
+    (incoming encrypted peers are counted session-wide). `:842-849`: `maglev_connect_diag()` copies them into the
+    snapshot. No per-peer flag and no peer-stats field.
 
-E4-E11 (the connector, session, peer connection and live-torrent hooks that call `connect_outgoing` and
-`accept_incoming`, and the diag counters) are a separate change. Until then `MseContext` is not built by the session,
-so peer connections behave exactly as before.
+Hunk 29 (`src/maglev_diag.rs`) grows for encryption: `Outcome::EncryptionRefused` (`:40-42`), mapped from
+`Error::EncryptionRefused` in `classify` before the catch-all (`:93`); `FamilyAtomic.outcomes` 9 → 10 (`:109`,
+`:123`, `:144`, `:165`); `ConnectDiagAtomic` `encrypted` and `plain_fallbacks` with `encryption()` and
+`encryption_snapshot()` (`:175-176`, `:214-232`), copied into `ConnectDiag` (`:250-253`); `IncomingDiag` gains
+`encrypted`, `plain_refused` and `shed` (`:262-271`, `:281-283`, `:319-321`), `handshake_result` maps
+`EncryptionRefused` to `plain_refused` and `EncryptionBusy` to `shed` (`:299-300`), and `encrypted()` (`:306-311`).
+
+Outside `src/`: `examples/simulate_traffic.rs:191`, `:281`: `..Default::default()` in its two `ConnectionOptions`
+literals, which name every field.
+
+Tests: `src/tests/e2e.rs:380-654` (`maglev_encryption`): one seeder and one leecher on loopback, every pair of
+policies over TCP and Prefer/Prefer and Require/Require over uTP. Encrypted pairs check the torrent's and the
+incoming `encrypted` counters and that a TCP byte tap between them never sees `BitTorrent protocol`; Prefer against
+Disable checks one plain fallback and that the address is remembered as plain; Require against Disable (either way)
+checks that no data arrives within 15 s and the refusal is counted. `src/tests/e2e_another_local_client.rs:88-104`,
+`:153-158`: `E2E_ENCRYPTION=prefer|require|disable` for the ignored tests against a local client.
 
 Running these tests: this crate is not a workspace member, so `cargo test -p librqbit` refuses to run. Add
 `[workspace] members = [".", "vendor/librqbit"]` to `native/maglev-core/Cargo.toml` locally, run
-`cargo test -p librqbit --lib mse`, then restore `Cargo.toml` and `Cargo.lock`. CI does not run them.
+`cargo test -p librqbit --lib -- mse maglev_encryption`, then restore `Cargo.toml` and `Cargo.lock`. CI does not run them.

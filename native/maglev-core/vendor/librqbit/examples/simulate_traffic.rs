@@ -188,6 +188,7 @@ impl TestHarness {
                         keep_alive_interval: None,
                         ..Default::default()
                     }),
+                    ..Default::default()
                 }),
                 ..Default::default()
             },
@@ -277,6 +278,7 @@ impl TestHarness {
                         keep_alive_interval: None,
                         ..Default::default()
                     }),
+                    ..Default::default()
                 }),
                 ..Default::default()
             },

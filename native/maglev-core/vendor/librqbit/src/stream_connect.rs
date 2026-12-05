@@ -39,6 +39,9 @@ pub struct ConnectionOptions {
     // TCP outgoing connections are enabled by default
     pub enable_tcp: bool,
     pub peer_opts: Option<PeerConnectionOptions>,
+    /// MAGLEV PATCH: whether peer connections are encrypted. `Disable` (the default) is upstream's
+    /// plain behaviour, so nothing changes unless the caller asks.
+    pub maglev_encryption: crate::mse::Policy,
 }
 
 impl Default for ConnectionOptions {
@@ -47,6 +50,7 @@ impl Default for ConnectionOptions {
             enable_tcp: true,
             proxy_url: None,
             peer_opts: None,
+            maglev_encryption: crate::mse::Policy::Disable,
         }
     }
 }
@@ -65,6 +69,8 @@ pub(crate) struct StreamConnectorArgs {
     pub utp_socket: Option<Arc<UtpSocketUdp>>,
     pub bind_device: Option<BindDevice>,
     pub ipv4_only: bool,
+    /// MAGLEV PATCH: the session's encryption policy, address memory and incoming limiter.
+    pub maglev_mse: Arc<crate::mse::MseContext>,
 }
 
 impl SocksProxyConfig {
@@ -135,6 +141,8 @@ pub(crate) struct StreamConnector {
     utp_socket: Option<Arc<librqbit_utp::UtpSocketUdp>>,
     stats: ConnectStatsAtomic,
     ipv4_only: bool,
+    /// MAGLEV PATCH: shared by every peer connection of the session, outgoing and incoming.
+    maglev_mse: Arc<crate::mse::MseContext>,
 }
 
 impl StreamConnector {
@@ -160,7 +168,13 @@ impl StreamConnector {
             bind_device: config.bind_device,
             stats: Default::default(),
             ipv4_only: config.ipv4_only,
+            maglev_mse: config.maglev_mse,
         })
+    }
+
+    /// MAGLEV PATCH: the session's encryption context.
+    pub(crate) fn maglev_mse(&self) -> &Arc<crate::mse::MseContext> {
+        &self.maglev_mse
     }
 
     fn get_stat(&self, kind: ConnectionKind, is_v6: bool) -> &SingleStatAtomic {
