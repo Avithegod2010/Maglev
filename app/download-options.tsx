@@ -179,12 +179,13 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const displayed = useMemo(() => (info ? (tier ? applySoundQuality(info, tier) : info.options) : []), [info, tier]);
   const photos: VideoSitePhoto[] = info?.photos ?? [];
   const videoItems = info?.videoItems ?? [];
-  const photoPicks = photos.filter((p) => !itemOff.includes(p.position));
   const choices = modeChoices(displayed, photos.length, videoItems.length);
   // A video with no audio row can't be saved as Audio, one with no picture row can only be, and a post of photos only is Photo.
   const activeMode: DownloadMode = activeModeOf(mode, choices, modeTouched);
   // Photo and All save items of the post (through the queue when there are several), not one row of the list below.
   const itemMode = activeMode === 'photo' || activeMode === 'all';
+  // A single photo has no tick to untick: entering Photo from All, where it was unticked, still saves it.
+  const photoPicks = photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
   const videoPicks = activeMode === 'all' ? videoItems.filter((v) => !itemOff.includes(v.position)) : [];
   const itemCount = photoPicks.length + videoPicks.length;
   const audioRow = displayed.find((o) => o.audioOnly) ?? null;
@@ -692,6 +693,26 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     )
   ) : null;
 
+  const accountControls = (
+    <>
+      {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
+      {accountSite ? (
+        <ChipGroup
+          label={signInCopy.optionsRow}
+          options={[{ value: 'off', label: signInCopy.optionsDontUse }, { value: 'on', label: signInCopy.optionsUse }] as const}
+          value={accountOn ? 'on' : 'off'}
+          onChange={(next) => {
+            haptic('select');
+            if ((next === 'on') !== accountOn && !adding && refresh !== 'checking') {
+              setAccountOn(next === 'on');
+              void startRead(true, null, true, true, next);
+            }
+          }}
+        />
+      ) : null}
+    </>
+  );
+
   // A post with photos (and maybe videos) has its own screen: it lists items to tick, not qualities to pick.
   if (itemMode) {
     const all = activeMode === 'all';
@@ -722,6 +743,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             </View>
           </View>
           {switchControl}
+          {accountControls}
           <View style={styles.labelRow}>
             <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
             <ExperimentalTag />
@@ -852,21 +874,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
           </View>
         </View>
 
-        {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
-        {accountSite ? (
-          <ChipGroup
-            label={signInCopy.optionsRow}
-            options={[{ value: 'off', label: signInCopy.optionsDontUse }, { value: 'on', label: signInCopy.optionsUse }] as const}
-            value={accountOn ? 'on' : 'off'}
-            onChange={(next) => {
-              haptic('select');
-              if ((next === 'on') !== accountOn && !adding && refresh !== 'checking') {
-                setAccountOn(next === 'on');
-                void startRead(true, null, true, true, next);
-              }
-            }}
-          />
-        ) : null}
+        {accountControls}
         {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
 
         {switchControl}
