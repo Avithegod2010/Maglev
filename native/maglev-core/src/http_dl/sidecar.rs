@@ -153,11 +153,13 @@ pub fn held_of(segments: &[Segment]) -> u64 {
         .sum()
 }
 
-/// The length of the run of finished bytes that starts at offset 0. Segments are in file order: a finished one
-/// extends the run, the first unfinished one ends it at its own position.
+/// The length of the run of finished bytes that starts at offset 0. A finished segment extends the run, the first unfinished one ends it at its own position.
 pub fn contiguous_prefix(segments: &[Segment]) -> u64 {
     let mut prefix = 0u64;
-    for s in segments {
+    // A tail cut appends its new part, so the order in the list is not always the order in the file.
+    let mut sorted: Vec<&Segment> = segments.iter().collect();
+    sorted.sort_by_key(|s| s.start);
+    for s in sorted {
         if s.start != prefix {
             break;
         }

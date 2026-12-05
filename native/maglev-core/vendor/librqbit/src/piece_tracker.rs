@@ -289,6 +289,16 @@ impl PieceTracker {
         self.chunks.mark_chunk_downloaded(piece)
     }
 
+    /// MAGLEV PATCH: see `ChunkTracker::maglev_add_mobile`.
+    pub fn maglev_add_mobile(&mut self, piece: ValidPieceIndex, n: u64) {
+        self.chunks.maglev_add_mobile(piece, n);
+    }
+
+    /// MAGLEV PATCH: see `ChunkTracker::maglev_take_mobile`.
+    pub fn maglev_take_mobile(&mut self, piece: ValidPieceIndex) -> u64 {
+        self.chunks.maglev_take_mobile(piece)
+    }
+
     /// Update which files are selected for download.
     pub fn update_only_files(
         &mut self,
@@ -476,13 +486,20 @@ mod tests {
             _ => panic!("Expected Reserved"),
         };
 
+        // MAGLEV PATCH: chunks from a mobile peer and one from Wi-Fi (nothing added for it).
+        tracker.maglev_add_mobile(piece, 16384);
+        tracker.maglev_add_mobile(piece, 16384);
+
         // Complete the piece (take_inflight + hash check + mark_piece_hash_ok)
         let duration = tracker.take_inflight(piece);
         assert!(duration.is_some());
         assert!(!tracker.is_inflight(piece));
         // Simulate successful hash check
+        assert_eq!(tracker.maglev_take_mobile(piece), 32768);
         tracker.mark_piece_hash_ok(piece);
         assert!(tracker.chunks().is_piece_have(piece));
+        // Taken once only.
+        assert_eq!(tracker.maglev_take_mobile(piece), 0);
     }
 
     #[test]
@@ -511,11 +528,15 @@ mod tests {
 
         assert!(tracker.is_inflight(piece));
 
+        // MAGLEV PATCH: a mobile chunk of a piece that then fails its check never counts.
+        tracker.maglev_add_mobile(piece, 16384);
+
         // Fail the piece (take_inflight + hash check fails + mark_piece_hash_failed)
         let duration = tracker.take_inflight(piece);
         assert!(duration.is_some());
         // Simulate failed hash check
         tracker.mark_piece_hash_failed(piece);
+        assert_eq!(tracker.maglev_take_mobile(piece), 0);
 
         // Should no longer be in-flight
         assert!(!tracker.is_inflight(piece));
@@ -595,10 +616,16 @@ mod tests {
         assert!(tracker.is_inflight(piece_a2));
         assert!(tracker.is_inflight(piece_b));
 
+        // MAGLEV PATCH: mobile chunks of a released piece are reset with it; others' stay.
+        tracker.maglev_add_mobile(piece_a1, 16384);
+        tracker.maglev_add_mobile(piece_b, 100);
+
         // Peer A dies
         let released = tracker.release_pieces_owned_by(peer_a);
         assert_eq!(released, 2);
         assert_eq!(tracker.inflight_count(), 1); // Only peer B's piece remains
+        assert_eq!(tracker.maglev_take_mobile(piece_a1), 0);
+        assert_eq!(tracker.maglev_take_mobile(piece_b), 100);
 
         // Verify peer B's piece is still in-flight
         assert!(tracker.is_inflight(piece_b));
