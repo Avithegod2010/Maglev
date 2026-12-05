@@ -27,13 +27,14 @@ export function StopMaglevDialog({ visible, onClose }: { visible: boolean; onClo
     setFailed(false);
     onClose();
   };
-  // On success the app closes by itself, so the dialog stays until then. A failure keeps it open with a way to retry.
+  // On a phone a successful stop closes the app; where it does not (web, the simulator) the dialog closes so the tap visibly did something. A failure keeps it open with a way to retry.
   const stop = async () => {
     setBusy(true);
     setFailed(false);
     try {
       const r = await maglevEngine.stopMaglev();
       if (!r.ok) setFailed(true);
+      else onClose();
     } catch {
       setFailed(true);
     } finally {
