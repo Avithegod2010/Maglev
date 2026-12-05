@@ -29,6 +29,28 @@ class VideoSiteInfoTest {
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
     }
 
+    /** The same photo pick scripts/test-video-sites.js checks for the TypeScript builder. */
+    @Test fun photosPickTheLargestSizeAndAJpgOnATie() {
+        fun c(u: String, w: Int? = null, h: Int? = null) = JSONObject().put("url", "https://scontent.cdninstagram.com/v/$u?stp=x&oe=1").apply {
+            if (w != null) put("width", w)
+            if (h != null) put("height", h)
+        }
+        val r = JSONObject().put("title", "Post by someone").put("extractor_key", "Instagram").put("formats", org.json.JSONArray())
+            .put("images", org.json.JSONArray(listOf(
+                JSONObject().put("position", 2).put("candidates", org.json.JSONArray(listOf(c("s150.jpg", 150, 150), c("p640.webp", 640, 800), c("p1080.webp", 1080, 1350), c("p1080.jpg", 1080, 1350)))),
+                JSONObject().put("position", 3).put("candidates", org.json.JSONArray(listOf(c("n1.jpg"), c("n2.heic")))),
+            )))
+        val info = VideoSiteInfo.build(r)
+        assertTrue(info.options.isEmpty())
+        assertEquals(listOf(2, 3), info.photos.map { it.position })
+        assertTrue(info.photos[0].url.contains("p1080.jpg"))
+        assertEquals("jpg", info.photos[0].ext)
+        assertTrue(info.photos[1].url.contains("n2.heic"))
+        assertEquals("heic", info.photos[1].ext)
+        assertEquals(null, info.photos[1].width)
+        assertEquals("jpg", VideoSiteInfo.photoExtOf("https://a.test/x"))
+    }
+
     @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {
         val info = VideoSiteInfo.build(fixture("soundcloud"))
         assertEquals(1, info.options.size)

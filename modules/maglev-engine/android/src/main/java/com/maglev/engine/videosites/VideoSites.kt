@@ -729,6 +729,8 @@ object VideoSites {
         build = {
             it.addOption("--dump-single-json")
             it.addOption("--no-playlist")
+            // A photo post has no video: without this yt-dlp stops on "There is no video in this post" and its photos are lost.
+            if (VideoHosts.isInstagram(read.url)) it.addOption("--ignore-no-formats-error")
         },
         finish = { resp, a -> finishVideo(context, read, resp, a) },
     )
@@ -741,6 +743,10 @@ object VideoSites {
         }
         val use = useOf(context, read.url, acct, resp)
         val trimmed = trim(raw)
+        // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
+        if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && VideoHosts.isInstagram(read.url)) {
+            throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
+        }
         checkReadable(trimmed)?.let { throw it }
         val text = trimmed.toString()
         if (acct == null) store(context, read.url, text)
@@ -1119,7 +1125,21 @@ object VideoSites {
         for (k in TOP_KEYS) {
             if (src.has(k) && !src.isNull(k)) out.put(k, src.get(k))
         }
-        if (picked != null && entries != null) out.put("playlist_count", entries.length())
+        val images = imagesOf(raw, if (picked != null) entries else null)
+        if (picked != null && entries != null) {
+            // With photos in the post, the count is of its videos: the photos are their own choice, not "the first".
+            var videos = 0
+            for (i in 0 until entries.length()) if ((entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0) videos++
+            out.put("playlist_count", if (images != null) videos else entries.length())
+        }
+        if (images != null) {
+            out.put("images", images)
+            // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
+            if ((src.optJSONArray("formats")?.length() ?: 0) == 0) {
+                if (raw.has("title") && !raw.isNull("title")) out.put("title", raw.get("title"))
+                if (out.optString("_type") == "playlist") out.remove("_type")
+            }
+        }
         val formats = JSONArray()
         val list = src.optJSONArray("formats")
         if (list != null) {
@@ -1137,6 +1157,47 @@ object VideoSites {
         trimSubtitles(src.optJSONObject("subtitles"))?.let { out.put("subtitles", it) }
         trimSubtitles(src.optJSONObject("automatic_captions"))?.let { out.put("automatic_captions", it) }
         return out
+    }
+
+    private const val MAX_IMAGES = 20
+    private const val MAX_IMAGE_SIZES = 12
+
+    /**
+     * The photos of an Instagram post, each with its place in the post (1-based) and its picture links with their
+     * sizes (`{position, candidates: [{url, width, height}]}`); the info builders pick the largest. A photo is an item
+     * with no formats and some pictures: the single post itself, or each such item of a carousel ([entries]). Only
+     * https links are kept. Null when there are none, and for every other site (a video there with no formats is not
+     * a photo of its own thumbnail).
+     */
+    internal fun imagesOf(raw: JSONObject, entries: JSONArray?): JSONArray? {
+        if (!raw.optString("extractor_key", "").startsWith("Instagram", ignoreCase = true)) return null
+        val out = JSONArray()
+        fun add(item: JSONObject, position: Int) {
+            if (out.length() >= MAX_IMAGES) return
+            if ((item.optJSONArray("formats")?.length() ?: 0) > 0) return
+            val list = item.optJSONArray("thumbnails") ?: return
+            val sizes = ArrayList<JSONObject>()
+            for (i in 0 until list.length()) {
+                val t = list.optJSONObject(i) ?: continue
+                val u = if (t.isNull("url")) "" else t.optString("url", "").trim()
+                if (!u.startsWith("https://", ignoreCase = true)) continue
+                val c = JSONObject().put("url", u)
+                val w = t.optInt("width", 0)
+                val h = t.optInt("height", 0)
+                if (w > 0) c.put("width", w)
+                if (h > 0) c.put("height", h)
+                sizes += c
+            }
+            if (sizes.isEmpty()) return
+            // yt-dlp lists the best last: keep the end of a long list.
+            out.put(JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES))))
+        }
+        if (entries != null) {
+            for (i in 0 until entries.length()) entries.optJSONObject(i)?.let { add(it, i + 1) }
+        } else {
+            add(raw, 1)
+        }
+        return if (out.length() > 0) out else null
     }
 
     /**

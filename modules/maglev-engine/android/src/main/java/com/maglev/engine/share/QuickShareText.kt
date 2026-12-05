@@ -93,6 +93,11 @@ object QuickShareText {
     const val SWITCH_LABEL = "Save as"
     const val VIDEO = "Video"
     const val AUDIO = "Audio"
+    const val PHOTO = "Photo"
+    /** On Photo: one photo with its size when the read gave one, or every photo of a carousel. As `photoCopy` in constants/copy.ts. */
+    fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
+    fun youllGetAllPhotos(n: Int) = "You'll get all $n photos"
+    const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
 
     /** The quality line before the read, in Audio: the format, never a claim about the video. */
     const val M4A_AUDIO = "M4A audio"

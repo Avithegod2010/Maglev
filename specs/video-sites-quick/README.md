@@ -111,6 +111,7 @@ Queue (`PlaylistQueue.tla`):
 | `ProcessDeathMidAdd` | Android closing Maglev between "adding" and the engine's answer never adds an entry twice. |
 | `AllPickedAccountedFor` | When the queue ends, every picked entry has a result. |
 | `ListStoppedNeverAdded` | An entry the list stopped itself before was never added. |
+| `AddedIsInTransfers` | An entry that says "added" is in Transfers. The photos of one Instagram post are entries of one queue, so a photo is never counted as saved because another photo of the same post was. |
 | `QueueFinishes` (liveness) | A running queue always ends: done, stopped or full. Each entry's read has a 90 s limit, so one stuck site can't hold it. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -146,6 +147,7 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 | `QueueAfterStop.cfg` | Stop marks what's waiting but lets the current entry finish. | `StopMeansNoMoreAdds` breaks in 9 steps: an entry is added after Stop. The same entry also breaks `AllPickedAccountedFor`; the .cfg leaves that out to show the add itself. |
 | `TrustsRefusal.cfg` | The queue waits for `addDownload` to refuse on a full disk (the first draft). The engine never refuses: it adds the download paused with `storage_full`. | `StorageFullStopsQueue` breaks in 15 steps: two entries are added onto a full disk. |
 | `ResumeBlind.cfg` | After a restart, an entry left at "adding" is added again. A lookup that compares the raw page link, while the engine saved it with a secret-looking query cut off, misses the same way. | `ProcessDeathMidAdd` breaks in 15 steps: the add reached the engine just before Android closed Maglev. |
+| `SharedPageLink.cfg` | The photos of one Instagram post are queue entries that all carry the post's own link. The shipped queue gives each one the post link with its place in it (`?img_index=N`). | `AddedIsInTransfers` breaks in 17 steps: a photo is left at "adding" when Android closes Maglev, and after the restart the look finds another photo of the post and calls it added. |
 | `NoItemLimit.cfg` | An entry's read has no time limit. | `QueueFinishes` breaks: a site that never answers holds the queue for ever. |
 
 ## Actions and the code they stand for

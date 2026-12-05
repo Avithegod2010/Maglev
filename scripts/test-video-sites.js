@@ -326,6 +326,55 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   }
   check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
+  {
+    // Instagram photos: the trimmed read keeps each photo's sizes; both builders pick the largest, by place in the post.
+    const ig = (u, w, h) => ({ url: `https://scontent.cdninstagram.com/v/${u}?stp=x&oe=1`, width: w, height: h });
+    const carousel = {
+      title: 'Post by someone', id: 'C1', extractor_key: 'Instagram', playlist_count: 1,
+      formats: [{ format_id: '1', url: 'https://scontent.cdninstagram.com/v/a.mp4', ext: 'mp4', vcodec: 'avc1', acodec: 'mp4a.40.2', width: 720, height: 1280, protocol: 'https' }],
+      images: [
+        { position: 2, candidates: [ig('s150.jpg', 150, 150), ig('p640.webp', 640, 800), ig('p1080.webp', 1080, 1350), ig('p1080.jpg', 1080, 1350)] },
+        { position: 3, candidates: [ig('n1.jpg'), ig('n2.heic')] },
+      ],
+    };
+    const info = V.buildVideoSiteInfo(carousel);
+    check('photos: one per place, in order', info.photos.map((p) => p.position).join() === '2,3', info.photos);
+    check('photos: the largest size wins, and a jpg wins a tie', info.photos[0].url.includes('p1080.jpg') && info.photos[0].width === 1080 && info.photos[0].height === 1350 && info.photos[0].ext === 'jpg', info.photos[0]);
+    check('photos: with no sizes, the last link (yt-dlp ranks it best), its own file type', info.photos[1].url.includes('n2.heic') && info.photos[1].ext === 'heic' && info.photos[1].width === null);
+    check('photos: a row preview is the smallest size at least 150 wide', info.photos[0].preview.includes('s150.jpg'));
+    check('photos: a video with no images has none', V.buildVideoSiteInfo(fixture('youtube')).photos.length === 0);
+    const DO = await import('../utils/downloadOptions.ts');
+    const mixed = DO.modeChoices(info.options, info.photos.length);
+    check('photo switch: a carousel with a video offers Video, Audio and Photo, and starts on Video', DO.modeOptions(mixed).join() === 'video,audio,photo' && DO.activeModeOf('video', mixed) === 'video' && DO.activeModeOf('photo', mixed) === 'photo');
+    const only = V.buildVideoSiteInfo({ title: 'Post', extractor_key: 'Instagram', formats: [], images: [{ position: 1, candidates: [ig('x.jpg', 1080, 1080)] }] });
+    const onlyC = DO.modeChoices(only.options, only.photos.length);
+    check('photo switch: a post of photos only is Photo with no switch, whatever the setting', DO.activeModeOf('video', onlyC) === 'photo' && DO.activeModeOf('audio', onlyC) === 'photo' && DO.modeOptions(onlyC).length === 1);
+    check('photo switch: no photos, no Photo (a saved Photo pick falls back to Video)', DO.modeOptions(DO.modeChoices(yt.options, 0)).join() === 'video,audio' && DO.activeModeOf('photo', DO.modeChoices(yt.options, 0)) === 'video');
+    check('photo names: the post title, else the site', V.photoBaseName(only) === 'Post' && V.photoBaseName({ title: '', site: 'Instagram' }) === 'Instagram');
+    // A photo's page link carries its place in the post, so the queue and a later fresh link find it by place.
+    const post = 'https://www.instagram.com/p/C1abc/';
+    check('photo links: img_index is the place; the post link drops it; one photo alone keeps the plain post', V.photoPosition(`${post}?img_index=3`) === 3 && V.photoPosition(post) === null && V.postLink(`${post}?img_index=3`) === post && V.postLink(`${post}?a=1&img_index=3&b=2`) === `${post}?a=1&b=2` && V.photoLink(post, 4) === `${post}?img_index=4` && V.photoLink(`${post}?img_index=2`, 5) === `${post}?img_index=5` && V.photoPage(post, 1, 1) === post && V.photoPage(post, 1, 3) === `${post}?img_index=1`);
+    const RF = await import('../utils/videoSiteRefresh.ts');
+    check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
+    check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
+    const hook = read('components/transfers/useVideoSiteRefresh.ts');
+    check('photo refresh: the hook gives a photo download the photo at its place', /isPhotoName\(d\.name\)[\s\S]{0,200}pickSamePhoto\(info, pageUrl\)/.test(hook));
+    // Kotlin: the read, the trim, the queue and the card.
+    const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    const vs = read(`${KT}videosites/VideoSites.kt`);
+    check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /isInstagram\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && VideoHosts\.isInstagram\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
+    check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
+    const pq = read(`${KT}videosites/PlaylistQueue.kt`);
+    check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /quality"\) == "photo"\) VideoHosts\.postLink\(url\)/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
+    const flow = read(`${KT}share/QuickVideoFlow.kt`);
+    check('kotlin card: Photo is the third half of the switch, only with photos, and a post of photos only opens on it', /Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /photo = !hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\)/.test(flow) && /if \(photo\) \{ downloadPhotos\(\); return \}/.test(flow) && /PlaylistQueue\.start\(app, spec\)/.test(flow));
+    const qt = read(`${KT}share/QuickShareText.kt`);
+    const C = (await import('../constants/copy.ts')).photoCopy;
+    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.cardAll(5).replace('5', '$n')}"`) && qt.includes(`"${C.oneByOne}"`));
+    check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
+    const opts = read('app/download-options.tsx');
+    check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: 'photo'/.test(opts));
+  }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');

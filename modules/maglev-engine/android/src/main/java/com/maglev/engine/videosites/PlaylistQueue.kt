@@ -68,7 +68,8 @@ object PlaylistQueue {
     )
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
     private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
-    private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio")
+    /** `photo`: every entry is one photo of a post (its link carries its place, `img_index`), saved full size as it is. */
+    private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio", "photo")
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
@@ -424,7 +425,9 @@ object PlaylistQueue {
         val json: String? = try {
             // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
             // queue has a grant for, checked again where the cookies file is written.
-            VideoSites.read(c, url, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
+            // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
+            val readUrl = if (q.optString("quality") == "photo") VideoHosts.postLink(url) else url
+            VideoSites.read(c, readUrl, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
         } catch (x: VideoSites.VideoSitesException) {
             when {
                 timedOut.get() -> update(c, qid, eid) { _, y -> y.put("result", "timeout") }
@@ -440,6 +443,7 @@ object PlaylistQueue {
         }
         if (json == null) return
         val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        if (q.optString("quality") == "photo") { addPhoto(c, q, e, info); return }
         val quality = q.optString("quality", "720p")
         // Audio follows the Audio settings the queue was started with; a queue saved without them uses the current ones.
         val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, audioPrefsOf(c, q)) else null
@@ -478,6 +482,43 @@ object PlaylistQueue {
             }
         } finally {
             CoverFetch.delete(c, cover)
+        }
+        if (full || diskFull()) storageFull(c, qid)
+    }
+
+    /**
+     * A photo entry after its read: the photo at the entry's place in the post (`img_index`, 1 when the link has none),
+     * added as a plain file that keeps the entry's link as its page, so an expired link is read again by place. The same
+     * steps as a video entry: "adding" on disk first, then the add under the lock Stop takes, only while the queue runs.
+     */
+    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?) {
+        val qid = q.getString("id")
+        val eid = e.getString("id")
+        val url = e.getString("url")
+        val position = VideoHosts.photoPosition(url) ?: 1
+        val photo = info?.photos?.firstOrNull { it.position == position }
+        if (info == null || photo == null) {
+            // The post no longer has a photo at that place (it was edited or removed).
+            update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", VideoSites.VIDEO_UNAVAILABLE) }
+            return
+        }
+        val given = VideoSiteInfo.cleanTitle(e.optString("title"))
+        val name = if (given.isNotEmpty()) "$given.${photo.ext}" else VideoSiteInfo.photoFileName(info, photo)
+        if (!update(c, qid, eid) { _, y -> y.put("result", "adding") }) return
+        var full = false
+        synchronized(VideoWork.lock) {
+            val fresh = VideoWork.load(c, qid) ?: return
+            if (fresh.optString("state") != "running") return
+            val folder = q.optString("folder").ifEmpty { null }
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder))
+            val x = entries(fresh).first { it.optString("id") == eid }
+            when {
+                res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
+                res["code"] == "DUPLICATE" -> x.put("result", "duplicate")
+                res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
+                else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")
+            }
+            VideoWork.save(c, fresh)
         }
         if (full || diskFull()) storageFull(c, qid)
     }

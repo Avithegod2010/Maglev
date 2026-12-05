@@ -2,8 +2,8 @@ import { sizeLabel } from '../constants/format.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
 import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
-/** What one download is: the picture and sound, or the sound alone. */
-export type DownloadMode = 'video' | 'audio';
+/** What one download is: the picture and sound, the sound alone, or a post's photos. */
+export type DownloadMode = 'video' | 'audio' | 'photo';
 
 /** The old two-tier MP3 quality, kept only for the estimate and the line below when no fixed bitrate is given. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
 export type Mp3Quality = 'normal' | 'small';
@@ -46,8 +46,23 @@ export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height'>): str
 }
 
 /** The Video | Audio switch: only when the video has both a picture row and an audio row. */
-export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: boolean; hasAudio: boolean } {
-  return { hasVideo: options.some((o) => !o.audioOnly), hasAudio: options.some((o) => o.audioOnly) };
+export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0): { hasVideo: boolean; hasAudio: boolean; hasPhoto: boolean } {
+  return { hasVideo: options.some((o) => !o.audioOnly), hasAudio: options.some((o) => o.audioOnly), hasPhoto: photoCount > 0 };
+}
+
+/**
+ * The mode the screen is on: what you picked when the read has it; a post of photos only is Photo; else the one kind
+ * the read has. The switch shows only when there are two kinds or more.
+ */
+export function activeModeOf(mode: DownloadMode, c: { hasVideo: boolean; hasAudio: boolean; hasPhoto: boolean }): DownloadMode {
+  if (!c.hasVideo && !c.hasAudio) return 'photo';
+  if (mode === 'photo') return c.hasPhoto ? 'photo' : c.hasVideo ? 'video' : 'audio';
+  return !c.hasAudio ? 'video' : !c.hasVideo ? 'audio' : mode;
+}
+
+/** The switch's halves, in its order: only the kinds the read has. */
+export function modeOptions(c: { hasVideo: boolean; hasAudio: boolean; hasPhoto: boolean }): DownloadMode[] {
+  return [c.hasVideo ? 'video' : null, c.hasAudio ? 'audio' : null, c.hasPhoto ? 'photo' : null].filter((m): m is DownloadMode => m !== null);
 }
 
 /**

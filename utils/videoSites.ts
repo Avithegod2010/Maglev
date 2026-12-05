@@ -190,6 +190,21 @@ export interface VideoSiteInfo {
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
   webpageUrl: string | null;
+  /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
+  photos: VideoSitePhoto[];
+}
+
+/**
+ * One photo of a post: the largest picture the read gave, its size when known, the file type from its link, and its
+ * place in the post (`position`, 1-based, counting the videos too). `preview` is a small size for a list row.
+ */
+export interface VideoSitePhoto {
+  url: string;
+  width: number | null;
+  height: number | null;
+  ext: string;
+  position: number;
+  preview: string;
 }
 
 export type VideoSiteErrorCode =
@@ -965,7 +980,98 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     subtitles: subtitlesOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
+    photos: photosOf(r),
   };
+}
+
+/** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `VideoSiteInfo.photoExtOf` in Kotlin. */
+export function photoExtOf(url: string): string {
+  const path = (url ?? '').split('#')[0].split('?')[0];
+  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path);
+  if (!m) return 'jpg';
+  const ext = m[1].toLowerCase();
+  return ext === 'jpeg' ? 'jpg' : ext;
+}
+
+/**
+ * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
+ * size (width × height; a jpg wins a tie, since every gallery shows it; with no sizes at all, the last link, which
+ * yt-dlp ranks best). As `VideoSiteInfo.photosOf` in Kotlin.
+ */
+export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
+  const arr = Array.isArray(r.images) ? r.images : [];
+  const out: VideoSitePhoto[] = [];
+  const seen = new Set<number>();
+  for (const item of arr) {
+    const img = (item ?? {}) as Record<string, unknown>;
+    const position = typeof img.position === 'number' && Number.isInteger(img.position) ? img.position : 0;
+    if (position < 1 || seen.has(position)) continue;
+    const list: { url: string; w: number; h: number }[] = [];
+    for (const c of Array.isArray(img.candidates) ? img.candidates : []) {
+      const cand = (c ?? {}) as Record<string, unknown>;
+      const u = typeof cand.url === 'string' ? cand.url.trim() : '';
+      if (!/^https:\/\//i.test(u)) continue;
+      const w = typeof cand.width === 'number' && cand.width > 0 ? Math.floor(cand.width) : 0;
+      const h = typeof cand.height === 'number' && cand.height > 0 ? Math.floor(cand.height) : 0;
+      list.push({ url: u, w, h });
+    }
+    if (list.length === 0) continue;
+    seen.add(position);
+    let best = list[list.length - 1];
+    for (const c of list) {
+      const area = c.w * c.h;
+      const top = best.w * best.h;
+      if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
+    }
+    const wide = list.filter((c) => c.w >= 150).sort((a, b) => a.w - b.w)[0];
+    out.push({ url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview: wide?.url ?? best.url });
+  }
+  return out.sort((a, b) => a.position - b.position);
+}
+
+const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
+
+/**
+ * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when it has none. Each
+ * photo of a carousel is saved with the post link plus its place, so it is read again by place, never by size.
+ * As `VideoHosts.photoPosition` in Kotlin.
+ */
+export function photoPosition(url: string | null | undefined): number | null {
+  const m = IMG_INDEX.exec((url ?? '').split('#')[0]);
+  if (!m) return null;
+  const n = Number(m[2]);
+  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+}
+
+/** The post link without its `img_index`. As `VideoHosts.postLink`. */
+export function postLink(url: string): string {
+  const hash = url.indexOf('#');
+  const body = hash >= 0 ? url.slice(0, hash) : url;
+  const tail = hash >= 0 ? url.slice(hash) : '';
+  const cut = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  return cut.replace(/[?&]$/, '') + tail;
+}
+
+/** The post link of the photo at `position`. As `VideoHosts.photoLink`. */
+export function photoLink(url: string, position: number): string {
+  const post = postLink(url);
+  const hash = post.indexOf('#');
+  const body = hash >= 0 ? post.slice(0, hash) : post;
+  return `${body}${body.includes('?') ? '&' : '?'}img_index=${position}`;
+}
+
+/**
+ * The page link a photo is saved with: the post with its place when the post has more than one photo or the photo
+ * isn't its first item, else the post alone. As `QuickVideoFlow.photoPage` in Kotlin.
+ */
+export function photoPage(url: string, position: number, count: number): string {
+  return count > 1 || position > 1 ? photoLink(url, position) : postLink(url);
+}
+
+/** The photo of `info` the saved page link points at (its `img_index`, else the first place). Null when the post has none there. */
+export function photoAtPage(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string): VideoSitePhoto | null {
+  const position = photoPosition(pageUrl) ?? 1;
+  return info.photos.find((p) => p.position === position) ?? null;
 }
 
 /**
@@ -1167,6 +1273,13 @@ export function suggestedBaseName(info: VideoSiteInfo, option: VideoSiteOption):
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
   return option.height ? `${base} ${option.height}p` : base;
+}
+
+/** A photo's file name without its extension: the post's title, else the site, else "Photo". As `VideoSiteInfo.photoFileName`'s base. */
+export function photoBaseName(info: Pick<VideoSiteInfo, 'title' | 'site'>): string {
+  const title = cleanTitle(info.title);
+  if (title && baseNameProblem(title) === null) return title;
+  return cleanTitle(info.site) || 'Photo';
 }
 
 /** The headers the engine understands, taken from a part's own (the engine sends one set for both files). */

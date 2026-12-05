@@ -36,7 +36,78 @@ object VideoSiteInfo {
         val uploader: String? = null,
         /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
         val audioSources: List<AudioLadder.Source> = emptyList(),
+        /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
+        val photos: List<Photo> = emptyList(),
     )
+
+    /**
+     * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
+     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
+     */
+    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String)
+
+    private class PhotoSize(val url: String, val w: Int, val h: Int)
+
+    private val PHOTO_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|avif)$", RegexOption.IGNORE_CASE)
+
+    /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `photoExtOf` in utils/videoSites.ts. */
+    fun photoExtOf(url: String): String {
+        val path = url.substringBefore('#').substringBefore('?')
+        val ext = PHOTO_EXT.find(path)?.groupValues?.get(1)?.lowercase() ?: return "jpg"
+        return if (ext == "jpeg") "jpg" else ext
+    }
+
+    /**
+     * The post's photos from the trimmed read's `images`: per photo the largest size (width × height; a jpg wins a tie,
+     * since every gallery shows it; with no sizes at all, the last link, which yt-dlp ranks best). As `photosOf` in
+     * utils/videoSites.ts.
+     */
+    fun photosOf(r: JSONObject): List<Photo> {
+        val arr = r.optJSONArray("images") ?: return emptyList()
+        val out = ArrayList<Photo>()
+        val seen = HashSet<Int>()
+        for (i in 0 until arr.length()) {
+            val img = arr.optJSONObject(i) ?: continue
+            val position = img.optInt("position", 0)
+            if (position < 1 || !seen.add(position)) continue
+            val cands = img.optJSONArray("candidates") ?: continue
+            val list = ArrayList<PhotoSize>()
+            for (j in 0 until cands.length()) {
+                val c = cands.optJSONObject(j) ?: continue
+                val u = if (c.isNull("url")) "" else c.optString("url", "").trim()
+                if (!u.startsWith("https://", ignoreCase = true)) continue
+                list += PhotoSize(u, c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0))
+            }
+            if (list.isEmpty()) continue
+            var best = list.last()
+            for (c in list) {
+                val area = c.w.toLong() * c.h
+                val top = best.w.toLong() * best.h
+                if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
+            }
+            val preview = list.filter { it.w >= 150 }.minByOrNull { it.w }?.url ?: best.url
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview)
+        }
+        return out.sortedBy { it.position }
+    }
+
+    /** "Title.jpg" for a post with one photo, "Title 3.jpg" (its place in the post) when it has more. As `photoFileName`. */
+    fun photoFileName(info: Info, p: Photo): String {
+        val title = cleanTitle(info.title)
+        val fallback = cleanTitle(info.site.ifEmpty { "Photo" }).ifEmpty { "Photo" }
+        val base = if (title.isNotEmpty()) title else fallback
+        return (if (info.photos.size > 1) "$base ${p.position}" else base) + "." + p.ext
+    }
+
+    /** `addDownload` options for one photo: a plain file that keeps the photo's own page link ([pageUrl]) to be read again. */
+    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>()
+        opts["pageUrl"] = pageUrl
+        opts["fromRead"] = true
+        opts["name"] = name
+        if (folder != null) opts["folder"] = folder
+        return opts
+    }
 
     const val MAX_QUALITIES = 8
     /** The tallest height the list offers. The default quality stays 1080p: a taller row is only taken when picked. */
@@ -412,6 +483,7 @@ object VideoSiteInfo {
             (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
             str(r, "uploader")?.trim()?.ifEmpty { null },
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
+            photosOf(r),
         )
     }
 

@@ -1546,7 +1546,8 @@ export interface ActiveBlock {
   sinceMs: number;
 }
 
-export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+/** `photo`: each entry is one photo of a post (its link carries its place, `img_index`), saved full size. */
+export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio' | 'photo';
 
 export interface VideoQueueRequest {
   title: string;
