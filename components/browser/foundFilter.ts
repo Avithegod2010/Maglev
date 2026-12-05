@@ -5,6 +5,7 @@
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
+import { foundStreamItemName } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -58,7 +59,8 @@ export function mergeFound(existing: readonly FoundItem[], incoming: readonly Fo
       continue;
     }
     indexById.set(item.id, next.length);
-    next.push(item);
+    const name = foundStreamItemName(item);
+    next.push(name === item.name ? item : { ...item, name });
   }
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;
 }

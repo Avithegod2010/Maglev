@@ -159,6 +159,98 @@ object PageScan {
     }
 }
 
+/** One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), or a `blob:` video ([blob]). */
+data class SniffMessage(val url: String?, val mime: String?, val frameUrl: String?, val blob: Boolean)
+
+/**
+ * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
+ * Maglev the request, never the response, and players on streaming sites hide playlists behind addresses like
+ * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
+ * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
+ * It never wraps `fetch` or `XMLHttpRequest`: the page can't notice it, and a player that checks them still works.
+ *
+ * It runs at document start in every frame, in Maglev's isolated world, so the page can neither see [WORLD_OBJECT]
+ * nor send through it. It also reports a `<video>` playing from a `blob:` address, which the main-frame page scan
+ * cannot see inside a cross-origin player frame.
+ */
+object StreamSniff {
+    /** The web-message object in the isolated world. */
+    const val WORLD_OBJECT = "maglevSniff"
+    /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
+    const val MAX_PER_FRAME = 50
+    const val MAX_MESSAGE_CHARS = 8 * 1024
+
+    val SCRIPT = """
+(function(){
+  try {
+    var h = window.$WORLD_OBJECT;
+    if (!h || window.__maglevSniff) return;
+    window.__maglevSniff = 1;
+    var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    var seen = {}, n = 0, blobSent = false;
+    function send(o){ try { o.f = String(location.href).slice(0, 2048); h.postMessage(JSON.stringify(o)); } catch (e) {} }
+    function check(list){
+      for (var i = 0; i < list.length; i++) {
+        var e = list[i], t = String(e.contentType || '').split(';')[0].trim().toLowerCase(), u = e.name;
+        if (!TYPES[t] || typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
+        if (n >= $MAX_PER_FRAME) return;
+        seen[u] = 1; n++;
+        send({ t: 'm', u: u, m: t });
+      }
+    }
+    if (typeof PerformanceObserver === 'function') {
+      new PerformanceObserver(function(l){ check(l.getEntries()); }).observe({ type: 'resource', buffered: true });
+    }
+    function media(ev){
+      var v = ev.target;
+      if (blobSent || !v || v.tagName !== 'VIDEO') return;
+      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b' }); }
+    }
+    document.addEventListener('loadedmetadata', media, true);
+    document.addEventListener('play', media, true);
+  } catch (e) {}
+})();
+"""
+
+    /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
+    fun parse(data: String?): SniffMessage? {
+        if (data == null || data.length > MAX_MESSAGE_CHARS) return null
+        val o = try { JSONObject(data) } catch (_: Exception) { return null }
+        val frame = o.optString("f", "").takeIf { it.isNotEmpty() && it.length <= PageScan.MAX_URL_CHARS && FoundClassifier.normalize(it) != null }
+        return when (o.optString("t")) {
+            "b" -> SniffMessage(null, null, frame, true)
+            "m" -> {
+                val url = o.optString("u", "")
+                val mime = o.optString("m", "")
+                if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
+                if (FoundClassifier.classifyByMime(url, mime) == null) return null
+                SniffMessage(url, mime, frame, false)
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * The Referer a found playlist is fetched with: the one its own request carried ([seen]), else the frame that
+     * fetched it, else the page. [frameUrl] is what the frame says about itself, so it counts only when it has the
+     * origin the WebView reported for the sender ([senderOrigin]); otherwise the origin alone is used.
+     */
+    fun refererFor(seen: String?, frameUrl: String?, senderOrigin: String?, pageUrl: String): String {
+        seen?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val origin = senderOrigin?.trim()?.trimEnd('/')?.lowercase()?.takeIf { FoundClassifier.normalize(it) != null }
+        if (frameUrl != null && origin != null && originOf(frameUrl) == origin) return frameUrl
+        if (origin != null) return "$origin/"
+        return pageUrl
+    }
+
+    private fun originOf(url: String): String? {
+        val n = FoundClassifier.normalize(url) ?: return null
+        val scheme = n.substringBefore("://")
+        val host = n.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
+        return "$scheme://$host"
+    }
+}
+
 /**
  * The one object the page can call. It has ONE method that takes a JSON string and hands it to [sink]; the sink
  * validates it with [PageScan.parse]. Nothing else is exposed.

@@ -53,6 +53,38 @@ async function main() {
     check('premise: the variant is hidden behind its master', f.hideVariantPlaylists(all).length === 1);
     check('removing a master does not surface its variants', f.removeFound(all, 'm').length === 0);
   }
+  console.log('playlists found by type');
+  {
+    const sniff = (id, url, over = {}) => mk(id, {
+      url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
+      source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
+    });
+    const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
+    const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
+    const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
+    const merged = f.mergeFound([], [megaMaster, megaVariant, opaque]);
+    check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
+    check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
+    check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
+    check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
+    check('files are never renamed', f.mergeFound([], [mk('plain')])[0].name === 'plain.mp4');
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+  }
+  {
+    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    const sniffJs = /val SCRIPT = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
+      /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
+        && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
+    check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
+    check('the sniff runs in every frame of the isolated world, only where the WebView supports it',
+      /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
+        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt));
+    check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
+  }
+
   {
     const tray = read('components/browser/FoundTray.tsx');
     const br = read('app/browser.tsx');
