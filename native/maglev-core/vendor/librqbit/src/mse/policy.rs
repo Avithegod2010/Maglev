@@ -560,7 +560,11 @@ where
         }
         Ok(Accepted {
             handshake,
-            reader: Box::new(enc.read.into_vectored_compat()),
+            reader: if enc.after_handshake.is_empty() {
+                Box::new(enc.read.into_vectored_compat())
+            } else {
+                Box::new(PrefixReader::new(enc.after_handshake, enc.read).into_vectored_compat())
+            },
             writer: Box::new(enc.write),
             read_buf: ReadBuf::new(),
             encrypted: true,

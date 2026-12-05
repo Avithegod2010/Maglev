@@ -182,6 +182,57 @@ async fn incoming_accepts_zero_length_ia_before_full_handshake() -> Result<()> {
 }
 
 #[tokio::test]
+async fn incoming_keeps_ia_bytes_after_the_handshake() -> Result<()> {
+    // IA may carry more than the handshake: those bytes must come out of the reader first,
+    // followed by what the stream carries next.
+    let info_hash = [0x42; 20];
+    let hs = handshake(info_hash, [0x11; 20]);
+    let extra = b"in IA after the handshake";
+    let (client, server) = duplex(8192);
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let (server_read, server_write) = tokio::io::split(server);
+    let responder = tokio::spawn(async move {
+        respond(server_read, server_write, vec![info_hash], HandshakeParams::random()).await
+    });
+
+    let initiator_dh = Dh768::from_secret([0x37; 20]);
+    client_write.write_all(&initiator_dh.public_key_bytes()).await?;
+    let mut responder_public = [0u8; 96];
+    client_read.read_exact(&mut responder_public).await?;
+    let secret = initiator_dh
+        .shared_secret(&responder_public)
+        .context("responder returned an invalid DH key")?;
+    let (mut encrypt, _decrypt, _) = derive_keys(&secret, &info_hash, true);
+    client_write.write_all(&sha1(&[b"req1", &secret])).await?;
+    let req3 = sha1(&[b"req3", &secret]);
+    client_write
+        .write_all(&xor20(&sha1(&[b"req2", &info_hash]), &req3))
+        .await?;
+
+    let mut ia = hs.to_vec();
+    ia.extend_from_slice(extra);
+    let mut pe3 = Vec::new();
+    pe3.extend_from_slice(&[0u8; VC_LEN]);
+    pe3.extend_from_slice(&CRYPTO_RC4.to_be_bytes());
+    pe3.extend_from_slice(&0u16.to_be_bytes());
+    pe3.extend_from_slice(&(ia.len() as u16).to_be_bytes());
+    pe3.extend_from_slice(&ia);
+    pe3.extend_from_slice(b" then the stream");
+    encrypt.apply_keystream(&mut pe3);
+    client_write.write_all(&pe3).await?;
+
+    let server = responder.await??;
+    assert_eq!(server.handshake_bytes, hs);
+    assert_eq!(server.after_handshake, extra);
+    let mut reader = PrefixReader::new(server.after_handshake, server.read);
+    let mut got = vec![0u8; extra.len() + 16];
+    reader.read_exact(&mut got).await?;
+    assert_eq!(&got, b"in IA after the handshake then the stream");
+    drop(client_read);
+    Ok(())
+}
+
+#[tokio::test]
 async fn duplex_handshake_preserves_payload() -> Result<()> {
     let info_hash = [0x42; 20];
     let initial = handshake(info_hash, [0x11; 20]);

@@ -312,7 +312,8 @@ New files (all of `src/mse/`):
   so it behaves like a plain socket under Pending, short writes and dropped writes. No flush is needed.
 - `mse/mod.rs`: ported handshake (`outgoing`, `incoming_encrypted`, key derivation). The pad, VC and req1 scans read
   into a buffer instead of one byte per await; the responder's crypto_select must be exactly RC4 (header-only is
-  never used); the incoming modular powers run on a blocking thread behind the limiter; secrets and pads come from
+  never used); on incoming, IA may be longer than the handshake and the bytes after it are handed on ahead of the
+  stream; the incoming modular powers run on a blocking thread behind the limiter; secrets and pads come from
   `HandshakeParams` so tests can fix them.
 - `mse/policy.rs` (new; the redial idea is from upstream's `stream_connect.rs`): `Policy` (Prefer / Require /
   Disable, default Disable so nothing changes until Maglev sets it), `MseContext` (per-address memory: 4,096
@@ -373,7 +374,7 @@ Tests: `src/tests/e2e.rs:380-654` (`maglev_encryption`): one seeder and one leec
 policies over TCP and Prefer/Prefer and Require/Require over uTP. Encrypted pairs check the torrent's and the
 incoming `encrypted` counters and that a TCP byte tap between them never sees `BitTorrent protocol`; Prefer against
 Disable checks one plain fallback and that the address is remembered as plain; Require against Disable (either way)
-checks that no data arrives at any point in 15 s, which spans a retry, and that both tries are refused. `src/tests/e2e_another_local_client.rs:88-104`,
+checks that no data arrives at any point in at least 15 s, kept open until the retry is refused too. `src/tests/e2e_another_local_client.rs:88-104`,
 `:153-158`: `E2E_ENCRYPTION=prefer|require|disable` for the ignored tests against a local client.
 
 Running these tests: this crate is not a workspace member, so `cargo test -p librqbit` refuses to run. Add

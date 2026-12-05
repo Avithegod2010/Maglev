@@ -561,8 +561,8 @@ mod maglev_encryption {
         let leech_diag = || leech.live().map(|l| l.maglev_connect_diag()).unwrap_or_default();
 
         if expect == Expect::NoPeer {
-            // Watched for the whole 15 s, which spans the leecher's retry after its first
-            // refusal: no byte of the torrent may arrive at any point.
+            // Watched for at least 15 s and until the leecher's retry was refused too (its
+            // backoff varies, so up to 40 s): no byte of the torrent may arrive at any point.
             let refusals = || {
                 if leecher == Require {
                     let d = leech_diag();
@@ -573,7 +573,9 @@ mod maglev_encryption {
             };
             let started = tokio::time::Instant::now();
             let mut first_refusal = None;
-            while started.elapsed() < Duration::from_secs(15) {
+            while started.elapsed() < Duration::from_secs(15)
+                || (refusals() < 2 && started.elapsed() < Duration::from_secs(40))
+            {
                 assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
                 if first_refusal.is_none() && refusals() > 0 {
                     first_refusal = Some(started.elapsed());
