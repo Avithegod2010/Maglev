@@ -511,6 +511,11 @@ impl Count {
     /// ahead for a moment leaves today's count as it was). A change between day and month keeps the count: a
     /// setting change never hands out a fresh limit by itself.
     fn roll(&mut self) {
+        self.move_to_today(false);
+    }
+
+    /// `keep`: the move comes from a setting change (the reset day), not from the clock, so the count goes with it.
+    fn move_to_today(&mut self, keep: bool) {
         let key = period_key(self.period, self.month_start, today());
         if key == self.key {
             return;
@@ -521,7 +526,8 @@ impl Count {
         } else {
             let old = std::mem::replace(&mut self.key, key);
             self.others.insert(old, self.saved);
-            self.saved = self.others.remove(&self.key).unwrap_or(0);
+            let known = self.others.remove(&self.key).unwrap_or(0);
+            self.saved = if keep { self.saved.max(known) } else { known };
             self.lease = 0;
             self.used = self.saved;
             self.epoch += 1;
@@ -619,7 +625,7 @@ pub fn set_limit(limit: u64, period: Period, month_start: u32) {
     c.period = period;
     c.month_start = month_start.clamp(1, 31);
     if c.dir.is_some() {
-        c.roll();
+        c.move_to_today(true);
     }
     // What may still be spent is the new limit less what is spent; an unspent lease above that is never handed out.
     let spent = c.saved - c.lease;
@@ -1257,6 +1263,24 @@ mod tests {
         drop(c);
         let text = std::fs::read_to_string(d.join(COUNT_FILE)).unwrap();
         assert!(!text.contains("2999"));
+    }
+
+    #[test]
+    fn moving_the_reset_day_keeps_the_count() {
+        let _g = test_lock();
+        let d = tmpdir("resetday");
+        let _clock = Clock::at((2026, 12, 5));
+        COUNT.lock().dir = None;
+        init(&d);
+        set_limit(100 * 1024 * 1024, Period::Month, 1);
+        reset_count();
+        let used = spend();
+        // Day 10 puts today in the month that began in November, which has no count of its own yet.
+        set_limit(100 * 1024 * 1024, Period::Month, 10);
+        assert_eq!(COUNT.lock().used, used);
+        assert_eq!(on_disk(&d), used);
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        reset_count();
     }
 
     #[test]
