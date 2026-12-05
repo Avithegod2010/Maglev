@@ -283,6 +283,15 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
+      // The server says the link is a playlist (its link has no .m3u8 or .mpd): the stream sheet takes it.
+      if ((res.code ?? '').toUpperCase() === 'IS_STREAM') {
+        setStreamItem({
+          id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
+          name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+        });
+        setPhase('input');
+        return;
+      }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
