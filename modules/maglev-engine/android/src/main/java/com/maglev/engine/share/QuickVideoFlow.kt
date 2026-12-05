@@ -353,14 +353,17 @@ class QuickVideoFlow(
                     "title" to if (count > 1) "$base $position" else base,
                     "url" to photoPage(link, position, count),
                 )
-                if (isPhoto && withVideos) e + ("kind" to "photo") else e
+                if (withVideos) e + ("kind" to (if (isPhoto) "photo" else "video")) else e
             }
             val spec = mapOf(
                 "title" to (v.info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
                 "quality" to (if (withVideos) allQuality(quality) else "photo"),
                 "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
             )
-            val res = try { PlaylistQueue.start(app, spec) } catch (t: Throwable) { mapOf("ok" to false) }
+            // The read used your account for a site you have not listed: each entry reads the post again, so the queue needs the grant.
+            val askSite = v.askSite
+            val granted = if (askSite != null) spec + mapOf("usedSite" to askSite, "useAccount" to true) else spec
+            val res = try { PlaylistQueue.start(app, granted) } catch (t: Throwable) { mapOf("ok" to false) }
             ui.post {
                 if (res["ok"] == true) {
                     host.toast(QuickShareText.ADDING_TO_MAGLEV)

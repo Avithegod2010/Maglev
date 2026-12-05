@@ -537,10 +537,10 @@ object VideoSiteInfo {
         .replace(Regex("^[\\s._]+|[\\s._]+$"), "")
 
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
-    fun fileName(info: Info, o: Option): String {
+    fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
         val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id }).ifEmpty { "Video" }
-        val title = cleanTitle(info.title)
+        val title = cleanTitle(named ?: info.title)
         val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
         return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext
     }
@@ -560,13 +560,13 @@ object VideoSiteInfo {
     }
 
     /** `addDownload` options for a row, the same ones the add screen sends. */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?): Map<String, Any?> {
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, named: String? = null): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.
         opts["fromRead"] = true
-        opts["name"] = fileName(info, o)
+        opts["name"] = fileName(info, o, named)
         if (folder != null) opts["folder"] = folder
         val a = o.audio
         if (a != null) {
