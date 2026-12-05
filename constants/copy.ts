@@ -101,7 +101,7 @@ export const notices = {
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
     notFound: "Couldn't find this site. Check the address.",
-    redirectNotFound: "This site sent you to an address that doesn't exist.",
+    redirectNotFound: "This site sent you to an address that doesn't exist. Go back, or try again later.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
     linkCopied: 'Link copied.',
