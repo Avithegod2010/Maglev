@@ -9,7 +9,7 @@
  * text at once when Remove animations is on.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { alpha, motion, radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -17,6 +17,7 @@ import { MaglevMark } from '../brand/MaglevMark';
 import { MARK_RATIO } from '../brand/markPaths';
 import { useReduceMotion } from '../motion/useReduceMotion';
 import { PixelIcon } from '../PixelIcon';
+import { PressableScale } from '../ui/PressableScale';
 import { crateUnit, fmtCount } from '../../utils/stats/format';
 import { handTip, isPm } from './clockMath';
 import { Pix, PixelPic, rectD } from './pixels';
@@ -230,7 +231,7 @@ function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; se
     return d;
   }, [w]);
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       // A narrow wagon still gets a 44 dp wide target: the slop makes up what its own width lacks (a 2% share can be 6 dp).
       hitSlop={{ top: 11, bottom: 11, left: Math.max(0, Math.ceil((touch.min - w) / 2)), right: Math.max(0, Math.ceil((touch.min - w) / 2)) }}
@@ -250,11 +251,11 @@ function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; se
         ) : null}
       </View>
       {w > 0 ? (
-        <Svg width={w} height={4} viewBox={`0 0 ${Math.round(w)} 4`} style={{ marginTop: 4 }} {...crisp}>
+        <Svg width={w} height={4} viewBox={`0 0 ${Math.round(w)} 4`} style={{ marginTop: spacing.xs }} {...crisp}>
           <Path d={wheels} fill={ink.lineStrong} {...crisp} />
         </Svg>
       ) : null}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -307,7 +308,7 @@ export function CargoTrain({ wagons, selected, onSelect, label, ink: given }: Ca
 }
 
 const cargoStyles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-end', marginTop: 6, marginBottom: 2 },
+  row: { flexDirection: 'row', alignItems: 'flex-end', marginTop: spacing.sm, marginBottom: spacing.xs },
   wagons: { flex: 1, flexDirection: 'row', gap: 3, height: 30, minWidth: 0 },
 });
 
@@ -473,19 +474,19 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     route: { marginTop: spacing.sm, position: 'relative' },
     rail: { position: 'absolute', left: 10, top: 22, bottom: 22, width: 2 },
-    stopRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: touch.min },
+    stopRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     stop: { width: 12, height: 12, marginLeft: 5, borderWidth: 2 },
     mid: { flex: 1, minWidth: 0 },
     name: { color: c.text, fontSize: type.size.md, ...type.mono },
     note: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
-    bar: { height: 6, borderRadius: 3, marginTop: 4, overflow: 'hidden' },
+    bar: { height: 6, borderRadius: radius.sm / 2, marginTop: spacing.xs, overflow: 'hidden' },
     value: { minWidth: 64, textAlign: 'right', color: c.text, fontSize: type.size.md, ...type.mono },
     flap: { flexDirection: 'row', gap: 1 },
     flapCell: { minWidth: 9, textAlign: 'center', paddingVertical: 1, borderRadius: 1, fontSize: type.size.md, ...type.mono },
-    stub: { width: 118, minHeight: 84, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm + 2, paddingVertical: 8, paddingHorizontal: 10, gap: 2, justifyContent: 'flex-start' },
+    stub: { width: 118, minHeight: 84, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, gap: 2, justifyContent: 'flex-start' },
     notch: { position: 'absolute', top: '50%', width: 8, height: 8, marginTop: -4, borderWidth: 1 },
     stubTitle: { color: c.text, fontSize: type.size.lg, ...type.monoBold },
     stubSub: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
-    stateTag: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 6, minHeight: 20 },
+    stateTag: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.xs, minHeight: 20 },
     stateTagText: { fontSize: type.size.xs, ...type.bodyStrong },
   });

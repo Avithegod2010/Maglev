@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
-import { alpha, type, type ThemeColors } from '../../constants/theme';
+import { alpha, spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { frameD, PixelPic, rectD, type Layer, type PicLabel } from './pixels';
 import { statsInk, type StatsInk } from './ink';
@@ -247,10 +247,10 @@ export function Histogram({ buckets, selected, onSelect, selectedText, label, in
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: HIST_H },
+    bars: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.xs, height: HIST_H },
     // Columns fill from the bottom: the first segment in a column-reverse stack is the lowest.
     col: { flex: 1, flexDirection: 'column-reverse', gap: SEG_GAP, height: HIST_H },
     seg: { height: SEG_H },
-    axis: { flexDirection: 'row', gap: 6, marginTop: 4 },
+    axis: { flexDirection: 'row', gap: spacing.xs, marginTop: spacing.xs },
     tick: { flex: 1, textAlign: 'center', color: c.textMuted, fontSize: type.size.xs, ...type.body },
   });
