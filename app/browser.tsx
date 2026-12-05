@@ -48,7 +48,7 @@ import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { isSameUrl, playlistKind } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
-import { fetchTorrentToCache } from '../components/browser/torrentFile';
+import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
@@ -462,22 +462,30 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // A .torrent link goes to Add torrent (same screen as a magnet) instead of being saved. The file is read into the app's
   // cache with the page's cookie and referer; if that gives no torrent, the normal save sheet opens as before.
+  const pendingTorrent = useRef<AbortController | null>(null);
   const openTarget = useCallback(
     (t: DownloadTarget) => {
       if (!isTorrentDownload(t)) {
         setTarget(t);
         return;
       }
+      pendingTorrent.current?.abort();
+      const ctl = new AbortController();
+      pendingTorrent.current = ctl;
       showNotice({ message: torrentLinkCopy.opening }, 2500);
-      void fetchTorrentToCache(t, getCookies).then((path) => {
+      void fetchTorrentToCache(t, getCookies, ctl.signal).then((path) => {
+        if (pendingTorrent.current === ctl) pendingTorrent.current = null;
+        // The user left the browser (or tapped another link) while this was loading: do not pull them back, and
+        // do not leave the file behind.
+        if (ctl.signal.aborted) {
+          removeCachedTorrent(path);
+          return;
+        }
         if (!path) {
           setTarget(t);
           return;
         }
-        router.push({
-          pathname: '/add-torrent',
-          params: { source: path, tempFile: '1', saveUrl: t.url, savePage: t.pageUrl, saveUa: t.userAgent, ...(t.referer ? { saveReferer: t.referer } : {}) },
-        });
+        router.push({ pathname: '/add-torrent', params: { source: path } });
       });
     },
     [router, showNotice],
@@ -703,6 +711,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         void flushTabs();
       };
     }, [handleBack, instanceId]),
+  );
+  // Leaving the browser (or closing it) drops a .torrent that is still loading.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        pendingTorrent.current?.abort();
+        pendingTorrent.current = null;
+      },
+      [],
+    ),
   );
 
   // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.

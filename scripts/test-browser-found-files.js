@@ -253,8 +253,16 @@ async function main() {
     );
     check(
       'Add torrent removes the cached file and offers to keep the .torrent',
-      /removeCachedTorrent\(tempTorrent\.current\)/.test(a) && /torrentLinkCopy\.saveFile/.test(a),
+      /removeCachedTorrent\(p\)/.test(a) && /torrentLinkCopy\.saveFile/.test(a),
     );
+    check('the cache handoff is not in the route (no file path ownership from a link)', !/tempFile/.test(a) && !/tempFile/.test(b));
+    check('leaving the browser cancels a pending torrent read and drops its file', /pendingTorrent\.current\?\.abort\(\)/.test(b) && /ctl\.signal\.aborted/.test(b) && /removeCachedTorrent\(path\)/.test(b));
+    const enc = (u8) => new Uint8Array(u8);
+    const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
+    check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
+    check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
+    check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
+    check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
   }
 
   if (failed) {

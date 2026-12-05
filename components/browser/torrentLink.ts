@@ -28,6 +28,66 @@ export function looksLikeTorrentFile(bytes: Uint8Array): boolean {
   return bytes.length > 2 && bytes[0] === 0x64;
 }
 
+/** The part of a streaming response body the cap reads. */
+interface BodyReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): Promise<unknown> | void;
+}
+
+/**
+ * Reads a response body but gives up as soon as it passes `max` bytes, so a server that sends a huge body (or never
+ * says how long it is) is never held in memory whole. Returns null when the body is too big or cannot be streamed.
+ */
+export async function readCappedBody(
+  res: { body?: { getReader(): BodyReader } | null },
+  max: number = MAX_TORRENT_BYTES,
+): Promise<Uint8Array | null> {
+  const reader = res.body?.getReader?.();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > max) {
+      try {
+        await reader.cancel();
+      } catch {
+        // The body is already being dropped.
+      }
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
+}
+
+/** True when `path` really sits inside `dir`: dot segments are resolved first, so `dir/../x` does not count. */
+export function isInsideDir(path: string, dir: string): boolean {
+  const resolve = (p: string): string[] | null => {
+    if (!p.startsWith('/') || p.includes('\0')) return null;
+    const out: string[] = [];
+    for (const seg of p.split('/')) {
+      if (seg === '' || seg === '.') continue;
+      if (seg === '..') out.pop();
+      else out.push(seg);
+    }
+    return out;
+  };
+  const a = resolve(path);
+  const b = resolve(dir);
+  if (!a || !b || a.length <= b.length) return false;
+  return b.every((seg, i) => seg === a[i]);
+}
+
 /** The request headers for fetching the file the way the page did: cookie, referer, user agent. */
 export function torrentFetchHeaders(h: { Cookie?: string; Referer?: string; 'User-Agent'?: string }): Record<string, string> {
   const out: Record<string, string> = { Accept: 'application/x-bittorrent, */*' };

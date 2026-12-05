@@ -25,7 +25,7 @@ import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/add
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
-import { removeCachedTorrent } from '../components/browser/torrentFile';
+import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
 import { torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
@@ -85,7 +85,7 @@ export default function AddTorrentScreen() {
   const insets = useSafeAreaInsets();
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
-  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; tempFile?: string; saveUrl?: string; savePage?: string; saveUa?: string; saveReferer?: string }>();
+  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string }>();
   const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
@@ -166,22 +166,30 @@ export default function AddTorrentScreen() {
   const token = useRef(0);
 
   // A .torrent the browser read into the cache is only there for this screen: removed when it closes, added or not.
-  const tempTorrent = useRef<string | null>(null);
-  if (params.tempFile === '1' && params.source) tempTorrent.current = params.source;
-  useEffect(() => () => removeCachedTorrent(tempTorrent.current), []);
+  // Only files the browser itself made are kept here (removeCachedTorrent refuses any other path), so a link from
+  // outside the app cannot get a file deleted.
+  const tempTorrents = useRef<Set<string>>(new Set());
+  const rawSource = params.source ? cachedTorrentSource(params.source) : undefined;
+  if (params.source && rawSource) tempTorrents.current.add(params.source);
+  useEffect(
+    () => () => {
+      tempTorrents.current.forEach((p) => removeCachedTorrent(p));
+    },
+    [],
+  );
   const [savingRaw, setSavingRaw] = useState(false);
-  const canSaveRaw = !!params.saveUrl && params.tempFile === '1';
+  const canSaveRaw = !!rawSource;
   /** Keeps the .torrent itself: the browser's link goes to Transfers as a plain download. */
   const saveRawTorrent = async () => {
-    if (!params.saveUrl || savingRaw) return;
+    if (!rawSource || savingRaw) return;
     haptic('tap');
     setSavingRaw(true);
     try {
       const headers = await buildDownloadHeaders(
-        { url: params.saveUrl, pageUrl: params.savePage ?? '', userAgent: params.saveUa ?? '', referer: params.saveReferer },
+        rawSource,
         getCookies,
       );
-      const res = await startDownload(params.saveUrl, { headers, ...pageUrlOption(params.savePage ?? '') });
+      const res = await startDownload(rawSource.url, { headers, ...pageUrlOption(rawSource.pageUrl) });
       if (res.ok) {
         haptic('commit');
         showNotice({ message: torrentLinkCopy.saved }, 4000);
