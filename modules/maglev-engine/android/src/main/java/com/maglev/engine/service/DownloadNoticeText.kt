@@ -112,7 +112,11 @@ object DownloadNoticeText {
 
     // region states with no downloads on the way
 
-    private fun rulesOnly(s: TransferSummary) = s.busy == 0 && s.pausedByUser == 0 && s.pausedByRules > 0
+    /**
+     * Nothing runs and something waits on a rule. It wins over a pause by you: those downloads go on by themselves, which
+     * is the news, and a download you paused by hand stays paused whatever this notification says.
+     */
+    private fun rulesOnly(s: TransferSummary) = s.busy == 0 && s.pausedByRules > 0
 
     private fun reasonLabel(reason: String?): String = when (reason) {
         "battery" -> "battery"
@@ -159,7 +163,8 @@ object DownloadNoticeText {
         s.lookingForInfo -> "Looking for torrent info$ELLIPSIS"
         s.checking > 0 -> "Checking files$ELLIPSIS"
         s.queued > 0 -> "Waiting for a free slot"
-        s.pausedByUser > 0 -> "Tap Resume all to continue"
+        // Resume all starts only what Pause all stopped, so it is offered (and named) only when Pause all stopped something.
+        s.pausedByAll > 0 -> "Tap Resume all to continue"
         else -> ""
     }
 

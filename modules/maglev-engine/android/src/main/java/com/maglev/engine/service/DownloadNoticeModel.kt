@@ -99,6 +99,10 @@ object DownloadNoticeModel {
     fun keyOfDownload(id: String) = "d:$id"
     fun keyOfReading(id: String) = "v:$id"
 
+    /** How many of [items] are paused by you and in [held], the keys Pause all stopped. */
+    fun pausedByAllCount(items: List<Item>, held: Set<String>): Int =
+        if (held.isEmpty()) 0 else items.count { !it.errored && it.phase == Phase.PAUSED && it.key in held }
+
     /** The id after the `t:` / `d:` prefix, or null for a video being read. */
     fun idOf(key: String): String? = if (key.startsWith("t:") || key.startsWith("d:")) key.substring(2) else null
 
@@ -291,8 +295,9 @@ object DownloadNoticeModel {
         val reading = onWay.count { it.phase == Phase.READING }
         val downloading = onWay.filter { it.phase == Phase.DOWNLOADING }
         val pauseAll = s.busy > 0
-        val resumeAll = s.pausedByUser > 0
-        val storageFull = s.busy == 0 && s.pausedByUser == 0 && s.pausedByRules > 0 && s.ruleReason == "storage_full"
+        // Resume all starts only what Pause all stopped: with nothing of that kind it would do nothing.
+        val resumeAll = s.pausedByAll > 0
+        val storageFull = s.busy == 0 && s.pausedByRules > 0 && s.ruleReason == "storage_full"
         val route = if (storageFull) "free-space" else null
 
         fun state(title: String, text: String, tapKey: String? = null) = Notice(
