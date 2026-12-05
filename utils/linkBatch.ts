@@ -62,21 +62,30 @@ function hashOf(raw: string, bare = false): string | null {
   return null;
 }
 
-/** Drops trailing punctuation, and a closing `)` only when the link has more `)` than `(` (Wikipedia keeps its own). */
+/**
+ * Drops trailing punctuation, and a closing `)` only when the link has more `)` than `(` (Wikipedia keeps its own).
+ * Counts once and trims by index: a line of a link and thousands of `)` must stay linear.
+ */
 function trimLink(raw: string): string {
-  let s = raw;
-  for (;;) {
-    const last = s[s.length - 1];
-    if (last !== undefined && '.,;:!?\'"]}'.includes(last)) {
-      s = s.slice(0, -1);
-      continue;
-    }
-    if (last === ')' && s.split(')').length > s.split('(').length) {
-      s = s.slice(0, -1);
-      continue;
-    }
-    return s;
+  let opens = 0;
+  let closes = 0;
+  for (const ch of raw) {
+    if (ch === '(') opens++;
+    else if (ch === ')') closes++;
   }
+  let end = raw.length;
+  while (end > 0) {
+    const last = raw[end - 1];
+    if ('.,;:!?\'"]}'.includes(last)) {
+      end--;
+    } else if (last === ')' && closes > opens) {
+      closes--;
+      end--;
+    } else {
+      break;
+    }
+  }
+  return raw.slice(0, end);
 }
 
 /** Hosts where `s`, `t`, `si`, `feature`, `pp` and `ref` only say where a link was shared from. Anywhere else they may pick the file. */
@@ -133,18 +142,23 @@ function hostOf(url: string): string {
   return m ? m[1].toLowerCase().replace(/^\[|\]$/g, '') : '';
 }
 
-/** localhost, loopback, link-local, private ranges and .local names: a list from a file must not reach these silently. */
+/**
+ * The downloader's rule for a host on the user's own network: localhost, loopback, private, link-local, shared (CGNAT)
+ * and multicast addresses, a name with no dot ("nas"), and .local, .lan, .home.arpa and .localdomain names. A trailing
+ * dot ("nas.") is the same name. A list from a file must not reach these silently.
+ */
 export function isOwnNetworkHost(host: string): boolean {
-  const h = host.toLowerCase();
-  // The downloader's own rule: a name with no dot ("nas"), .local, .lan, .home.arpa and .localdomain are local names.
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!h) return false;
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home.arpa') || h.endsWith('.localdomain')) return true;
-  if (h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
-  if (h && !h.includes('.') && !h.includes(':')) return true;
+  if (h.includes(':')) {
+    return h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h) || /^ff[0-9a-f]{2}:/.test(h);
+  }
   const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
-  if (!m) return false;
+  if (!m) return !h.includes('.');
   const a = Number(m[1]);
   const b = Number(m[2]);
-  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return a === 10 || a === 127 || a === 0 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 function lastSegment(url: string): string {
@@ -212,28 +226,25 @@ export function linkKeys(text: string): string[] {
 export type RowState = 'ok' | 'in_transfers';
 
 /**
- * Marks links already in Transfers: a torrent whose id is the info hash, and a download whose page or own link has
- * the same key. A marked row is unticked but can still be ticked by hand.
+ * Marks links already in Transfers: a torrent whose id is the info hash, and a video page whose saved page link has
+ * the same key. File links are not marked here: the saved display link drops the query, so `/dl?id=1` and `/dl` would
+ * look alike. The queue checks those against the full saved link just before it adds them.
+ * A marked row is unticked but can still be ticked by hand.
  */
 export function matchTransfers(
   found: readonly FoundLink[],
   torrentIds: readonly string[],
-  downloads: readonly { pageUrl?: string | null; urlDisplay: string }[],
+  downloads: readonly { pageUrl?: string | null }[],
 ): Set<string> {
   const ids = new Set(torrentIds.map((i) => i.toLowerCase()));
-  const keys = new Set<string>();
-  for (const d of downloads) {
-    if (d.pageUrl) keys.add(batchKey(d.pageUrl));
-    keys.add(batchKey(d.urlDisplay));
-  }
+  const pages = new Set<string>();
+  for (const d of downloads) if (d.pageUrl) pages.add(batchKey(d.pageUrl));
   const have = new Set<string>();
   for (const f of found) {
     if (f.kind === 'torrent' || f.kind === 'hash') {
       if (ids.has(f.key.slice(5))) have.add(f.key);
-    } else if (f.kind !== 'unsupported' && f.kind !== 'own_network' && f.kind !== 'playlist') {
-      // A link with a query can't match the saved link, which drops it (a later change keeps the full link).
-      if (!f.key.includes('?') && keys.has(f.key)) have.add(f.key);
-      else if (f.kind === 'video' && keys.has(f.key)) have.add(f.key);
+    } else if (f.kind === 'video' && pages.has(f.key)) {
+      have.add(f.key);
     }
   }
   return have;

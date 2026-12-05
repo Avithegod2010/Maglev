@@ -513,7 +513,9 @@ export default function AddTorrentScreen() {
   const manyLinks = found.length >= 2;
   const review = (links = found) => {
     haptic('tap');
-    router.push({ pathname: '/add-links', params: { batch: putLinkBatch(links) } });
+    // The service chosen here (or the saved one) goes with the list: magnets never fall back to peers behind it.
+    const via = pickedRef.current || effChoice !== 'maglev' ? effChoice : undefined;
+    router.push({ pathname: '/add-links', params: via ? { batch: putLinkBatch(links), via } : { batch: putLinkBatch(links) } });
   };
 
   const handleImportTxt = async () => {

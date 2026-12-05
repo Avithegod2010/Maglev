@@ -76,14 +76,16 @@ interface Row {
  * torrents and file links one after another; video pages, streams and other web links are listed but wait for the batch queue.
  */
 export default function AddLinksScreen() {
-  const params = useLocalSearchParams<{ batch?: string }>();
+  const params = useLocalSearchParams<{ batch?: string; via?: string }>();
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { telemetry, downloads, showNotice } = useMaglevEngine();
   const { settings } = useSettings();
-  // A saved download service is a privacy choice made for magnets: this list never sends one to peers behind it.
-  const serviceOn = effectiveDefault(settings.debrid) !== 'maglev';
+  // A download service is a privacy choice made for magnets: this list never sends one to peers behind it. The
+  // choice made on the paste screen wins; without one, the saved setting decides.
+  const via = typeof params.via === 'string' && params.via ? params.via : null;
+  const serviceOn = via ? via !== 'maglev' : effectiveDefault(settings.debrid) !== 'maglev';
   const [links, setLinks] = useState<FoundLink[] | null>(null);
   const taken = useRef(false);
   useEffect(() => {

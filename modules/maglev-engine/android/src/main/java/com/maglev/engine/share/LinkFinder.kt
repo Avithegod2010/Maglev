@@ -40,19 +40,26 @@ object LinkFinder {
         else -> null
     }
 
+    /** Counts once and trims by index, so a link followed by thousands of `)` stays linear. */
     private fun trimLink(raw: String): String {
-        var s = raw
-        while (s.isNotEmpty()) {
-            val last = s.last()
+        var opens = 0
+        var closes = 0
+        for (ch in raw) {
+            if (ch == '(') opens++ else if (ch == ')') closes++
+        }
+        var end = raw.length
+        while (end > 0) {
+            val last = raw[end - 1]
             if (last in ".,;:!?'\"]}") {
-                s = s.dropLast(1)
-            } else if (last == ')' && s.count { it == ')' } > s.count { it == '(' }) {
-                s = s.dropLast(1)
+                end--
+            } else if (last == ')' && closes > opens) {
+                closes--
+                end--
             } else {
                 break
             }
         }
-        return s
+        return raw.substring(0, end)
     }
 
     /** Twin of `batchKey` in linkBatch.ts: the share-tracking parameters go only on hosts that add them. */
