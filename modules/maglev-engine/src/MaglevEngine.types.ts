@@ -1617,7 +1617,8 @@ export interface ActiveBlock {
   sinceMs: number;
 }
 
-export type VideoQueueQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+/** `photo`: each entry is one photo of a post (its link carries its place, `img_index`), saved full size. */
+export type VideoQueueQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'audio' | 'photo';
 
 export interface VideoQueueRequest {
   title: string;
@@ -1636,7 +1637,12 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
-  entries: { id: string; title: string; url: string }[];
+  /**
+   * In a queue of a post's photos and videos (All), `kind` says what an entry is: `'photo'` is saved as the photo
+   * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
+   * Without `kind` an entry follows `quality` and the site's own title.
+   */
+  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
 }
 
 export type VideoQueueEntryResult =
@@ -1648,6 +1654,8 @@ export interface VideoQueueEntry {
   id: string;
   title: string;
   url: string;
+  /** In a queue of a post's photos and videos (All): what the entry is. Absent in any other queue. */
+  kind?: 'photo' | 'video' | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;

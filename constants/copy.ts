@@ -784,6 +784,43 @@ export const backupCopy = {
   done: 'Done',
 } as const;
 
+// region photos
+/**
+ * Photo, the third choice beside Video and Audio for a post with photos (Instagram): on Download options, and on the
+ * Quick card (share/QuickShareText.kt holds the card's words; scripts/test-video-sites.js keeps them equal).
+ */
+export const photoCopy = {
+  label: 'Photo',
+  listLabel: 'Photos',
+  row: (position: number) => `Photo ${position}`,
+  size: (width: number | null, height: number | null) => (width && height ? `${width} × ${height}` : 'Full size'),
+  one: (width: number | null, height: number | null) => (width && height ? `Photo · ${width} × ${height}` : 'Photo'),
+  youllGetOne: (width: number | null, height: number | null) => (width && height ? `You'll get the photo · ${width} × ${height}` : "You'll get the photo"),
+  youllGetSome: (n: number) => (n === 1 ? "You'll get 1 photo" : `You'll get ${n} photos`),
+  cardAll: (n: number) => `You'll get all ${n} photos`,
+  oneByOne: 'Full size, saved one after another.',
+  picked: (k: number, n: number) => `${k} of ${n} picked`,
+  pickAll: 'Pick all',
+  clearAll: 'Clear all',
+  pickOne: 'Pick at least one photo.',
+  /** The file names of a carousel: the name you type, then each photo's place in the post. */
+  namesHint: (ext: string) => `Each photo gets its number: 2.${ext}, 3.${ext}…`,
+  /** All: a post with photos and videos, every item saved, photos as photos and videos as video. Where such a post opens. */
+  allLabel: 'All',
+  itemsLabel: 'Photos and videos',
+  videoRow: (position: number) => `Video ${position}`,
+  youllGetItems: (photos: number, videos: number) =>
+    photos === 0
+      ? `You'll get ${videos === 1 ? '1 video' : `${videos} videos`}`
+      : videos === 0
+        ? `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`}`
+        : `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`} and ${videos === 1 ? '1 video' : `${videos} videos`}`,
+  allOneByOne: (quality: string) =>
+    quality === 'best' ? 'Photos full size, videos at their best, saved one after another.' : `Photos full size, videos up to ${quality}, saved one after another.`,
+  itemNamesHint: 'Each photo and video gets its place in the post as its number.',
+  pickOneItem: 'Pick at least one photo or video.',
+} as const;
+// endregion photos
 // region snapchat
 /**
  * Snapchat's read errors. Its reader breaks whenever Snapchat changes its pages and catches up when the video reader

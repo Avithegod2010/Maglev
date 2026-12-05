@@ -123,6 +123,42 @@ object VideoHosts {
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }
 
+    /** True for instagram.com and its subdomains. */
+    fun isInstagram(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "instagram.com" || h.endsWith(".instagram.com")
+    }
+
+    private val IMG_INDEX = Regex("([?&])img_index=([^&#]*)&?")
+
+    /**
+     * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when the link has none.
+     * Each photo of a carousel is saved with the post link plus its place, so it can be read again by place, never by size.
+     * Mirrors `photoPosition` in utils/videoSites.ts.
+     */
+    fun photoPosition(url: String?): Int? {
+        val u = url ?: return null
+        val v = IMG_INDEX.find(u.substringBefore('#'))?.groupValues?.get(2) ?: return null
+        return v.toIntOrNull()?.takeIf { it in 1..99 }
+    }
+
+    /** The post link without its `img_index`: what a photo's read is (the read cache then answers every photo of one post). */
+    fun postLink(url: String): String {
+        val hash = url.indexOf('#')
+        val body = if (hash >= 0) url.substring(0, hash) else url
+        val tail = if (hash >= 0) url.substring(hash) else ""
+        val cut = IMG_INDEX.replace(body) { m -> if (m.value.endsWith("&")) m.groupValues[1] else "" }
+        return cut.removeSuffix("?").removeSuffix("&") + tail
+    }
+
+    /** The post link of the photo at [position]: `?img_index=N` (or `&img_index=N`). Mirrors `photoLink`. */
+    fun photoLink(url: String, position: Int): String {
+        val post = postLink(url)
+        val hash = post.indexOf('#')
+        val body = if (hash >= 0) post.substring(0, hash) else post
+        return body + (if (body.contains('?')) "&" else "?") + "img_index=$position"
+    }
+
     private val SAAVN_HOST = Regex("^(?:www\\.)?(?:jio)?saavn\\.com$")
     private val SAAVN_LIST = Regex("^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+", RegexOption.IGNORE_CASE)
 

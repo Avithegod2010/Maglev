@@ -16,7 +16,15 @@
 
    You can stop it. The disk can fill. Android can close Maglev at any step,
    including between the engine taking an add and the result reaching disk.
-   TLC tries every order. *)
+   TLC tries every order.
+
+   The photos of one Instagram post (a carousel) run through the same queue:
+   each photo is an entry that reads the post (the read cache answers all but
+   the first) and adds the photo at its place in the post. All of them come
+   from one post, so each entry's page link carries its place (?img_index=N);
+   the rejected "sharedPageLink" design gives them the post's link alone.
+   "All" on a post of photos and videos is the same queue: a video entry reads
+   its own place and adds that video, with the same steps as a photo entry. *)
 
 EXTENDS Naturals
 
@@ -212,12 +220,16 @@ NextEntry(e) ==
 \* page link (compared the way the engine saves it: a secret-looking query cut
 \* off) before anything else. There, it's added; otherwise it's read again. Only
 \* this runner adds this entry, so the answer can't change between the look and
-\* the write. The rejected "resumeBlind" design never looks.
+\* the write. The rejected "resumeBlind" design never looks. In the rejected
+\* "sharedPageLink" design every entry (every photo of one post) has the same
+\* page link, so the look finds any entry already in Transfers.
+InTransfers(e) == IF DESIGN = "sharedPageLink" THEN engine # {} ELSE e \in engine
+
 ResumeAdding(e) ==
   /\ alive /\ queue = "running" /\ current = "none" /\ checked
   /\ result[e] = "adding"
   /\ checked' = FALSE
-  /\ IF e \in engine /\ DESIGN # "resumeBlind"
+  /\ IF InTransfers(e) /\ DESIGN # "resumeBlind"
        THEN /\ result' = [result EXCEPT ![e] = "added"]
             /\ UNCHANGED <<current, readProc>>
        ELSE /\ result' = [result EXCEPT ![e] = "reading"]
@@ -439,6 +451,10 @@ StorageFullStopsQueue ==
 
 \* Android closing Maglev mid-add never adds an entry twice.
 ProcessDeathMidAdd == \A e \in Entries : adds[e] <= 1
+
+\* An entry that says "added" is in Transfers: a photo is never counted as saved
+\* because another photo of the same post was.
+AddedIsInTransfers == \A e \in Entries : result[e] = "added" => e \in engine
 
 \* An entry the list stopped was never added: the list stopped before its turn.
 ListStoppedNeverAdded == \A e \in Entries : result[e] = "listStopped" => e \notin engine
