@@ -630,8 +630,10 @@ object PlaylistQueue {
     private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
 
     /** Writes an add's answer on entry [x]. True when the disk is full. */
-    private fun settle(x: JSONObject, res: Map<String, Any?>, batch: Boolean, recovering: Boolean = false, knownId: String? = null): Boolean {
+    private fun settle(x: JSONObject, res: Map<String, Any?>, batch: Boolean, mark: String, recovering: Boolean = false, knownId: String? = null): Boolean {
         when {
+            // The engine can refresh an existing download and answer with its id: that one is not ours, so it stays protected from Undo.
+            res["ok"] == true && batch && !recovering && refreshedOther(res, mark) -> { x.put("result", "duplicate"); x.put("preexisting", true) }
             res["ok"] == true -> markAdded(x, (res["id"] as? String) ?: knownId)
             // The engine refuses a second torrent with one hash. For an entry cut off at `adding` that second one is our own.
             res["code"] == "DUPLICATE" && recovering -> markAdded(x, (res["id"] as? String) ?: knownId)
@@ -640,6 +642,16 @@ object PlaylistQueue {
             else -> x.put("result", "failed").put("code", BatchRules.failureCode(res["code"] as? String))
         }
         return false
+    }
+
+    /**
+     * True when the answer's download is one that already existed: it carries another mark (or none). A torrent's id is not
+     * a download, so it is never found here and stays ours.
+     */
+    private fun refreshedOther(res: Map<String, Any?>, mark: String): Boolean {
+        val id = res["id"] as? String ?: return false
+        val d = downloads().firstOrNull { it["id"] == id } ?: return false
+        return d["origin"] != mark
     }
 
     private fun markAdded(x: JSONObject, id: String?) {
@@ -657,7 +669,7 @@ object PlaylistQueue {
             if (fresh.optString("state") != "running") return@synchronized null
             val res = add()
             val x = entries(fresh).firstOrNull { it.optString("id") == eid } ?: return@synchronized null
-            val full = settle(x, res, fresh.optBoolean("batch"), recovering, knownId)
+            val full = settle(x, res, fresh.optBoolean("batch"), BatchRules.mark(qid, eid), recovering, knownId)
             VideoWork.save(c, fresh)
             full
         }
@@ -764,7 +776,15 @@ object PlaylistQueue {
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
         folderOf(q)?.let { opts["folder"] = it }
         // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream.
-        if (sound) opts["extractAudio"] = true
+        if (sound) {
+            opts["extractAudio"] = true
+            // A bare stream has no read to plan a source from, so only an MP3 setting changes the saved file: it is converted at the saved bitrate.
+            val prefs = audioPrefsOf(c, q)
+            if (prefs.format == "mp3") {
+                opts["audioFormat"] = "mp3"
+                opts["mp3Bitrate"] = AudioLadder.mp3Kbps(prefs.mp3)
+            }
+        }
         opts["stream"] = stream
         val full = commit(c, qid, eid) { EngineHost.addDownload(url, opts) }
         if (full == true) storageFull(c, qid)

@@ -254,30 +254,39 @@ export function matchTransfers(
 export interface QueueEntry {
   kind: 'video' | 'torrent' | 'file' | 'stream' | 'link';
   url: string;
+  /** What Transfers shows for the link, so the details list isn't a column of numbers. */
+  title?: string;
 }
+
+/** The longest title sent with an entry. */
+const ENTRY_TITLE_MAX = 200;
 
 /**
  * What goes to the engine for the ticked links, in the order given and no more than `MAX_LINKS`. A bare info hash goes
  * as a magnet and a `.torrent` link as a torrent, so the engine only has the five kinds it knows. A kind that can
  * never be added (playlist, own network, not a web link) is left out rather than trusted to the caller.
  */
-export function buildQueueEntries(links: readonly Pick<FoundLink, 'url' | 'key' | 'kind'>[]): QueueEntry[] {
+export function buildQueueEntries<L extends Pick<FoundLink, 'url' | 'key' | 'kind'>>(links: readonly L[], titleOf?: (l: L) => string): QueueEntry[] {
   const out: QueueEntry[] = [];
+  const push = (l: L, e: QueueEntry) => {
+    const title = titleOf?.(l)?.trim().slice(0, ENTRY_TITLE_MAX);
+    out.push(title ? { ...e, title } : e);
+  };
   for (const l of links) {
     if (out.length >= MAX_LINKS) break;
     switch (l.kind) {
       case 'hash':
-        out.push({ kind: 'torrent', url: `magnet:?xt=urn:btih:${l.key.replace(/^btih:/, '')}` });
+        push(l, { kind: 'torrent', url: `magnet:?xt=urn:btih:${l.key.replace(/^btih:/, '')}` });
         break;
       case 'torrent':
       case 'torrent_file':
-        out.push({ kind: 'torrent', url: l.url });
+        push(l, { kind: 'torrent', url: l.url });
         break;
       case 'video':
       case 'stream':
       case 'file':
       case 'link':
-        out.push({ kind: l.kind, url: l.url });
+        push(l, { kind: l.kind, url: l.url });
         break;
       default:
         break;

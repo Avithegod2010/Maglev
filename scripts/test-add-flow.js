@@ -92,6 +92,8 @@ async function finder() {
   check('entries: a hash goes as a magnet, a .torrent link as a torrent', entries[0].kind === 'torrent' && entries[0].url === 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567' && entries[1].kind === 'torrent' && entries[1].url === 'https://e.com/a.torrent');
   check('entries: the other kinds go as they are and unaddable kinds are left out', entries.map((e) => e.kind).join(',') === 'torrent,torrent,torrent,video,stream,file,link');
   const many = Array.from({ length: 534 }, (_, i) => ({ url: `https://example.com/f${i}.zip`, key: `k${i}`, kind: 'file' }));
+  const named = buildQueueEntries([{ url: 'https://e.com/f.zip', key: 'k', kind: 'file' }, { url: 'https://e.com/g.zip', key: 'g', kind: 'file' }], (l) => (l.key === 'k' ? '  f.zip ' : ''));
+  check('entries: each carries the name the row shows, trimmed, and none when the name is empty', named[0].title === 'f.zip' && !('title' in named[1]) && buildQueueEntries([{ url: 'https://e.com/f.zip', key: 'k', kind: 'file' }], () => 'x'.repeat(500))[0].title.length === 200);
   check('entries: never more than 500', buildQueueEntries(many).length === 500);
   check('a share id may only hold letters, digits, - and _', isSafeShareId('ab_C-9') && !isSafeShareId('../x') && !isSafeShareId('a b') && !isSafeShareId('') && !isSafeShareId('a'.repeat(65)));
 

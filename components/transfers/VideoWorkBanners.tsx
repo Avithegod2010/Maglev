@@ -52,8 +52,8 @@ export function VideoWorkBanners() {
   // Queue ids whose retry the engine refused, and the ones with a call in flight (one tap at a time).
   const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
   const [busyQueues, setBusyQueues] = useState<Record<string, boolean>>({});
-  // Re-renders when the earliest Undo window ends, so the button goes away on time without waiting for a poll.
-  const [now, setNow] = useState(() => Date.now());
+  // Re-renders when the earliest Undo window ends, so the button goes away on time without waiting for a poll. The button itself reads the clock at render, so a stale render never keeps it past its window.
+  const [rerender, setRerender] = useState(0);
   useEffect(() => {
     void refreshBatchUndoTimeout();
   }, []);
@@ -61,9 +61,9 @@ export function VideoWorkBanners() {
     const t = Date.now();
     const ends = queues.filter((q) => batchCanUndo(q, t)).map((q) => (q.createdAt as number) + batchUndoWindowMs());
     if (!ends.length) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(...ends) - t) + 50);
+    const timer = setTimeout(() => setRerender((n) => n + 1), Math.max(0, Math.min(...ends) - t) + 50);
     return () => clearTimeout(timer);
-  }, [queues, now]);
+  }, [queues, rerender]);
 
   const load = useCallback(async () => {
     const res = await maglevEngine.videoWorkList();
@@ -177,7 +177,7 @@ export function VideoWorkBanners() {
         if (q.batch) {
           const live = q.state === 'running' || q.state === 'waitingNetwork';
           const undoing = q.state === 'undoing';
-          const canUndo = batchCanUndo(q, now);
+          const canUndo = batchCanUndo(q, Date.now());
           const actions = (
             <View style={styles.actions}>
               {live ? <Button label={C.stopAdding} variant="secondary" disabled={busy} onPress={() => void stopBatch(q.id)} /> : null}

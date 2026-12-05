@@ -230,7 +230,7 @@ export default function AddLinksScreen() {
     setAddError(null);
     setAddStopped(false);
     haptic('tap');
-    const entries = buildQueueEntries(pickedRows.map((r) => r.link));
+    const entries = buildQueueEntries(pickedRows.map((r) => r.link), nameOf);
     let res;
     try {
       res = await maglevEngine.linkQueueStart({

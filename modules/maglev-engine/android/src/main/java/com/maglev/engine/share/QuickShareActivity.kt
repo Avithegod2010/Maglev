@@ -169,7 +169,8 @@ class QuickShareActivity : Activity() {
         }
         val stream = textStream(i) ?: return false
         setContentView(View(this))
-        reviewLater(shapeAsSent) {
+        // A file's one link would be lost to the card (it classifies the intent, not the text just read), so a file with any link goes to the review list.
+        reviewLater(shapeAsSent, minLinks = 1) {
             try { contentResolver.openInputStream(stream)?.use { LinkShare.readCapped(it) } } catch (e: Exception) { null }
         }
         return true
@@ -189,11 +190,11 @@ class QuickShareActivity : Activity() {
      * Off the main thread: reads the text with [read], and when it holds two or more links writes it and opens the review
      * list; otherwise this share is classified as before.
      */
-    private fun reviewLater(shapeAsSent: String?, read: () -> String?) {
+    private fun reviewLater(shapeAsSent: String?, minLinks: Int = 2, read: () -> String?) {
         val app = applicationContext
         worker.execute {
             val text = read()
-            val id = if (LinkShare.wantsReview(text)) LinkShare.put(app, text!!) else null
+            val id = if (text != null && LinkFinder.countLinks(text) >= minLinks) LinkShare.put(app, text) else null
             ui.post {
                 if (isDestroyed) return@post
                 if (id != null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent)
