@@ -169,7 +169,8 @@ pub struct DownloadOptions {
     pub from_read: bool,
     /// The download saves sound only (an audio file as it comes, or an extraction or conversion). Kept as `sound` on the
     /// record, so a later save of the same page's video isn't taken for a duplicate because of the file's extension.
-    pub sound: bool,
+    /// Absent means the add did not say, and the record stays unmarked.
+    pub sound: Option<bool>,
     /// For MP3: 0 / none is Variable (about 190 kbps on music); 96, 128, 192, 256 or 320 is that constant bit rate.
     pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
@@ -316,9 +317,10 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
-    /// Saves sound only. Records from before this field load as false, and the app then tells sound by the extension.
+    /// Saves sound only. `None` for records from before this field and for adds that did not say: the app then tells
+    /// sound by the extension. `Some(false)` would claim the record is not sound, which an old record can't know.
     #[serde(default)]
-    pub sound: bool,
+    pub sound: Option<bool>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
@@ -401,7 +403,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
-            sound: false,
+            sound: None,
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
@@ -4756,11 +4758,16 @@ mod tests {
         assert!(!parse_options("{}").unwrap().from_read);
         assert!(parse_options(r#"{"from_read":true}"#).unwrap().from_read);
         // The sound mark rides the same way: stored, listed, and false for old records and plain adds.
-        assert!(!old.records[0].sound && !DlRecord::default().sound && !parse_options("{}").unwrap().sound);
-        assert!(parse_options(r#"{"sound":true}"#).unwrap().sound);
-        let rec = DlRecord { id: "dl_s".into(), sound: true, ..DlRecord::default() };
+        // Unknown, not false: an old record has no mark, so the app must fall back to the extension instead of
+        // trusting a false that nobody wrote.
+        assert!(old.records[0].sound.is_none() && DlRecord::default().sound.is_none() && parse_options("{}").unwrap().sound.is_none());
+        assert_eq!(parse_options(r#"{"sound":true}"#).unwrap().sound, Some(true));
+        assert_eq!(parse_options(r#"{"sound":false}"#).unwrap().sound, Some(false));
+        let rec = DlRecord { id: "dl_s".into(), sound: Some(true), ..DlRecord::default() };
         let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
-        assert!(parse_store(file.to_string().as_bytes()).records[0].sound);
+        assert_eq!(parse_store(file.to_string().as_bytes()).records[0].sound, Some(true));
+        // The listing carries null for an unmarked record, which the app reads as unknown.
+        assert!(serde_json::to_value(&old.records[0].sound).unwrap().is_null());
     }
 
     #[tokio::test]
