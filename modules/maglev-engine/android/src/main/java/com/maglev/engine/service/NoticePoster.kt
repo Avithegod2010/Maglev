@@ -66,6 +66,14 @@ object NoticePoster {
 
     private val tickRunnable = Runnable { tick() }
 
+    /**
+     * Cancels run ahead of the queue, so a post handed over before a cancel could otherwise run after it and bring the
+     * notice back. Each cancel bumps its id's count (the band's for [cancelBand]) on the caller's thread; a post that
+     * was handed over under an older count is dropped.
+     */
+    private val cancelGen = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    private val bandGen = java.util.concurrent.atomic.AtomicInteger()
+
     @Synchronized
     fun attach(context: Context) {
         if (ctx != null) return
@@ -117,6 +125,7 @@ object NoticePoster {
 
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
     fun cancel(id: Int) {
+        cancelGen.merge(id, 1) { a, b -> a + b }
         onThread(front = true) {
             val e = entries[id]
             if (e != null) {
@@ -131,6 +140,7 @@ object NoticePoster {
 
     /** Cancels every notice in the child band. The batch-done notice is a finished notice and stays. */
     fun cancelBand() {
+        bandGen.incrementAndGet()
         onThread(front = true) {
             // The engine is stopping: nothing is wanted, and no sweep should run until it starts and polls again.
             reconcileOn = false
@@ -206,7 +216,11 @@ object NoticePoster {
     // endregion
 
     private fun submit(id: Int, prio: Prio, interval: Long, req: Request) {
+        val gen = cancelGen[id] ?: 0
+        val band = bandGen.get()
         onThread {
+            // A cancel arrived after this was handed over: it already removed the notice, and this must not bring it back.
+            if ((cancelGen[id] ?: 0) != gen || (isChildId(id) && bandGen.get() != band)) return@onThread
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
             if (req.key == e.lastKey) {
                 // Same as what shows: nothing to post, and whatever waited with other content is stale.
