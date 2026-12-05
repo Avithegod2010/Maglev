@@ -302,9 +302,24 @@ object PhotoReader {
             if (sv.optString("type") != "AtprotoPersonalDataServer") continue
             val end = sv.optString("serviceEndpoint").trimEnd('/')
             // The host comes from the author's own document: never one on the local network.
-            if (Regex("^https://[\\w.-]+$").matches(end) && !com.maglev.engine.browser.LocalHost.isLanHost(end.removePrefix("https://"))) return end
+            val host = end.removePrefix("https://")
+            // A public-looking name can still point at a phone on the local network, so the name is looked up too.
+            if (Regex("^https://[\\w.-]+$").matches(end) && !com.maglev.engine.browser.LocalHost.isLanHost(host) && !resolvesLocally(host)) return end
         }
         return null
+    }
+
+    /** True when [host] resolves to this phone or to any address on a local network, or does not resolve at all. */
+    private fun resolvesLocally(host: String): Boolean = try {
+        java.net.InetAddress.getAllByName(host).any { a ->
+            val b = a.address
+            a.isAnyLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress || a.isMulticastAddress ||
+                // Unique-local IPv6 (fc00::/7) and shared carrier-grade IPv4 (100.64.0.0/10) are not covered by the checks above.
+                (b.size == 16 && (b[0].toInt() and 0xFE) == 0xFC) ||
+                (b.size == 4 && b[0].toInt() == 100 && (b[1].toInt() and 0xC0) == 64)
+        }
+    } catch (_: Exception) {
+        true
     }
 
     /** The blob ids and file types of the post's own images, in order (`record.embed.images[].image`). */
