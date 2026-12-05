@@ -1,0 +1,654 @@
+//! What the app asks for: add, pause, resume, retry, remove, limits, a new link, the list.
+
+use super::*;
+
+impl Downloads {
+    // ---- public API (called from the engine) ------------------------------------------------------------------------
+
+    /// Starts a download. Returns at once; the probe runs on the runtime.
+    pub fn add(self: &Arc<Self>, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
+        let mut opts = parse_options(options_json)?;
+        let convert_ext = convert_ext(opts.audio_format.as_deref());
+        let (clean, auth) = parse_http_url(url)?;
+        // Video and audio from a video site run as a stream of two plain files.
+        let two_files = opts.parts.take();
+        // The sound of a stream is taken out of its one saved track, so a stream may extract. Two plain files may not:
+        // they are joined, which is a different post-step.
+        if opts.extract_audio && two_files.is_some() {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+        }
+        if let Some(p) = two_files.as_ref() {
+            if opts.stream.is_some() {
+                return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
+            }
+            parse_http_url(&p.audio.url)?;
+            opts.stream = Some(StreamSpec { kind: StreamKind::Parts, variant_id: "parts".to_string(), audio_id: None });
+        }
+        let base_folder = opts
+            .folder
+            .clone()
+            .filter(|f| !f.trim().is_empty())
+            .unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned());
+        let requested_name = opts
+            .name
+            .as_deref()
+            .map(sanitize_filename)
+            .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
+        let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
+            (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
+        } else {
+            (base_folder.clone(), None, false, None, None, false)
+        };
+        let sort_folders = should_sort.then(|| self.sort_config.lock().folders.clone());
+        let url_str = clean.to_string();
+        let block = self.first_block();
+        let id = {
+            let mut inner = self.inner.lock();
+            let want_stream = opts.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone()));
+            let same_stream = |r: &DlRecord| {
+                r.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone())) == want_stream
+            };
+            if let Some(existing) = inner.records.values().find(|r| {
+                (same_link(r, &url_str, &folder)
+                    || (sort_pending
+                        && r.base_folder.as_deref() == Some(base_folder.as_str())
+                        && same_link(r, &url_str, &r.folder)))
+                    && same_stream(r)
+                    && r.extract_audio == opts.extract_audio
+                    && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
+            }) {
+                let mut e = EngineError::duplicate(existing.id.clone());
+                e.message = "This link is already in your downloads".to_string();
+                return Err(e);
+            }
+            let id = self.new_id(&inner);
+            // Governance blocks: the record is created paused and nothing touches the network until it clears.
+            let (reason, tag) = match &block {
+                Some(tag) => {
+                    let r = if opts.paused { PauseReason::User } else { reason_for_tag(tag) };
+                    (Some(r), Some(tag.clone()))
+                }
+                None => (None, None),
+            };
+            let (state, _) = match reason {
+                Some(r) => step(State::None, Event::AddBlocked(r)),
+                None => step(State::None, Event::Add { url_ok: true }),
+            };
+            let paused_tag = match reason {
+                Some(PauseReason::User) => Some("user".to_string()),
+                Some(PauseReason::Storage) => Some(storage_pause_tag(tag.as_deref(), None)),
+                Some(_) => tag,
+                None => None,
+            };
+            let rec = DlRecord {
+                paused_tag,
+                id: id.clone(),
+                url: url_str,
+                state,
+                folder,
+                requested_name,
+                base_folder: stored_base,
+                sort_pending,
+                sorted_into,
+                sort_fallback,
+                sort_category,
+                sort_folders,
+                added_at: now_secs(),
+                down_limit_bps: opts.down_limit_bps.unwrap_or(0),
+                segments: opts.segments.unwrap_or(1),
+                start_paused: opts.paused && block.is_none(),
+                allow_lan: opts.allow_lan,
+                page_url: clean_page_url(opts.page_url.as_deref()),
+                // Only meaningful with a page to read again; without one there is nothing to mark.
+                from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                sound: opts.sound,
+                stats: opts.stats.clone().and_then(StatsTag::cleaned),
+                extract_audio: opts.extract_audio,
+                secret_link: opts.secret_link,
+                debrid_job_id: opts.debrid_job_id.clone(),
+                file_key: opts.file_key.clone(),
+                audio_convert: convert_ext.map(|ext| AudioConvert {
+                    format: ext.to_string(),
+                    // Opus keeps the site's packets, so there is no bit rate to record.
+                    kbps: if ext == "mp3" { opts.mp3_bitrate.unwrap_or(0) } else { 0 },
+                    title: clip_text(opts.audio_title.as_deref(), 200),
+                    artist: clip_text(opts.audio_artist.as_deref(), 200),
+                    cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                }),
+                timing: Timing::new(),
+                stream: opts.stream.as_ref().map(|s| StreamRec {
+                    kind: s.kind,
+                    variant_id: s.variant_id.clone(),
+                    audio_id: s.audio_id.clone(),
+                    segments_done: 0,
+                    segments_total: 0,
+                    chunks: opts.stream_chunks.unwrap_or(super::stream::DEFAULT_IN_FLIGHT as u32),
+                }),
+                ..DlRecord::default()
+            };
+            let h = opts.headers.clone().unwrap_or_default();
+            let mut rec = rec;
+            let host_cookies = h.host_cookies();
+            // Sign-in details stay in memory. Only the fact that they are needed is saved.
+            rec.needs_login = auth.is_some()
+                || h.cookie.is_some()
+                || !host_cookies.is_empty()
+                || has_secret_query(&rec.url)
+                || rec.secret_link;
+            rec.link_login = auth.is_some();
+            inner.live.insert(
+                id.clone(),
+                Live {
+                    auth,
+                    cookie: h.cookie,
+                    referer: h.referer,
+                    user_agent: h.user_agent,
+                    origin: h.origin,
+                    retry_origin: h.retry_origin,
+                    host_cookies,
+                    two_files,
+                    ..Live::default()
+                },
+            );
+            inner.records.insert(id.clone(), rec);
+            id
+        };
+        self.save();
+        if block.is_some() {
+            // Paused by governance: the probe runs when the transfer starts (`transfer` probes an unnamed record).
+            return Ok(AddedDownload { id });
+        }
+        // Persist and Probe are the effects of the `Add` row.
+        // The handle is stored while the list is locked, so a fast probe that starts the transfer can't have its
+        // transfer handle overwritten by this one afterwards.
+        {
+            let me = self.clone();
+            let id2 = id.clone();
+            let mut inner = self.inner.lock();
+            let jh = self.handle.spawn(async move { me.run_probe(id2).await });
+            inner.live.entry(id.clone()).or_default().task = Some(jh);
+        }
+        Ok(AddedDownload { id })
+    }
+
+    pub fn pause(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
+        // A probing download, and one that governance paused, can be held by the user too (Pause all).
+        let can = match s {
+            State::Downloading | State::Queued | State::Resolving => true,
+            State::Paused(r) => r != PauseReason::User,
+            _ => false,
+        };
+        if can {
+            self.update(id, |r, _| {
+                r.start_paused = false;
+                r.allowed_anyway = false;
+            });
+            self.dispatch(id, Event::UserPause);
+        }
+        Ok(())
+    }
+
+    /// "Resume anyway": exempt the download from the rule tags, then resume it.
+    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        self.state_of(id).ok_or_else(EngineError::not_found)?;
+        self.update(id, |r, _| r.allowed_anyway = true);
+        self.resume(id)?;
+        // A download that is already queued or running only needs a governance pass.
+        self.pump();
+        Ok(())
+    }
+
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
+        if matches!(s, State::Paused(_)) {
+            self.dispatch(id, Event::UserResume);
+            self.pump();
+        }
+        Ok(())
+    }
+
+    /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file.
+    pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
+        if s == State::Finished {
+            return self.redownload(id);
+        }
+        let State::Error(e) = s else {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
+        };
+        // A failed join runs the join again; nothing is fetched.
+        if e == DlError::MuxFailed {
+            self.dispatch(id, Event::RetryMux);
+            return Ok(());
+        }
+        if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
+            let changed = e != DlError::ChecksumMismatch;
+            self.update(id, |rec, live| {
+                delete_partial(rec);
+                rec.held = 0;
+                // A different file: the time, finish and bytes counted so far belong to the old one.
+                if changed {
+                    rec.timing.reset();
+                    live.acct = Some(0);
+                }
+                rec.validator = None;
+                rec.size = None;
+                rec.resumable = false;
+                // A different file: splitting may be tried again after the new probe.
+                rec.split_off = false;
+                rec.boost_off = false;
+            });
+        }
+        // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
+        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
+            self.dispatch_tagged(id, Event::UserRetryBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
+            return Ok(());
+        }
+        self.dispatch(id, Event::UserRetry);
+        Ok(())
+    }
+
+    /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before
+    /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
+    /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
+    /// the same name, and only a file that came back meanwhile makes it pick a free one.
+    fn redownload(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let present = self
+            .update(id, |r, _| !r.name.is_empty() && final_path(Path::new(&r.folder), &r.name).exists())
+            .ok_or_else(EngineError::not_found)?;
+        if present {
+            return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
+        }
+        self.update(id, |rec, live| {
+            delete_partial(rec);
+            rec.held = 0;
+            rec.timing.reset();
+            live.acct = Some(0);
+            rec.validator = None;
+            rec.size = None;
+            rec.resumable = false;
+            rec.split_off = false;
+            rec.boost_off = false;
+            rec.mux_needed = false;
+            rec.mux_progress = None;
+            rec.notice = None;
+            rec.status = None;
+            if let Some(s) = rec.stream.as_mut() {
+                s.segments_done = 0;
+                s.segments_total = 0;
+            }
+        });
+        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
+            self.dispatch_tagged(id, Event::UserRedownloadBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
+            return Ok(());
+        }
+        self.dispatch(id, Event::UserRedownload);
+        Ok(())
+    }
+
+    pub fn remove(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), EngineError> {
+        if self.state_of(id).is_none() {
+            return Err(EngineError::not_found());
+        }
+        self.dispatch(id, Event::Remove { delete_files });
+        Ok(())
+    }
+
+    pub fn set_limits(&self, id: &str, json: &str) -> Result<(), EngineError> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct L {
+            down_limit_bps: Option<u64>,
+        }
+        let l: L = serde_json::from_str(json)
+            .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those limits aren't valid"))?;
+        let v = l.down_limit_bps.unwrap_or(0);
+        self.update(id, |rec, _| rec.down_limit_bps = v).ok_or_else(EngineError::not_found)?;
+        self.save();
+        Ok(())
+    }
+
+    /// Probes a link for the add sheet. Nothing is stored.
+    pub async fn probe_url(&self, url: &str, options_json: &str) -> Result<ProbeResult, EngineError> {
+        let opts = parse_options(options_json)?;
+        let (clean, auth) = parse_http_url(url)?;
+        if self.network_blocked() {
+            return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
+        }
+        let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
+        let h = opts.headers.unwrap_or_default();
+        let hdrs = LinkHeaders::from_options(&h);
+        match probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
+            Ok(r) => Ok(ProbeResult {
+                content_type: r.content_type.clone(),
+                name: {
+                    let n = opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name);
+                    match convert_ext(opts.audio_format.as_deref()) { Some(ext) => with_extension(&n, ext), None => n }
+                },
+                size: r.info.size,
+                resumable: r.info.resumable,
+                url_display: display_url(&r.final_url),
+            }),
+            Err(f) => Err(probe_error(f)),
+        }
+    }
+
+    /// Gives a download a new link. A `NeedsLink` download takes a link to the same file and goes back in the queue;
+    /// another file is `FILE_CHANGED`, as it always was. A paused plain-file download takes a link to the same file
+    /// (`paused_link_fit`) and stays paused (the app resumes it when it was the one that paused it). Another file, a
+    /// server that can't continue, or a record that never knew its size and ETag changes nothing and answers
+    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`.
+    pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
+        let opts = parse_options(options_json)?;
+        let (clean, auth) = parse_http_url(url)?;
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned) = self
+            .update(id, |r, _| {
+                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone())
+            })
+            .ok_or_else(EngineError::not_found)?;
+        let paused = matches!(state, State::Paused(_));
+        if state != State::NeedsLink && !paused {
+            let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
+                "Pause the download first, then give it a new link"
+            } else {
+                "This download doesn't need a new link"
+            };
+            return Err(EngineError::new(ErrorCode::InvalidState, msg));
+        }
+        if opts.restart && !paused {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Only a paused download can start over with a new link"));
+        }
+        if self.network_blocked() {
+            return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
+        }
+        if is_stream {
+            // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
+            if paused {
+                return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
+            }
+            return self.refresh_stream_url(id, clean, auth, opts).await;
+        }
+        // A device on the user's network they allowed once stays allowed for a new link to the same host (or one of
+        // its pinned addresses), with the addresses it was pinned to; the app never sends the permission again.
+        let new_host = host_of(clean.as_str());
+        let same_host = old_lan && new_host == host_of(&old_url);
+        let carry = old_lan && (same_host || old_pinned.contains(&new_host));
+        let allow_lan = opts.allow_lan || carry;
+        let (client, pinned) = if same_host && !old_pinned.is_empty() {
+            (self.client_for(clean.as_str(), true, &old_pinned)?, old_pinned)
+        } else {
+            self.scoped_client(clean.as_str(), allow_lan).await?
+        };
+        let h = opts.headers.clone().unwrap_or_default();
+        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
+            .await
+            .map_err(probe_error)?;
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
+
+        if state == State::NeedsLink {
+            // As it always was: the old comparison, the record's facts untouched.
+            let same = link_matches(size, validator.as_deref(), &reply.info);
+            if same {
+                self.update(id, |rec, live| bind.apply(rec, live));
+            }
+            self.apply_new_link(id, same);
+            if same {
+                self.pump();
+                return Ok(());
+            }
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
+
+        if opts.restart {
+            return self.start_over(id, &bind, &reply);
+        }
+        // Same size but no ETag or date to vouch for it (another host's mirror rarely repeats them): the paused
+        // download has stopped writing, so slices of the new link are compared with the bytes on disk, off the lock.
+        let plan = self.update(id, |rec, live| OverlapPlan::take(rec, live, &reply.info)).flatten();
+        let overlap = match &plan {
+            Some(p) => Some(overlap_matches(&client, clean.as_str(), bind.auth.as_ref(), &LinkHeaders::from_options(&h), p).await),
+            None => None,
+        };
+        // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
+        // bytes as the record holds now, then the link and the transition together.
+        let mut refusal: Option<EngineError> = None;
+        let stepped = self.dispatch_if(id, None, None, |rec, live| {
+            if !matches!(rec.state, State::Paused(_)) || plan.as_ref().is_some_and(|p| !p.still_holds(rec)) {
+                refusal = Some(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
+                return None;
+            }
+            if let Err(msg) = paused_link_fit(rec.size, rec.validator.as_deref(), rec.held, &reply.info, overlap) {
+                refusal = Some(EngineError::new(ErrorCode::FileChanged, msg));
+                return None;
+            }
+            bind.apply(rec, live);
+            // The file's facts as this link states them: the same size and ETag, and its own resume support.
+            rec.size = reply.info.size;
+            rec.validator = reply.info.validator.clone();
+            // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
+            rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
+            rec.parts_ok = reply.ranges_ok;
+            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
+                // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
+                // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
+                let folder = PathBuf::from(&rec.folder);
+                let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone());
+                sc.segments = p.segments.clone();
+                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+            }
+            Some(Event::NewLink { matches: true })
+        });
+        match (stepped, refusal) {
+            (_, Some(e)) => Err(e),
+            (Some(_), None) => Ok(()),
+            (None, None) => Err(EngineError::not_found()),
+        }
+    }
+
+    /// "Start over with this link": the bytes so far belong to the old file, so they go with its name, size and ETag
+    /// (a name the user typed stays). The link is bound and the download probes it, or stays paused for a rule that
+    /// holds it; a transfer that later finds no name probes before it writes. All of it, the transition included,
+    /// happens under one lock and only while the download is still paused, so no transfer is writing and a Resume
+    /// can't slip in between.
+    pub(super) fn start_over(self: &Arc<Self>, id: &str, bind: &NewLinkBind<'_>, reply: &ProbeReply) -> Result<(), EngineError> {
+        // A user pause is lifted by Start over; a rule that holds the download still holds it.
+        let tag = top_block(&self.blocked_for(id)).cloned();
+        let ev = match tag.as_deref() {
+            Some(t) => Event::UserStartOverBlocked(reason_for_tag(t)),
+            None => Event::UserStartOver,
+        };
+        let mut moved_on = false;
+        let stepped = self.dispatch_if(id, tag.as_deref(), None, |rec, live| {
+            if !matches!(rec.state, State::Paused(_)) {
+                return None;
+            }
+            delete_partial(rec);
+            rec.held = 0;
+            rec.timing.reset();
+            live.acct = Some(0);
+            rec.split_off = false;
+            rec.boost_off = false;
+            rec.notice = None;
+            rec.name = String::new();
+            bind.apply(rec, live);
+            rec.size = reply.info.size;
+            rec.validator = reply.info.validator.clone();
+            rec.resumable = reply.info.resumable;
+            rec.parts_ok = reply.ranges_ok;
+            moved_on = true;
+            Some(ev)
+        });
+        match stepped {
+            Some(_) if moved_on => Ok(()),
+            Some(_) | None if self.state_of(id).is_none() => Err(EngineError::not_found()),
+            _ => Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)),
+        }
+    }
+
+    /// Feeds the machine the answer to a fresh link. A secret-link download the user had paused before a restart
+    /// takes the link and stays paused.
+    pub(super) fn apply_new_link(self: &Arc<Self>, id: &str, matches: bool) {
+        self.dispatch(id, Event::NewLink { matches });
+        if matches && self.update(id, |r, _| std::mem::take(&mut r.resume_paused)).unwrap_or(false) {
+            self.dispatch(id, Event::UserPause);
+        }
+    }
+
+    /// The engine's network word: metered or not. Only splits bytes; never pauses anything.
+    pub fn set_metered(&self, metered: bool) {
+        self.metered.store(metered, Ordering::Relaxed);
+    }
+
+    /// The default network changed from one live network to another. A socket opened on the
+    /// old network is dead, but nothing tells the transfer until a read timeout. Every working or probing download
+    /// (streams included) gets its task aborted and started again at once: the transfer resumes from the written
+    /// position (sidecar, Range) on the new network. No state change, no `paused_by`, no attempt counted.
+    pub fn network_changed(self: &Arc<Self>) {
+        let mut guard = self.inner.lock();
+        let inner = &mut *guard;
+        for (id, rec) in inner.records.iter() {
+            let resolving = match rec.state {
+                State::Downloading => false,
+                State::Resolving => true,
+                _ => continue,
+            };
+            // Cancel the old task first, so two tasks never write the same part file at once.
+            let live = inner.live.entry(id.clone()).or_default();
+            if let Some(old) = live.task.take() {
+                old.abort();
+            }
+            let me = self.clone();
+            let id2 = id.clone();
+            let jh = if resolving {
+                self.handle.spawn(async move { me.run_probe(id2).await })
+            } else {
+                self.handle.spawn(async move { me.transfer(id2).await })
+            };
+            live.task = Some(jh);
+        }
+    }
+
+    /// The one-second timing pass, called from the engine's governance tick. `elapsed` is the wall time
+    /// since the previous pass. Time counts for a download in `Downloading` or `Verifying` (the join), bytes only in
+    /// `Downloading`; the list is written at most every `TIMING_SAVE_EVERY` while something is timed, so a kill
+    /// loses no more than that.
+    pub fn account(&self, elapsed: Duration, metered: bool) {
+        self.metered.store(metered, Ordering::Relaxed);
+        let mut any = false;
+        {
+            let mut guard = self.inner.lock();
+            let inner = &mut *guard;
+            for (id, rec) in inner.records.iter_mut() {
+                let live = inner.live.entry(id.clone()).or_default();
+                any |= account_one(rec, live, elapsed, metered);
+            }
+        }
+        if any && self.last_save.lock().elapsed() >= TIMING_SAVE_EVERY {
+            self.save();
+        }
+    }
+
+    pub fn snapshots(&self) -> Vec<Value> {
+        let inner = self.inner.lock();
+        let mut recs: Vec<&DlRecord> = inner.records.values().collect();
+        recs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        recs.into_iter()
+            .map(|r| {
+                let bps = inner.live.get(&r.id).map(|l| l.bps).unwrap_or(0);
+                let stalled = r.state == State::Downloading && inner.live.get(&r.id).map(|l| l.stalled).unwrap_or(false);
+                let eta: i64 = match (r.size, r.state) {
+                    (Some(total), State::Downloading) if bps > 0 => (total.saturating_sub(r.held) / bps) as i64,
+                    _ => -1,
+                };
+                let name = if !r.name.is_empty() {
+                    r.name.clone()
+                } else {
+                    r.requested_name
+                        .clone()
+                        .or_else(|| super::content_disposition::filename_from_url(&r.url).map(|n| sanitize_filename(&n)))
+                        .unwrap_or_else(|| "Download".to_string())
+                };
+                json!({
+                    "id": r.id,
+                    "url_display": if r.secret_link { origin_only(&r.url).trim_end_matches('/').to_string() } else { display_url(&r.url) },
+                    "name": name,
+                    "state": state_name(r.state),
+                    "paused_by": if matches!(r.state, State::Paused(_)) { r.paused_tag.clone() } else { None },
+                    "allowed_anyway": r.allowed_anyway,
+                    "page_url": r.page_url,
+                    "from_read": r.from_read,
+                    "sound": r.sound,
+                    "stats": r.stats,
+                    "size": r.size,
+                    "downloaded": r.held,
+                    "down_bps": bps,
+                    "stalled": stalled,
+                    "eta": eta,
+                    "segments_active": if r.state == State::Downloading {
+                        inner.live.get(&r.id).and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1)
+                    } else {
+                        0
+                    },
+                    "down_limit_bps": r.down_limit_bps,
+                    "resumable": r.resumable || r.stream.is_some(),
+                    "stream": r.stream.as_ref().map(|s| json!({
+                        "kind": s.kind,
+                        "segments_done": s.segments_done,
+                        "segments_total": s.segments_total,
+                    })),
+                    "mux_needed": r.mux_needed && r.state == State::Verifying,
+                    "remux_to_mp4": r.remux_to_mp4,
+                    "extract_audio": r.extract_audio,
+                    "audio_convert": r.audio_convert,
+                    "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
+                    "folder": r.folder,
+                    "debrid_job_id": r.debrid_job_id,
+                    "secret_link": r.secret_link,
+                    "file_key": r.file_key,
+                    "sorted_into": r.sorted_into,
+                    "sort_fallback": r.sort_fallback,
+                    "added_at": r.added_at,
+                    "error": r.error,
+                    "notice": r.notice,
+                    "active_secs": r.timing.active_secs(),
+                    "finished_at": r.timing.finished_at,
+                    "session_bytes": r.timing.session_bytes,
+                    "bytes_wifi": r.timing.bytes_wifi,
+                    "bytes_mobile": r.timing.bytes_mobile,
+                    "segments_mobile": if r.state == State::Downloading {
+                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
+                    } else {
+                        0
+                    },
+                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
+                })
+            })
+            .collect()
+    }
+
+    /// Flushes every sidecar and stops every task. Called from the engine's shutdown.
+    pub fn shutdown(self: &Arc<Self>) {
+        let ids: Vec<String> = self.inner.lock().records.keys().cloned().collect();
+        for id in ids {
+            let working = matches!(self.state_of(&id), Some(State::Downloading));
+            if working {
+                // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.
+                self.update(&id, |rec, live| {
+                    if let Some(t) = live.task.take() {
+                        t.abort();
+                    }
+                    write_record_sidecar(rec, live);
+                });
+            } else {
+                self.update(&id, |_, live| {
+                    if let Some(t) = live.task.take() {
+                        t.abort();
+                    }
+                });
+            }
+        }
+        self.save();
+    }
+}

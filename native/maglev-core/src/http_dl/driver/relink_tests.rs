@@ -1,0 +1,626 @@
+//! A new link for a paused download: the same file keeps its bytes and stays paused, another file or a server
+//! that can't continue changes nothing, Start over drops the old bytes, and `needs_link` is as it was.
+use super::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+const LEN: usize = 4000;
+
+/// Every ranged request the server saw: (path, Range header). Tests filter by their own path.
+static RANGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Paths that sent `If-Range` on a ranged request, so a test can see a plain `Range` was used.
+static IF_RANGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// What `/bare-bytes.bin` is filled with and how long `/bare-total.bin` is now: a test changes them to play a
+/// server whose file changes after the link was accepted.
+static BARE_FILL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(7);
+static BARE_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(LEN);
+
+/// `/same.bin`: the stored file (ETag "v1"), resumable. `/other.bin`: another file (other size and ETag).
+/// `/stuck.bin`: the stored file, but the server can't continue (no ranges). `/lm.bin`: a mirror that sends a
+/// weak ETag and the stored Last-Modified. `/lm-other.bin`: the same size with another Last-Modified and other
+/// bytes. `/mirror.bin`: another host's copy of the stored file (same bytes, another ETag); `/mirror-diff.bin`:
+/// the same size and another ETag with other bytes; `/mirror-bare.bin`: the same bytes with no ETag or date;
+/// `/mirror-stuck.bin`: another ETag and no ranges. `/split-mirror.bin` is `/mirror.bin` for the split test.
+/// The stored bytes are all 7; a file of other bytes is all 9.
+async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 2048];
+    loop {
+        let n = sock.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+    let range = text
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+        .map(|l| l.split_once(':').map(|x| x.1.trim().to_string()).unwrap_or_default());
+    if let Some(r) = &range {
+        RANGES.lock().unwrap().push((path.clone(), r.clone()));
+        if text.lines().any(|l| l.to_ascii_lowercase().starts_with("if-range:")) {
+            IF_RANGES.lock().unwrap().push(path.clone());
+        }
+    }
+    let (len, tag, ranges, fill) = match path.as_str() {
+        "/other.bin" => (LEN + 7, "ETag: \"v2\"", true, 7u8),
+        "/stuck.bin" => (LEN, "ETag: \"v1\"", false, 7),
+        "/lm.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT", true, 7),
+        "/lm-other.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Thu, 02 Jan 2025 00:00:00 GMT", true, 9),
+        "/mirror.bin" | "/split-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
+        "/mirror-diff.bin" => (LEN, "ETag: \"m2\"", true, 9),
+        "/mirror-bare.bin" => (LEN, "", true, 7),
+        "/bare-bytes.bin" => (LEN, "", true, BARE_FILL.load(std::sync::atomic::Ordering::SeqCst)),
+        "/bare-total.bin" => (BARE_LEN.load(std::sync::atomic::Ordering::SeqCst), "", true, 7),
+        "/mirror-stuck.bin" => (LEN, "ETag: \"m3\"", false, 7),
+        _ => (LEN, "ETag: \"v1\"", true, 7),
+    };
+    let tag_line = if tag.is_empty() { String::new() } else { format!("{tag}\r\n") };
+    // `bytes=S-E` or `bytes=S-`, as asked; a transfer from 0 sends no Range and gets the whole file.
+    let asked = range.as_deref().and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
+        let (a, b) = r.split_once('-')?;
+        let start: usize = a.parse().ok()?;
+        let end: usize = if b.is_empty() { len - 1 } else { b.parse::<usize>().ok()?.min(len - 1) };
+        Some((start, end))
+    });
+    let (head, n) = match asked {
+        Some((a, b)) if ranges && a <= b => (
+            format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{len}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n{tag_line}Connection: close\r\n\r\n", b - a + 1),
+            b - a + 1,
+        ),
+        _ => (
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\n{tag_line}Connection: close\r\n\r\n"),
+            len,
+        ),
+    };
+    sock.write_all(head.as_bytes()).await?;
+    let _ = sock.write_all(&vec![fill; n]).await;
+    sock.shutdown().await
+}
+
+async fn serve() -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((sock, _)) = listener.accept().await else { return };
+            tokio::spawn(async move {
+                let _ = answer(sock).await;
+            });
+        }
+    });
+    port
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("maglev-dl-relink-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A download of `/old.bin` with 1000 of its 4000 bytes on disk.
+fn put(d: &Arc<Downloads>, dir: &Path, port: u16, state: State) {
+    std::fs::write(part_path(dir, "a.bin"), vec![7u8; 1000]).unwrap();
+    let rec = DlRecord {
+        id: "dl_a".into(),
+        url: format!("http://127.0.0.1:{port}/old.bin"),
+        name: "a.bin".into(),
+        folder: dir.to_string_lossy().into_owned(),
+        state,
+        paused_tag: matches!(state, State::Paused(_)).then(|| "user".to_string()),
+        size: Some(LEN as u64),
+        validator: Some("\"v1\"".into()),
+        resumable: true,
+        held: 1000,
+        ..DlRecord::default()
+    };
+    let mut inner = d.inner.lock();
+    inner.live.insert("dl_a".into(), Live::default());
+    inner.records.insert("dl_a".into(), rec);
+}
+
+fn rec(d: &Arc<Downloads>) -> DlRecord {
+    d.inner.lock().records.get("dl_a").cloned().unwrap()
+}
+
+fn build(dir: &Path, blocked: &[&str]) -> Arc<Downloads> {
+    let tags = blocked.iter().map(|t| t.to_string()).collect();
+    Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, tags)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_download_takes_a_link_to_the_same_file_and_stays_paused_with_its_bytes() {
+    let (dir, port) = (tmp("same"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let opts = r#"{"headers":{"Cookie":"sid=1","Referer":"https://page.test/p"},"page_url":"https://page.test/p"}"#;
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), opts).await.unwrap();
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    assert!(r.url.ends_with("/same.bin"), "{}", r.url);
+    assert_eq!(r.held, 1000);
+    assert_eq!(r.validator.as_deref(), Some("\"v1\""));
+    assert_eq!(r.page_url.as_deref(), Some("https://page.test/p"));
+    assert!(r.needs_login, "a cookie is only in memory, so a restart asks for a link again");
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+    // The browser's headers go with the link.
+    let live_cookie = d.inner.lock().live.get("dl_a").and_then(|l| l.cookie.clone());
+    assert_eq!(live_cookie.as_deref(), Some("sid=1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_file_leaves_a_paused_download_as_it_was() {
+    let (dir, port) = (tmp("other"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    assert!(r.error.is_none());
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_cannot_continue_is_refused_like_another_file() {
+    let (dir, port) = (tmp("stuck"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/stuck.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, CANT_CONTINUE_MSG);
+    let r = rec(&d);
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn wait_for(d: &Arc<Downloads>, want: State) -> DlRecord {
+    let t0 = Instant::now();
+    loop {
+        let r = rec(d);
+        if r.state == want {
+            return r;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(30), "timed out in {:?}", r.state);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_under_a_rule_drops_the_old_file_and_probes_when_the_rule_clears() {
+    let (dir, port) = (tmp("restart"), serve().await);
+    // The battery rule holds it, so the start over ends paused for that rule and nothing is fetched yet.
+    let d = build(&dir, &["battery"]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::Battery));
+    assert_eq!(r.paused_tag.as_deref(), Some("battery"));
+    assert!(r.url.ends_with("/other.bin"));
+    assert_eq!(r.held, 0);
+    // The new file's facts, and no name: the transfer probes before it writes.
+    assert_eq!(r.size, Some((LEN + 7) as u64));
+    assert_eq!(r.validator.as_deref(), Some("\"v2\""));
+    assert!(r.resumable);
+    assert_eq!(r.name, "");
+    assert!(!part_path(&dir, "a.bin").exists());
+    // The rule clears: it probes, takes the new file's name, and downloads it whole.
+    d.set_blocked(&[]);
+    let r = wait_for(&d, State::Finished).await;
+    assert_eq!(r.name, "other.bin");
+    assert_eq!(std::fs::metadata(dir.join("other.bin")).unwrap().len(), (LEN + 7) as u64);
+    assert!(!dir.join("a.bin").exists(), "the new file must not take the old file's name");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_runs_the_new_file_under_its_own_name() {
+    let (dir, port) = (tmp("restart-run"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+    let r = wait_for(&d, State::Finished).await;
+    assert_eq!(r.name, "other.bin");
+    assert_eq!(std::fs::metadata(dir.join("other.bin")).unwrap().len(), (LEN + 7) as u64);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_keeps_a_name_the_user_typed() {
+    let (dir, port) = (tmp("restart-typed"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.inner.lock().records.get_mut("dl_a").unwrap().requested_name = Some("mine.bin".into());
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+    let r = wait_for(&d, State::Finished).await;
+    assert_eq!(r.name, "mine.bin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The race the one-lock commit closes: the download left its pause after the link was checked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_on_a_download_resumed_meanwhile_changes_nothing() {
+    let (dir, port) = (tmp("restart-race"), serve().await);
+    let d = build(&dir, &["battery"]);
+    put(&d, &dir, port, State::Queued);
+    let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/other.bin")).unwrap();
+    let opts = DownloadOptions::default();
+    let bind = NewLinkBind { clean: &url, final_url: url.as_str(), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
+    let info = ProbeInfo { size: Some((LEN + 7) as u64), validator: Some("\"v2\"".into()), resumable: true, probe_was_206: true };
+    let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), content_type: None };
+    let e = d.start_over("dl_a", &bind, &reply).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidState);
+    let r = rec(&d);
+    assert_eq!(r.state, State::Queued);
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    assert_eq!(r.name, "a.bin");
+    assert!(part_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_that_never_knew_its_size_or_etag_does_not_keep_its_bytes_on_a_new_link() {
+    let (dir, port) = (tmp("unknown"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| {
+        r.size = None;
+        r.validator = None;
+    });
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, CANT_CONTINUE_MSG);
+    assert!(rec(&d).url.ends_with("/old.bin"));
+    // A size alone is no proof by itself: another file of that size is a different file.
+    d.update("dl_a", |r, _| r.size = Some(LEN as u64));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-diff.bin"), "").await.unwrap_err();
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    assert!(rec(&d).url.ends_with("/old.bin"));
+    // With no bytes there is nothing to keep: it takes the link and the file's facts from it.
+    d.update("dl_a", |r, _| {
+        r.held = 0;
+        r.size = None;
+    });
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert!(r.url.ends_with("/other.bin"));
+    assert_eq!(r.size, Some((LEN + 7) as u64));
+    assert_eq!(r.validator.as_deref(), Some("\"v2\""));
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mirror_with_a_weak_etag_matches_on_last_modified() {
+    let (dir, port) = (tmp("lm"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.validator = Some("Wed, 01 Jan 2025 00:00:00 GMT".into()));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm-other.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert!(r.url.ends_with("/lm.bin"));
+    assert_eq!(r.held, 1000);
+    assert!(r.resumable);
+    assert!(r.parts_ok);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Range headers the server saw for one path.
+fn ranges_of(path: &str) -> Vec<String> {
+    RANGES.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, r)| r.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mirror_with_another_etag_and_the_same_bytes_keeps_its_progress() {
+    let (dir, port) = (tmp("mirror"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    assert!(r.url.ends_with("/mirror.bin"), "{}", r.url);
+    assert_eq!(r.held, 1000, "the bytes so far stay");
+    assert_eq!(r.validator.as_deref(), Some("\"m1\""));
+    assert!(r.resumable);
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+    // The resume record carries the new validator, so the transfer continues from the held bytes.
+    let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+    assert_eq!(sc.validator.as_deref(), Some("\"m1\""));
+    assert_eq!(sc.resume_offset(), 1000);
+    // 1000 bytes on disk: one slice of the 1000 bytes (plus the probe's own 0-0).
+    let asked = ranges_of("/mirror.bin");
+    assert!(asked.contains(&"bytes=0-999".to_string()), "{asked:?}");
+    assert!(asked.iter().all(|r| r == "bytes=0-0" || r == "bytes=0-999"), "{asked:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_size_with_other_bytes_is_a_different_file_and_asks() {
+    let (dir, port) = (tmp("mirror-diff"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-diff.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    assert_eq!(r.validator.as_deref(), Some("\"v1\""));
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+    assert!(!sidecar_path(&dir, "a.bin").exists(), "nothing is recorded for a link that was refused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_with_no_etag_keeps_its_bytes_when_the_new_link_has_the_same_ones() {
+    let (dir, port) = (tmp("bare-record"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.validator = None);
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert!(r.url.ends_with("/mirror.bin"));
+    assert_eq!(r.held, 1000);
+    assert_eq!(r.validator.as_deref(), Some("\"m1\""));
+    assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().resume_offset(), 1000);
+    // The same record against other bytes still asks.
+    let (dir2, port2) = (tmp("bare-record-diff"), serve().await);
+    let d2 = build(&dir2, &[]);
+    put(&d2, &dir2, port2, State::Paused(PauseReason::User));
+    d2.update("dl_a", |r, _| r.validator = None);
+    let e = d2.refresh_url("dl_a", &format!("http://127.0.0.1:{port2}/mirror-diff.bin"), "").await.unwrap_err();
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_with_no_etag_or_date_keeps_its_progress_when_the_bytes_match_and_resumes_with_a_plain_range() {
+    let (dir, port) = (tmp("bare"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-bare.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert_eq!(r.state, State::Paused(PauseReason::User));
+    assert!(r.url.ends_with("/mirror-bare.bin"));
+    assert_eq!(r.held, 1000);
+    assert_eq!(r.validator, None);
+    assert!(r.resumable, "the bytes vouch for the link, so it continues from them");
+    // The record on disk has no validator either, which is what lets a resume trust it.
+    let sc = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+    assert_eq!(sc.validator, None);
+    assert_eq!(sc.resume_offset(), 1000);
+    // Resume: the transfer continues from byte 1000 and finishes the same file.
+    d.resume("dl_a").unwrap();
+    wait_for(&d, State::Finished).await;
+    let bytes = std::fs::read(final_path(&dir, "a.bin")).unwrap();
+    assert_eq!(bytes.len(), LEN);
+    assert!(bytes.iter().all(|b| *b == 7));
+    let asked = ranges_of("/mirror-bare.bin");
+    assert!(asked.contains(&"bytes=1000-".to_string()), "{asked:?}");
+    assert!(!IF_RANGES.lock().unwrap().iter().any(|p| p == "/mirror-bare.bin"), "no validator, no If-Range");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_with_no_etag_whose_bytes_change_before_a_later_resume_asks_and_writes_nothing() {
+    let (dir, port) = (tmp("bare-bytes"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-bytes.bin"), "").await.unwrap();
+    assert_eq!(rec(&d).held, 1000);
+    // The server's file changes (same size) after the link was accepted.
+    BARE_FILL.store(9, std::sync::atomic::Ordering::SeqCst);
+    d.resume("dl_a").unwrap();
+    let r = wait_for(&d, State::Error(DlError::FileChanged)).await;
+    assert_eq!(r.held, 1000);
+    // The old bytes are as they were and nothing of the changed file is after them.
+    let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+    assert_eq!(part.len(), 1000);
+    assert!(part.iter().all(|b| *b == 7), "no mixed bytes");
+    assert!(!ranges_of("/bare-bytes.bin").contains(&"bytes=1000-".to_string()), "the file was never asked to continue");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_with_no_etag_whose_total_size_changes_before_a_later_resume_asks() {
+    let (dir, port) = (tmp("bare-total"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/bare-total.bin"), "").await.unwrap();
+    assert_eq!(rec(&d).held, 1000);
+    // The same first bytes, but the file is longer now.
+    BARE_LEN.store(LEN + 500, std::sync::atomic::Ordering::SeqCst);
+    d.resume("dl_a").unwrap();
+    wait_for(&d, State::Error(DlError::FileChanged)).await;
+    let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
+    assert_eq!(part.len(), 1000);
+    assert!(!ranges_of("/bare-total.bin").contains(&"bytes=1000-".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_cannot_serve_ranges_cannot_continue_and_is_not_compared() {
+    let (dir, port) = (tmp("mirror-stuck"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/mirror-stuck.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    assert_eq!(e.message, CANT_CONTINUE_MSG);
+    let r = rec(&d);
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_different_size_is_a_different_file_and_nothing_is_compared() {
+    let (dir, port) = (tmp("size"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+    assert_eq!(e.message, FILE_CHANGED_MSG);
+    assert!(ranges_of("/other.bin").iter().all(|r| r == "bytes=0-0"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_split_download_compares_only_the_bytes_that_are_written() {
+    let (dir, port) = (tmp("split"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    // Four parts of 1000 bytes: part 0 is done, part 1 has written nothing, part 2 has 500 bytes, part 3
+    // nothing. The unwritten stretches hold junk, which must never be compared.
+    let mut file = vec![1u8; LEN];
+    file[..1000].fill(7);
+    file[2000..2500].fill(7);
+    std::fs::write(part_path(&dir, "a.bin"), &file).unwrap();
+    let segs = vec![
+        Segment { start: 0, end: 999, pos: 1000 },
+        Segment { start: 1000, end: 1999, pos: 1000 },
+        Segment { start: 2000, end: 2999, pos: 2500 },
+        Segment { start: 3000, end: 3999, pos: 3000 },
+    ];
+    let mut sc = Sidecar::new("http://127.0.0.1/old.bin", "a.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    sc.segments = segs.clone();
+    sc.save(&sidecar_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |r, _| r.held = 1500);
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/split-mirror.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert!(r.url.ends_with("/split-mirror.bin"));
+    assert_eq!(r.held, 1500);
+    let asked = ranges_of("/split-mirror.bin");
+    let fetched: Vec<(u64, u64)> = asked
+        .iter()
+        .filter(|r| r.as_str() != "bytes=0-0")
+        .map(|r| {
+            let (a, b) = r.strip_prefix("bytes=").unwrap().split_once('-').unwrap();
+            (a.parse().unwrap(), b.parse::<u64>().unwrap() + 1)
+        })
+        .collect();
+    assert!(!fetched.is_empty());
+    for f in &fetched {
+        assert!(
+            f.1 <= 1000 || (f.0 >= 2000 && f.1 <= 2500),
+            "asked for {f:?}, which holds bytes that are not written yet"
+        );
+    }
+    // The split layout and the new validator are what a resume finds.
+    let side = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+    assert_eq!(side.validator.as_deref(), Some("\"m1\""));
+    assert_eq!(side.segments, segs);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bytes_that_changed_while_the_link_was_compared_refuse_the_swap() {
+    let (dir, port) = (tmp("moved"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let info = ProbeInfo { size: Some(LEN as u64), validator: Some("\"m1\"".into()), resumable: true, probe_was_206: true };
+    let plan = {
+        let g = d.inner.lock();
+        let (rec, live) = (g.records.get("dl_a").unwrap(), g.live.get("dl_a").unwrap());
+        OverlapPlan::take(rec, live, &info).unwrap()
+    };
+    assert!(plan.still_holds(&rec(&d)));
+    d.update("dl_a", |r, _| r.held = 1200);
+    assert!(!plan.still_holds(&rec(&d)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_the_user_allowed_stays_allowed_for_a_new_link_to_it() {
+    let (dir, port) = (tmp("lan"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| r.allow_lan = true);
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+    assert!(rec(&d).allow_lan, "the same host keeps the permission");
+    // Another host was never allowed: the permission does not travel there.
+    d.refresh_url("dl_a", &format!("http://localhost:{port}/same.bin"), "").await.unwrap();
+    assert!(!rec(&d).allow_lan);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_is_only_for_a_paused_download() {
+    let (dir, port) = (tmp("restart-nl"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidState);
+    assert_eq!(rec(&d).state, State::NeedsLink);
+    assert_eq!(rec(&d).held, 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn needs_link_works_as_before() {
+    // Another file: FILE_CHANGED, the bytes kept for Restart.
+    let (dir, port) = (tmp("nl-other"), serve().await);
+    let d = build(&dir, &["battery"]);
+    put(&d, &dir, port, State::NeedsLink);
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    let r = rec(&d);
+    assert_eq!(r.state, State::Error(DlError::FileChanged));
+    assert_eq!(r.held, 1000);
+    // The same file: back in the queue (the battery rule then holds it).
+    put(&d, &dir, port, State::NeedsLink);
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap();
+    let r = rec(&d);
+    assert!(matches!(r.state, State::Queued | State::Paused(_)), "{:?}", r.state);
+    assert!(r.url.ends_with("/same.bin"));
+    assert_eq!(r.held, 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_download_is_refused_untouched() {
+    let (dir, port) = (tmp("running"), serve().await);
+    let d = build(&dir, &[]);
+    for s in [State::Queued, State::Downloading, State::Finished, State::Error(DlError::Network)] {
+        put(&d, &dir, port, s);
+        let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidState);
+        assert!(rec(&d).url.ends_with("/old.bin"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_stream_does_not_take_a_new_link() {
+    let (dir, port) = (tmp("stream"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.inner.lock().records.get_mut("dl_a").unwrap().stream = Some(StreamRec {
+        kind: StreamKind::Hls,
+        variant_id: "v".into(),
+        audio_id: None,
+        segments_done: 1,
+        segments_total: 4,
+        chunks: 6,
+    });
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/same.bin"), "").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidState);
+    let _ = std::fs::remove_dir_all(&dir);
+}
