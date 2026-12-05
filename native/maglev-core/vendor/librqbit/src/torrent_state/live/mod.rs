@@ -242,7 +242,8 @@ pub struct TorrentStateLive {
 
     /// MAGLEV PATCH: the extra peers over mobile data, on top of `peer_semaphore` (see `maglev_mobile`).
     maglev_mobile_semaphore: Arc<Semaphore>,
-    /// MAGLEV PATCH: piece bytes received from peers on mobile data.
+    /// MAGLEV PATCH: bytes of pieces that a peer on mobile data completed and that passed their hash check. Counted
+    /// per verified piece, not per block, so blocks that are cancelled or fail the check never count.
     maglev_mobile_bytes: AtomicU64,
     /// MAGLEV PATCH: piece requests from peers on mobile data that were dropped instead of served.
     maglev_mobile_refused: AtomicU64,
@@ -2072,11 +2073,6 @@ impl PeerHandler {
         self.counters
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
-        if self.maglev_mobile {
-            self.state
-                .maglev_mobile_bytes
-                .fetch_add(piece.len() as u64, Ordering::Relaxed);
-        }
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
 
         let should_process = self
@@ -2108,6 +2104,7 @@ impl PeerHandler {
                 &piece,
                 &chunk_info,
                 piece.len() as u64,
+                self.maglev_mobile,
             )
             .await
     }
@@ -2118,6 +2115,8 @@ impl TorrentStateLive {
     /// or a web seed) sent; `received` of its bytes came over the network (a web seed does not
     /// ask for the zeros of padding files). Fails with [`crate::webseed::PieceHashFailed`] when
     /// the piece it completed failed the hash check (the piece is back in the queue then).
+    /// MAGLEV PATCH: `mobile` is true for a peer on mobile data; a piece it completes counts in
+    /// `maglev_mobile_bytes` once it passes the check.
     pub(crate) async fn process_received_chunk(
         &self,
         addr: PeerHandle,
@@ -2125,6 +2124,7 @@ impl TorrentStateLive {
         piece: &Piece<ByteBuf<'_>>,
         chunk_info: &ChunkInfo,
         received: u64,
+        mobile: bool,
     ) -> anyhow::Result<()> {
         // This one is used to calculate download speed.
         self.stats
@@ -2141,6 +2141,7 @@ impl TorrentStateLive {
             counters: &AtomicPeerCounters,
             piece: &Piece<ByteBuf<'_>>,
             chunk_info: &ChunkInfo,
+            mobile: bool,
         ) -> anyhow::Result<()> {
             let index = piece.index;
 
@@ -2262,6 +2263,9 @@ impl TorrentStateLive {
                         .stats
                         .have_bytes
                         .fetch_add(piece_len, Ordering::Relaxed);
+                    if mobile {
+                        state.maglev_mobile_bytes.fetch_add(piece_len, Ordering::Relaxed);
+                    }
                     #[allow(clippy::cast_possible_truncation)]
                     state.stats.total_piece_download_ms.fetch_add(
                         full_piece_download_time.as_millis() as u64,
@@ -2299,7 +2303,7 @@ impl TorrentStateLive {
         self.shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                write_to_disk(self, addr, counters, piece, chunk_info)
+                write_to_disk(self, addr, counters, piece, chunk_info, mobile)
             })
             .await
             .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;
