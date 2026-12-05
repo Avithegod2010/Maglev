@@ -31,7 +31,9 @@ export default function BrowserConfiguredSites() {
       <Card>
         <FocusAnchor anchorKey={rowKey(siteSheetCopy.redirectToggle)}>
           <FocusAnchor anchorKey={rowKey(copy.popups)}>
-            <ListRow icon="plus" title={copy.add} onPress={() => setAddOpen(true)} />
+            <FocusAnchor anchorKey={rowKey(copy.addDestination)}>
+              <ListRow icon="plus" title={copy.add} onPress={() => setAddOpen(true)} />
+            </FocusAnchor>
           </FocusAnchor>
         </FocusAnchor>
       </Card>

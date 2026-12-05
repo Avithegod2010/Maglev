@@ -20,6 +20,7 @@ export interface SiteSettingsSheetProps {
   tabId: string;
   blockedRedirects: readonly BlockedRedirect[];
   onOpenRedirect: (attempt: BlockedRedirect) => void;
+  onAllowRedirect?: (attempt: BlockedRedirect) => void;
   /** The global ad blocker is on. When it is off the Ads section is hidden, as the menu did before. */
   adBlockOn: boolean;
   /** This site is in Allowed sites ("Blocking on this site" is off). The toggle shows the inverse. */
@@ -47,6 +48,7 @@ export function SiteSettingsSheet({
   tabId,
   blockedRedirects,
   onOpenRedirect,
+  onAllowRedirect,
   adBlockOn,
   adsAllowed,
   adsBlockedCount,
@@ -81,7 +83,7 @@ export function SiteSettingsSheet({
       </View>
 
       {visible && blockedRedirects.length > 0 ? (
-        <BlockedRedirectChoices key={tabId} attempts={blockedRedirects} onOpen={onOpenRedirect} />
+        <BlockedRedirectChoices key={tabId} attempts={blockedRedirects} onOpen={onOpenRedirect} onAllow={onAllowRedirect} />
       ) : null}
 
       {adBlockOn ? (

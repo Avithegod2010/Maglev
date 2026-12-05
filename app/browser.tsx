@@ -64,6 +64,7 @@ import { activeTab, backTarget, getTab, isBlank, liveTabs, switcherOrder } from 
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
+import { redirectPair } from '../utils/browser/redirects';
 import {
   getPopups,
   getTabData,
@@ -1101,13 +1102,18 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const currentRedirects = data.crashed || data.refused ? [] : (data.blockedRedirects ?? []).filter((attempt) =>
     prefs.redirectBlockHosts.includes(redirectSiteKey(attempt.sourceUrl)));
   const hasBlockedRedirect = currentRedirects.length > 0;
-  const openRedirectOnce = (attempt: BlockedRedirect) => {
+  const openRedirect = (attempt: BlockedRedirect, save = false) => {
     const current = getData(activeId);
     if (activeIdRef.current !== activeId || current.crashed || current.refused ||
         !attempt.canOpenOnce || !hostOf(attempt.url) || !current.blockedRedirects?.includes(attempt) ||
         !getBrowserPrefs().redirectBlockHosts.includes(redirectSiteKey(attempt.sourceUrl))) return;
     const nativeView = view(activeId);
     if (!nativeView) return;
+    if (save) {
+      const pair = redirectPair(attempt.sourceUrl, attempt.url);
+      if (!pair || getBrowserPrefs().privateBrowsing) return;
+      updateBrowserPrefs((p) => ({ redirectAllowPairs: [...p.redirectAllowPairs, pair] }));
+    }
     patch(activeId, (d) => { d.blockedRedirects = undefined; });
     setSiteOpen(false);
     void nativeView.followRedirect(attempt.url).catch(() => {});
@@ -1405,6 +1411,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
                     redirectBlockHosts={prefs.redirectBlockHosts}
+                    redirectAllowPairs={prefs.redirectAllowPairs}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
@@ -1711,7 +1718,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         secure={page?.url ? !!page.secure : undefined}
         tabId={activeId}
         blockedRedirects={currentRedirects}
-        onOpenRedirect={openRedirectOnce}
+        onOpenRedirect={openRedirect}
+        onAllowRedirect={prefs.privateBrowsing ? undefined : (attempt) => openRedirect(attempt, true)}
         adBlockOn={prefs.adBlock}
         adsAllowed={allowedHere}
         adsBlockedCount={blocked}
