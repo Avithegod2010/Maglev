@@ -105,11 +105,23 @@ export default function AddLinksScreen() {
   const [links, setLinks] = useState<FoundLink[] | null>(null);
   // Why the list is empty, when the reason isn't "no links in it" (a shared list that is gone or too big).
   const [emptyWhy, setEmptyWhy] = useState<string | null>(null);
-  const taken = useRef(false);
+  // The list last taken, by its one-time id. A second share while this screen is open arrives as new params on the
+  // same screen; it must replace the list (and be read, so its file is not left behind), not be ignored.
+  const taken = useRef<string | null>(null);
   useEffect(() => {
-    if (taken.current) return;
-    taken.current = true;
     const file = typeof params.file === 'string' ? params.file : '';
+    const token = `${file}|${typeof params.batch === 'string' ? params.batch : ''}`;
+    if (taken.current === token) return;
+    const first = taken.current === null;
+    taken.current = token;
+    if (!first) {
+      setLinks(null);
+      setEmptyWhy(null);
+      setTicked(null);
+      setFilter('all');
+      setAddError(null);
+      setAddStopped(false);
+    }
     if (!file) {
       setLinks(takeLinkBatch(typeof params.batch === 'string' ? params.batch : '') ?? []);
       return;
@@ -117,6 +129,8 @@ export default function AddLinksScreen() {
     // A share leaves its text in a file under a one-time id; the native side reads it once and deletes it.
     void (async () => {
       const res = isSafeShareId(file) ? await maglevEngine.linkShareTake(file) : null;
+      // A newer share arrived while this one was read: the newer list wins.
+      if (taken.current !== token) return;
       if (!res || !res.ok) {
         setEmptyWhy(C.shareGone);
         setLinks([]);

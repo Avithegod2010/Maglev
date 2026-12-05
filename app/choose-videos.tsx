@@ -605,7 +605,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           return (
             <View style={styles.resultRow}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed && item.code === 'NOT_A_FILE' ? BC.notAFile : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
+              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed && (item.code === 'NOT_A_FILE' || item.code === 'NOT_A_FILE_NO_VIDEO') ? BC.notAFile : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
             </View>
           );
         }}

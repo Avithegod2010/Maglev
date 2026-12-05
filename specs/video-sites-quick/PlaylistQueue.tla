@@ -264,11 +264,12 @@ NextEntry(e) ==
   /\ UNCHANGED <<picker, picked, queue, preexisting, removing, hangs, tx, adds, frozen, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
 
-\* Wi-Fi only, no Wi-Fi, an entry still to read: the queue waits, not busy, so
+\* Wi-Fi only, no Wi-Fi, an entry still to read (or one cut off at "adding",
+\* which is read again when its add isn't found): the queue waits, not busy, so
 \* the service can stop. Stop adding and Undo still work.
 QueueWaitsNetwork ==
   /\ alive /\ queue = "running" /\ current = "none" /\ checked /\ wifi = "off"
-  /\ \E e \in Entries : result[e] = "waiting"
+  /\ \E e \in Entries : result[e] \in {"waiting", "adding"}
   /\ queue' = "waitingNetwork"
   /\ checked' = FALSE
   /\ UNCHANGED <<picker, picked, result, preexisting, current, readProc, removing, hangs, tx, adds, frozen,
@@ -291,7 +292,7 @@ NetworkKick ==
 \* design never looks: it calls the add again, which is safe for a torrent
 \* only.
 ResumeAdding(e) ==
-  /\ alive /\ queue = "running" /\ current = "none" /\ checked
+  /\ alive /\ queue = "running" /\ current = "none" /\ checked /\ wifi = "on"
   /\ result[e] = "adding"
   /\ checked' = FALSE
   /\ IF Kind(e) = "torrent"

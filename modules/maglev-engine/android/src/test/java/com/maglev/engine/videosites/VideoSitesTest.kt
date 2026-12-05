@@ -268,8 +268,11 @@ class VideoSitesTest {
         assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
         assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
         assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
-        assertTrue(BatchRules.sameLink("https://a.test/f.zip", "https://A.test/f.zip"))
-        assertFalse(BatchRules.sameLink("https://a.test/f.zip", "https://a.test/f.zip?id=2"))
+        // Undo deletes a torrent's files only when the engine found none of them on disk at the add.
+        assertTrue(BatchRules.torrentFilesOurs(mapOf("files_were_there" to false)))
+        assertFalse(BatchRules.torrentFilesOurs(mapOf("files_were_there" to true)))
+        assertFalse(BatchRules.torrentFilesOurs(mapOf("id" to "abc")))
+        assertFalse(BatchRules.torrentFilesOurs(null))
         assertEquals(1080, BatchRules.heightOf("1080p"))
         assertEquals(null, BatchRules.heightOf("audio"))
         assertEquals("timeout", BatchRules.resultFor("METADATA_TIMEOUT"))

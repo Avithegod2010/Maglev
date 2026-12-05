@@ -43,9 +43,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The same queue also runs "Add multiple links" (a batch: `batch: true`, each entry has a `kind`). The runner takes every
  * entry that is not a video page first (a magnet or a file link is quick), then the video pages, one entry at a time. Before
- * an entry is marked `adding` it is looked up in Transfers: found means `duplicate` and `preexisting`, and the batch never
- * removes it. After that check, whatever is found at `adding` after a restart is this batch's own add. Undo ([undo]) stops the
- * batch and removes what it added.
+ * a torrent or a video page is marked `adding` it is looked up in Transfers; a file link is left to the engine's refusal of
+ * the same link. Either way a copy ends `duplicate` and `preexisting`, and the batch never removes it. A restart finds an
+ * entry at `adding` by its hash, page link or the mark on its download, so a match is this batch's own add. Undo ([undo])
+ * stops the batch and removes what it added; a torrent's files go with it only when none was on disk before the add.
  */
 object PlaylistQueue {
     private const val TAG = "MaglevQueue"
@@ -69,6 +70,8 @@ object PlaylistQueue {
 
     private val FINAL = setOf("added", "duplicate", "failed", "timeout", "no_space", "stopped", "listStopped", "removed")
     private val IN_FLIGHT = setOf("waiting", "reading", "adding")
+    /** Entry results the Wi-Fi only check applies to before the runner takes the entry. */
+    private val NETWORK_WAITS = setOf("waiting", "adding")
 
     /** Every step of a batch entry has a limit, so one stuck host can't hold the rest. */
     private const val PROBE_MS = 30_000L
@@ -576,7 +579,8 @@ object PlaylistQueue {
                 continue
             }
             // Probes and reads use data: with Wi-Fi only on and no Wi-Fi the batch waits, and is not busy while it does.
-            if (batch && e.optString("result") == "waiting" && BatchRules.needsNetwork(e.optString("kind"), e.optString("url")) && EngineHost.wifiOnlyBlocked()) {
+            // An entry cut off at `adding` waits too: when its add isn't found it is probed or read again.
+            if (batch && e.optString("result") in NETWORK_WAITS && BatchRules.needsNetwork(e.optString("kind"), e.optString("url")) && EngineHost.wifiOnlyBlocked()) {
                 waitForNetwork(c, qid)
                 continue
             }
@@ -760,7 +764,7 @@ object PlaylistQueue {
         }
         val size = (probe["size"] as? Number)?.toLong()
         if (size != null && QuickShareAdd.lowSpace(size) != null) { storageFull(c, qid); return }
-        if (!claimLink(c, qid, eid, url, e)) return
+        if (!claimLink(c, qid, eid)) return
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
         (probe["name"] as? String)?.takeIf { it.isNotBlank() }?.let { opts["name"] = it }
         folderOf(q)?.let { opts["folder"] = it }
@@ -791,7 +795,7 @@ object PlaylistQueue {
             update(c, qid, eid) { _, y -> y.put("result", "failed").put("code", "SITE_NO_FORMAT") }
             return
         }
-        if (!claimLink(c, qid, eid, e.getString("url"), e)) return
+        if (!claimLink(c, qid, eid)) return
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
         folderOf(q)?.let { opts["folder"] = it }
         // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream.
@@ -810,11 +814,11 @@ object PlaylistQueue {
     }
 
     /**
-     * The check before a file or stream is added and the `adding` write, in one step under the lock. Only a link the list shows
-     * whole can be compared; any other is left to the engine's own refusal of a copy.
+     * The `adding` write before a file or stream is added. The list's saved link drops the query, so it can't tell
+     * `/download` from `/download?id=1`; a copy is left to the engine, which refuses the same link whole (DUPLICATE, written
+     * as `duplicate` and `preexisting`) or answers with the download it refreshed (also `preexisting`).
      */
-    private fun claimLink(c: Context, qid: String, eid: String, url: String, e: JSONObject): Boolean =
-        claim(c, qid, eid, { snap -> Json.list(snap["downloads"]).any { BatchRules.sameLink(it["url_display"] as? String, url) } })
+    private fun claimLink(c: Context, qid: String, eid: String): Boolean = claim(c, qid, eid, { false })
 
     /** After a restart at `adding`: the download carrying this entry's mark is ours (a same link added elsewhere has none). True when found. */
     private fun adoptByMark(c: Context, qid: String, eid: String): Boolean {
@@ -962,8 +966,11 @@ object PlaylistQueue {
             // The torrent with only what it fetched, or the download with its partial file.
             // A busy engine gets a few short tries before the batch waits for the next start.
             var removed = false
+            // A torrent added over files already on disk reuses them: its files go only when none was there before the add.
+            val torrent = e.optString("kind") == "torrent"
+            val withFiles = !torrent || BatchRules.torrentFilesOurs(Json.list(snapshot()["torrents"]).firstOrNull { (it["id"] as? String)?.lowercase() == target.lowercase() })
             for (attempt in 0 until 3) {
-                val res = if (e.optString("kind") == "torrent") EngineHost.deleteTorrent(target, true) else EngineHost.removeDownload(target, true)
+                val res = if (torrent) EngineHost.deleteTorrent(target, withFiles) else EngineHost.removeDownload(target, true)
                 if (res["ok"] == true || res["code"] == "NOT_FOUND") { removed = true; break }
                 Thread.sleep(1_000)
             }
@@ -1096,24 +1103,10 @@ internal object BatchRules {
         ShareClassify.classify(source, null).takeIf { it.kind == ShareKind.MAGNET }?.infoHash
 
     /**
-     * True when [display], the saved link the native list shows (scheme, host, port and path only), is [url]. Only a link
-     * with no query, fragment or login can be compared whole; any other is left to the engine's own refusal of a copy.
+     * True when a batch's Undo may delete torrent [row]'s files with it: the engine found none of them on disk when it was
+     * added. Unknown (no row, a magnet still reading its metadata) keeps them: nothing you had before is ever deleted.
      */
-    fun sameLink(display: String?, url: String): Boolean {
-        if (display.isNullOrEmpty()) return false
-        val u = url.trim()
-        val rest = u.substringAfter("://", "")
-        if (rest.isEmpty() || u.contains('?') || u.contains('#') || rest.substringBefore('/').contains('@')) return false
-        fun norm(s: String): String {
-            val at = s.indexOf("://")
-            if (at < 0) return s
-            val slash = s.indexOf('/', at + 3)
-            val head = (if (slash < 0) s else s.substring(0, slash)).lowercase()
-            val path = if (slash < 0) "/" else s.substring(slash)
-            return head + path
-        }
-        return norm(display) == norm(u)
-    }
+    fun torrentFilesOurs(row: Map<String, Any?>?): Boolean = row?.get("files_were_there") == false
 
     /** The picture height a batch quality asks for; null for best and audio. */
     fun heightOf(quality: String): Int? = quality.removeSuffix("p").toIntOrNull()
