@@ -159,6 +159,9 @@ export function preferredFoundFileName(args: {
     // A bare name (a signed link has none of its own): the page's own name for it, else the type's extension.
     const item = (args.itemName ?? '').trim();
     if (item && item !== rawName && splitExtension(item).ext && !isPlaceholderFileName(item)) return item;
+    // Servers send text/plain for files they don't know; a bare name keeps no extension then, so the engine reads the
+    // finished file's first bytes for the real type instead.
+    if (/^\s*text\//i.test(args.mime ?? '')) return rawName;
     return `${rawName}${mimeExt(args.mime)}`;
   }
   let title = usablePageTitle(args.pageTitle, args.pageUrl);

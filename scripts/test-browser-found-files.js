@@ -208,6 +208,8 @@ async function main() {
       && found({ probeName: 'a8f3k2', mime: 'image/avif' }) === 'a8f3k2.avif'
       && found({ probeName: 'video.mp4', mime: 'video/webm' }) === 'video.mp4'
       && found({ probeName: 'video', mime: 'application/octet-stream' }) === 'video'
+      && found({ probeName: 'clip', mime: 'text/plain' }) === 'clip'
+      && found({ probeName: 'clip', mime: 'Text/CSV; charset=utf-8' }) === 'clip'
       && found({ probeName: 'video', itemName: 'clip.mp4' }) === 'clip.mp4',
   );
   check(
