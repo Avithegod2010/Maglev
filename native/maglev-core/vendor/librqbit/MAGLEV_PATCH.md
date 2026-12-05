@@ -424,3 +424,10 @@ checks that no data arrives at any point in at least 15 s, kept open until the r
 Running these tests: this crate is not a workspace member, so `cargo test -p librqbit` refuses to run. Add
 `[workspace] members = [".", "vendor/librqbit"]` to `native/maglev-core/Cargo.toml` locally, run
 `cargo test -p librqbit --lib -- mse maglev_encryption`, then restore `Cargo.toml` and `Cargo.lock`. CI does not run them.
+
+## Web seed client
+
+`src/session.rs` (`SessionOptions::web_seed_client`, `Session::web_seed_client`) and `src/webseed/worker.rs` (`Worker::new`):
+the web seed workers use the embedder's HTTP client when one is set, and the session's own otherwise. Maglev sets one
+that is https only, resolves names to public addresses only and refuses local redirect targets, because a seed URL is
+chosen by whoever made the .torrent or the magnet link.

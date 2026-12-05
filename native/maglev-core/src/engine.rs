@@ -640,8 +640,21 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, ipv6
         }
     });
 
+    // Web seed URLs come from torrent files and magnet links, so their requests use a client that refuses local
+    // addresses at the resolver and on redirects. If it can't be built, web seeds are off rather than unguarded.
+    let (web_seed_client, disable_web_seeds) =
+        match add::public_https_client(cfg.proxy_url.as_deref(), None) {
+            Ok(c) => (Some(c), false),
+            Err(e) => {
+                warn!("web seed client unavailable, web seeds off: {e}");
+                (None, true)
+            }
+        };
+
     SessionOptions {
         dht,
+        web_seed_client,
+        disable_web_seeds,
         fastresume: true,
         persistence: Some(SessionPersistenceConfig::Json {
             folder: Some(session_dir.to_path_buf()),

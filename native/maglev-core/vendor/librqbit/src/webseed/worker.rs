@@ -200,7 +200,9 @@ struct Worker<'a> {
 
 impl<'a> Worker<'a> {
     fn new(state: &'a TorrentStateLive, seed: &'a WebSeed) -> Option<Self> {
-        let client = state.shared.session.upgrade()?.reqwest_client.clone();
+        let session = state.shared.session.upgrade()?;
+        // MAGLEV PATCH: the embedder's guarded client when it set one.
+        let client = session.web_seed_client.clone().unwrap_or_else(|| session.reqwest_client.clone());
         let urls = file_urls(seed.url(), state.info(), state.file_infos());
         let piece_length = u64::from(state.lengths().default_piece_length()).max(1);
         Some(Self {

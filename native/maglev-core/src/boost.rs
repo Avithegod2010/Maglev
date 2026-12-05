@@ -259,22 +259,7 @@ fn public(ip: IpAddr) -> bool {
 }
 
 pub(crate) fn public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast()
-                || v.is_multicast() || o[0] == 0 || o[0] == 100 && (o[1] & 0xC0) == 64)
-        }
-        IpAddr::V6(v) => {
-            // `::ffff:a.b.c.d` connects to the IPv4 address inside it, so it gets the IPv4 checks.
-            if let Some(v4) = v.to_ipv4_mapped() {
-                return public_ip(IpAddr::V4(v4));
-            }
-            let seg = v.segments()[0];
-            !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (seg & 0xfe00) == 0xfc00
-                || (seg & 0xffc0) == 0xfe80)
-        }
-    }
+    !crate::http_dl::rules::is_non_public_ip(ip)
 }
 
 fn refused(msg: &str) -> io::Error {
@@ -948,6 +933,7 @@ mod tests {
             "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "0.1.2.3",
             "255.255.255.255", "224.0.0.1", "::1", "::", "fc00::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1",
             "::ffff:192.168.1.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:0.0.0.0",
+            "192.0.0.1", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "240.0.0.1", "2001:db8::1",
         ] {
             assert!(!public_ip(a.parse().unwrap()), "{a} must be refused");
         }

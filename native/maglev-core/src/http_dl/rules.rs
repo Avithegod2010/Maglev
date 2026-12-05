@@ -629,6 +629,51 @@ pub fn is_local_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Everything `is_local_ip` refuses plus the reserved and documentation ranges that no public server answers
+/// from: 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24 and 240.0.0.0/4, and for IPv6
+/// the documentation range, the discard prefix, the local-use NAT64 prefix, and 6to4 or NAT64 forms that carry one
+/// of those IPv4 addresses. Used where a server is picked from a name nobody typed (web seeds, `xs` links, the
+/// mobile-data relay), so a hostile answer can't steer a connection onto the phone or the home network.
+/// Not used for downloads the user typed: a VPN that hands out 198.18.x.x answers would break those.
+pub fn is_non_public_ip(ip: IpAddr) -> bool {
+    if is_local_ip(ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(a) => v4_is_reserved(a),
+        IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return v4_is_reserved(v4);
+            }
+            let s = a.segments();
+            // NAT64 well-known prefix: the IPv4 address in the last 32 bits is judged as an IPv4 address.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6].iter().all(|x| *x == 0) {
+                let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            // 6to4 (2002::/16) carries an IPv4 address in bits 16 to 47.
+            if s[0] == 0x2002 {
+                let v4 = Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                if is_non_public_ip(IpAddr::V4(v4)) {
+                    return true;
+                }
+            }
+            (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 1)
+        }
+    }
+}
+
+fn v4_is_reserved(a: Ipv4Addr) -> bool {
+    let o = a.octets();
+    o[0] >= 240
+        || (o[0] == 192 && o[1] == 0 && (o[2] == 0 || o[2] == 2))
+        || (o[0] == 198 && (o[1] & 0xfe) == 18)
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+}
+
 /// A name the user could type for a device at home: `localhost`, `*.local`, `*.localhost`, `*.lan`,
 /// `*.home.arpa`, `*.localdomain` or a single word such as `nas`. These may resolve to a local address.
 pub fn looks_like_lan_name(host: &str) -> bool {
@@ -1224,6 +1269,20 @@ mod tests {
             "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "64:ff9b::7f00:1",
         ] {
             assert!(is_local_ip(ip(a)), "{a}");
+        }
+    }
+
+    #[test]
+    fn reserved_ranges_are_not_public_for_servers_nobody_typed() {
+        for a in [
+            "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.9", "240.0.0.1",
+            "10.0.0.1", "::ffff:192.0.2.1", "::ffff:198.18.0.1", "2001:db8::1", "100::1", "64:ff9b:1::1",
+            "64:ff9b::c000:201", "2002:c000:201::1", "2002:7f00:1::1", "fd00::1", "fe80::1",
+        ] {
+            assert!(is_non_public_ip(ip(a)), "{a}");
+        }
+        for a in ["8.8.8.8", "198.20.0.1", "198.51.101.1", "192.0.3.1", "2606:4700::1111", "2002:808:808::1", "::ffff:8.8.8.8"] {
+            assert!(!is_non_public_ip(ip(a)), "{a}");
         }
     }
 
