@@ -239,11 +239,13 @@ Android 16, a PR build (`com.maglev.pr`), Chrome as default browser unless a ste
 18. Open with Maglev, from a chat app, `https://example.com/view?f=a.torrent` and `https://example.com/go?u=magnet:?xt=urn:btih:…`: both open as pages, with a debrid service connected and set as default.
 19. Force-stop Maglev, then open a page with Maglev (cold start): it opens in the browser. Open a second link while a file card is showing: the card is replaced by the new link's result.
 
-## Open questions
+## Owner answers
 
-1. **C or B?** C adds a setting; B ties the switch to the Browser tab. Recommended: C.
-2. **A video page (L3): card or browser?** Recommended: card, with Open in Maglev's browser. If Maglev as default browser should feel like a plain browser, L3 could open the browser instead and rely on Find videos.
-3. **A "Make Maglev your default browser" button** (`createRequestRoleIntent(ROLE_BROWSER)`)? Not in this design. It would make sense once the browser is ready to be someone's main browser.
+Answered by the owner on 2026-12-05.
+
+1. **C:** its own switch, on by default, not tied to the Browser tab.
+2. **A video page opens the card**, with an "Open in Maglev's browser" button.
+3. **No "Make Maglev your default browser" button** in this design.
 
 ## Sources
 
