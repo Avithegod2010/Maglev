@@ -31,6 +31,8 @@ class MaglevTorrentService : Service() {
         const val ACTION_PAUSE_ALL = "com.maglev.engine.action.PAUSE_ALL"
         const val ACTION_RESUME_ALL = "com.maglev.engine.action.RESUME_ALL"
         const val ACTION_SHUTDOWN = "com.maglev.engine.action.SHUTDOWN"
+        /** The notification's Stop boost: Boost pauses for the downloads running now. */
+        const val ACTION_STOP_BOOST = "com.maglev.engine.action.STOP_BOOST"
         /** Alarm or notification tap: the schedule allows transfers again. */
         const val ACTION_SCHEDULE_RESUME = "com.maglev.engine.action.SCHEDULE_RESUME"
         /** Worker or notification tap: add queued feed matches. */
@@ -136,6 +138,8 @@ class MaglevTorrentService : Service() {
             ACTION_NOTICE_PAUSE, ACTION_NOTICE_RESUME, ACTION_NOTICE_CANCEL ->
                 parseNotice(intent.data)?.let { (verb, key) -> EngineHost.noticeAction(verb, key) }
             ACTION_SHUTDOWN -> EngineHost.shutdownFromNotification()
+            // Native calls: never on the main thread.
+            ACTION_STOP_BOOST -> Thread({ EngineHost.boostStop() }, "maglev-boost-stop").start()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()
             ACTION_DRAIN_FEED_ADDS -> EngineHost.drainFeedAdds()
             ACTION_STOP_QUEUE -> intent.getStringExtra(EXTRA_QUEUE_ID)?.let { id ->

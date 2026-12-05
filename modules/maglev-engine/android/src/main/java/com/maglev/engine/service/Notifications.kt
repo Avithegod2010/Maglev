@@ -46,6 +46,10 @@ data class TransferSummary(
     val scheduleResumeAt: String? = null,
     /** A player was fed stream bytes in the last 60 s. Counts as real work. */
     val streaming: Boolean = false,
+    /** Boost's line for the notification's header, or null. */
+    val boostText: String? = null,
+    /** Boost is running or waiting for mobile data, so Stop boost is offered. */
+    val boostStoppable: Boolean = false,
 ) {
     val active: Int get() = downloading + seeding
 
@@ -167,6 +171,7 @@ object Notifications {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(context, n.publicTitle, n.publicText))
             .setContentIntent(tapIntent(context, n))
+        n.boostText?.let { b.setSubText(it) }
         val segmented = n.showBar && Build.VERSION.SDK_INT >= API_PROGRESS_STYLE
         if (segmented) {
             val style = NotificationCompat.ProgressStyle()
@@ -198,6 +203,10 @@ object Notifications {
         // that lives in Settings, because this notification is the foreground service's and a stray tap must not stop it.
         if (n.pauseAll) b.addAction(0, DownloadNoticeText.PAUSE_ALL, serviceAction(context, MaglevTorrentService.ACTION_PAUSE_ALL, 1))
         if (n.resumeAll) b.addAction(0, DownloadNoticeText.RESUME_ALL, serviceAction(context, MaglevTorrentService.ACTION_RESUME_ALL, 2))
+        // At most three actions: Stop boost only fits when Pause all and Resume all are not both showing.
+        if (n.boostStoppable && !(n.pauseAll && n.resumeAll)) {
+            b.addAction(0, DownloadNoticeText.STOP_BOOST, serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
+        }
         b.addAction(0, n.openLabel, contentIntent(context))
         return b.build()
     }

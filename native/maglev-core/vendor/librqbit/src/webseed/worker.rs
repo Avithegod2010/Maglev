@@ -733,6 +733,7 @@ impl Feeder<'_> {
                 &piece,
                 chunk,
                 u64::from(received),
+                false,
             )
             .await
         {

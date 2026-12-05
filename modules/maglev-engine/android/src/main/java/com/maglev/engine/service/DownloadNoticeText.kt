@@ -18,6 +18,7 @@ object DownloadNoticeText {
     const val OPEN = "Open"
     const val PAUSE_ALL = "Pause all"
     const val RESUME_ALL = "Resume all"
+    const val STOP_BOOST = "Stop boost"
     const val UNLOCK_TO_SEE_MORE = "Unlock to see more"
     const val EACH_HAS_OWN = "Each has its own notification"
 

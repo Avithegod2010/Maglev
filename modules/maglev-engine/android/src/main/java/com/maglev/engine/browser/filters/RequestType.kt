@@ -2,10 +2,11 @@ package com.maglev.engine.browser.filters
 
 /**
  * WebView doesn't say what kind of request `shouldInterceptRequest` sees, and filter rules can be limited to one kind
- * (`$script`, `$image`, `$subdocument`...). This guesses it the way the design page sets out: the main frame is the
- * page; then the first type in `Accept` (stylesheets and images send telling values); then the path's extension
- * (scripts, fonts and XHR send `*` / `*`); else `other`. Rules with no type still match `other`, so a wrong guess
- * mostly under-blocks.
+ * (`$script`, `$image`, `$media`, `$xmlhttprequest`...). This guesses it: the main frame is the page; then
+ * `Sec-Fetch-Dest` when WebView passes it; then `X-Requested-With` and the first type in `Accept` (stylesheets, images,
+ * media and JSON requests send telling values); then the path's extension (scripts, fonts and XHR send `*` / `*`); then
+ * a `Range` header (a player reading a video); else `other`. Where it can't tell, it names two types and the caller
+ * blocks only when both block ([candidates]), so a wrong guess under-blocks rather than breaking a player.
  *
  * A frame is told apart from a `fetch()` that asks for HTML by [isFrame]. Getting it wrong either way breaks pages:
  * `$subdocument` rules are meant for frames, and exceptions are too. An ad player's own frame that a list allows with
@@ -18,24 +19,64 @@ object RequestType {
     private val scripts = setOf("js", "mjs", "cjs")
     private val images = setOf("png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp")
     private val fonts = setOf("woff", "woff2", "ttf", "otf", "eot")
-    private val media = setOf("mp4", "webm", "m4s", "m4a", "mp3", "ogg", "oga", "ogv", "wav", "aac", "flac", "opus")
+    private val media = setOf("mp4", "webm", "m4s", "m4a", "m4v", "mp3", "ogg", "oga", "ogv", "wav", "aac", "flac", "opus")
 
-    fun guess(isMainFrame: Boolean, headers: Map<String, String>?, url: String): String {
-        if (isMainFrame) return "document"
+    // Playlists, manifests and stream segments. Like media files, a player fetches them with XHR (hls.js, dash.js,
+    // video.js feed the bytes to the <video> element) or hands them to the <video> element itself, and lists write player
+    // fixes for either type (`@@||host^*.m4s$xhr`, `@@||host^$media,domain=...`), so both are tried.
+    private val streams = setOf("m3u8", "m3u", "mpd", "ts", "m2ts", "cmfv", "cmfa", "key")
+
+    private val PLAYER = listOf("media", "xmlhttprequest")
+    private val FETCH = listOf("xmlhttprequest", "other")
+
+    /** The most likely type. The first of [candidates]. */
+    fun guess(isMainFrame: Boolean, headers: Map<String, String>?, url: String): String =
+        candidates(isMainFrame, headers, url).first()
+
+    /**
+     * The types the request may be, most likely first. One type when the headers or the extension say for sure; two when
+     * it is a guess between them. A caller blocks when a candidate blocks and none has an exception overriding it. Player fixes in the lists are typed
+     * exceptions (`@@||cdn^$media,xmlhttprequest,domain=...`) while the rule they fix is often untyped (a domain list);
+     * checked as the wrong type the exception misses and the video's playlist or segments fail. Checking each candidate
+     * lets such an exception win, and an untyped rule still blocks every candidate (so does a typed rule for one of them), so plain ad and tracker rules keep
+     * working.
+     */
+    fun candidates(isMainFrame: Boolean, headers: Map<String, String>?, url: String): List<String> {
+        if (isMainFrame) return listOf("document")
+        // Missing in most intercepted requests (WebView hands over the headers from before Sec-Fetch-* is added), but
+        // exact when it is there.
+        when (header(headers, "Sec-Fetch-Dest")?.trim()?.lowercase()) {
+            "iframe", "frame" -> return listOf("subdocument")
+            "script", "worker", "sharedworker", "serviceworker" -> return listOf("script")
+            "style" -> return listOf("stylesheet")
+            "image" -> return listOf("image")
+            "font" -> return listOf("font")
+            "video", "audio", "track" -> return listOf("media")
+            "object", "embed" -> return listOf("object")
+            "empty" -> return FETCH
+        }
+        if (header(headers, "X-Requested-With")?.trim().equals("XMLHttpRequest", ignoreCase = true)) return listOf("xmlhttprequest")
         val first = firstAccept(header(headers, "Accept"))
         when {
-            first == "text/css" -> return "stylesheet"
-            first.startsWith("image/") -> return "image"
-            first == "text/html" -> return if (isFrame(headers)) "subdocument" else "other"
+            first == "text/css" -> return listOf("stylesheet")
+            first.startsWith("image/") -> return listOf("image")
+            first.startsWith("video/") || first.startsWith("audio/") -> return listOf("media")
+            first == "application/json" || first.endsWith("+json") -> return listOf("xmlhttprequest")
+            first == "text/html" -> return if (isFrame(headers)) listOf("subdocument") else listOf("other", "xmlhttprequest")
         }
-        return when (extensionOf(url)) {
-            in scripts -> "script"
-            "css" -> "stylesheet"
-            in images -> "image"
-            in fonts -> "font"
-            in media -> "media"
-            else -> "other"
+        when (extensionOf(url)) {
+            in scripts -> return listOf("script")
+            "css" -> return listOf("stylesheet")
+            in images -> return listOf("image")
+            in fonts -> return listOf("font")
+            in media, in streams -> return PLAYER
         }
+        // A byte range with no telling extension is a player reading a video (`/video?id=`, `/stream/<hash>`).
+        if (header(headers, "Range") != null) return PLAYER
+        // A cross-origin fetch with no other sign is most likely XHR or fetch().
+        if (header(headers, "Sec-Fetch-Mode")?.trim().equals("cors", ignoreCase = true)) return FETCH
+        // Nothing to go on: script fetches send `*` / `*` and no extension just as often as anything else does.
+        return listOf("other", "xmlhttprequest")
     }
 
     /**

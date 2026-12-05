@@ -157,6 +157,17 @@ class DownloadNoticeModelTest {
 
     private fun three() = listOf(item("a"), item("b"), item("c"))
 
+    @Test fun boostLineAndStopReachTheSummaryInEveryState() {
+        val boost = TransferSummary(downloading = 3, boostText = "Boost on", boostStoppable = true)
+        val n = build(three(), boost)
+        assertEquals("Boost on", n.boostText)
+        assertTrue(n.boostStoppable)
+        val waiting = build(emptyList(), TransferSummary(pausedByRules = 1, ruleReason = "wifi_only", boostText = "Boost on", boostStoppable = true))
+        assertEquals("Boost on", waiting.boostText)
+        assertTrue(waiting.boostStoppable)
+        assertEquals(null, build(three(), summary(downloading = 3)).boostText)
+    }
+
     // region counts, ETA, copy
 
     @Test fun threeDownloadsHaveOneLineWithEta() {
@@ -537,6 +548,16 @@ class DownloadBatchTest {
         b.save("t:a")
         assertNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED_RULE)), false, 0))
         assertNotNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED)), false, 1))
+    }
+
+    @Test fun aFinishedSeedWaitingOnARuleDoesNotHoldTheBatch() {
+        val b = DownloadBatch()
+        b.save("t:a")
+        val seedWaiting = DownloadNoticeModel.Item("t:s", "s", DownloadNoticeModel.Kind.TORRENT, DownloadNoticeModel.Phase.PAUSED_RULE, done = 100, total = 100)
+        assertNotNull(b.observe(listOf(seedWaiting), false, 0))
+        val unfinished = DownloadNoticeModel.Item("t:u", "u", DownloadNoticeModel.Kind.TORRENT, DownloadNoticeModel.Phase.PAUSED_RULE, done = 40, total = 100)
+        b.save("t:b")
+        assertNull(b.observe(listOf(unfinished), false, 1))
     }
 
     @Test fun aPauseByYouDoesNotHoldTheBatchAndIsCounted() {

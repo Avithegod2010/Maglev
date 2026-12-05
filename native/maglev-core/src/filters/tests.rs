@@ -761,6 +761,92 @@ fn an_ad_sdk_frame_allowed_as_a_subdocument_loads_and_the_video_plays() {
     }
 }
 
+/// Blocked the way the phone checks a request whose type it can only guess (`RequestType.candidates`): a playlist or
+/// segment is `media` or `xmlhttprequest`, an unknown request `other` or `xmlhttprequest`. Some candidate must block
+/// and none may have an exception that overrides it; a candidate no rule matches says nothing.
+fn blocks_as_all(e: &Engine, url: &str, source: &str, kinds: &[&str]) -> bool {
+    let answers: Vec<i32> = kinds.iter().map(|k| check_with(e, url, source, k, "GET")).collect();
+    answers.contains(&BLOCK) && !answers.contains(&EXCEPTED)
+}
+
+/// A free streaming site plays its video in a jwplayer / video.js frame embedded from another host. A domain list
+/// (HaGeZi-style, untyped) carries the video CDN, and uBO's unbreak list fixes that with typed exceptions, one for any
+/// site and one only inside the embed host. Checked as `other` against the top page, every exception misses and the
+/// player says "HTML5 video file not found"; checked as the player's types against the frame that asks, it plays. Ads
+/// in the same player stay blocked.
+#[test]
+fn a_player_in_an_embedded_frame_loads_its_video_and_its_ads_stay_blocked() {
+    let e = compile_texts(&[
+        (
+            "hagezi-pro",
+            "||vidcache.example^\n||hls-edge.example^\n||doubleclick.net^\n||jwpltx.com^\n||streamplay.to^\n||wewon.to^\n",
+            "standard",
+        ),
+        (
+            "easylist",
+            "||adserve.example^$third-party\n/vast/*$xmlhttprequest\n/preroll/*$media\n||cdn.embedplayer.example^$third-party\n",
+            "standard",
+        ),
+        (
+            "ubo-unbreak",
+            // The first four are uBO unbreak's own lines (its `wewon.to` fix names `soap2day.*`, a form this engine
+            // doesn't match against soap2day.rs, so it names that one site here); the rest are written the same way.
+            "@@||streamplay.to^*/manifest.mpd$xhr\n\
+             @@||streamplay.to^*.mp4$xhr\n\
+             @@||streamplay.to^*.m4s$xhr\n\
+             @@||wewon.to^$xhr,media,domain=soap2day.rs\n\
+             @@||vidcache.example^$media,xmlhttprequest\n\
+             @@||hls-edge.example^$xmlhttprequest,domain=embedplayer.example\n",
+            "standard",
+        ),
+    ]);
+    let top = "https://watch.streamsite.example/movie/1234";
+    let frame = "https://embedplayer.example/";
+    const PLAYER: &[&str] = &["media", "xmlhttprequest"];
+    const UNKNOWN: &[&str] = &["other", "xmlhttprequest"];
+
+    // Cause 1: the type. An HLS playlist and segment, and a byte-range read of an extensionless video.
+    let master = "https://vidcache.example/hls/abc123/master.m3u8?e=1780000000&s=sig";
+    let segment = "https://vidcache.example/hls/abc123/seg-1-v1-a1.ts";
+    let progressive = "https://vidcache.example/video?id=123";
+    for url in [master, segment, progressive] {
+        assert!(blocks(&e, url, top, "other"), "{url} as `other` is refused: the bug this guards");
+        assert!(!blocks_as_all(&e, url, top, PLAYER), "{url} loads as a player's request");
+    }
+    // A DASH player's manifest and segments, fixed for XHR only: a segment taken for `media` alone was refused.
+    for url in ["https://s1.streamplay.to/v/abc/manifest.mpd", "https://s1.streamplay.to/v/abc/seg-video-1.m4s"] {
+        assert!(blocks(&e, url, top, "other") && blocks(&e, url, top, "media"), "{url}: the bug this guards");
+        assert!(!blocks_as_all(&e, url, top, PLAYER), "{url} loads as a player's request");
+    }
+    let wewon = "https://c1.wewon.to/hls/abc/index-v1-a1.m3u8";
+    assert!(blocks(&e, wewon, "https://soap2day.rs/", "other"));
+    assert!(!blocks_as_all(&e, wewon, "https://soap2day.rs/", PLAYER));
+
+    // Cause 2: the source. The embed's own CDN is first-party to the embed and has a fix for that embed only.
+    let embed_seg = "https://cdn.embedplayer.example/v/abc/seg-3.ts";
+    assert!(blocks_as_all(&e, embed_seg, top, PLAYER), "judged against the top page it is third-party: the bug");
+    assert!(!blocks_as_all(&e, embed_seg, frame, PLAYER), "judged against the frame it is the embed's own");
+    let edge = "https://hls-edge.example/playlist/abc/index.m3u8";
+    assert!(blocks_as_all(&e, edge, top, PLAYER), "the embed host's fix misses against the top page: the bug");
+    assert!(!blocks_as_all(&e, edge, frame, PLAYER), "the embed host's fix applies in its frame");
+
+    // Ads keep being blocked, whatever the guess and whatever the source.
+    for source in [top, frame] {
+        let vast = "https://pubads.g.doubleclick.net/gampad/ads?iu=%2F1%2Fvideo&output=vast";
+        assert!(blocks_as_all(&e, vast, source, UNKNOWN));
+        assert!(blocks_as_all(&e, vast, source, PLAYER));
+        assert!(blocks_as_all(&e, "https://adserve.example/vast/tag.xml?cb=1", source, UNKNOWN));
+        assert!(blocks_as_all(&e, "https://adserve.example/creative/30s.mp4", source, PLAYER));
+        assert!(blocks_as_all(&e, "https://ssl.p.jwpltx.com/v1/jwplayer6/ping.gif?e=s", source, UNKNOWN));
+        // A typed generic rule still blocks when the type is known for sure.
+        assert!(blocks(&e, "https://cdn.othersite.example/preroll/ad.mp4", source, "media"));
+        // The same file asked for with no telling headers is guessed as media or XHR: the media rule still blocks it.
+        assert!(blocks_as_all(&e, "https://cdn.othersite.example/preroll/ad.mp4", source, PLAYER));
+    }
+    // The ad-test pages' generic third-party host rules don't depend on the guess either.
+    assert!(blocks_as_all(&e, "https://adserve.example/pagead.js", "https://adblockertest.pages.dev/", UNKNOWN));
+}
+
 /// uBO's URL tracking list writes its generic rules as `$to=~a|~b,removeparam=name`; a navigation to any other site
 /// loses the parameter.
 #[test]
