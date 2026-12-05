@@ -1253,7 +1253,6 @@ export const highlightCopy = {
 // region network advanced
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
-  addNetworkSubmit: 'Add',
   rowTitle: 'Advanced',
   rowSubtitle: 'Port, peer finding, proxy and block list.',
   pageTitle: 'Advanced network',
@@ -1370,8 +1369,7 @@ export const siteSheetCopy = {
   redirectBlocked: 'Redirect blocked',
   redirectChoices: 'Blocked redirects',
   redirectUnavailable: 'Opening again is unavailable',
-  // {host} is filled in where it is shown, so a translation can place it anywhere in the sentence.
-  redirectFrom: 'From {host}',
+  redirectFrom: (host: string) => `From ${host}`,
   redirectOpenOnce: 'Open once',
   redirectApp: 'Another app',
   clear: 'Clear data for this site',

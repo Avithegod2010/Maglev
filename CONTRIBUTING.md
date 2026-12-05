@@ -64,22 +64,10 @@ CI runs these plus the Rust tests and an APK build. It always runs the models. A
 
 In the description, say what you ran and paste the output that matters, and give steps someone else can repeat on a phone. The [pull request template](.github/pull_request_template.md) has a section for each, and [Contributing well](handbook/contributing-well.md#how-to-make-a-pull-request-verifiable) shows a good one.
 
-### Adding text people see
-
-Maglev will be translated, so no text a person can see is written in a screen or a Kotlin class.
-
-- **Screens (TypeScript):** add the words to the copy file for that area (`constants/copy.ts` or a `constants/*Copy.ts`), inside its `defineCopy(…)` tree, and read them from there. A sentence with a value uses `msg('Added {{name}}.')`. A sentence with a count uses `plural({ one: '{{count}} file', other: '{{count}} files' })`, never `n === 1 ? … : …`. Then run `node scripts/export-catalog.js` and commit `locales/en.json`.
-- **Kotlin (notifications, the Quick card):** add a `<string>` or `<plurals>` named `maglev_…` to `res/values/strings.xml` and read it with `getString` / `getQuantityString`.
-- **Numbers, sizes and dates:** use `formatBytes`, `formatSpeed`, `formatCount` and the date helpers. Never `toLocaleString('en-US')`.
-- **Not text:** a brand name or a format like `720p` may stay inline with `// i18n-ok: <why>`.
-
-`npm test` fails with "new hardcoded text" and the file and line if you miss one. Only write English; never add a translated file by hand or with a translation tool. Translations come from native speakers through the translation platform.
-
 ## What gets merged
 
 - **No fake data in release builds.** If the engine doesn't know a value, show it as unknown ("—"), never a guess.
 - **Plain English in the app.** "Waiting for Wi-Fi", not "Network policy gate". No raw hashes on normal screens.
-- **Text people see lives in a copy file,** not in a screen. See [Adding text people see](#adding-text-people-see).
 - **Follow [DESIGN.md](DESIGN.md)** for new screens: tokens, components, patterns and a checklist.
 - **Colours and fonts come from the theme** (`useTheme()`, `type.heading`, `type.body`, `type.mono`). No hex values outside `constants/`.
 - **One icon set:** Pixelarticons, through `components/PixelIcon.tsx`.
