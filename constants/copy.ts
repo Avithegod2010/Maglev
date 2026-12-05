@@ -767,6 +767,7 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
   expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
   signInAgain: (name: string) => `Sign in again to ${name}`,
   openDebrid: 'Open Debrid services',

@@ -161,8 +161,10 @@ function migrateBackup(raw: unknown): ParseResult {
   const downloads: BackupDownload[] = [];
   for (const d of Array.isArray(raw.downloads) ? raw.downloads : []) {
     const n = normalizeDownload(d);
-    if (n && !seenUrls.has(n.url)) {
-      seenUrls.add(n.url);
+    // A video and its sound saved from one page share a url: the saved choice tells them apart.
+    const key = n ? `${n.url}\n${n.video?.kind ?? ''}\n${n.video?.audio?.format ?? ''}\n${n.video?.audio?.mp3Bitrate ?? ''}` : '';
+    if (n && !seenUrls.has(key)) {
+      seenUrls.add(key);
       downloads.push(n);
     }
   }

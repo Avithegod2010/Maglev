@@ -214,6 +214,7 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
   if (r.downloadsAdded + r.downloadsSkipped + r.downloadsFailed > 0) {
     lines.push(`Downloads: ${copy.added(r.downloadsAdded)}${r.downloadsSkipped ? `, ${copy.skipped(r.downloadsSkipped)}` : ''}${r.downloadsFailed ? `, ${copy.failed(r.downloadsFailed)}` : ''}.`);
   }
+  if (r.downloadsQueued > 0) lines.push(`${copy.queued(r.downloadsQueued)}.`);
   if (r.downloadsExpired > 0) lines.push(`${copy.expired(r.downloadsExpired)}.`);
   for (const service of r.debridSignIn) lines.push(`${copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service)}.`);
   if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);

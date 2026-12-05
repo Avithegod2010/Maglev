@@ -125,6 +125,7 @@ async function planDownloads(
 ): Promise<Plan<DownloadPlanItem> & { videos: DownloadPlanItem[]; expired: number }> {
   const have = new Set(existingUrls.map(urlKey));
   const havePages = new Set(existingPageUrls.map(pageKey));
+  const fileVideos = new Set<string>();
   const plan: Plan<DownloadPlanItem> & { videos: DownloadPlanItem[]; expired: number } = { toAdd: [], videos: [], duplicates: 0, defaultFolder: 0, expired: 0 };
   for (const entry of downloads) {
     if (entry.video) {
@@ -133,11 +134,14 @@ async function planDownloads(
         continue;
       }
       const key = pageKey(entry.video.page);
-      if (havePages.has(key)) {
+      // A download already on this phone is matched by its page alone (its saved choice isn't known); inside the file,
+      // a video and its sound from one page are two downloads.
+      const choice = `${key}\n${entry.video.kind}\n${entry.video.audio?.format ?? ''}\n${entry.video.audio?.mp3Bitrate ?? ''}`;
+      if (havePages.has(key) || fileVideos.has(choice)) {
         plan.duplicates++;
         continue;
       }
-      havePages.add(key);
+      fileVideos.add(choice);
       const r = await resolveFolder(entry.folder, folderExists);
       if (r.fellBack) plan.defaultFolder++;
       plan.videos.push({ entry, folder: r.folder });
@@ -195,6 +199,8 @@ export interface RestoreResult {
   downloadsAdded: number;
   downloadsSkipped: number;
   downloadsFailed: number;
+  /** Video-site downloads handed to the queue: their pages are read and added afterwards, so each can still fail there. */
+  downloadsQueued: number;
   /** Video-site downloads an old backup kept no page link for: their file links have expired, so they are skipped. */
   downloadsExpired: number;
   /** Debrid services that were connected on the old phone and are not here: the screen says "Sign in again to <service>". */
@@ -219,6 +225,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     downloadsAdded: 0,
     downloadsSkipped: 0,
     downloadsFailed: 0,
+    downloadsQueued: 0,
     downloadsExpired: 0,
     debridSignIn: [],
     defaultFolderCount: 0,
@@ -328,7 +335,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
         } catch {
           ok = false;
         }
-        if (ok) result.downloadsAdded += g.entries.length;
+        if (ok) result.downloadsQueued += g.entries.length;
         else result.downloadsFailed += g.entries.length;
       }
     }

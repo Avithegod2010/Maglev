@@ -134,7 +134,13 @@ function audioChoice(d: DownloadSnapshot): BackupVideo['audio'] | null {
     const { format, kbps } = d.audioConvert;
     return format === 'mp3' ? { format, mp3Bitrate: kbps > 0 ? kbps : 0 } : { format };
   }
-  return d.extractAudio ? { format: 'm4a' } : null;
+  if (d.extractAudio) return { format: 'm4a' };
+  // A sound-only file that needed no conversion or extraction (plain AAC) carries no flag: its extension is the only trace.
+  const ext = /\.([a-z0-9]{2,5})$/i.exec(d.name)?.[1]?.toLowerCase();
+  if (ext === 'm4a' || ext === 'aac') return { format: 'm4a' };
+  if (ext === 'mp3') return { format: 'mp3', mp3Bitrate: 0 };
+  if (ext === 'opus' || ext === 'ogg') return { format: 'opus' };
+  return null;
 }
 
 /** A link download that can be asked for again. Null for one that needs a new link, or has no http(s) address. */
