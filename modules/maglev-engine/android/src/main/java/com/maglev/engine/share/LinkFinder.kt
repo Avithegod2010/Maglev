@@ -62,11 +62,15 @@ object LinkFinder {
         return raw.substring(0, end)
     }
 
-    /** Twin of `batchKey` in linkBatch.ts: the share-tracking parameters go only on hosts that add them. */
+    /**
+     * Twin of `batchKey` in linkBatch.ts: the share-tracking parameters and the www/m/mobile prefix go only on the video
+     * and social hosts. Elsewhere m.example.com may be another server with other files.
+     */
     internal fun batchKey(url: String): String {
         val m = KEY_PARTS.find(url.trim()) ?: return ""
         val shareHost = SHARE_HOSTS.matches(m.groupValues[1])
-        var host = m.groupValues[1].lowercase().replace(Regex("^(www|m|mobile)\\."), "")
+        var host = m.groupValues[1].lowercase()
+        if (shareHost) host = host.replace(Regex("^(www|m|mobile)\\."), "")
         var path = if (m.groupValues[2] == "/") "" else m.groupValues[2].trimEnd('/')
         val params = m.groupValues[3].removePrefix("?").split('&').filter { it.isNotEmpty() }.toMutableList()
         if (host == "twitter.com") host = "x.com"
