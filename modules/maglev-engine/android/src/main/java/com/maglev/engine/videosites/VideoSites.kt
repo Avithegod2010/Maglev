@@ -358,6 +358,8 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        /** Breaks the photo lookup of this read (a Stop must not wait for it). */
+        val photoStop = PhotoReader.Stop()
         /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
         @Volatile var target: String? = null
     }
@@ -805,7 +807,7 @@ object VideoSites {
             ytdlp()
         } catch (e: VideoSitesException) {
             if (e.code !in PHOTO_FALLBACK || read.killing) throw e
-            val photos = PhotoReader.read(VideoHosts.postLink(read.url))
+            val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
             // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             if (photos == null) throw e
@@ -815,13 +817,21 @@ object VideoSites {
         }
         // A video picked by its place is that video alone.
         if (!PhotoReader.mixes(read.url) || VideoHosts.photoPosition(read.url) != null) return answer
-        val photos = PhotoReader.read(VideoHosts.postLink(read.url))
+        val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-        if (photos == null) return answer
+        if (photos == null) {
+            // The video-only answer was held back from the cache until the photos were looked for.
+            if (!answer.signIn.used) store(context, read.url, answer.json)
+            return answer
+        }
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
         if (!answer.signIn.used) store(context, read.url, text)
         return Answer(text, answer.signIn)
     }
+
+    /** True when [photosOr] adds photos to this link's video read, so it caches the answer itself. */
+    private fun holdsForPhotos(url: String): Boolean =
+        PhotoReader.mixes(url) && VideoHosts.photoPosition(url) == null
 
     /** One video read, without your account ([acct] null) or with it. */
     private fun videoOnce(context: Context, read: Read, acct: Account?): Answer = runRequest(
@@ -854,7 +864,8 @@ object VideoSites {
         }
         checkReadable(trimmed)?.let { throw it }
         val text = trimmed.toString()
-        if (acct == null) store(context, read.url, text)
+        // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
+        if (acct == null && !holdsForPhotos(read.url)) store(context, read.url, text)
         return Answer(text, use)
     }
 
@@ -894,6 +905,7 @@ object VideoSites {
             if (reserved.remove(holder)) cancelledEarly += holder
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
+            read.photoStop.stop()
             if (readsByKey[read.key] === read) readsByKey.remove(read.key)
         }
         Thread({

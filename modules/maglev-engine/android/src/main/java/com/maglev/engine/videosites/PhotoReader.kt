@@ -42,8 +42,40 @@ object PhotoReader {
     /** True for a site whose posts can hold photos and videos together, read by place (a tweet). */
     fun mixes(url: String): Boolean = siteOf(url) == "X"
 
-    /** The post's photos as a trimmed read, or null when there are none (or the site couldn't be reached). */
-    fun read(url: String): JSONObject? = try {
+    /**
+     * Lets a Stop or the time limit break a photo lookup: it disconnects the requests in flight (a blocked read then
+     * fails at once) and makes the next request or body read refuse. [HttpURLConnection]'s own timeouts only bound
+     * each wait for data, not the lookup as a whole.
+     */
+    class Stop(private val limitMs: Long = 45_000) {
+        private val deadline = System.nanoTime() + limitMs * 1_000_000
+        @Volatile private var stopped = false
+        private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+
+        fun stop() {
+            stopped = true
+            for (c in active) try { c.disconnect() } catch (_: Throwable) { }
+        }
+
+        internal fun over(): Boolean = stopped || System.nanoTime() > deadline
+
+        internal fun track(c: HttpURLConnection) {
+            active += c
+            // A stop that landed before this connection was tracked must not leave it open.
+            if (over()) c.disconnect()
+        }
+
+        internal fun untrack(c: HttpURLConnection) {
+            active -= c
+        }
+    }
+
+    /** The lookup running on this thread, so every request below honours its [Stop] without being passed it. */
+    private val current = ThreadLocal<Stop>()
+
+    /** The post's photos as a trimmed read, or null when there are none (or the site couldn't be reached or [stop] fired). */
+    fun read(url: String, stop: Stop = Stop()): JSONObject? = try {
+        current.set(stop)
         when (siteOf(url)) {
             "X" -> x(url)
             "Bluesky" -> bluesky(url)
@@ -53,6 +85,8 @@ object PhotoReader {
         }
     } catch (t: Throwable) {
         null
+    } finally {
+        current.remove()
     }
 
     // region answer
@@ -126,7 +160,10 @@ object PhotoReader {
     /** Whether [url] answers a one-byte read now (200 or 206), without taking its body. */
     private fun reachable(url: String): Boolean {
         if (!url.startsWith("https://", ignoreCase = true)) return false
+        val stop = current.get()
+        if (stop?.over() == true) return false
         val conn = URL(url).openConnection() as HttpURLConnection
+        stop?.track(conn)
         // A redirect could lead to a local address the host check never saw: it counts as not reachable.
         conn.instanceFollowRedirects = false
         conn.connectTimeout = TIMEOUT_MS
@@ -138,13 +175,17 @@ object PhotoReader {
         } catch (t: Throwable) {
             false
         } finally {
+            stop?.untrack(conn)
             conn.disconnect()
         }
     }
 
     private fun get(url: String, ua: String = UA, headers: Map<String, String> = emptyMap()): String? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
+        val stop = current.get()
+        if (stop?.over() == true) return null
         val conn = URL(url).openConnection() as HttpURLConnection
+        stop?.track(conn)
         conn.connectTimeout = TIMEOUT_MS
         conn.readTimeout = TIMEOUT_MS
         conn.setRequestProperty("User-Agent", ua)
@@ -161,12 +202,13 @@ object PhotoReader {
                     val n = s.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (out.size() > MAX_BYTES) return null
+                    if (out.size() > MAX_BYTES || stop?.over() == true) return null
                 }
                 out.toByteArray()
             }
             String(bytes, Charsets.UTF_8)
         } finally {
+            stop?.untrack(conn)
             conn.disconnect()
         }
     }
