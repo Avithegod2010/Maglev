@@ -8,6 +8,29 @@ import org.junit.Test
 
 /** The pure decisions of the muxer. The platform classes themselves need a device. */
 class StreamMuxerTest {
+    @Test fun aStreamIsRewrappedOnlyForTheVideoAndSoundAnMp4PlaysEverywhere() {
+        assertTrue(StreamMuxer.canRewrap("video/avc", "audio/mp4a-latm"))
+        assertTrue(StreamMuxer.canRewrap("video/hevc", "audio/mp4a-latm"))
+        // A stream with no sound track is rewrapped as picture only.
+        assertTrue(StreamMuxer.canRewrap("video/avc", null))
+        // Anything else stays the `.ts` it downloaded as.
+        assertFalse(StreamMuxer.canRewrap("video/avc", "audio/ac3"))
+        assertFalse(StreamMuxer.canRewrap("video/avc", "audio/mpeg"))
+        assertFalse(StreamMuxer.canRewrap("video/mpeg2", "audio/mp4a-latm"))
+        assertFalse(StreamMuxer.canRewrap(null, "audio/mp4a-latm"))
+    }
+
+    @Test fun aSplicedInBreakInTheTimestampsStopsTheRewrap() {
+        // The first sample of a track can be anywhere.
+        assertFalse(StreamMuxer.timeJumps(Long.MIN_VALUE, 90_000_000_000))
+        // Reordered frames step back a little; that is normal.
+        assertFalse(StreamMuxer.timeJumps(10_000_000, 9_900_000))
+        assertFalse(StreamMuxer.timeJumps(10_000_000, 10_040_000))
+        // An ad break restarts the clock, or jumps it far ahead.
+        assertTrue(StreamMuxer.timeJumps(10_000_000, 100_000))
+        assertTrue(StreamMuxer.timeJumps(10_000_000, 60_000_000))
+    }
+
     @Test fun earlierSampleGoesFirst() {
         assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(100, 200))
         assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(300, 200))

@@ -2342,6 +2342,14 @@ object EngineHost {
                         Log.i(TAG, "join $id: engine told ok=$ok accepted=$told, ${SystemClock.elapsedRealtime() - claimedAt} ms after the claim")
                         told
                     },
+                    remux = { src, o ->
+                        if (c == null) {
+                            StreamMuxer.remux(src, o)
+                        } else {
+                            val r = StreamMuxer.remux(c, job.id, src, o)
+                            Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
+                        }
+                    },
                     extract = { src, o ->
                         if (c == null) {
                             StreamMuxer.extractAudio(src, o)
