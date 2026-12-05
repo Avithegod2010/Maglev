@@ -28,7 +28,7 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
   const running = d.state === 'downloading';
   const boostOn = useSettings().settings.network.boost.enabled;
   const mobile = d.segmentsMobile ?? 0;
-  const connections = running ? (mobile > 0 ? `${d.segmentsActive} ${networkCopy.boost.connectionsOnMobile(mobile)}` : String(d.segmentsActive)) : '—';
+  const connections = running ? String(d.segmentsActive) : '—';
   return (
     <View style={styles.wrap}>
       <StatGrid
@@ -38,7 +38,7 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
           // Finished: "Done" here; the average speed is already on the timing row below, so Speed stays "—".
           { label: 'Time left', value: d.state === 'finished' ? 'Done' : running && d.eta >= 0 ? formatEta(d.eta) : '—' },
           { label: 'Downloaded', value: d.size ? `${formatBytes(d.downloaded)} of ${formatBytes(d.size)}` : formatBytes(d.downloaded) },
-          { label: 'Connections', value: connections },
+          { label: 'Connections', value: connections, note: running && mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
         ]}
       />
       {boostOn && d.boostOff ? (
