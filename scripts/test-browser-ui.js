@@ -264,7 +264,7 @@ async function main() {
         const calls = view.match(/setWebContentsDebuggingEnabled\([^)]*\)/g) || [];
         const gate = /if \(context\.packageName == PR_PACKAGE\) \{\s*prBuild = true\s*WebView\.setWebContentsDebuggingEnabled\(true\)\s*\}/.test(view);
         const pkg = /private const val PR_PACKAGE = "com\.maglev\.pr"\n/.test(view);
-        const log = /private fun logBlocked\(how: String, type: String, url: String\) \{\s*if \(!prBuild\) return/.test(view) && /Log\.i\(BLOCK_TAG, "\$how \$type \$\{u\.host\}\$\{u\.path \?: ""\}"\)/.test(view);
+        const log = /private fun logBlocked\(how: String, types: List<String>, url: String, source: String, ruleHost: String\?\) \{\s*if \(!prBuild\) return/.test(view) && /"\$how \$\{types\.joinToString\("\|"\)\} \$\{u\.host\}\$\{u\.path \?: ""\} src=\$\{Uri\.parse\(source\)\.host\}"/.test(view) && /Log\.i\(BLOCK_TAG, "\$line list=\$list"\)/.test(view);
         return calls.length === 1 && gate && pkg && log && !/prBuild = true/.test(view.replace(/if \(context\.packageName == PR_PACKAGE\) \{\s*prBuild = true/, ''));
       })());
       check('wiring: a redirect target is the page address a certificate error is matched against', /redirectInFlight = request\.isRedirect\n[\s\S]{0,300}mainRequestUrl = uri\.toString\(\)/.test(view) && /if \(url != null\) mainRequestUrl = url/.test(view));

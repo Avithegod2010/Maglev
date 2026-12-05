@@ -151,14 +151,20 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(isFrame, 'RequestType.isFrame missing');
   assert(/"Sec-Fetch-Dest"[\s\S]*?"iframe"[\s\S]*?"frame"/.test(isFrame[0]), 'Sec-Fetch-Dest decides when WebView passes it');
   assert(/"Upgrade-Insecure-Requests"/.test(isFrame[0]) && /"application\/xhtml\+xml"/.test(isFrame[0]), 'navigation headers decide when it does not');
-  assert(/"text\/html" -> return if \(isFrame\(headers\)\) "subdocument" else "other"/.test(rtype), 'an HTML request is a frame only when isFrame says so');
+  assert(/first == "text\/html" -> return if \(isFrame\(headers\)\) listOf\("subdocument"\) else listOf\("other", "xmlhttprequest"\)/.test(rtype), 'an HTML request is a frame only when isFrame says so');
+  // A player's playlist, segments and byte-range reads are tried as media and XHR, and blocked only when both block,
+  // so a list's typed player exception wins over an untyped domain rule.
+  assert(/in media, in streams -> return PLAYER/.test(rtype) && /header\(headers, "Range"\) != null\) return PLAYER/.test(rtype), 'player requests are media or XHR');
+  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /types\.all \{ FilterStore\.check\(url, source, it, method\) == 1 \}/.test(view), 'blocked only when every candidate type blocks');
+  assert(/val frame = frameSource\(request\.requestHeaders, page\)/.test(view) && /val from = if \(frame != null && type !in LOADED_BY_STYLESHEETS\) frame else source/.test(view), 'a cross-site frame\'s requests are judged against that frame');
+  assert(/"media" !in types && CnameUncloak\.eligible\(host, page\)/.test(view), 'a first-party video is not uncloaked into a third party');
   assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
   assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load.
-  assert(/val stub = RedirectResponse\.responseFor\(url, source, type, method\)\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
+  assert(/val stub = RedirectResponse\.responseFor\(url, from, type, method\)\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
   // The page counter moves once per blocked sub-resource, in the view's own check only.
