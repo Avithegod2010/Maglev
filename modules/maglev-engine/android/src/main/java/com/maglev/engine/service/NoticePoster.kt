@@ -67,9 +67,9 @@ object NoticePoster {
     private val tickRunnable = Runnable { tick() }
 
     /**
-     * Cancels run ahead of the queue, so a post handed over before a cancel could otherwise run after it and bring the
-     * notice back. Each cancel bumps its id's count (the band's for [cancelBand]) on the caller's thread; a post that
-     * was handed over under an older count is dropped.
+     * A post handed over before a cancel must never outlive it. Cancels run in queue order here, and each also bumps
+     * its id's count (the band's for [cancelBand]) on the caller's thread, so a post handed over under an older count
+     * is dropped even if the two calls race onto the queue.
      */
     private val cancelGen = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     private val bandGen = java.util.concurrent.atomic.AtomicInteger()
@@ -83,7 +83,11 @@ object NoticePoster {
         handler = Handler(t.looper)
     }
 
-    private fun onThread(front: Boolean = false, block: () -> Unit) {
+    /**
+     * Runs [block] on the poster's thread, in the order callers asked. Cancels keep that order too: one that jumped
+     * ahead of a post handed over earlier would let that post bring the notice back after it was meant to be gone.
+     */
+    private fun onThread(block: () -> Unit) {
         val h = handler ?: return
         val r = Runnable {
             try {
@@ -92,7 +96,7 @@ object NoticePoster {
                 Log.w(TAG, "notice step failed", t)
             }
         }
-        if (front) h.postAtFrontOfQueue(r) else h.post(r)
+        h.post(r)
     }
 
     private fun now() = SystemClock.uptimeMillis()
@@ -126,7 +130,7 @@ object NoticePoster {
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
     fun cancel(id: Int) {
         cancelGen.merge(id, 1) { a, b -> a + b }
-        onThread(front = true) {
+        onThread {
             val e = entries[id]
             if (e != null) {
                 e.wanted = null
@@ -141,7 +145,7 @@ object NoticePoster {
     /** Cancels every notice in the child band. The batch-done notice is a finished notice and stays. */
     fun cancelBand() {
         bandGen.incrementAndGet()
-        onThread(front = true) {
+        onThread {
             // The engine is stopping: nothing is wanted, and no sweep should run until it starts and polls again.
             reconcileOn = false
             val c = ctx ?: return@onThread
@@ -155,7 +159,7 @@ object NoticePoster {
 
     /** Cancels every notice of the child band that isn't in [ids] (single downloads that left the wanted set). */
     fun retainChildren(ids: Set<Int>) {
-        onThread(front = true) {
+        onThread {
             val c = ctx ?: return@onThread
             for (id in entries.keys.filter { isChildId(it) && it !in ids }) {
                 entries.remove(id)
@@ -222,6 +226,9 @@ object NoticePoster {
             // A cancel arrived after this was handed over: it already removed the notice, and this must not bring it back.
             if ((cancelGen[id] ?: 0) != gen || (isChildId(id) && bandGen.get() != band)) return@onThread
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
+            // Android 14 and later let the user swipe the service's notification away while the service runs. The
+            // summary comes every poll, so an unchanged one that is no longer on screen is posted again.
+            if (id == Notifications.ID_ONGOING && req.key == e.lastKey && !isShowing(id)) e.lastKey = null
             if (req.key == e.lastKey) {
                 // Same as what shows: nothing to post, and whatever waited with other content is stale.
                 e.wanted = null
@@ -292,6 +299,14 @@ object NoticePoster {
                 e.waitingSince = t
             }
         }
+    }
+
+    private fun isShowing(id: Int): Boolean = try {
+        val nm = ctx?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        // Unknown counts as showing: a failed lookup must not turn into a post every second.
+        nm?.activeNotifications?.any { it.id == id } ?: true
+    } catch (_: Exception) {
+        true
     }
 
     private fun activeBandIds(c: Context): List<Int> = try {

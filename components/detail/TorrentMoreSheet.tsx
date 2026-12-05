@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { TorrentState } from 'maglev-engine';
-import { IconActionRow, ListRow, Sheet } from '../ui';
+import { IconActionRow, ListRow, Sheet, Toggle } from '../ui';
 import { spacing } from '../../constants/theme';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
+import { notificationsCopy } from '../../constants/copy';
 
 interface Props {
   visible: boolean;
@@ -24,6 +25,8 @@ interface Props {
   /** Find subtitles…: finished with exactly one video. Default hidden. */
   subtitles?: EntryMode;
   onFindSubtitles?: () => void;
+  /** Show in notifications: left out unless the torrent is unfinished. */
+  follow?: { on: boolean; onChange: (on: boolean) => void };
 }
 
 /** Detail overflow: four quick actions, then the settings-like rows, then Fix problems. */
@@ -42,6 +45,7 @@ export function TorrentMoreSheet({
   onFixProblems,
   subtitles = 'hidden',
   onFindSubtitles,
+  follow,
 }: Props) {
   const busy = state === 'CHECKING' || state === 'INITIALIZING' || state === 'MOVING';
   const styles = useMemo(() => makeStyles(), []);
@@ -56,6 +60,14 @@ export function TorrentMoreSheet({
         ]}
       />
       <ListRow title="Speed limit" value={limitSummary ?? 'No limit'} icon="speed-limit" onPress={onSpeedLimit} />
+      {follow ? (
+        <ListRow
+          title={notificationsCopy.followTitle}
+          subtitle={notificationsCopy.followBody}
+          icon="bell"
+          accessory={<Toggle value={follow.on} onValueChange={follow.onChange} accessibilityLabel={notificationsCopy.followTitle} />}
+        />
+      ) : null}
       <ListRow
         title="Move to…"
         subtitle={state === 'MOVING' ? 'Moving now' : busy ? 'Wait for the current step to finish' : undefined}

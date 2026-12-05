@@ -296,6 +296,21 @@ impl Downloads {
         Ok(())
     }
 
+    /// Cancel on a download's own notification: removes it with its unfinished file, and refuses one that has finished,
+    /// whose file is the user's now. A notification can still offer Cancel a moment after the finish, so the check and
+    /// the removal run under the one lock a finish also takes: nothing can finish between them.
+    pub fn cancel_unfinished(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let mut finished = false;
+        let done = self.dispatch_if(id, None, None, |rec, _| {
+            finished = rec.state == State::Finished;
+            (!finished).then_some(Event::Remove { delete_files: true })
+        });
+        if finished {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This download has finished"));
+        }
+        done.map(|_| ()).ok_or_else(EngineError::not_found)
+    }
+
     pub fn set_limits(&self, id: &str, json: &str) -> Result<(), EngineError> {
         #[derive(Deserialize, Default)]
         #[serde(default)]

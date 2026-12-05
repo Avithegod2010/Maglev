@@ -222,6 +222,75 @@ object Notifications {
         return b.build()
     }
 
+    /** `maglev-notice:<verb>:<key>`: the verb and the key ride in the data, so each button is its own PendingIntent. */
+    private fun noticeAction(context: Context, action: String, verb: String, key: String): PendingIntent {
+        val i = Intent(context, MaglevTorrentService::class.java).setAction(action).setData(MaglevTorrentService.noticeData(verb, key))
+        // Request code from verb and key together: Pause can never be filled in as Cancel for the same download.
+        return PendingIntent.getService(context, (verb + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** A swipe on a followed notice: a "not now" that [NoticeDismissReceiver] remembers (a swipe grants no service start). */
+    private fun dismissIntent(context: Context, key: String): PendingIntent {
+        val i = Intent(context, NoticeDismissReceiver::class.java).setData(MaglevTorrentService.noticeData("dismiss", key))
+        return PendingIntent.getBroadcast(context, ("dismiss" + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /**
+     * One followed download's own notice: silent, name, one line, one bar, Pause or Resume and Cancel. It never asks for
+     * promotion (the summary holds the app's one Live Update chip) and the system removes it 30 minutes after its last
+     * post if nobody renews it. The lock screen gets "1 download · 45%".
+     */
+    fun followed(context: Context, c: DownloadNoticeModel.Child): Notification {
+        val route = DownloadNoticeModel.routeOf(c.key)
+        val tap = if (route != null) contentIntent(context, route = route.first + "/" + Uri.encode(route.second)) else contentIntent(context)
+        val b = NotificationCompat.Builder(context, CH_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setColor(LIME)
+            .setContentTitle(c.title)
+            .setContentText(c.text)
+            // Only Android 14+ lets people swipe an ongoing notice away; older phones would have no way to hide it.
+            .setOngoing(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(context, c.publicText, ""))
+            .setContentIntent(tap)
+            .setDeleteIntent(dismissIntent(context, c.key))
+            .setTimeoutAfter(NoticePoster.CHILD_TIMEOUT_MS)
+        if (Build.VERSION.SDK_INT >= API_PROGRESS_STYLE) {
+            val style = NotificationCompat.ProgressStyle()
+            if (c.pct < 0) {
+                // Size unknown: a moving bar in the item's own colour.
+                val color = c.slot.segs.first().color.takeIf { it != DownloadNoticeModel.TRACK } ?: DownloadNoticeModel.LINK_DONE
+                style.setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(DownloadNoticeModel.SLOT_LEN).setColor(color)))
+                style.setProgressIndeterminate(true)
+            } else {
+                style.setProgressSegments(c.slot.segs.map { NotificationCompat.ProgressStyle.Segment(it.length).setColor(it.color) })
+                style.setStyledByProgress(false)
+                style.setProgress(DownloadNoticeModel.SLOT_LEN)
+            }
+            b.setStyle(style)
+        } else {
+            b.setProgress(100, c.pct.coerceAtLeast(0), c.pct < 0)
+        }
+        when (c.action) {
+            DownloadNoticeModel.ChildAction.RESUME ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key)).build())
+            DownloadNoticeModel.ChildAction.PAUSE ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key)).build())
+            DownloadNoticeModel.ChildAction.NONE -> Unit
+        }
+        // On a locked phone Cancel asks for the unlock first (Android 12+); below that the hint is ignored.
+        b.addAction(
+            NotificationCompat.Action.Builder(0, DownloadNoticeText.CANCEL, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_CANCEL, "cancel", c.key))
+                .setAuthenticationRequired(true)
+                .build(),
+        )
+        return b.build()
+    }
+
     /** What shows on the lock screen when the user hides sensitive content: no names, rows or buttons. */
     private fun publicVersion(context: Context, title: String, text: String): Notification {
         val b = NotificationCompat.Builder(context, CH_TRANSFERS)

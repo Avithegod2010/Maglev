@@ -29,9 +29,15 @@ object DownloadNoticeModel {
         val etaSecs: Long = -1,
         val addedAt: Long = 0,
         val errored: Boolean = false,
+        /** What holds a [Phase.PAUSED_RULE] item (`wifi_only`, `battery`, ...), so its own notice can say why. */
+        val pausedBy: String? = null,
+        /** The engine says every byte is in: a torrent can say so while paused, before it starts seeding. */
+        val complete: Boolean = false,
+        /** A link download checking or converting its file: the engine ignores Pause then, so no Pause button is offered. */
+        val verifying: Boolean = false,
     ) {
         /** Every byte is in: a torrent paused by a rule in this state is a seed waiting, not a download. */
-        val finished: Boolean get() = total > 0 && done >= total
+        val finished: Boolean get() = complete || (total > 0 && done >= total)
     }
 
     /** A video the Quick card is still reading. It has no key of its own until it becomes a download. */
@@ -147,7 +153,8 @@ object DownloadNoticeModel {
                     done = long(t["progress_bytes"]), total = long(t["total_bytes"]),
                     downBps = long(t["down_bps"]), upBps = long(t["up_bps"]),
                     etaSecs = (t["eta_secs"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(t["added_at"]), errored = errored,
+                    addedAt = long(t["added_at"]), errored = errored, pausedBy = t["paused_by"] as? String,
+                    complete = t["finished"] == true,
                 ),
             )
         }
@@ -169,7 +176,8 @@ object DownloadNoticeModel {
                     done = long(d["downloaded"]), total = long(d["size"]),
                     downBps = long(d["down_bps"]), upBps = 0,
                     etaSecs = (d["eta"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(d["added_at"]), errored = errored,
+                    addedAt = long(d["added_at"]), errored = errored, pausedBy = d["paused_by"] as? String,
+                    verifying = state == "verifying",
                 ),
             )
         }
@@ -281,6 +289,50 @@ object DownloadNoticeModel {
         else -> DownloadNoticeText.rowQueued(i.name)
     }
 
+    /** The first button of a followed item's own notice: Pause while it runs or waits, Resume once the user paused it, none while it cannot pause. */
+    enum class ChildAction { PAUSE, RESUME, NONE }
+
+    /** One followed download's own notice. [slot] is its bar; [pct] -1 means the size is unknown (a moving bar). */
+    data class Child(
+        val key: String,
+        val title: String,
+        val text: String,
+        val slot: Slot,
+        val pct: Int,
+        val action: ChildAction,
+        val publicText: String,
+    ) {
+        /** Same content, same key: the poster skips a post whose key hasn't changed. */
+        val contentKey: String get() = toString()
+    }
+
+    /** The notice a followed item gets: its name, one line of state, one bar. Items with no phase of its own never come here. */
+    fun childOf(i: Item): Child {
+        // Every byte is in while a file is checked or converted: a full bar and no speed would say nothing about what is left.
+        val pct = if (i.verifying) -1 else pctOf(i.done, i.total)
+        val text = when (i.phase) {
+            Phase.DOWNLOADING -> if (i.verifying) DownloadNoticeText.CHILD_FINISHING else DownloadNoticeText.oneText(pct, i.downBps, i.etaSecs)
+            Phase.PAUSED -> DownloadNoticeText.childPaused(pct)
+            Phase.PAUSED_RULE -> DownloadNoticeText.childWaitingRule(i.pausedBy, pct)
+            Phase.CHECKING -> DownloadNoticeText.CHILD_CHECKING
+            Phase.INITIALIZING -> DownloadNoticeText.CHILD_LOOKING
+            else -> DownloadNoticeText.CHILD_QUEUED
+        }
+        return Child(
+            key = i.key,
+            title = i.name,
+            text = text,
+            slot = if (i.verifying) slotFor(-1, kindColor(i.kind)) else slotOf(i),
+            pct = pct,
+            action = when {
+                i.phase == Phase.PAUSED -> ChildAction.RESUME
+                i.verifying -> ChildAction.NONE
+                else -> ChildAction.PAUSE
+            },
+            publicText = DownloadNoticeText.publicChild(pct),
+        )
+    }
+
     /**
      * The summary notification. [followed] holds the keys that have a notification of their own: they leave the
      * counts, rows and bar. [saved] is the open batch's finished items. [s] says what the engine as a whole is doing
@@ -345,9 +397,12 @@ object DownloadNoticeModel {
                 publicTitle = DownloadNoticeText.publicOnWay(onWay.size, speed)
             }
             else -> {
-                // Only queued, checking or looking for info: the engine's own words, with the bar of what is known.
-                title = DownloadNoticeText.stateTitle(s)
-                text = DownloadNoticeText.stateText(s)
+                // Only queued, checking or looking for info: the engine's own words, with the bar of what is known. The
+                // engine's counts still hold the downloads that have their own notice; with those left out, no name can
+                // reach this title (or the lock screen, which shows it).
+                val rest = s.copy(downloading = 0, primaryName = null, primaryEtaSecs = -1, downloadingPct = -1)
+                title = DownloadNoticeText.stateTitle(rest)
+                text = DownloadNoticeText.stateText(rest)
             }
         }
 
