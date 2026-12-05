@@ -112,10 +112,16 @@ export function batchKey(url: string): string {
     host = 'youtube.com';
     path = '/watch';
   }
+  // Sorted by name only: the sort is stable, so `id=1&id=2` and `id=2&id=1` keep their order. A server that reads the
+  // first `id` gives a different file for each.
   const kept = params.filter((p) => {
     const name = p.split('=')[0];
     return !ANY_TRACKING.test(name) && !(shareHost && SHARE_PARAMS.test(name));
-  }).sort();
+  }).sort((a, b) => {
+    const x = a.split('=')[0];
+    const y = b.split('=')[0];
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
   return `${host}${path}${kept.length ? `?${kept.join('&')}` : ''}`;
 }
 
@@ -127,9 +133,16 @@ function safeDecode(s: string): string {
   }
 }
 
+/** The first `xt` that holds a btih, read after decoding as the add screen reads it (`xt=urn%3Abtih%3A...` too). */
 function magnetHash(magnet: string): string | null {
-  const m = /(?:^|[?&])xt=urn:btih:([a-z0-9]+)/i.exec(magnet.slice(magnet.indexOf('?')));
-  return m ? hashOf(m[1]) : null;
+  for (const part of magnet.slice(magnet.indexOf('?') + 1).split('&')) {
+    const eq = part.indexOf('=');
+    if (eq < 0 || part.slice(0, eq).toLowerCase() !== 'xt') continue;
+    const m = /^urn:btih:([a-z0-9]+)$/i.exec(safeDecode(part.slice(eq + 1).replace(/\+/g, ' ')));
+    const hash = m ? hashOf(m[1]) : null;
+    if (hash) return hash;
+  }
+  return null;
 }
 
 function magnetName(magnet: string): string | null {
@@ -147,23 +160,93 @@ function hostOf(url: string): string {
   return m ? m[1].toLowerCase().replace(/^\[|\]$/g, '') : '';
 }
 
+function isLocalV4(o: readonly number[]): boolean {
+  const [a, b] = o;
+  return a === 10 || a === 127 || a === 0 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/**
+ * The four bytes of an IPv4 host the way the downloader's URL reader takes it: one to four dot parts, each decimal,
+ * 0x hex or 0-led octal, the last part filling the bytes left ("192.168.1" is 192.168.0.1, "3232235777" and
+ * "0xc0a80101" are 192.168.1.1). Null when the host is not an address.
+ */
+function ipv4Bytes(h: string): number[] | null {
+  const parts = h.split('.');
+  if (parts.length > 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (/^0x[0-9a-f]*$/i.test(p)) nums.push(p.length === 2 ? 0 : parseInt(p.slice(2), 16));
+    else if (/^0[0-7]+$/.test(p)) nums.push(parseInt(p, 8));
+    else if (/^(?:0|[1-9]\d*)$/.test(p)) nums.push(Number(p));
+    else return null;
+  }
+  const last = nums.pop() as number;
+  if (nums.some((n) => n > 255) || last >= 256 ** (4 - nums.length)) return null;
+  let value = last;
+  nums.forEach((n, i) => {
+    value += n * 256 ** (3 - i);
+  });
+  return [Math.floor(value / 16777216) % 256, Math.floor(value / 65536) % 256, Math.floor(value / 256) % 256, value % 256];
+}
+
+/** The eight 16 bit groups of an IPv6 address ("::", a zone and a dotted IPv4 tail allowed), or null. */
+function ipv6Groups(h: string): number[] | null {
+  let s = h.split('%')[0];
+  const tail = s.slice(s.lastIndexOf(':') + 1);
+  if (tail.includes('.')) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
+    if (!m) return null;
+    const o = m.slice(1).map(Number);
+    if (o.some((n) => n > 255)) return null;
+    s = `${s.slice(0, s.length - tail.length)}${((o[0] << 8) | o[1]).toString(16)}:${((o[2] << 8) | o[3]).toString(16)}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const read = (x: string) => (x ? x.split(':') : []);
+  const head = read(halves[0]);
+  const rest = halves.length === 2 ? read(halves[1]) : [];
+  const all = [...head, ...rest];
+  if (!all.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return null;
+  if (halves.length === 1 ? all.length !== 8 : all.length > 7) return null;
+  const zeros = new Array(8 - all.length).fill('0');
+  return [...head, ...(halves.length === 2 ? zeros : []), ...rest].map((g) => parseInt(g, 16));
+}
+
+function isLocalV6(g: readonly number[]): boolean {
+  const v4 = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255];
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return isLocalV4(v4);
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return isLocalV4(v4);
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return true;
+  return (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xff00) === 0xff00;
+}
+
 /**
  * The downloader's rule for a host on the user's own network: localhost, loopback, private, link-local, shared (CGNAT)
- * and multicast addresses, a name with no dot ("nas"), and .local, .lan, .home.arpa and .localdomain names. A trailing
- * dot ("nas.") is the same name. A list from a file must not reach these silently.
+ * and multicast addresses in any spelling the URL reader accepts (IPv4 mapped into IPv6, "::0001", "0x7f.1"), a name
+ * with no dot ("nas"), and .local, .lan, .home.arpa and .localdomain names. A trailing dot ("nas.") is the same name.
+ * A list from a file must not reach these silently.
  */
 export function isOwnNetworkHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  let h = safeDecode(host).toLowerCase().replace(/^\[|\]$/g, '');
+  try {
+    // Full-width digits and dots read as plain ones, as the URL reader maps them.
+    h = h.normalize('NFKC');
+  } catch {
+    // Without normalize the plain spelling is still checked.
+  }
+  h = h.replace(/[\u3002\uff0e\uff61]/g, '.').replace(/\.+$/, '');
   if (!h) return false;
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home.arpa') || h.endsWith('.localdomain')) return true;
   if (h.includes(':')) {
-    return h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h) || /^ff[0-9a-f]{2}:/.test(h);
+    const g = ipv6Groups(h);
+    return g ? isLocalV6(g) : false;
   }
-  const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
-  if (!m) return !h.includes('.');
-  const a = Number(m[1]);
-  const b = Number(m[2]);
-  return a === 10 || a === 127 || a === 0 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  const last = h.slice(h.lastIndexOf('.') + 1);
+  if (/^(?:\d+|0x[0-9a-f]*)$/i.test(last)) {
+    const o = ipv4Bytes(h);
+    return o ? isLocalV4(o) : false;
+  }
+  return !h.includes('.');
 }
 
 function lastSegment(url: string): string {

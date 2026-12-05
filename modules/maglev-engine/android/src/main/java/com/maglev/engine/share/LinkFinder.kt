@@ -12,7 +12,7 @@ object LinkFinder {
     private val BASE32_HASH = Regex("^[a-z2-7]{32}$", I)
     private val HTTP_URL = Regex("^(https?)://([^\\s/?#]+)([^\\s?#]*)(\\?[^\\s#]*)?(#\\S*)?$", I)
     private val KEY_PARTS = Regex("^https?://([^/?#]+)([^?#]*)(\\?[^#]*)?", I)
-    private val BTIH = Regex("(?:^|[?&])xt=urn:btih:([a-z0-9]+)", I)
+    private val BTIH = Regex("urn:btih:([a-z0-9]+)", I)
     private val SHARE_HOSTS = Regex("^(?:(?:www|m|mobile)\\.)?(?:youtube\\.com|youtu\\.be|x\\.com|twitter\\.com|instagram\\.com|reddit\\.com|facebook\\.com|tiktok\\.com)$", I)
     private val SHARE_PARAMS = Regex("^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$", I)
     private val ANY_TRACKING = Regex("^(?:utm_.*|fbclid|igsh|igshid)$", I)
@@ -82,15 +82,30 @@ object LinkFinder {
         val kept = params.filter { p ->
             val name = p.substringBefore('=')
             !ANY_TRACKING.matches(name) && !(shareHost && SHARE_PARAMS.matches(name))
-        }.sorted()
+        }.sortedBy { it.substringBefore('=') } // stable: repeated names keep their order, a server may read the first
         return host + path + (if (kept.isEmpty()) "" else "?" + kept.joinToString("&"))
+    }
+
+    /** The first `xt` holding a btih, read after decoding, so `xt=urn%3Abtih%3A...` counts as the add screen counts it. */
+    private fun magnetHash(magnet: String): String? {
+        for (part in magnet.substring(magnet.indexOf('?') + 1).split('&')) {
+            val eq = part.indexOf('=')
+            if (eq < 0 || !part.substring(0, eq).equals("xt", ignoreCase = true)) continue
+            val value = try {
+                java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                part.substring(eq + 1)
+            }
+            val hash = BTIH.matchEntire(value)?.groupValues?.get(1)?.let { hashOf(it) }
+            if (hash != null) return hash
+        }
+        return null
     }
 
     private fun keyOf(raw: String): String? {
         val url = trimLink(raw)
         if (url.startsWith("magnet:", ignoreCase = true)) {
-            val raw32 = BTIH.find(url.substring(url.indexOf('?')))?.groupValues?.get(1) ?: return null
-            return hashOf(raw32)?.let { "btih:$it" }
+            return magnetHash(url)?.let { "btih:$it" }
         }
         if (Regex("^(?:ftp|file|content|intent):", I).containsMatchIn(url)) return url.lowercase()
         val m = HTTP_URL.find(url) ?: return null
