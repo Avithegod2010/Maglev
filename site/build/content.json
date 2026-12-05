@@ -442,5 +442,35 @@
         ]
       }
     ]
+  },
+  "sponsor": {
+    "title": "Support Maglev",
+    "description": "Maglev is free, open source and has no ads. Support it with GitHub Sponsors, Ko-fi or UPI.",
+    "intro": "Hi, I'm Harsh. I try to make apps my 12-year-old self would use and love. Maglev is free and open source, with no ads and no paid version. Support pays for the time that goes into fixing bugs, testing on real phones and building what people ask for.",
+    "cards": {
+      "sponsors": {
+        "title": "GitHub Sponsors",
+        "text": "Monthly or one-time.",
+        "button": "Sponsor on GitHub"
+      },
+      "kofi": {
+        "title": "Ko-fi",
+        "text": "One-time tips. Buy me a coffee.",
+        "button": "Open Ko-fi",
+        "qrAlt": "QR code for Ko-fi"
+      },
+      "upi": {
+        "title": "UPI",
+        "text": "Scan the code with any UPI app, or copy the ID.",
+        "qrAlt": "UPI QR code",
+        "button": "Open UPI app",
+        "note": "If your UPI app won't pay from a link, copy the ID or scan the QR."
+      }
+    },
+    "paysForTitle": "What your support pays for",
+    "paysFor": [
+      "Time. Support pays for fixing bugs, testing on real phones and building what people ask for.",
+      "Maglev stays free with no ads and no paid version. Every feature is free whether or not you support it, and there are no tiers."
+    ]
   }
 }
