@@ -212,9 +212,9 @@ Colours (ARGB, kind colours from the mockup's Stats wagons):
 | rest (track) | `#454A4E` |
 | "the rest" slot done | `#8A9196` |
 
-The small icon is `R.drawable.ic_tile_maglev` (the mono mark), `setColor` is the lime `#CCFF00` in every theme. Android darkens the accent on a light shade by itself; the phone check confirms it stays readable.
+The small icon is `R.drawable.ic_tile_maglev` (the mono mark), `setColor` is the lime `#CCFF00` in every theme. Android darkens the accent on a light shade by itself; the phone check confirms it stays readable. **Phone check 2 result:** from Android 12, `setColor` tints only the small icon. Action text and the plain bar use the system's own accent (`materialColorPrimary`) unless the notification is colorized, and a colorized one fills its background and can't be a Live Update. So the actions show the system colour, not lime.
 
-**Expanded rows on Android 16.** A notification has one style, and `ProgressStyle` has no rows. The rows go in the content text, joined with line breaks, and the summary's collapsed text is left empty so the first line is the title. Whether the expanded `ProgressStyle` shows several lines of text is not documented; the phone check decides. If it shows one line only, the rows are dropped on Android 16 and the bar carries the detail (the "+N more" count moves into the title: "3 on the way · …" already says it).
+**Expanded rows on Android 16.** A notification has one style, and `ProgressStyle` has no rows. The rows go in the content text, joined with line breaks, and the summary's collapsed text is left empty so the first line is the title. Whether the expanded `ProgressStyle` shows several lines of text is not documented; the phone check decides. If it shows one line only, the rows are dropped on Android 16 and the bar carries the detail (the "+N more" count moves into the title: "3 on the way · …" already says it). **Phone check 3 result:** Android 16 shows the title, about two lines of text (a third is cut with "…") and the bar, with no expand chevron, so the rows are dropped there (`ROWS_UNDER_PROGRESS_STYLE = false`). Android 15 and older keep them in big text.
 
 The summary keeps `setRequestPromotedOngoing(true)` while something is on the way, as today. A Live Update is "expanded by default, uncollapsible", which suits the bar.
 

@@ -94,9 +94,13 @@ class DownloadNoticeTextTest {
     }
 
     @Test fun pausedByYouAndSeedingOnlyKeepTheirWords() {
-        val paused = TransferSummary(pausedByUser = 3)
+        val paused = TransferSummary(pausedByUser = 3, pausedByAll = 3)
         assertEquals("Paused · 3 downloads", DownloadNoticeText.stateTitle(paused))
         assertEquals("Tap Resume all to continue", DownloadNoticeText.stateText(paused))
+        // Paused by hand only: Resume all wouldn't start them, so the text doesn't name it.
+        val byHand = TransferSummary(pausedByUser = 1)
+        assertEquals("Paused · 1 download", DownloadNoticeText.stateTitle(byHand))
+        assertEquals("", DownloadNoticeText.stateText(byHand))
         val seeding = TransferSummary(seeding = 2, upBps = 180L * 1024)
         assertEquals("Seeding 2 torrents", DownloadNoticeText.stateTitle(seeding))
         assertEquals("↑ 180 KB/s", DownloadNoticeText.stateText(seeding))
@@ -146,10 +150,10 @@ class DownloadNoticeModelTest {
 
     private fun summary(
         downloading: Int = 0, queued: Int = 0, seeding: Int = 0, paused: Int = 0, init: Int = 0,
-        rules: Int = 0, reason: String? = null, down: Long = 0, up: Long = 0,
+        rules: Int = 0, reason: String? = null, down: Long = 0, up: Long = 0, byAll: Int = 0,
     ) = TransferSummary(
         downloading = downloading, seeding = seeding, queued = queued, pausedByUser = paused, downBps = down, upBps = up,
-        pausedByRules = rules, initializing = init, ruleReason = reason,
+        pausedByRules = rules, initializing = init, ruleReason = reason, pausedByAll = byAll,
     )
 
     private fun build(items: List<DownloadNoticeModel.Item>, s: TransferSummary, followed: Set<String> = emptySet(), saved: List<DownloadNoticeModel.Saved> = emptyList()) =
@@ -315,10 +319,44 @@ class DownloadNoticeModelTest {
     }
 
     @Test fun pausedByYouOffersResumeAll() {
-        val n = build(listOf(item("a", phase = DownloadNoticeModel.Phase.PAUSED)), summary(paused = 1))
+        val n = build(listOf(item("a", phase = DownloadNoticeModel.Phase.PAUSED)), summary(paused = 1, byAll = 1))
         assertEquals("Paused · 1 download", n.title)
         assertTrue(n.resumeAll)
         assertFalse(n.pauseAll)
+    }
+
+    @Test fun aPauseByHandAloneOffersNoResumeAll() {
+        // Resume all starts only what Pause all stopped, so with downloads running and one paused by hand it isn't offered.
+        val items = three() + item("p", phase = DownloadNoticeModel.Phase.PAUSED)
+        val n = build(items, summary(downloading = 3, paused = 1))
+        assertTrue(n.pauseAll)
+        assertFalse(n.resumeAll)
+    }
+
+    @Test fun pausedByAllCountsOnlyPausedItemsPauseAllStopped() {
+        val items = listOf(
+            item("a", phase = DownloadNoticeModel.Phase.PAUSED),
+            item("b", phase = DownloadNoticeModel.Phase.PAUSED),
+            item("c"),
+        )
+        assertEquals(1, DownloadNoticeModel.pausedByAllCount(items, setOf("a", "c")))
+        assertEquals(0, DownloadNoticeModel.pausedByAllCount(items, emptySet()))
+    }
+
+    @Test fun waitingForWifiWinsOverAPauseByHand() {
+        // Wi-Fi only on mobile data with one download paused by hand: the wait is the news, and the waiting ones are counted.
+        val items = listOf(
+            item("a", phase = DownloadNoticeModel.Phase.PAUSED_RULE),
+            item("b", phase = DownloadNoticeModel.Phase.PAUSED_RULE),
+            item("p", phase = DownloadNoticeModel.Phase.PAUSED),
+        )
+        val n = build(items, summary(paused = 1, rules = 2, reason = "wifi_only"))
+        assertEquals("Paused: waiting for Wi-Fi", n.title)
+        assertEquals("2 downloads will go on by themselves", n.text)
+        assertFalse(n.pauseAll)
+        assertFalse(n.resumeAll)
+        // After Pause all, its downloads can still be started from here.
+        assertTrue(build(items, summary(paused = 1, rules = 2, reason = "wifi_only", byAll = 1)).resumeAll)
     }
 
     @Test fun waitingForWifiOffersOnlyOpen() {

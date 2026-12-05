@@ -26,10 +26,11 @@ import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { playTorrentById } from '../../components/detail/playActions';
+import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
 import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
-import { Banner, Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
+import { Banner, Button, EmptyBlock, IconButton, Sheet, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
@@ -167,6 +168,8 @@ export default function TransfersScreen() {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [fileError, setFileError] = useState<string | null>(null);
@@ -616,6 +619,7 @@ export default function TransfersScreen() {
               color={searchOpen ? colors.accentText : undefined}
               onPress={toggleSearch}
             />
+            <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} />
           </>
         }
       />
@@ -770,6 +774,15 @@ export default function TransfersScreen() {
           void debrid.clearFinished(debridRows.filter((r) => finished.debrid.includes(r.job.id)));
         }}
       />
+      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="More">
+        <StopMaglevRow
+          onPress={() => {
+            setMoreOpen(false);
+            setStopOpen(true);
+          }}
+        />
+      </Sheet>
+      <StopMaglevDialog visible={stopOpen} onClose={() => setStopOpen(false)} />
       <SortSheet
         visible={sortOpen}
         sort={sort}

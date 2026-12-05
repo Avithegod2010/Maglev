@@ -3,12 +3,25 @@
  * 40 dp box (bottom-right of its card), strokes one art pixel, structure muted at 60% plus one accent colour for the part that
  * means something (lime for done and finish, cyan for time and speed). No text inside pictures. With nothing to show they draw an
  * empty outline, never sample data.
+ *
+ * The bigger pictures further down (cargo train, route line, flaps, ticket stubs) are laid out to their card's width instead. They
+ * take finished text and numbers as props, never read the store, and draw nothing that moves except the flaps, which show their final
+ * text at once when Remove animations is on.
  */
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { alpha, motion, radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { MaglevMark } from '../brand/MaglevMark';
+import { MARK_RATIO } from '../brand/markPaths';
+import { useReduceMotion } from '../motion/useReduceMotion';
+import { PixelIcon } from '../PixelIcon';
+import { PressableScale } from '../ui/PressableScale';
 import { crateUnit, fmtCount } from '../../utils/stats/format';
 import { handTip, isPm } from './clockMath';
-import { Pix, PixelPic } from './pixels';
-import type { StatsInk } from './ink';
+import { Pix, PixelPic, rectD } from './pixels';
+import { statsInk, type StatsInk } from './ink';
 import type { FireStage } from '../../utils/stats/delight';
 
 const N = 20;
@@ -148,3 +161,332 @@ export function UpDown({ down, up, ink }: { down: number; up: number; ink: Stats
   if (hu) P.fill(11, 18 - hu, 5, hu, 's');
   return pic(P, ink.pic, ink.data, 'Downloaded against uploaded');
 }
+
+/** The speedometer's full scale: a download at this speed (60 MB/s) lights the whole arc. */
+export const SPEEDO_FULL_SCALE = 60 * 1024 * 1024;
+
+const crisp = { shapeRendering: 'crispEdges' } as object;
+
+/** What a cargo wagon is made of, one pattern each so the colours are never the only clue. */
+export type CargoKind = 'torrent' | 'video' | 'link' | 'browser' | 'debrid' | 'share' | 'unknown';
+
+export interface CargoWagon {
+  kind: CargoKind;
+  /** Share of the whole, 0 to 100. A wagon is never narrower than a 2% share. */
+  pct: number;
+  /** For example "Torrents". */
+  label: string;
+}
+
+const WAGON_H = 22;
+const WAGON_MIN_PCT = 2;
+
+/** The pixel pattern of one wagon, `w` wide and `WAGON_H` tall, as one path per colour. */
+export function wagonLayers(kind: CargoKind, w: number, ink: StatsInk): { d: string; fill: string }[] {
+  const wide = Math.max(0, Math.round(w));
+  const h = WAGON_H;
+  const stripes = (vertical: boolean, size: number, fill: string, alt: string) => {
+    let a = '';
+    let b = '';
+    const span = vertical ? wide : h;
+    for (let i = 0; i < span; i += size * 2) {
+      a += vertical ? rectD(i, 0, Math.min(size, wide - i), h) : rectD(0, i, wide, Math.min(size, h - i));
+      const j = i + size;
+      if (j < span) b += vertical ? rectD(j, 0, Math.min(size, wide - j), h) : rectD(0, j, wide, Math.min(size, h - j));
+    }
+    return [{ d: a, fill }, { d: b, fill: alt }];
+  };
+  switch (kind) {
+    case 'torrent':
+      return [{ d: rectD(0, 0, wide, h), fill: ink.data }];
+    case 'video':
+      return stripes(true, 3, ink.data, ink.dataSoft);
+    case 'link':
+      return [{ d: rectD(0, 0, wide, h), fill: ink.dataSoft }];
+    case 'browser':
+      return [{ d: rectD(0, 0, wide, h), fill: ink.text }];
+    case 'debrid':
+      return stripes(false, 2, ink.text, alpha(ink.text, 0.35));
+    case 'share':
+      return [{ d: rectD(0, 0, wide, h), fill: ink.muted }];
+    default: {
+      // Unknown: a raised wagon with a diagonal hatch and a one-pixel outline.
+      let hatch = '';
+      for (let y = 1; y < h - 1; y++) for (let x = ((4 - (y % 4)) % 4) + 1; x < wide - 1; x += 4) hatch += rectD(x, y, 1, 1);
+      return [
+        { d: rectD(0, 0, wide, h), fill: ink.raised },
+        { d: hatch, fill: ink.lineStrong },
+        { d: rectD(0, 0, wide, 1) + rectD(0, h - 1, wide, 1) + rectD(0, 1, 1, h - 2) + rectD(wide - 1, 1, 1, h - 2), fill: ink.lineStrong },
+      ];
+    }
+  }
+}
+
+function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; selected: boolean; onPress?: () => void; ink: StatsInk; label: string }) {
+  const [w, setW] = useState(0);
+  const layers = useMemo(() => wagonLayers(wagon.kind, w, ink), [wagon.kind, w, ink]);
+  const wheels = useMemo(() => {
+    let d = '';
+    for (let x = 2; x + 2 <= w - 2; x += 4) d += rectD(x, 0, 2, 2);
+    return d;
+  }, [w]);
+  return (
+    <PressableScale
+      onPress={onPress}
+      // A narrow wagon still gets a 44 dp wide target: the slop makes up what its own width lacks (a 2% share can be 6 dp).
+      hitSlop={{ top: 11, bottom: 11, left: Math.max(0, Math.ceil((touch.min - w) / 2)), right: Math.max(0, Math.ceil((touch.min - w) / 2)) }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      style={{ flex: Math.max(wagon.pct, WAGON_MIN_PCT), minWidth: 6 }}
+    >
+      <View
+        onLayout={(e) => setW(e.nativeEvent.layout.width)}
+        style={[{ height: WAGON_H }, selected ? { borderWidth: 2, borderColor: ink.text, margin: -2 } : null]}
+      >
+        {w > 0 ? (
+          <Svg width={w} height={WAGON_H} viewBox={`0 0 ${Math.round(w)} ${WAGON_H}`} {...crisp}>
+            {layers.map((l, i) => (l.d ? <Path key={i} d={l.d} fill={l.fill} {...crisp} /> : null))}
+          </Svg>
+        ) : null}
+      </View>
+      {w > 0 ? (
+        <Svg width={w} height={4} viewBox={`0 0 ${Math.round(w)} 4`} style={{ marginTop: spacing.xs }} {...crisp}>
+          <Path d={wheels} fill={ink.lineStrong} {...crisp} />
+        </Svg>
+      ) : null}
+    </PressableScale>
+  );
+}
+
+/** The two actions of an adjustable element. */
+export const STEP_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }];
+
+/** The index one step from `i` (or the first, when none is picked), kept inside 0..n-1; -1 when there is nothing to pick. */
+export function stepIndex(i: number, delta: 1 | -1, n: number): number {
+  if (n <= 0) return -1;
+  if (i < 0 || i >= n) return delta > 0 ? 0 : n - 1;
+  return Math.max(0, Math.min(n - 1, i + delta));
+}
+
+export interface CargoTrainProps {
+  wagons: readonly CargoWagon[];
+  /** Index of the picked wagon, or -1 for none. */
+  selected: number;
+  onSelect?: (index: number) => void;
+  /** One sentence for screen readers, for example "Torrents 62%, Video sites 20%". */
+  label: string;
+  ink?: StatsInk;
+}
+
+/** The real Maglev train pulling a wagon per source, each as wide as its share. Still: it never cruises. */
+export function CargoTrain({ wagons, selected, onSelect, label, ink: given }: CargoTrainProps) {
+  const { colors } = useTheme();
+  const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
+  const locoH = 19;
+  return (
+    <View
+      style={cargoStyles.row}
+      accessible
+      // With a pick handler the train is one adjustable element: TalkBack steps wagon by wagon, since the wagons themselves are hidden.
+      accessibilityRole={onSelect ? 'adjustable' : 'image'}
+      accessibilityLabel={label}
+      accessibilityValue={onSelect && wagons[selected] ? { text: `${wagons[selected].label} ${wagons[selected].pct}%` } : undefined}
+      accessibilityActions={onSelect ? STEP_ACTIONS : undefined}
+      onAccessibilityAction={onSelect ? (e) => onSelect(stepIndex(selected, e.nativeEvent.actionName === 'increment' ? 1 : -1, wagons.length)) : undefined}
+    >
+      <View style={cargoStyles.wagons} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        {wagons.map((w, i) => (
+          <Wagon key={`${w.kind}${i}`} wagon={w} selected={selected === i} onPress={onSelect ? () => onSelect(i) : undefined} ink={ink} label={`${w.label} ${w.pct}%`} />
+        ))}
+      </View>
+      <View style={{ width: Math.round(locoH * MARK_RATIO), height: 30, marginLeft: 3, justifyContent: 'flex-start', paddingTop: 8 }}>
+        <MaglevMark height={locoH} />
+      </View>
+    </View>
+  );
+}
+
+const cargoStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'flex-end', marginTop: spacing.sm, marginBottom: spacing.xs },
+  wagons: { flex: 1, flexDirection: 'row', gap: 3, height: 30, minWidth: 0 },
+});
+
+export interface RouteStop {
+  /** The site's host name, for example "youtube.com". */
+  name: string;
+  /** A small note after the name, such as a service label. */
+  note?: string;
+  /** The value, already formatted. */
+  valueText: string;
+  /** Bar length, 0 to 1 against the longest. */
+  fraction: number;
+}
+
+export interface RouteLineProps {
+  stops: readonly RouteStop[];
+  /** One sentence for screen readers. */
+  label: string;
+  ink?: StatsInk;
+}
+
+/** Sites as stations on a line: square stops, the first filled in the accent, each with a bar for its share. */
+export function RouteLine({ stops, label, ink: given }: RouteLineProps) {
+  const { colors } = useTheme();
+  const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
+  const s = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <View style={s.route} accessible accessibilityRole="list" accessibilityLabel={label}>
+      <View style={[s.rail, { backgroundColor: ink.line }]} />
+      {stops.map((st, i) => (
+        <View key={`${st.name}${i}`} style={s.stopRow}>
+          <View style={[s.stop, { backgroundColor: i === 0 ? ink.hi : colors.surface, borderColor: i === 0 ? ink.hi : ink.lineStrong }]} />
+          <View style={s.mid}>
+            <Text style={s.name} numberOfLines={1}>
+              {st.name}
+              {st.note ? <Text style={s.note}>{`  ${st.note}`}</Text> : null}
+            </Text>
+            <View style={[s.bar, { backgroundColor: ink.raised }]}>
+              <View style={{ width: `${Math.max(3, Math.min(100, st.fraction * 100))}%`, height: '100%', backgroundColor: ink.data }} />
+            </View>
+          </View>
+          <Text style={s.value}>{st.valueText}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const FLAP_CHARS = 'ABCDEF0123456789';
+const FLAP_TICKS = 8;
+// The whole shuffle stays inside the one-off animation ceiling.
+const FLAP_STEP_MS = Math.floor(motion.duration.max / FLAP_TICKS);
+
+/** What the flaps show at one tick of the shuffle: letters and digits spin until their turn, spaces and punctuation stay put. */
+export function flapFrame(text: string, tick: number, rand: () => number = Math.random): string {
+  return Array.from(text)
+    .map((ch, i) => (/[0-9A-Za-z]/.test(ch) && tick < FLAP_TICKS - (text.length - 1 - i) % FLAP_TICKS ? FLAP_CHARS[Math.floor(rand() * FLAP_CHARS.length)] : ch))
+    .join('');
+}
+
+export interface FlapProps {
+  text: string;
+  ink?: StatsInk;
+  /** Skip the shuffle. Remove animations does the same on its own. */
+  still?: boolean;
+}
+
+/** A departure-board number: one cell per character, shuffled into place when the text changes, shown straight with Remove animations. */
+export function Flap({ text, ink: given, still }: FlapProps) {
+  const { colors } = useTheme();
+  const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
+  const s = useMemo(() => makeStyles(colors), [colors]);
+  const reduce = useReduceMotion();
+  const quiet = still || reduce;
+  const [shown, setShown] = useState(text);
+  useEffect(() => {
+    if (quiet) {
+      setShown(text);
+      return;
+    }
+    let tick = 0;
+    setShown(flapFrame(text, tick));
+    const id = setInterval(() => {
+      tick += 1;
+      setShown(flapFrame(text, tick));
+      if (tick >= FLAP_TICKS) clearInterval(id);
+    }, FLAP_STEP_MS);
+    return () => clearInterval(id);
+  }, [text, quiet]);
+  return (
+    <View style={s.flap} accessible accessibilityLabel={text}>
+      {Array.from(quiet ? text : shown).map((ch, i) => (
+        <Text key={i} style={[s.flapCell, { color: ink.data, backgroundColor: ink.raised }]} importantForAccessibility="no">
+          {ch === ' ' ? '\u00A0' : ch}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+export type TicketState = 'earned' | 'new' | 'locked';
+
+export interface TicketStubProps {
+  /** The big line, for example "100 GB". */
+  title: string;
+  /** What it was for, for example "First 100 GB". Locked tickets show their progress here. */
+  sub: string;
+  /** The day it was reached. Locked tickets have none. */
+  date?: string;
+  state: TicketState;
+  /** The words on the chip: "New" or "Not yet". */
+  chip?: string;
+  ink?: StatsInk;
+}
+
+/** A milestone as a ticket stub: notches on both sides, dashed and plain when it is not reached yet. No motion, ever. */
+export function TicketStub({ title, sub, date, state, chip, ink: given }: TicketStubProps) {
+  const { colors } = useTheme();
+  const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
+  const s = useMemo(() => makeStyles(colors), [colors]);
+  const locked = state === 'locked';
+  const notch = { backgroundColor: colors.surface, borderColor: ink.line };
+  return (
+    <View
+      style={[s.stub, locked ? { backgroundColor: colors.surface, borderStyle: 'dashed' } : { backgroundColor: ink.raised }]}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={[title, sub, date, chip].filter(Boolean).join(', ')}
+    >
+      <View style={[s.notch, { left: -5 }, notch]} />
+      <View style={[s.notch, { right: -5 }, notch]} />
+      <Text style={[s.stubTitle, locked ? { color: ink.muted } : null]}>{title}</Text>
+      <Text style={s.stubSub}>{sub}</Text>
+      {date ? <Text style={s.stubSub}>{date}</Text> : null}
+      {chip ? (
+        <View style={[s.stateTag, state === 'new' ? { borderColor: ink.hi } : { borderColor: ink.line }]}>
+          {locked ? <PixelIcon name="lock" size={16} color={ink.muted} /> : null}
+          <Text style={[s.stateTagText, { color: state === 'new' ? ink.hi : ink.muted }]}>{chip}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export interface MilestoneTicket extends Omit<TicketStubProps, 'ink'> {
+  key: string;
+}
+
+/** The milestone row: stubs side by side, scrolling sideways when they do not fit. */
+export function MilestoneTickets({ tickets, label, ink: given }: { tickets: readonly MilestoneTicket[]; label: string; ink?: StatsInk }) {
+  const { colors } = useTheme();
+  const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="list" accessibilityLabel={label} contentContainerStyle={{ gap: spacing.sm, paddingVertical: spacing.xs, paddingHorizontal: 2 }}>
+      {tickets.map(({ key, ...t }) => (
+        <TicketStub key={key} {...t} ink={ink} />
+      ))}
+    </ScrollView>
+  );
+}
+
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    route: { marginTop: spacing.sm, position: 'relative' },
+    rail: { position: 'absolute', left: 10, top: 22, bottom: 22, width: 2 },
+    stopRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
+    stop: { width: 12, height: 12, marginLeft: 5, borderWidth: 2 },
+    mid: { flex: 1, minWidth: 0 },
+    name: { color: c.text, fontSize: type.size.md, ...type.mono },
+    note: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
+    bar: { height: 6, borderRadius: radius.sm / 2, marginTop: spacing.xs, overflow: 'hidden' },
+    value: { minWidth: 64, textAlign: 'right', color: c.text, fontSize: type.size.md, ...type.mono },
+    flap: { flexDirection: 'row', gap: 1 },
+    flapCell: { minWidth: 9, textAlign: 'center', paddingVertical: 1, borderRadius: 1, fontSize: type.size.md, ...type.mono },
+    stub: { width: 118, minHeight: 84, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, gap: 2, justifyContent: 'flex-start' },
+    notch: { position: 'absolute', top: '50%', width: 8, height: 8, marginTop: -4, borderWidth: 1 },
+    stubTitle: { color: c.text, fontSize: type.size.lg, ...type.monoBold },
+    stubSub: { color: c.textMuted, fontSize: type.size.xs, ...type.body },
+    stateTag: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, marginTop: 'auto', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: spacing.xs, minHeight: 20 },
+    stateTagText: { fontSize: type.size.xs, ...type.bodyStrong },
+  });

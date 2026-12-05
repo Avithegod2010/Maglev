@@ -38,6 +38,8 @@ const ALLOW = {
   "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
   "feeds: r.name || 'Untitled rule'": "one row per feed rule",
   "watch: w.paused ? `${w.query} · ${watchCopy.paused}` : w.query": "one row per watched title",
+  // Shown only while Download right away is on and notifications are off; search lands on When you share a link.
+  "video-sites: Turn on notifications": "a fix-it row under the share setting's caption, found through When you share a link",
   // The imported cookies file: a status line that exists only after an import, found through its parent row.
   "video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in",
   // Fixed choice lists whose options are each indexed (the stale check keeps them honest).

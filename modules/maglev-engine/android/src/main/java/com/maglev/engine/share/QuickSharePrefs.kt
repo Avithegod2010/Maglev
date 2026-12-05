@@ -20,6 +20,7 @@ object QuickSharePrefs {
     const val KEY_MP3_BITRATE = "mp3_bitrate"
     const val KEY_DOWNLOAD_PARTS = "download_parts"
     const val KEY_STREAM_CHUNKS = "stream_chunks"
+    const val KEY_SHARE_ACTION = "share_action"
 
     /** The Parts setting before the app ever pushed one. */
     const val DEFAULT_DOWNLOAD_PARTS = 8
@@ -52,6 +53,7 @@ object QuickSharePrefs {
         (rules["audioFormat"] as? String)?.let { if (it in AUDIO_FORMATS) e.putString(KEY_AUDIO_FORMAT, it) }
         (rules["mp3Bitrate"] as? String)?.let { if (it in MP3_BITRATES) e.putString(KEY_MP3_BITRATE, it) }
         (rules["downloadParts"] as? Number)?.toInt()?.let { if (it in DOWNLOAD_PARTS_RANGE) e.putInt(KEY_DOWNLOAD_PARTS, it) }
+        (rules["shareAction"] as? String)?.let { if (it in SHARE_ACTIONS) e.putString(KEY_SHARE_ACTION, it) }
         (rules["streamChunks"] as? Number)?.toInt()?.let { if (it in STREAM_CHUNKS_RANGE) e.putInt(KEY_STREAM_CHUNKS, it) }
         e.apply()
     }
@@ -94,6 +96,13 @@ object QuickSharePrefs {
         return if (v == null || v == "best") DEFAULT_QUALITY else v
     }
 
+    /**
+     * True when "When you share a link" is Download right away: one shared video starts at once with the defaults
+     * here, with no card. Before the app ever pushed one, or for any other value: the card.
+     */
+    fun shareDownloads(c: Context): Boolean =
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SHARE_ACTION, "card") == "download"
+
     /** "video" or "audio": what the Quick card starts on. Before the app ever pushed one: "video". */
     fun videoType(c: Context): String =
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_VIDEO_TYPE, "video") ?: "video"
@@ -128,5 +137,6 @@ object QuickSharePrefs {
     private val MODES = setOf("oled", "dim", "light", "system")
     private val VIDEO_QUALITIES = setOf("2160p", "1440p", "1080p", "720p", "480p", "360p", "ask")
     private val VIDEO_TYPES = setOf("video", "audio")
+    private val SHARE_ACTIONS = setOf("card", "download")
     private val SOUND_LANGUAGES = setOf("original", "phone")
 }

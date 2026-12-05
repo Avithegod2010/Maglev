@@ -1,13 +1,23 @@
 import React, { useCallback, useState } from 'react';
+import { Platform } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
-import { audioCopy, signInCopy } from '../../constants/copy';
+import { audioCopy, signInCopy, videoSitesCopy } from '../../constants/copy';
+import { useMaglevEngine } from '../../context/EngineContext';
 import { ListRow } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
+import { shareActionCaption } from '../../utils/videoSites';
 import { AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES } from '../../utils/audioLadder';
-import { useBrowserPrefs, type SoundLanguage, type StreamQuality, type VideoType } from '../../utils/prefs/browser';
+import { useBrowserPrefs, type ShareAction, type SoundLanguage, type StreamQuality, type VideoType } from '../../utils/prefs/browser';
+
+const SHARE = videoSitesCopy.shareAction;
+const SHARE_ACTIONS: readonly { value: ShareAction; label: string }[] = [
+  { value: 'card', label: SHARE.card },
+  { value: 'download', label: SHARE.download },
+];
+
 
 const TYPES: readonly { value: VideoType; label: string }[] = [
   { value: 'video', label: 'Video' },
@@ -43,21 +53,63 @@ export default function VideoSitesSettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
   const router = useRouter();
   const [signedSites, setSignedSites] = useState<string[]>([]);
-  // The list changes on its own page and in the sign-in tab, so the caption is read again on every return.
+  const { permissionStatus, refreshPermissions } = useMaglevEngine();
+  // Unknown until the first read: treated as on, so the caption doesn't flash a warning.
+  // A blocked Problems channel counts as off too: a failure after the bar would have nowhere to show, so every share
+  // opens the card.
+  const permissionGranted = permissionStatus ? permissionStatus.notifications === 'granted' : true;
+  const alertsBlocked = permissionStatus?.videoAlerts === 'denied';
+  const notificationsOn = permissionGranted && !alertsBlocked;
+  const askForVideo = prefs.streamQuality === 'ask' && prefs.videoType === 'video';
+
+  const chooseShareAction = useCallback(
+    async (shareAction: ShareAction) => {
+      setPrefs({ shareAction });
+      // Choosing Download right away asks for notifications right there: a share that fails later has nowhere else to
+      // say so. A no still saves the choice; the caption then says the card keeps opening.
+      if (shareAction === 'download' && Platform.OS === 'android' && permissionStatus?.notifications !== 'granted') {
+        try {
+          await maglevEngine.requestNotifications();
+        } finally {
+          void refreshPermissions();
+        }
+      }
+    },
+    [setPrefs, permissionStatus, refreshPermissions],
+  );
+  // The list changes on its own page and in the sign-in tab, so the caption is read again on every return; so is the
+  // notification permission, which changes in Android's settings.
   useFocusEffect(
     useCallback(() => {
+      void refreshPermissions();
       maglevEngine
         .signInSites()
         .then((r) => {
           if (r.ok) setSignedSites(r.sites.map((x) => x.site));
         })
         .catch(() => {});
-    }, []),
+    }, [refreshPermissions]),
   );
 
   return (
     <SettingsPage title="Video sites">
       <Stack.Screen options={{ headerShown: false }} />
+      <Card>
+        <ChipGroup
+          label={videoSitesCopy.shareAction.label}
+          caption={shareActionCaption(prefs.shareAction, askForVideo, notificationsOn)}
+          options={SHARE_ACTIONS}
+          value={prefs.shareAction}
+          onChange={(a) => void chooseShareAction(a)}
+        />
+        {prefs.shareAction === 'download' && !notificationsOn ? (
+          <ListRow
+            title={videoSitesCopy.shareAction.turnOnNotifications}
+            onPress={() => void maglevEngine.openNotificationSettings(permissionGranted ? 'problems' : 'completed')}
+            accessibilityHint="Opens Android settings"
+          />
+        ) : null}
+      </Card>
       <Card>
         <ChipGroup
           label="Save as"

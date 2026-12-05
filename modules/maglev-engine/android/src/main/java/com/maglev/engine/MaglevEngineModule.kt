@@ -275,6 +275,13 @@ class MaglevEngineModule : Module() {
         AsyncFunction("shutdown") { promise: Promise ->
             engine(promise) { EngineHost.shutdownEngine() }
         }
+        // The Stop Maglev row: the same path as the notification's old Shut down, which also closes the app.
+        AsyncFunction("stopMaglev") { promise: Promise ->
+            engine(promise) {
+                EngineHost.shutdownFromNotification()
+                mapOf("ok" to true)
+            }
+        }
         // Restart the engine session. Blocks for seconds (the session stops, then starts), so it runs off the serialized thread.
         AsyncFunction("restartEngine") { promise: Promise ->
             io(promise) { EngineHost.restartEngine() }
@@ -380,7 +387,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativeResume(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.resumeTorrent(id) }
         }
         AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeAnyway(id) }
@@ -589,7 +596,13 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
+                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
+                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+            } else {
+                Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            }
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         AsyncFunction("requestLegacyStorage") { promise: Promise ->
@@ -1021,6 +1034,12 @@ class MaglevEngineModule : Module() {
                 if (r["ok"] == true) com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(it, id)
                 r
             }
+        }
+
+        // Undo on the share's bar and Cancel on a live job's banner: the job goes at any state, and a video it added
+        // moments ago goes with it.
+        AsyncFunction("videoWorkCancel") { id: String, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.VideoJobs.cancel(it, id) }
         }
 
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
