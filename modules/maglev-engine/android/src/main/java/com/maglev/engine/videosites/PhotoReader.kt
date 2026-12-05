@@ -48,13 +48,18 @@ object PhotoReader {
      * each wait for data, not the lookup as a whole.
      */
     class Stop(private val limitMs: Long = 45_000) {
-        private val deadline = System.nanoTime() + limitMs * 1_000_000
+        // The clock starts when the photo lookup does ([begin]), not when the read was made: yt-dlp may have run first.
+        @Volatile private var deadline = Long.MAX_VALUE
         @Volatile private var stopped = false
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
         fun stop() {
             stopped = true
             for (c in active) try { c.disconnect() } catch (_: Throwable) { }
+        }
+
+        internal fun begin() {
+            deadline = System.nanoTime() + limitMs * 1_000_000
         }
 
         internal fun over(): Boolean = stopped || System.nanoTime() > deadline
@@ -76,6 +81,7 @@ object PhotoReader {
     /** The post's photos as a trimmed read, or null when there are none (or the site couldn't be reached or [stop] fired). */
     fun read(url: String, stop: Stop = Stop()): JSONObject? = try {
         current.set(stop)
+        stop.begin()
         when (siteOf(url)) {
             "X" -> x(url)
             "Bluesky" -> bluesky(url)
