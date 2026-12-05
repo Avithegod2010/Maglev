@@ -1248,7 +1248,7 @@ export const networkAdvancedCopy = {
   encryptionPrefer: 'When possible',
   encryptionPreferDetail: "Encrypts when the other side can, so your provider can't spot torrent traffic as easily. Falls back to a normal connection when it can't, and those can be spotted.",
   encryptionRequire: 'Always',
-  encryptionRequireDetail: 'Only talks to peers that encrypt. Harder for your provider to spot, but you may find fewer peers.',
+  encryptionRequireDetail: "Skips peers that don't support encryption. Harder for your provider to spot, but some torrents may find no peers. Switch to When possible to reach them.",
   encryptionOff: 'Off',
   encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
   encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
