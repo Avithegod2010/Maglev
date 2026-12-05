@@ -47,6 +47,10 @@
   <img src="store/images/canon/subtitles.png" alt="Subtitle downloader for Android: subtitles from several sources in one tap, the best match first" width="31%">
   <img src="store/images/canon/feeds.png" alt="RSS torrent feeds for Android: follow a feed and new releases download automatically" width="31%">
 </div>
+<div align="center">
+  <img src="store/images/canon/ad-blocker.png" alt="Ad blocking browser for Android: ads and trackers blocked before they load, with a switch to turn blocking off for one site" width="31%">
+  <img src="store/images/canon/debrid.png" alt="Debrid torrent downloads for Android: a debrid service fetches the torrent, then Maglev saves the files to your phone" width="31%">
+</div>
 
 <p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
 

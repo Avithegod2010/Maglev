@@ -2,11 +2,18 @@
   "_note": "Single source for the site's words. Inline links use [text](url). Run: node site/build/build-site.mjs",
   "screens": [
     {
-      "id": "browser",
-      "source": "browser-v2.html",
-      "title": "Save videos from any page",
-      "caption": "Play a video, then save it from the tray.",
-      "description": "Maglev's browser with the Files tray open: 9 files found on the page, including a video stream (sintel.m3u8, HLS), a WebM trailer, images, a PDF and an audio file, with filters for All, Video and Audio."
+      "id": "ad-blocker",
+      "source": "store/render ad-blocker",
+      "title": "Browse without the ads",
+      "caption": "Ads and trackers stop before they load.",
+      "description": "Maglev's browser with Site settings open for news.example.org: Blocking on this site is switched on with 27 blocked on this page, and pop-ups set to Ask."
+    },
+    {
+      "id": "quality",
+      "source": "store/render quality",
+      "title": "Pick quality, then save",
+      "caption": "Choose the size, or save just the sound.",
+      "description": "Add a link for Big Buck Bunny: quality choices 1080p (about 255 MB, selected), 720p, 480p and 360p, Audio only, and a Start button."
     },
     {
       "id": "stream-sheet",
@@ -17,24 +24,24 @@
     },
     {
       "id": "search",
-      "source": "search-v2.html",
+      "source": "store/render search",
       "title": "Search many sites at once",
       "caption": "One search, all results in one list.",
-      "description": "Search results for open movie: 5 of 5 sources answered with 23 results, sorted by most seeders, each with size, seeders, peers, age and the sources it came from."
+      "description": "Search results for blender open movie: 38 results sorted by Best match, each with size, seeders, peers, age and the sources it came from."
     },
     {
       "id": "transfers",
-      "source": "transfers-v2.html",
+      "source": "store/render any-link",
       "title": "See every download",
       "caption": "Speed and time left, in one list.",
-      "description": "The Transfers tab: total download and upload speed, a Pause all button, filters for Downloading and Seeding, and downloads with progress, time left and speed, one of them done."
+      "description": "The Transfers tab: filters for All, Downloading and Seeding, three downloads with progress, time left and speed, a torrent seeding and a finished video."
     },
     {
       "id": "feeds",
-      "source": "feeds-v2.html",
+      "source": "store/render feeds",
       "title": "Get new releases automatically",
       "caption": "Follow a feed and matching items download for you.",
-      "description": "The Feeds tab: 3 feeds with 6 new items, auto-download rules for Blender Studio and Debian releases, and new items with size, age and a download or done mark."
+      "description": "The Feeds tab: 5 feeds with 4 new items, Mark all seen and Auto-download rules, and new releases with size, age and a download or done mark."
     },
     {
       "id": "assistant",
@@ -42,6 +49,13 @@
       "title": "An assistant that asks first",
       "caption": "Optional. It shows every change and waits for you to confirm.",
       "description": "The assistant: a request to find Sintel in 4K and check it fits, its answer, and an Add torrent card with size and space left, waiting on Add or Not now."
+    },
+    {
+      "id": "subtitles",
+      "source": "store/render subtitles",
+      "title": "Subtitles in one tap",
+      "caption": "Results from several sources, best match first.",
+      "description": "The Subtitles sheet for Sintel.2010.1080p.mkv: Spanish picked, the first result marked Fits this file, three more releases, and a Download Spanish subtitle button."
     }
   ],
   "features": [
@@ -59,7 +73,8 @@
         "Long-press a video in Maglev's browser and tap Download this video",
         "Updates yt-dlp on its own once a day on Wi-Fi, with checksum checks and automatic rollback if a new build fails",
         "Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list"
-      ]
+      ],
+      "screen": "quality"
     },
     {
       "id": "transfers",
@@ -91,7 +106,7 @@
         "Dark pages mode, text size control, Find in page, Desktop site, and per-site data clearing from the address bar padlock",
         "Swipe the address bar left or right to switch tabs or down to see all tabs, pull down to reload, and choose DuckDuckGo, Google, Bing or Brave"
       ],
-      "screen": "browser"
+      "screen": "ad-blocker"
     },
     {
       "id": "streams",
@@ -116,7 +131,8 @@
         "For multi-episode torrents, See all shows every episode and Use the best match saves clear matches in one tap",
         "Two sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish); the rest match by name",
         "Saved as <video name>.<lang>.srt (or .ass or .vtt), with Replace or Keep both if a file already exists"
-      ]
+      ],
+      "screen": "subtitles"
     },
     {
       "id": "search",
