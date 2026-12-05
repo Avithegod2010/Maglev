@@ -1354,7 +1354,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (c.stream == "hls") hlsSeen = true
         streamFound = true
         val seen = recentHeaders.get(url)
-        val referer = StreamSniff.refererFor(seen, url, m.frameUrl, origin?.toString(), curUrl)
+        val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua) ?: return
         Log.i("MaglevBrowserView", "stream found by type: ${FoundClassifier.forLog(url)}")

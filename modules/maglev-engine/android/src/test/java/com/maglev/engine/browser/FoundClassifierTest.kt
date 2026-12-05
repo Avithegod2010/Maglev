@@ -325,34 +325,28 @@ class FoundClassifierTest {
     }
 
     @Test fun sniffMessagesAreValidated() {
-        val m = StreamSniff.parse("""{"t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl","f":"https://megacloud.test/e/1?k=2"}""")!!
+        val m = StreamSniff.parse("""{"t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""")!!
         assertEquals("https://s-91.test/s/deeznuts.txt", m.url)
-        assertEquals("https://megacloud.test/e/1?k=2", m.frameUrl)
+        assertEquals("application/vnd.apple.mpegurl", m.mime)
         assertFalse(m.blob)
-        assertTrue(StreamSniff.parse("""{"t":"b","f":"https://megacloud.test/e/1"}""")!!.blob)
+        assertTrue(StreamSniff.parse("""{"t":"b"}""")!!.blob)
         assertNull(StreamSniff.parse("""{"t":"m","u":"https://a.test/x.js","m":"text/javascript"}"""))
         assertNull(StreamSniff.parse("""{"t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}"""))
+        assertNull(StreamSniff.parse("""{"t":"m","m":"application/vnd.apple.mpegurl"}"""))
         assertNull(StreamSniff.parse("""{"t":"x"}"""))
         assertNull(StreamSniff.parse("not json"))
         assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1)))
-        assertNull(StreamSniff.parse("""{"t":"m","f":"blob:x"}""")?.frameUrl)
     }
 
-    @Test fun sniffRefererIsWhatTheRequestSentOrWhatABrowserWould() {
+    @Test fun sniffRefererIsWhatTheRequestSentOrTheFrameOrigin() {
         val page = "https://animex.test/watch/1"
-        val frame = "https://megacloud.test/e/1?k=secret"
-        val cross = "https://cdnx.test/uwu/v1.abc"
-        val same = "https://megacloud.test/s/deeznuts.txt"
-        assertEquals("https://megacloud.test/", StreamSniff.refererFor(SeenHeaders("https://megacloud.test/", "UA"), cross, frame, "https://megacloud.test", page))
+        assertEquals("https://megacloud.test/", StreamSniff.refererFor(SeenHeaders("https://megacloud.test/", "UA"), "https://megacloud.test", page))
         // The request went out with no Referer (a no-referrer page): none is made up.
-        assertNull(StreamSniff.refererFor(SeenHeaders(null, "UA"), cross, frame, "https://megacloud.test", page))
-        // Not seen: a cross-origin playlist gets only the frame's origin, a same-origin one the frame address.
-        assertEquals("https://megacloud.test/", StreamSniff.refererFor(null, cross, frame, "https://megacloud.test", page))
-        assertEquals(frame, StreamSniff.refererFor(null, same, frame, "https://megacloud.test", page))
-        // A frame that claims another origin than the WebView reported only gets its real origin.
-        assertEquals("https://megacloud.test/", StreamSniff.refererFor(null, same, "https://animex.test/e/1", "https://megacloud.test", page))
-        assertEquals(page, StreamSniff.refererFor(null, cross, null, "null", page))
-        assertEquals(page, StreamSniff.refererFor(null, cross, null, null, page))
+        assertNull(StreamSniff.refererFor(SeenHeaders(null, "UA"), "https://megacloud.test", page))
+        // Not seen: only the frame's origin, never its full address.
+        assertEquals("https://megacloud.test/", StreamSniff.refererFor(null, "https://MegaCloud.test/", page))
+        assertEquals(page, StreamSniff.refererFor(null, "null", page))
+        assertEquals(page, StreamSniff.refererFor(null, null, page))
     }
 
     @Test fun aPlaylistResponsePromotesAnEarlierFileEntry() {

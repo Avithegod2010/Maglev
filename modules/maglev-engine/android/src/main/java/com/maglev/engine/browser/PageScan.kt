@@ -160,7 +160,7 @@ object PageScan {
 }
 
 /** One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), or a `blob:` video ([blob]). */
-data class SniffMessage(val url: String?, val mime: String?, val frameUrl: String?, val blob: Boolean)
+data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
 
 /**
  * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
@@ -188,7 +188,7 @@ object StreamSniff {
     window.__maglevSniff = 1;
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
     var seen = {}, n = 0, blobSent = false;
-    function send(o){ try { o.f = String(location.href).slice(0, 2048); h.postMessage(JSON.stringify(o)); } catch (e) {} }
+    function send(o){ try { h.postMessage(JSON.stringify(o)); } catch (e) {} }
     function check(list){
       for (var i = 0; i < list.length; i++) {
         var e = list[i], t = String(e.contentType || '').split(';')[0].trim().toLowerCase(), u = e.name;
@@ -216,15 +216,14 @@ object StreamSniff {
     fun parse(data: String?): SniffMessage? {
         if (data == null || data.length > MAX_MESSAGE_CHARS) return null
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
-        val frame = o.optString("f", "").takeIf { it.isNotEmpty() && it.length <= PageScan.MAX_URL_CHARS && FoundClassifier.normalize(it) != null }
         return when (o.optString("t")) {
-            "b" -> SniffMessage(null, null, frame, true)
+            "b" -> SniffMessage(null, null, true)
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
-                SniffMessage(url, mime, frame, false)
+                SniffMessage(url, mime, false)
             }
             else -> null
         }
@@ -233,23 +232,15 @@ object StreamSniff {
     /**
      * The Referer a found playlist is fetched with. When Maglev saw the playlist's own request ([seen] not null) it is
      * exactly what that request carried, and null when it carried none (a no-referrer page): nothing is made up.
-     * Otherwise it is what a browser sends by default: the whole frame address only when the playlist is on the
-     * frame's own origin, else just that origin, else the page. [frameUrl] is what the frame says about itself, so it
-     * counts only when it has the origin the WebView reported for the sender ([senderOrigin]).
+     * Otherwise only the origin of the frame that fetched it ([senderOrigin], as the WebView reported it), never the
+     * frame's full address: the page's referrer policy is unknown here, and the origin is the least any policy
+     * but no-referrer sends. With no usable origin it is the page.
      */
-    fun refererFor(seen: SeenHeaders?, url: String, frameUrl: String?, senderOrigin: String?, pageUrl: String): String? {
+    fun refererFor(seen: SeenHeaders?, senderOrigin: String?, pageUrl: String): String? {
         if (seen != null) return seen.referer
         val origin = senderOrigin?.trim()?.trimEnd('/')?.lowercase()?.takeIf { FoundClassifier.normalize(it) != null }
             ?: return pageUrl
-        if (frameUrl != null && originOf(frameUrl) == origin && originOf(url) == origin) return frameUrl
         return "$origin/"
-    }
-
-    private fun originOf(url: String): String? {
-        val n = FoundClassifier.normalize(url) ?: return null
-        val scheme = n.substringBefore("://")
-        val host = n.substringAfter("://").substringBefore('/').substringBefore('?').substringAfterLast('@')
-        return "$scheme://$host"
     }
 }
 
