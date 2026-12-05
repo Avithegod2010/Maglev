@@ -83,7 +83,7 @@ export default function NetworkSettings() {
         validate={(r) =>
           !r ? 'Enter a network name.' : n.allowedSsids.includes(r) ? 'That network is already in the list.' : null
         }
-        submitLabel="Add"
+        submitLabel={advanced.addNetworkSubmit}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           set({ allowedSsids: [...n.allowedSsids, r] });
