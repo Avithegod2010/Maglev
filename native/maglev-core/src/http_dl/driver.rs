@@ -315,8 +315,19 @@ pub struct DlRecord {
     pub from_read: bool,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction) are in.
+    /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
+    /// MP4 rewrap) are in.
     pub mux_needed: bool,
+    /// An HLS stream of one MPEG-TS track: once its bytes are in, Kotlin rewraps `<name>.part` into the MP4 `<name>`
+    /// (no re-encoding). When that can't be done the bytes are kept and the download finishes as a `.ts` file instead
+    /// (`finish_mux`). Set once, when the first probe picks the name; records from before this field load as false
+    /// and keep finishing as `.ts`. Never set for an audio save.
+    #[serde(default)]
+    pub remux_to_mp4: bool,
+    /// The `.ts` name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
+    /// between finds the renamed file (`keep_as_ts`). None until a rewrap fails.
+    #[serde(default)]
+    pub ts_fallback: Option<String>,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
     /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
@@ -386,6 +397,8 @@ impl Default for DlRecord {
             from_read: false,
             stream: None,
             mux_needed: false,
+            remux_to_mp4: false,
+            ts_fallback: None,
             extract_audio: false,
             audio_convert: None,
             mux_progress: None,
@@ -2843,6 +2856,7 @@ impl Downloads {
                         "segments_total": s.segments_total,
                     })),
                     "mux_needed": r.mux_needed && r.state == State::Verifying,
+                    "remux_to_mp4": r.remux_to_mp4,
                     "extract_audio": r.extract_audio,
                     "audio_convert": r.audio_convert,
                     "mux_progress": if r.mux_needed && r.state == State::Verifying { r.mux_progress } else { None },
@@ -4000,15 +4014,27 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         rec.mux_needed = false;
         rec.mux_progress = None;
+        rec.ts_fallback = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
     }
     let part = part_path(&folder, &rec.name);
-    let wanted = rec.name.clone();
-    let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
-    std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(sidecar_path(&folder, &wanted));
+    let old = rec.name.clone();
+    // A stream that couldn't be rewrapped into an MP4 (`finish_mux` cleared `mux_needed`) keeps its bytes as they came:
+    // an MPEG-TS file, so it takes the `.ts` name it would have had without the rewrap.
+    let wanted = if rec.remux_to_mp4 { rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old)) } else { old.clone() };
+    let name = if rec.remux_to_mp4 && !part.exists() && final_path(&folder, &wanted).is_file() {
+        // The rename was done before Android closed Maglev, and the list was saved with the `.ts` name first.
+        wanted
+    } else {
+        let name = unique_name(&wanted, |n| final_path(&folder, n).exists());
+        std::fs::rename(&part, final_path(&folder, &name)).map_err(|e| e.to_string())?;
+        name
+    };
+    let _ = std::fs::remove_file(sidecar_path(&folder, &old));
+    rec.remux_to_mp4 = false;
+    rec.ts_fallback = None;
     // A stream's size was an estimate until now.
     if rec.stream.is_some() {
         if let Ok(m) = std::fs::metadata(final_path(&folder, &name)) {
@@ -4018,6 +4044,16 @@ fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     rec.name = name;
     rec.held = rec.size.unwrap_or(rec.held);
     Ok(())
+}
+
+/// `Film 1080p.mp4` -> `Film 1080p.ts`: the name a stream keeps when its rewrap into an MP4 falls back.
+fn ts_name(name: &str) -> String {
+    // `get` and not slicing: the name may be in any script, and a cut inside a character must not panic.
+    let cut = name.len().saturating_sub(4);
+    match (name.get(..cut), name.get(cut..)) {
+        (Some(stem), Some(ext)) if !stem.is_empty() && ext.eq_ignore_ascii_case(".mp4") => format!("{stem}.ts"),
+        _ => format!("{name}.ts"),
+    }
 }
 
 /// The video and audio parts and the temporary join output of a stream download.
@@ -5854,6 +5890,82 @@ mod link_refused_tests {
         let done_snap = d2.snapshots();
         assert_eq!(done_snap[0]["mux_needed"], false);
         assert_eq!(done_snap[0]["size"], 123);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One HLS media playlist of two MPEG-TS segments (`/ts.m3u8`), or of two fMP4 segments (`/fmp4.m3u8`).
+    async fn serve_hls() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let ts_packet = |fill: u8| {
+                        let mut p = vec![fill; 188];
+                        p[0] = 0x47;
+                        p.repeat(4)
+                    };
+                    let (ctype, body): (&str, Vec<u8>) = match path.as_str() {
+                        "/ts.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns0.ts\n#EXTINF:4,\ns1.ts\n#EXT-X-ENDLIST\n".to_vec()),
+                        "/fmp4.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\ns0.m4s\n#EXTINF:4,\ns1.m4s\n#EXT-X-ENDLIST\n".to_vec()),
+                        "/s0.ts" => ("video/mp2t", ts_packet(1)),
+                        "/s1.ts" => ("video/mp2t", ts_packet(2)),
+                        _ => ("video/mp4", vec![9u8; 500]),
+                    };
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(&body).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
+        let port = serve_hls().await;
+        // A video stream of one MPEG-TS track: named `.mp4` from the start, and it waits for Kotlin's rewrap.
+        let dir = tmpdir("rewrap-ts");
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let id = d.add(&format!("http://127.0.0.1:{port}/ts.m3u8"), r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap().id;
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["name"], "Clip.mp4");
+        assert_eq!(snap["mux_needed"], true);
+        assert_eq!(snap["remux_to_mp4"], true);
+        assert_eq!(snap["extract_audio"], false);
+        assert_eq!(std::fs::metadata(dir.join("Clip.mp4.part")).unwrap().len(), 188 * 8);
+        // The rewrap can't be done: the bytes finish as the `.ts` they are, not as a failed download.
+        d.finish_mux(&id, false, Some("This video and sound can't be joined into one file.")).unwrap();
+        let snap = d.snapshots()[0].clone();
+        assert_eq!((snap["state"].clone(), snap["name"].clone()), ("finished".into(), "Clip.ts".into()));
+        assert_eq!(std::fs::metadata(dir.join("Clip.ts")).unwrap().len(), 188 * 8);
+        d.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // An audio save of the same stream is never rewrapped: it waits for the sound copy, as `.m4a`.
+        let dir = tmpdir("rewrap-audio");
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{port}/ts.m3u8"), r#"{"name":"Clip","extract_audio":true,"stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap();
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap["name"], "Clip.m4a");
+        assert_eq!((snap["mux_needed"].clone(), snap["remux_to_mp4"].clone()), (true.into(), false.into()));
+        d.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // An fMP4 stream is already an MP4: a plain finish, no wait and no rewrap.
+        let dir = tmpdir("rewrap-fmp4");
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        d.add(&format!("http://127.0.0.1:{port}/fmp4.m3u8"), r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap();
+        let snap = wait_state(&d, "finished").await;
+        assert_eq!(snap["name"], "Clip.mp4");
+        assert_eq!(snap["remux_to_mp4"], false);
+        d.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
