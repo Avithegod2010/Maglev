@@ -263,8 +263,15 @@ object PlaylistQueue {
     }
 
     private fun nextRunning(c: Context): JSONObject? = synchronized(VideoWork.lock) {
-        VideoWork.all(c).firstOrNull { it.optString("kind") == "queue" && it.optString("state") in LIVE }
+        val now = System.currentTimeMillis()
+        VideoWork.all(c).firstOrNull {
+            it.optString("kind") == "queue" && it.optString("state") in LIVE && (undoRetryAt[it.optString("id")] ?: 0L) <= now
+        }
     }
+
+    /** An Undo whose remove the engine refused (a torrent still moving its files) waits until then, so other queues go on. */
+    private val undoRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val UNDO_RETRY_MS = 30_000L
 
     /** A queue the runner works on: running, or a batch whose Undo still has removes to finish. */
     private val LIVE = setOf("running", "undoing")
@@ -541,9 +548,14 @@ object PlaylistQueue {
             val q = nextRunning(c) ?: return true
             val qid = q.getString("id")
             if (q.optString("state") == "undoing") {
-                // A remove the engine refused leaves the batch undoing; the next start of the runner tries again, so this
-                // never spins and Undo is never written done with a download left behind.
-                if (!finishUndo(c, q)) return false
+                // A remove the engine refused leaves the batch undoing and never written done with a download left behind.
+                // It steps aside for a while (other queues carry on) and the runner is kicked again to retry it.
+                if (finishUndo(c, q)) {
+                    undoRetryAt.remove(qid)
+                } else {
+                    undoRetryAt[qid] = System.currentTimeMillis() + UNDO_RETRY_MS
+                    timer.schedule({ kick(c) }, UNDO_RETRY_MS, TimeUnit.MILLISECONDS)
+                }
                 continue
             }
             val batch = q.optBoolean("batch")
