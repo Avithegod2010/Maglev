@@ -36,7 +36,102 @@ object VideoSiteInfo {
         val uploader: String? = null,
         /** Every sound-only file of the chosen track in a codec Maglev saves (the sound ladder's input). Empty on sites that only offer whole files. */
         val audioSources: List<AudioLadder.Source> = emptyList(),
-    )
+        /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
+        val photos: List<Photo> = emptyList(),
+        /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
+        val videoItems: List<PostVideo> = emptyList(),
+    ) {
+        /** A post with both photos and videos: the switch then also offers All, and starts on it. */
+        val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
+    }
+
+    /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
+    data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
+
+    /** The videos of a post with photos, from the trimmed read's `video_items`, in their order. As `videoItemsOf` in utils/videoSites.ts. */
+    fun videoItemsOf(r: JSONObject): List<PostVideo> {
+        val arr = r.optJSONArray("video_items") ?: return emptyList()
+        val out = ArrayList<PostVideo>()
+        val seen = HashSet<Int>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val position = v.optInt("position", 0)
+            if (position < 1 || !seen.add(position)) continue
+            val thumb = if (v.isNull("thumbnail")) null else v.optString("thumbnail", "").trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            val d = v.optDouble("duration", 0.0).takeIf { it > 0 && !it.isNaN() }
+            out += PostVideo(position, thumb, d)
+        }
+        return out.sortedBy { it.position }
+    }
+
+    /**
+     * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
+     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
+     */
+    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String)
+
+    private class PhotoSize(val url: String, val w: Int, val h: Int)
+
+    private val PHOTO_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|avif)$", RegexOption.IGNORE_CASE)
+
+    /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `photoExtOf` in utils/videoSites.ts. */
+    fun photoExtOf(url: String): String {
+        val path = url.substringBefore('#').substringBefore('?')
+        val ext = PHOTO_EXT.find(path)?.groupValues?.get(1)?.lowercase() ?: return "jpg"
+        return if (ext == "jpeg") "jpg" else ext
+    }
+
+    /**
+     * The post's photos from the trimmed read's `images`: per photo the largest size (width × height; a jpg wins a tie,
+     * since every gallery shows it; with no sizes at all, the last link, which yt-dlp ranks best). As `photosOf` in
+     * utils/videoSites.ts.
+     */
+    fun photosOf(r: JSONObject): List<Photo> {
+        val arr = r.optJSONArray("images") ?: return emptyList()
+        val out = ArrayList<Photo>()
+        val seen = HashSet<Int>()
+        for (i in 0 until arr.length()) {
+            val img = arr.optJSONObject(i) ?: continue
+            val position = img.optInt("position", 0)
+            if (position < 1 || !seen.add(position)) continue
+            val cands = img.optJSONArray("candidates") ?: continue
+            val list = ArrayList<PhotoSize>()
+            for (j in 0 until cands.length()) {
+                val c = cands.optJSONObject(j) ?: continue
+                val u = if (c.isNull("url")) "" else c.optString("url", "").trim()
+                if (!u.startsWith("https://", ignoreCase = true)) continue
+                list += PhotoSize(u, c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0))
+            }
+            if (list.isEmpty()) continue
+            var best = list.last()
+            for (c in list) {
+                val area = c.w.toLong() * c.h
+                val top = best.w.toLong() * best.h
+                if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
+            }
+            val preview = list.filter { it.w >= 150 }.minByOrNull { it.w }?.url ?: best.url
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview)
+        }
+        return out.sortedBy { it.position }
+    }
+
+    /** "Title.jpg" for a post with one photo, "Title 3.jpg" (its place in the post) when it has more. As `photoFileName`. */
+    fun photoFileName(info: Info, p: Photo): String {
+        val title = cleanTitle(info.title)
+        val fallback = cleanTitle(info.site.ifEmpty { "Photo" }).ifEmpty { "Photo" }
+        val base = if (title.isNotEmpty()) title else fallback
+        return (if (info.photos.size > 1) "$base ${p.position}" else base) + "." + p.ext
+    }
+
+    /** `addDownload` options for one photo: a plain file that keeps the photo's own page link ([pageUrl]) to be read again. */
+    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>()
+        opts["pageUrl"] = pageUrl
+        opts["fromRead"] = true
+        opts["name"] = name
+        if (folder != null) opts["folder"] = folder
+        return opts
+    }
 
     const val MAX_QUALITIES = 8
     /** The tallest height the list offers. The default quality stays 1080p: a taller row is only taken when picked. */
@@ -412,6 +507,8 @@ object VideoSiteInfo {
             (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
             str(r, "uploader")?.trim()?.ifEmpty { null },
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
+            photosOf(r),
+            videoItemsOf(r),
         )
     }
 
@@ -440,10 +537,10 @@ object VideoSiteInfo {
         .replace(Regex("^[\\s._]+|[\\s._]+$"), "")
 
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
-    fun fileName(info: Info, o: Option): String {
+    fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
         val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id }).ifEmpty { "Video" }
-        val title = cleanTitle(info.title)
+        val title = cleanTitle(named ?: info.title)
         val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
         return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext
     }
@@ -479,9 +576,9 @@ object VideoSiteInfo {
     /**
      * `addDownload` options for a row, the same ones the add screen sends. [batch] is a playlist run's id. [format] names
      * the saved quality for the Stats tag when the row alone doesn't say (an audio plan's conversion); left out, it comes
-     * from the row: its height, or `m4a` for a sound taken out of a video, or `original`.
+     * from the row: its height, or `m4a` for a sound taken out of a video, or `original`. [named] is the title a screen gave this one video of a post (its file name uses it).
      */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null): Map<String, Any?> {
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         val rowFormat = when {
             o.audioOnly || o.extractAudio -> if (o.extractAudio) "m4a" else "original"
@@ -493,7 +590,7 @@ object VideoSiteInfo {
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.
         opts["fromRead"] = true
-        opts["name"] = fileName(info, o)
+        opts["name"] = fileName(info, o, named)
         if (folder != null) opts["folder"] = folder
         val a = o.audio
         if (a != null) {
