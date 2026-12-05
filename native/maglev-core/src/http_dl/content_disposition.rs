@@ -263,12 +263,26 @@ pub fn sniff_extension(b: &[u8]) -> Option<&'static str> {
     let starts = |p: &[u8]| b.starts_with(p);
     let within = |n: usize, p: &[u8]| b[..n.min(b.len())].windows(p.len()).any(|w| w == p);
     if b.len() >= 12 && &b[4..8] == b"ftyp" {
-        return Some(match &b[8..12] {
-            b"qt  " => "mov",
-            b"M4A " | b"M4B " | b"M4P " => "m4a",
-            x if x.starts_with(b"3gp") => "3gp",
-            _ => "mp4",
-        });
+        // Still images use the same box: AVIF and HEIC photos must not be named as video.
+        let image = |brand: &[u8]| -> Option<&'static str> {
+            match brand {
+                b"avif" | b"avis" => Some("avif"),
+                b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" => Some("heic"),
+                _ => None,
+            }
+        };
+        // A generic image brand names the real one among the compatible brands that follow.
+        let box_end = (u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize).clamp(16, b.len().max(16));
+        let compatible = || b.get(16..box_end.min(b.len())).into_iter().flat_map(|c| c.chunks_exact(4)).find_map(image);
+        return match &b[8..12] {
+            b"qt  " => Some("mov"),
+            b"M4A " | b"M4B " | b"M4P " => Some("m4a"),
+            x if x.starts_with(b"3gp") => Some("3gp"),
+            b"mif1" | b"msf1" => Some(compatible().unwrap_or("heif")),
+            // A camera raw file, not a video.
+            b"crx " => None,
+            x => image(x).or(Some("mp4")),
+        };
     }
     // MPEG-TS: a sync byte every 188 bytes.
     if b.len() > 188 && b[0] == 0x47 && b[188] == 0x47 && (b.len() <= 376 || b[376] == 0x47) {
@@ -516,6 +530,22 @@ mod tests {
         let mut mov = vec![0, 0, 0, 0x14];
         mov.extend_from_slice(b"ftypqt  ");
         assert_eq!(sniff_extension(&mov), Some("mov"));
+        // Photos share the box with video: their brands keep them images.
+        let brand = |major: &[u8; 4], compat: &[u8]| {
+            let mut v = ((16 + compat.len()) as u32).to_be_bytes().to_vec();
+            v.extend_from_slice(b"ftyp");
+            v.extend_from_slice(major);
+            v.extend_from_slice(&[0, 0, 0, 0]);
+            v.extend_from_slice(compat);
+            v
+        };
+        assert_eq!(sniff_extension(&brand(b"avif", b"avifmif1miaf")), Some("avif"));
+        assert_eq!(sniff_extension(&brand(b"heic", b"mif1heic")), Some("heic"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1avifmiaf")), Some("avif"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1heic")), Some("heic"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1")), Some("heif"));
+        assert_eq!(sniff_extension(&brand(b"crx ", b"crx isom")), None);
+        assert_eq!(sniff_extension(&brand(b"mp42", b"isommp42")), Some("mp4"));
         let mut ts = vec![0u8; 400];
         for i in [0, 188, 376] {
             ts[i] = 0x47;
