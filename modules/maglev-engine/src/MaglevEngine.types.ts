@@ -1566,7 +1566,8 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
-  entries: { id: string; title: string; url: string }[];
+  /** `kind: 'photo'` marks a photo in a queue of a post's photos and videos (All); it is saved as the photo whatever `quality` says. */
+  entries: { id: string; title: string; url: string; kind?: 'photo' }[];
 }
 
 export type VideoQueueEntryResult =

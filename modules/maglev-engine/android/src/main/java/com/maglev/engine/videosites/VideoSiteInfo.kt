@@ -38,7 +38,31 @@ object VideoSiteInfo {
         val audioSources: List<AudioLadder.Source> = emptyList(),
         /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
         val photos: List<Photo> = emptyList(),
-    )
+        /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
+        val videoItems: List<PostVideo> = emptyList(),
+    ) {
+        /** A post with both photos and videos: the switch then also offers All, and starts on it. */
+        val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
+    }
+
+    /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
+    data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
+
+    /** The videos of a post with photos, from the trimmed read's `video_items`, in their order. As `videoItemsOf` in utils/videoSites.ts. */
+    fun videoItemsOf(r: JSONObject): List<PostVideo> {
+        val arr = r.optJSONArray("video_items") ?: return emptyList()
+        val out = ArrayList<PostVideo>()
+        val seen = HashSet<Int>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val position = v.optInt("position", 0)
+            if (position < 1 || !seen.add(position)) continue
+            val thumb = if (v.isNull("thumbnail")) null else v.optString("thumbnail", "").trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            val d = v.optDouble("duration", 0.0).takeIf { it > 0 && !it.isNaN() }
+            out += PostVideo(position, thumb, d)
+        }
+        return out.sortedBy { it.position }
+    }
 
     /**
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
@@ -484,6 +508,7 @@ object VideoSiteInfo {
             str(r, "uploader")?.trim()?.ifEmpty { null },
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
+            videoItemsOf(r),
         )
     }
 

@@ -73,7 +73,7 @@ object PlaylistQueue {
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
-     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url}]}` with only the picked
+     * `{title, pageUrl, quality, audio?, folder?, signIn?, usedSite?, useAccount?, entries: [{id, title, url, kind?}]}` with only the picked
      * entries. `signIn` is `auto` or `off` and is kept with the queue. `useAccount` (Choose videos' "Use my account for these
      * N videos") writes a grant for this queue and `usedSite` before the queue is written (`YouStart(yes)`); without a
      * `usedSite` it is refused and nothing is written.
@@ -98,13 +98,14 @@ object PlaylistQueue {
                 eid = "$eid#$i"
                 usedIds.add(eid)
             }
-            arr.put(
-                JSONObject()
-                    .put("id", eid)
-                    .put("title", (e["title"] as? String) ?: "")
-                    .put("url", url)
-                    .put("result", "waiting"),
-            )
+            val entry = JSONObject()
+                .put("id", eid)
+                .put("title", (e["title"] as? String) ?: "")
+                .put("url", url)
+                .put("result", "waiting")
+            // A photo in a queue of a post's photos and videos ("All"): saved as the photo, whatever the queue's quality.
+            if (e["kind"] == "photo") entry.put("kind", "photo")
+            arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
         val q = JSONObject()
@@ -426,7 +427,7 @@ object PlaylistQueue {
             // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
             // queue has a grant for, checked again where the cookies file is written.
             // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
-            val readUrl = if (q.optString("quality") == "photo") VideoHosts.postLink(url) else url
+            val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
             VideoSites.read(c, readUrl, holder, false, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
         } catch (x: VideoSites.VideoSitesException) {
             when {
@@ -443,7 +444,7 @@ object PlaylistQueue {
         }
         if (json == null) return
         val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
-        if (q.optString("quality") == "photo") { addPhoto(c, q, e, info); return }
+        if (isPhoto(q, e)) { addPhoto(c, q, e, info); return }
         val quality = q.optString("quality", "720p")
         // Audio follows the Audio settings the queue was started with; a queue saved without them uses the current ones.
         val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, audioPrefsOf(c, q)) else null
@@ -485,6 +486,9 @@ object PlaylistQueue {
         }
         if (full || diskFull()) storageFull(c, qid)
     }
+
+    /** A photo entry: every entry of a Photo queue, or one marked `photo` in a queue of a post's photos and videos. */
+    private fun isPhoto(q: JSONObject, e: JSONObject): Boolean = q.optString("quality") == "photo" || e.optString("kind") == "photo"
 
     /**
      * A photo entry after its read: the photo at the entry's place in the post (`img_index`, 1 when the link has none),

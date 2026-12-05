@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,6 +50,26 @@ class VideoSiteInfoTest {
         assertEquals("heic", info.photos[1].ext)
         assertEquals(null, info.photos[1].width)
         assertEquals("jpg", VideoSiteInfo.photoExtOf("https://a.test/x"))
+    }
+
+    /** The choices match the post: a sound (SoundCloud) or a video (YouTube, X) never gets Photo or All, whatever its cover. */
+    @Test fun aSoundOrAVideoHasNoPhotos() {
+        for (name in listOf("soundcloud", "youtube", "x", "instagram")) {
+            val info = VideoSiteInfo.build(fixture(name))
+            assertTrue(name, info.photos.isEmpty())
+            assertTrue(name, info.videoItems.isEmpty())
+            assertFalse(name, info.mixed)
+        }
+        // Bad places are skipped, and a picture link must be https.
+        val r = JSONObject().put("video_items", org.json.JSONArray(listOf(
+            JSONObject().put("position", 0), JSONObject().put("position", 2).put("thumbnail", "http://a.test/x.jpg").put("duration", 4.0),
+            JSONObject().put("position", 2), JSONObject().put("position", 1).put("thumbnail", "https://a.test/y.jpg"),
+        )))
+        val items = VideoSiteInfo.videoItemsOf(r)
+        assertEquals(listOf(1, 2), items.map { it.position })
+        assertEquals("https://a.test/y.jpg", items[0].thumbnail)
+        assertEquals(null, items[1].thumbnail)
+        assertEquals(4.0, items[1].durationSec)
     }
 
     @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {

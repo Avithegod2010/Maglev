@@ -192,6 +192,15 @@ export interface VideoSiteInfo {
   webpageUrl: string | null;
   /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
   photos: VideoSitePhoto[];
+  /** Where each video of a post with photos is (Instagram carousels): with `photos`, what All saves. Empty otherwise. */
+  videoItems: VideoSitePostVideo[];
+}
+
+/** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
+export interface VideoSitePostVideo {
+  position: number;
+  thumbnail: string | null;
+  durationSec: number | null;
 }
 
 /**
@@ -981,7 +990,25 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
+    videoItems: videoItemsOf(r),
   };
+}
+
+/** The videos of a post with photos, from the trimmed read's `video_items`, in order. As `VideoSiteInfo.videoItemsOf` in Kotlin. */
+export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
+  const arr = Array.isArray(r.video_items) ? r.video_items : [];
+  const out: VideoSitePostVideo[] = [];
+  const seen = new Set<number>();
+  for (const item of arr) {
+    const v = (item ?? {}) as Record<string, unknown>;
+    const position = typeof v.position === 'number' && Number.isInteger(v.position) ? v.position : 0;
+    if (position < 1 || seen.has(position)) continue;
+    seen.add(position);
+    const thumb = typeof v.thumbnail === 'string' && /^https:\/\//i.test(v.thumbnail.trim()) ? v.thumbnail.trim() : null;
+    const d = typeof v.duration === 'number' && v.duration > 0 ? v.duration : null;
+    out.push({ position, thumbnail: thumb, durationSec: d });
+  }
+  return out.sort((a, b) => a.position - b.position);
 }
 
 /** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `VideoSiteInfo.photoExtOf` in Kotlin. */

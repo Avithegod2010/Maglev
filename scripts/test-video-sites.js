@@ -336,6 +336,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         { position: 2, candidates: [ig('s150.jpg', 150, 150), ig('p640.webp', 640, 800), ig('p1080.webp', 1080, 1350), ig('p1080.jpg', 1080, 1350)] },
         { position: 3, candidates: [ig('n1.jpg'), ig('n2.heic')] },
       ],
+      video_items: [{ position: 1, thumbnail: 'https://scontent.cdninstagram.com/v/v1.jpg', duration: 9 }],
     };
     const info = V.buildVideoSiteInfo(carousel);
     check('photos: one per place, in order', info.photos.map((p) => p.position).join() === '2,3', info.photos);
@@ -344,11 +345,27 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('photos: a row preview is the smallest size at least 150 wide', info.photos[0].preview.includes('s150.jpg'));
     check('photos: a video with no images has none', V.buildVideoSiteInfo(fixture('youtube')).photos.length === 0);
     const DO = await import('../utils/downloadOptions.ts');
-    const mixed = DO.modeChoices(info.options, info.photos.length);
-    check('photo switch: a carousel with a video offers Video, Audio and Photo, and starts on Video', DO.modeOptions(mixed).join() === 'video,audio,photo' && DO.activeModeOf('video', mixed) === 'video' && DO.activeModeOf('photo', mixed) === 'photo');
+    const mixed = DO.modeChoices(info.options, info.photos.length, info.videoItems.length);
+    check('photo switch: a carousel of photos and a video offers All, Video, Audio and Photo', DO.modeOptions(mixed).join() === 'all,video,audio,photo', DO.modeOptions(mixed));
+    check('photo switch: it opens on All whatever Save as says, and keeps what you then tap', DO.activeModeOf('video', mixed, false) === 'all' && DO.activeModeOf('audio', mixed, false) === 'all' && DO.activeModeOf('video', mixed, true) === 'video' && DO.activeModeOf('audio', mixed, true) === 'audio' && DO.activeModeOf('photo', mixed, true) === 'photo' && DO.activeModeOf('all', mixed, true) === 'all');
+    check('photo switch: the videos of a mixed post are read by place', info.videoItems.length === 1 && info.videoItems[0].position === 1 && info.videoItems[0].durationSec === 9 && V.videoItemsOf({ video_items: [{ position: 0 }, { position: 2, thumbnail: 'http://a.test/x.jpg' }, { position: 2 }] }).map((v) => `${v.position}:${v.thumbnail}`).join() === '2:null');
+    // A video (a reel, a video tweet): Video and Audio, never Photo or All, even with a cover picture.
+    const reel = V.buildVideoSiteInfo({ ...carousel, images: undefined, video_items: undefined, thumbnail: 'https://scontent.cdninstagram.com/v/cover.jpg' });
+    const reelC = DO.modeChoices(reel.options, reel.photos.length, reel.videoItems.length);
+    check('photo switch: a video only is Video and Audio, never Photo (its cover is not a photo)', reel.photos.length === 0 && DO.modeOptions(reelC).join() === 'video,audio' && DO.activeModeOf('photo', reelC) === 'video' && DO.activeModeOf('all', reelC) === 'video', DO.modeOptions(reelC));
+    const tweet = V.buildVideoSiteInfo(fixture('x'));
+    check('photo switch: a video tweet has no Photo', tweet.photos.length === 0 && !DO.modeOptions(DO.modeChoices(tweet.options, tweet.photos.length, tweet.videoItems.length)).includes('photo'));
+    // A post with photos and a video but no places for its videos (an older read): no All, the video and the photos apart.
+    const oldMixed = DO.modeChoices(info.options, info.photos.length, 0);
+    check('photo switch: no places for the videos, no All', DO.modeOptions(oldMixed).join() === 'video,audio,photo' && DO.activeModeOf('video', oldMixed, false) === 'video');
+    // A sound only (SoundCloud, JioSaavn): Audio alone, no switch, whatever Save as says.
+    const sc = V.buildVideoSiteInfo(fixture('soundcloud'));
+    const scC = DO.modeChoices(sc.options, sc.photos.length, sc.videoItems.length);
+    check('photo switch: a sound only is Audio alone', DO.modeOptions(scC).join() === 'audio' && DO.activeModeOf('video', scC, false) === 'audio' && DO.activeModeOf('photo', scC) === 'audio', DO.modeOptions(scC));
+    check('all: the videos use the Video quality setting the queue knows, else best', DO.allQueueQuality('1080') === '1080p' && DO.allQueueQuality('720') === '720p' && DO.allQueueQuality('2160') === 'best' && DO.allQueueQuality('ask') === 'best');
     const only = V.buildVideoSiteInfo({ title: 'Post', extractor_key: 'Instagram', formats: [], images: [{ position: 1, candidates: [ig('x.jpg', 1080, 1080)] }] });
     const onlyC = DO.modeChoices(only.options, only.photos.length);
-    check('photo switch: a post of photos only is Photo with no switch, whatever the setting', DO.activeModeOf('video', onlyC) === 'photo' && DO.activeModeOf('audio', onlyC) === 'photo' && DO.modeOptions(onlyC).length === 1);
+    check('photo switch: a post of photos only is Photo with no switch, whatever the setting', DO.activeModeOf('video', onlyC) === 'photo' && DO.activeModeOf('audio', onlyC) === 'photo' && DO.activeModeOf('all', onlyC, false) === 'photo' && DO.modeOptions(onlyC).join() === 'photo');
     check('photo switch: no photos, no Photo (a saved Photo pick falls back to Video)', DO.modeOptions(DO.modeChoices(yt.options, 0)).join() === 'video,audio' && DO.activeModeOf('photo', DO.modeChoices(yt.options, 0)) === 'video');
     check('photo names: the post title, else the site', V.photoBaseName(only) === 'Post' && V.photoBaseName({ title: '', site: 'Instagram' }) === 'Instagram');
     // A photo's page link carries its place in the post, so the queue and a later fresh link find it by place.
@@ -364,16 +381,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const vs = read(`${KT}videosites/VideoSites.kt`);
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /isInstagram\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && VideoHosts\.isInstagram\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
+    check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place', /out\.put\("video_items", videos\)/.test(vs) && /trim\(raw, if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null\)/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
-    check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /quality"\) == "photo"\) VideoHosts\.postLink\(url\)/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
+    check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /if \(e\["kind"\] == "photo"\) entry\.put\("kind", "photo"\)/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     const flow = read(`${KT}share/QuickVideoFlow.kt`);
-    check('kotlin card: Photo is the third half of the switch, only with photos, and a post of photos only opens on it', /Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /photo = !hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\)/.test(flow) && /if \(photo\) \{ downloadPhotos\(\); return \}/.test(flow) && /PlaylistQueue\.start\(app, spec\)/.test(flow));
+    check('kotlin card: the switch is only what the post has (All with photos and videos, Photo only with photos)', /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) && /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow));
+    check('kotlin card: photos only open on Photo, photos and videos on All, a sound only on Audio', /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow) && /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
+    check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(isPhoto && withVideos\) e \+ \("kind" to "photo"\)/.test(flow) && /PlaylistQueue\.start\(app, spec\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
+    check('kotlin card: the All words are the app\'s', qt.includes(`ALL = "${C.allLabel}"`) && qt.includes(`"${C.allOneByOne('best')}"`) && qt.includes(`"${C.allOneByOne('720p').replace('720p', '$quality')}"`) && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
     check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.cardAll(5).replace('5', '$n')}"`) && qt.includes(`"${C.oneByOne}"`));
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
-    check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: 'photo'/.test(opts));
+    check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
+    check('options: All lists every photo and video to pick, and marks each photo in the queue', /\.\.\.\(all && it\.photo \? \{ kind: 'photo' as const \} : \{\}\)/.test(opts) && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
   }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');

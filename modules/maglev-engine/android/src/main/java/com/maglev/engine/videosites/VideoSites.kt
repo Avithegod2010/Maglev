@@ -742,7 +742,8 @@ object VideoSites {
             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         }
         val use = useOf(context, read.url, acct, resp)
-        val trimmed = trim(raw)
+        // An Instagram link with `img_index` (a carousel item Maglev saved by its place) reads the video at that place.
+        val trimmed = trim(raw, if (VideoHosts.isInstagram(read.url)) VideoHosts.photoPosition(read.url) else null)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && VideoHosts.isInstagram(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
@@ -1102,13 +1103,16 @@ object VideoSites {
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
-     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`.
+     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
+     * with [position] (1-based) it gives the video at that place when there is one there.
      */
-    fun trim(raw: JSONObject): JSONObject {
+    fun trim(raw: JSONObject, position: Int? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
-            var found: JSONObject? = null
+            var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
+                ?.takeIf { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
             for (i in 0 until entries.length()) {
+                if (found != null) break
                 val entry = entries.optJSONObject(i) ?: continue
                 val fmts = entry.optJSONArray("formats")
                 if (fmts != null && fmts.length() > 0) {
@@ -1134,6 +1138,21 @@ object VideoSites {
         }
         if (images != null) {
             out.put("images", images)
+            // A post of photos and videos: where each video is, so "All" can save every item in its place.
+            if (picked != null && entries != null) {
+                val videos = JSONArray()
+                for (i in 0 until entries.length()) {
+                    val entry = entries.optJSONObject(i) ?: continue
+                    if ((entry.optJSONArray("formats")?.length() ?: 0) == 0) continue
+                    val v = JSONObject().put("position", i + 1)
+                    val thumb = if (entry.isNull("thumbnail")) "" else entry.optString("thumbnail", "")
+                    if (thumb.startsWith("https://", ignoreCase = true)) v.put("thumbnail", thumb)
+                    val d = entry.optDouble("duration", 0.0)
+                    if (d > 0) v.put("duration", d)
+                    videos.put(v)
+                }
+                if (videos.length() > 0) out.put("video_items", videos)
+            }
             // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
             if ((src.optJSONArray("formats")?.length() ?: 0) == 0) {
                 if (raw.has("title") && !raw.isNull("title")) out.put("title", raw.get("title"))
@@ -1175,6 +1194,8 @@ object VideoSites {
         fun add(item: JSONObject, position: Int) {
             if (out.length() >= MAX_IMAGES) return
             if ((item.optJSONArray("formats")?.length() ?: 0) > 0) return
+            // A video whose formats didn't come (a refused or partial read) still has a length: its cover is not a photo.
+            if (item.optDouble("duration", 0.0) > 0) return
             val list = item.optJSONArray("thumbnails") ?: return
             val sizes = ArrayList<JSONObject>()
             for (i in 0 until list.length()) {

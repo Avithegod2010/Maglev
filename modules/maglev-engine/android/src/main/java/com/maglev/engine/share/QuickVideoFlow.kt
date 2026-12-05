@@ -86,6 +86,8 @@ class QuickVideoFlow(
     private var audio = QuickSharePrefs.videoType(app) == "audio"
     /** Photo on the switch: the post's photos, saved full size through the playlist queue. Only offered when the read has photos. */
     private var photo = false
+    /** All on the switch: every item of a post with photos and videos, photos as photos and videos as video. Where such a post opens. */
+    private var all = false
     private val phoneLanguage = QuickSharePrefs.soundLanguage(app)
     private val audioPrefs = QuickSharePrefs.audio(app)
 
@@ -215,33 +217,45 @@ class QuickVideoFlow(
         host.render()
     }
 
-    private enum class Kind { VIDEO, AUDIO, PHOTO }
+    private enum class Kind { ALL, VIDEO, AUDIO, PHOTO }
 
     /**
-     * The Video | Audio | Photo switch: [i] is the place of the half tapped among the kinds the read has ([kinds]). It
+     * The All | Video | Audio | Photo switch: [i] is the place of the half tapped among the kinds the read has ([kinds]). It
      * changes this download only, and needs no new read: every row comes from the read the card already has.
      */
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
         val next = kinds().getOrNull(i) ?: return
         if (next == kind()) return
-        audio = next == Kind.AUDIO
-        photo = next == Kind.PHOTO
+        setKind(next)
         host.render()
     }
 
-    private fun kind(): Kind = if (photo) Kind.PHOTO else if (audio) Kind.AUDIO else Kind.VIDEO
+    private fun setKind(k: Kind) {
+        all = k == Kind.ALL
+        audio = k == Kind.AUDIO
+        photo = k == Kind.PHOTO
+    }
 
-    /** The kinds the switch offers, in its order. Before the read, Video and Audio (a card can't know about photos yet). */
+    private fun kind(): Kind = if (all) Kind.ALL else if (photo) Kind.PHOTO else if (audio) Kind.AUDIO else Kind.VIDEO
+
+    /**
+     * The kinds the switch offers, in its order: only what the post has. A video (a reel) is Video and Audio, never Photo:
+     * its cover is not a photo. Photos only is Photo alone. Photos and videos together add All. Before the read, Video
+     * and Audio (a card can't know about photos yet).
+     */
     private fun kinds(): List<Kind> = listOfNotNull(
-        Kind.VIDEO.takeIf { hasVideo() }, Kind.AUDIO.takeIf { hasAudio() }, Kind.PHOTO.takeIf { hasPhoto() },
+        Kind.ALL.takeIf { isMixed() }, Kind.VIDEO.takeIf { hasVideo() }, Kind.AUDIO.takeIf { hasAudio() }, Kind.PHOTO.takeIf { hasPhoto() },
     )
 
     /** True when the read found photos in the post (Instagram). False before the read. */
     private fun hasPhoto(): Boolean = video?.info?.photos?.isNotEmpty() == true
 
-    /** "Ask each time" applies to pictures only: Audio has no heights to ask about, and a photo is saved full size. */
-    private val asks get() = quality == "ask" && !audio && !photo
+    /** A post with photos and videos (and a video Maglev can save): All is offered and is where the card opens. */
+    private fun isMixed(): Boolean = video?.info?.mixed == true && hasVideo()
+
+    /** "Ask each time" applies to pictures only: Audio has no heights to ask about, a photo is saved full size, and All uses the setting's height. */
+    private val asks get() = quality == "ask" && !audio && !photo && !all
 
     /** True when the read has a row that saves as audio. A card that hasn't read yet assumes it does. */
     private fun hasAudio(): Boolean = video?.let { it.plan != null || it.info.options.any { o -> o.audioOnly } } ?: true
@@ -260,6 +274,7 @@ class QuickVideoFlow(
         if (leaving) return false
         if (phase !in ACTION_PHASES) return false
         if (photo) return phase == Phase.VIDEO && hasPhoto()
+        if (all) return phase == Phase.VIDEO && isMixed()
         if (audio && phase == Phase.VIDEO && !hasAudio()) return false
         return !asks || (phase == Phase.VIDEO && picked != null)
     }
@@ -282,7 +297,7 @@ class QuickVideoFlow(
      */
     fun download(anyway: Boolean = false) {
         if (!downloadEnabled()) return
-        if (photo) { downloadPhotos(); return }
+        if (photo || all) { downloadItems(all); return }
         leaving = true
         addFailed = false
         clocks(false)
@@ -313,14 +328,17 @@ class QuickVideoFlow(
     }
 
     /**
-     * Download on Photo: every photo of the post goes to the playlist queue, written to disk before the card closes. Each
-     * entry is the post link with the photo's place (`img_index`), so the queue reads the post once (its read cache answers
-     * the rest), saves the photo at that place, and a later fresh link is found by place.
+     * Download on Photo or All: every photo of the post (and on All every video too) goes to the playlist queue, written to
+     * disk before the card closes. Each entry is the post link with the item's place (`img_index`): a photo reads the post
+     * once (the read cache answers the rest) and saves the photo at that place; a video reads its own place. A later fresh
+     * link is found by place too.
      */
-    private fun downloadPhotos() {
+    private fun downloadItems(withVideos: Boolean) {
         val v = video ?: return
         val photos = v.info.photos
         if (photos.isEmpty()) return
+        val videos = if (withVideos) v.info.videoItems else emptyList()
+        val count = photos.size + videos.size
         leaving = true
         addFailed = false
         clocks(false)
@@ -328,15 +346,18 @@ class QuickVideoFlow(
         val link = url
         val base = VideoSiteInfo.cleanTitle(v.info.title).ifEmpty { QuickShareText.PHOTO }
         worker.execute {
-            val entries = photos.map { p ->
-                mapOf(
-                    "id" to "photo-${p.position}",
-                    "title" to if (photos.size > 1) "$base ${p.position}" else base,
-                    "url" to photoPage(link, p.position, photos.size),
+            val items = photos.map { p -> p.position to true } + videos.map { it.position to false }
+            val entries = items.sortedBy { it.first }.map { (position, isPhoto) ->
+                val e = mapOf(
+                    "id" to (if (isPhoto) "photo-$position" else "video-$position"),
+                    "title" to if (count > 1) "$base $position" else base,
+                    "url" to photoPage(link, position, count),
                 )
+                if (isPhoto && withVideos) e + ("kind" to "photo") else e
             }
             val spec = mapOf(
-                "title" to (v.info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link), "quality" to "photo",
+                "title" to (v.info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
+                "quality" to (if (withVideos) allQuality(quality) else "photo"),
                 "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
             )
             val res = try { PlaylistQueue.start(app, spec) } catch (t: Throwable) { mapOf("ok" to false) }
@@ -505,9 +526,17 @@ class QuickVideoFlow(
                 video = r
                 // A read with only one kind decides the mode: audio-only pages (SoundCloud) save as audio whatever Save as says,
                 // and a silent video can't be saved as audio.
-                // A post of photos only opens on Photo; any other read leaves Photo for you to pick.
-                photo = !hasVideo() && !hasAudio() && hasPhoto()
-                if (photo) audio = false else if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
+                // The choices match the post: photos only open on Photo, photos and videos on All, a video (or a sound) on
+                // Video or Audio as before; Photo is never picked for a video, whose cover is not a photo.
+                when {
+                    !hasVideo() && !hasAudio() && hasPhoto() -> setKind(Kind.PHOTO)
+                    isMixed() -> setKind(Kind.ALL)
+                    else -> {
+                        all = false
+                        photo = false
+                        if (!hasVideo()) audio = true else if (!hasAudio()) audio = false
+                    }
+                }
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
                 if (picture == null) r.info.thumbnail?.let { fetchPicture(it) }
@@ -671,7 +700,7 @@ class QuickVideoFlow(
                     if (list) emptyList() else segment(),
                 )
             }
-            Phase.VIDEO -> if (photo) photoCard(site, folder) else {
+            Phase.VIDEO -> if (photo || all) photoCard(site, folder) else {
                 val v = video!!
                 val info = v.info
                 val ask = asks
@@ -838,7 +867,7 @@ class QuickVideoFlow(
     }
 
     private fun segment(): List<VChip> = kinds().map { k ->
-        VChip(when (k) { Kind.VIDEO -> QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
+        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
     }
 
     /** A title for a read with none: the first row's file name, or the first photo's. */
@@ -846,13 +875,24 @@ class QuickVideoFlow(
         (info.options.firstOrNull()?.let { VideoSiteInfo.fileName(info, it) } ?: info.photos.firstOrNull()?.let { VideoSiteInfo.photoFileName(info, it) } ?: "")
             .substringBeforeLast('.')
 
-    /** The card on Photo: the post's photos, "You'll get the photo · 1080 × 1350" or "You'll get all 5 photos". */
+    /**
+     * The card on Photo ("You'll get the photo · 1080 × 1350", "You'll get all 5 photos") or on All ("You'll get 3 photos
+     * and 2 videos").
+     */
     private fun photoCard(site: String, folder: String?): VideoCardState {
         val v = video!!
         val info = v.info
         val photos = info.photos
-        val line = if (photos.size == 1) QuickShareText.youllGetPhoto(photos[0].width, photos[0].height) else QuickShareText.youllGetAllPhotos(photos.size)
-        val lines = if (photos.size > 1) listOf(QuickShareText.PHOTOS_ONE_BY_ONE) else emptyList()
+        val line = when {
+            all -> QuickShareText.youllGetEverything(photos.size, info.videoItems.size)
+            photos.size == 1 -> QuickShareText.youllGetPhoto(photos[0].width, photos[0].height)
+            else -> QuickShareText.youllGetAllPhotos(photos.size)
+        }
+        val lines = when {
+            all -> listOf(QuickShareText.allOneByOne(allQuality(quality)))
+            photos.size > 1 -> listOf(QuickShareText.PHOTOS_ONE_BY_ONE)
+            else -> emptyList()
+        }
         return VideoCardState(
             site, Icon.VIDEO, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
             null, false, null, line, lines, emptyList(),
@@ -931,6 +971,9 @@ class QuickVideoFlow(
          */
         fun photoPage(url: String, position: Int, count: Int): String =
             if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
+
+        /** The queue quality All saves a post's videos at: the Video quality setting, "best" (up to 1080p) for a taller one or Ask each time. */
+        fun allQuality(setting: String): String = if (setting in setOf("1080p", "720p", "480p", "360p")) setting else "best"
 
         /** The playlist id of a single video that's part of one (`watch?v=…&list=…`), never an automatic mix (`RD…`). */
         fun playlistOf(url: String): String? {

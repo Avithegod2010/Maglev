@@ -799,6 +799,20 @@ export const photoCopy = {
   pickOne: 'Pick at least one photo.',
   /** The file names of a carousel: the name you type, then each photo's place in the post. */
   namesHint: (ext: string) => `Each photo gets its number: 2.${ext}, 3.${ext}…`,
+  /** All: a post with photos and videos, every item saved, photos as photos and videos as video. Where such a post opens. */
+  allLabel: 'All',
+  itemsLabel: 'Photos and videos',
+  videoRow: (position: number) => `Video ${position}`,
+  youllGetItems: (photos: number, videos: number) =>
+    photos === 0
+      ? `You'll get ${videos === 1 ? '1 video' : `${videos} videos`}`
+      : videos === 0
+        ? `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`}`
+        : `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`} and ${videos === 1 ? '1 video' : `${videos} videos`}`,
+  allOneByOne: (quality: string) =>
+    quality === 'best' ? 'Photos full size, videos at their best, saved one after another.' : `Photos full size, videos up to ${quality}, saved one after another.`,
+  itemNamesHint: 'Each photo and video gets its place in the post as its number.',
+  pickOneItem: 'Pick at least one photo or video.',
 } as const;
 // endregion photos
 

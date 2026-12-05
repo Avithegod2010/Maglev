@@ -22,7 +22,9 @@
    each photo is an entry that reads the post (the read cache answers all but
    the first) and adds the photo at its place in the post. All of them come
    from one post, so each entry's page link carries its place (?img_index=N);
-   the rejected "sharedPageLink" design gives them the post's link alone. *)
+   the rejected "sharedPageLink" design gives them the post's link alone.
+   "All" on a post of photos and videos is the same queue: a video entry reads
+   its own place and adds that video, with the same steps as a photo entry. *)
 
 EXTENDS Naturals
 
