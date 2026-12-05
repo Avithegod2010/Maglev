@@ -911,6 +911,15 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Search engine",
   ),
   e(
+    "browser-open-links",
+    "Open links from other apps",
+    "browser-general",
+    "Browser · General",
+    ["open with", "default browser", "browser app", "links", "open links", "other apps", "chooser", "1dm", "download manager", "make default"],
+    "Links from other apps",
+    { lead: ["open with", "default browser"] },
+  ),
+  e(
     "browser-desktop-site",
     "Desktop site by default",
     "browser-general",

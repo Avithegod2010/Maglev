@@ -58,3 +58,26 @@ export function onShareWaiting(cb: () => void): () => void {
     return () => {};
   }
 }
+
+/**
+ * Switches the alias that lists Maglev for a plain web link ("Open with"). True when it now matches [on]; false when
+ * Android refused. With no native module (web, mock) there is nothing to switch, so it reports success.
+ */
+export function setOpenLinks(on: boolean): boolean {
+  if (!Native?.setOpenLinks) return true;
+  try {
+    return Native.setOpenLinks(on) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether Maglev answers web links now, and whether it is the phone's default browser. Null when it can't be read. */
+export function openLinksState(): { on: boolean; isDefault: boolean } | null {
+  try {
+    const s = Native?.openLinksState?.();
+    return s && typeof s.on === 'boolean' ? { on: s.on, isDefault: s.isDefault === true } : null;
+  } catch {
+    return null;
+  }
+}
