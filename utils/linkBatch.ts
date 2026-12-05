@@ -93,13 +93,18 @@ const SHARE_HOSTS = /^(?:(?:www|m|mobile)\.)?(?:youtube\.com|youtu\.be|x\.com|tw
 const SHARE_PARAMS = /^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$/i;
 const ANY_TRACKING = /^(?:utm_.*|fbclid|igsh|igshid)$/i;
 
-/** One key per page: lower-case host without www or m, a trailing slash dropped, youtu.be as youtube.com/watch, sorted query. */
+/**
+ * One key per page: lower-case host, a trailing slash dropped, youtu.be as youtube.com/watch, sorted query. www, m and
+ * mobile fold away only on the video and social sites that serve one page under all of them; anywhere else
+ * m.example.com may be a different server with different files.
+ */
 export function batchKey(url: string): string {
   const m = /^https?:\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec((url ?? '').trim());
   if (!m) return '';
-  let host = m[1].toLowerCase().replace(/^(www|m|mobile)\./, '');
-  let path = m[2] === '/' ? '' : m[2].replace(/\/+$/, '');
   const shareHost = SHARE_HOSTS.test(m[1]);
+  let host = m[1].toLowerCase();
+  if (shareHost) host = host.replace(/^(www|m|mobile)\./, '');
+  let path = m[2] === '/' ? '' : m[2].replace(/\/+$/, '');
   const params = (m[3] ?? '').replace(/^\?/, '').split('&').filter(Boolean);
   if (host === 'twitter.com') host = 'x.com';
   if (host === 'youtu.be') {
