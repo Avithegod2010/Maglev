@@ -200,6 +200,28 @@ async function main() {
       && found({ pageTitle: 'Annual Report', itemName: 'download', mime: 'application/pdf; charset=binary' }) === 'Annual Report.pdf',
   );
   check(
+    'a bare name that is kept takes the type\'s extension, never a second one',
+    found({ probeName: 'video', mime: 'video/mp2t' }) === 'video.ts'
+      && found({ probeName: 'abc123', mime: 'video/quicktime' }) === 'abc123.mov'
+      && found({ probeName: '動画', mime: 'audio/aac' }) === '動画.aac'
+      && found({ probeName: 'song', mime: 'audio/wav; x=1' }) === 'song.wav'
+      && found({ probeName: 'a8f3k2', mime: 'image/avif' }) === 'a8f3k2.avif'
+      && found({ probeName: 'video.mp4', mime: 'video/webm' }) === 'video.mp4'
+      && found({ probeName: 'video', mime: 'application/octet-stream' }) === 'video'
+      && found({ probeName: 'clip', mime: 'text/plain' }) === 'clip'
+      && found({ probeName: 'clip', mime: 'Text/CSV; charset=utf-8' }) === 'clip'
+      && found({ probeName: 'video', itemName: 'clip.mp4' }) === 'clip.mp4',
+  );
+  check(
+    'playlists are found by type or by the end of the path',
+    d.playlistKind('application/vnd.apple.mpegurl', 'https://a.test/x') === 'hls'
+      && d.playlistKind('application/x-mpegURL; charset=utf-8', null) === 'hls'
+      && d.playlistKind('application/dash+xml', 'https://a.test/x') === 'dash'
+      && d.playlistKind(null, 'https://a.test/hls/master.m3u8?t=1') === 'hls'
+      && d.playlistKind('text/plain', 'https://a.test/v/manifest.mpd#x') === 'dash'
+      && d.playlistKind('video/mp4', 'https://a.test/a.mp4') === null,
+  );
+  check(
     'a junk title keeps the file\'s own name',
     found({ pageTitle: 'Just a moment...', itemName: 'download.mp4' }) === 'download.mp4'
       && found({ pageTitle: 'https://site.test/v/1', probeName: 'video.mp4' }) === 'video.mp4',
