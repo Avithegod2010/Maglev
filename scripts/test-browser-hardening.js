@@ -137,7 +137,8 @@ check('kotlin: main-frame errors fall back only for the pending upgrade', /overr
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
   const i = view.indexOf('override fun onReceivedError');
   const body = view.slice(i, i + 1800);
-  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)/.test(body) && /refuse\(failed, HttpsFirst\.notFoundReason\(viaRedirect\)\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view);
+  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /refuse\(failed, HttpsFirst\.notFoundReason\(viaRedirect\)\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
+    /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
 check('screen: both not-found reasons have plain notices, and a certificate refusal still shows the security banner', /notFound: notices\.browser\.notFound/.test(read('app/browser.tsx')) && /redirectNotFound: notices\.browser\.redirectNotFound/.test(read('app/browser.tsx')) && /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && /doesn't exist\./.test(read('constants/copy.ts')));
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));

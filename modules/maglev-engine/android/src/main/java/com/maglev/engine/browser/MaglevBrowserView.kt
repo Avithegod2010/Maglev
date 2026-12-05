@@ -829,6 +829,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun beginLoad(url: String) {
         // A new load: its own script redirects are part of the page until it has finished once.
         loadedOnce = false
+        // loadUrl never calls shouldOverrideUrlLoading, so a typed or reloaded address must drop the last redirect's marker here.
+        redirectTarget = null
         redirectInFlight = false
         pendingUserNav = true
         failedHttpsPending.clear()
@@ -1757,6 +1759,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val clean = FilterStore.rewriteUrl(url, url)
                 if (clean != null) {
                     redirectInFlight = false
+                    // The cleaned address is what loads, so a failure there still belongs to the redirect.
+                    if (request.isRedirect) redirectTarget = clean
                     mainHandler.post { if (!destroyed) loadMain(clean) }
                     return true
                 }
@@ -1776,6 +1780,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         pending.hosts.add(HttpsFirst.bareHost(host))
                         pending.lastHttps = https
                         redirectInFlight = false
+                        // The upgraded address is what loads, so a failure there still belongs to the redirect.
+                        redirectTarget = https
                         mainHandler.post { if (!destroyed) loadMain(https) }
                         return true
                     }
@@ -1808,11 +1814,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val failed = request.url?.toString()
             val lookup = error.errorCode == WebViewClient.ERROR_HOST_LOOKUP
             val pending = upgrade
+            val viaRedirect = lookup && failed != null && redirectTarget?.substringBefore('#') == failed.substringBefore('#')
             if (pending != null && pending.owns(failed)) {
                 // Like Chrome, any main-frame failure of the try falls back, whatever the error code (an empty reply
                 // arrives as ERROR_UNKNOWN). An http error status never gets here: the server answered.
                 // A name that doesn't exist on a redirect hop is the site's mistake: http can't fix it.
-                if (!lookup || HttpsFirst.isUpgradeFailure(pending.host, failed)) {
+                // isUpgradeFailure treats a www twin as the same host, so a redirect to a missing twin is told apart here.
+                if (!lookup || (!viaRedirect && HttpsFirst.isUpgradeFailure(pending.host, failed))) {
                     fallBackToHttp(failed)
                     return
                 }
@@ -1820,7 +1828,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             // A host that doesn't exist is not a security problem. The page WebView shows stays; this says why in plain words.
             if (lookup && failed != null) {
-                val viaRedirect = redirectTarget?.substringBefore('#') == failed.substringBefore('#')
                 refuse(failed, HttpsFirst.notFoundReason(viaRedirect))
             }
         }
