@@ -18,6 +18,7 @@ import {
   type Backup,
   type BackupDownload,
   type BackupTorrent,
+  type BackupVideo,
   type PrefKey,
 } from './format.ts';
 
@@ -38,6 +39,8 @@ export interface ExportDeps {
   torrentData: (id: string) => Promise<TorrentRestoreData | null>;
   /** Stats rows, only when the user ticked "Include stats". Left out of the file otherwise. */
   stats?: StatsSection | null;
+  /** Debrid services that have a key on this phone, by id. Never the key. */
+  debridServices?: readonly string[];
 }
 
 /** The assistant prefs without anything that points at a key. The key itself lives in secure store and is never read. */
@@ -52,6 +55,56 @@ function searchForExport(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const { clearances: _c, needsCheck: _n, recents: _r, fixHintDismissedAt: _f, ...rest } = raw as Record<string, unknown>;
   return rest;
+}
+
+const pickKeys = (raw: unknown, keys: readonly string[]): unknown => {
+  if (!isPlainObject(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (raw[k] !== undefined) out[k] = raw[k];
+  return out;
+};
+
+/** Update prefs without the update file, the check history and the refused list: those belong to this phone. */
+function updateForExport(raw: unknown): unknown {
+  return pickKeys(raw, ['updateMode', 'updateAutoCheck', 'showHighlights', 'videoSitesAuto', 'videoSitesMobile']);
+}
+
+/** Watches without what they have already seen: a restored watch checks afresh and does not announce old results. */
+function watchForExport(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw;
+  return raw.filter(isPlainObject).map((w) => ({ ...w, seen: [], lastCheckedAt: 0, lastNewAt: 0, lastNewName: '' }));
+}
+
+/** The stored string of the clipboard switch and the Transfers name lines is a bare "0" / "1" / number: wrap it so it is an object. */
+function clipboardForExport(raw: unknown): unknown {
+  return { on: raw !== 0 && raw !== false && raw !== '0' };
+}
+function nameLinesForExport(raw: unknown): unknown {
+  return typeof raw === 'number' ? { lines: raw } : raw;
+}
+
+/** One pref the way it goes into the file. Keys not named here travel as stored. */
+export function prefForExport(key: PrefKey, value: unknown): unknown {
+  switch (key) {
+    case PREF_KEYS.assistant:
+      return assistantForExport(value);
+    case PREF_KEYS.search:
+      return searchForExport(value);
+    case PREF_KEYS.update:
+      return updateForExport(value);
+    case PREF_KEYS.lists:
+      return pickKeys(value, ['listsAutoCheck']);
+    case PREF_KEYS.openSubtitles:
+      return pickKeys(value, ['useForAuto']);
+    case PREF_KEYS.watch:
+      return watchForExport(value);
+    case PREF_KEYS.clipboard:
+      return clipboardForExport(value);
+    case PREF_KEYS.transfersNameLines:
+      return nameLinesForExport(value);
+    default:
+      return value;
+  }
 }
 
 function torrentToBackup(s: Snapshot, data: TorrentRestoreData | null): BackupTorrent {
@@ -70,14 +123,26 @@ function torrentToBackup(s: Snapshot, data: TorrentRestoreData | null): BackupTo
   };
 }
 
+/** A download read from a video site, or a saved stream: its file address is signed and dies, so only the page link can bring it back. */
+function isVideoDownload(d: DownloadSnapshot): boolean {
+  return d.fromRead === true || !!d.stream;
+}
+
+/** The format and bitrate the user picked for a sound-only download, or null for a video. */
+function audioChoice(d: DownloadSnapshot): BackupVideo['audio'] | null {
+  if (d.audioConvert) {
+    const { format, kbps } = d.audioConvert;
+    return format === 'mp3' ? { format, mp3Bitrate: kbps > 0 ? kbps : 0 } : { format };
+  }
+  return d.extractAudio ? { format: 'm4a' } : null;
+}
+
 /** A link download that can be asked for again. Null for one that needs a new link, or has no http(s) address. */
 export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
   if (d.state === 'needs_link') return null;
   // A debrid link is private to the account and expires; the backup could only hold its host.
   if (d.secretLink || d.debridJobId) return null;
-  if (!/^https?:\/\//i.test(d.urlDisplay)) return null;
-  return {
-    url: scrubUrl(d.urlDisplay),
+  const common = {
     name: d.name,
     folder: d.folder || null,
     // Same rule as a torrent: a pause a rule made (storage full, Wi-Fi only...) is not the user's choice.
@@ -85,6 +150,17 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
     state: d.state,
     addedAt: d.addedAt,
   };
+  if (isVideoDownload(d)) {
+    const page = d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? scrubUrl(d.pageUrl) : null;
+    const audio = audioChoice(d);
+    const video: BackupVideo = { page, kind: audio ? 'audio' : 'video', ...(audio ? { audio } : {}) };
+    // Without a page link the entry is kept so restore can say how many could not come back.
+    const shown = page ?? (/^https?:\/\//i.test(d.urlDisplay) ? scrubUrl(d.urlDisplay) : null);
+    if (!shown) return null;
+    return { url: shown, video, ...common };
+  }
+  if (!/^https?:\/\//i.test(d.urlDisplay)) return null;
+  return { url: scrubUrl(d.urlDisplay), ...common };
 }
 
 export async function buildBackup(deps: ExportDeps): Promise<Backup> {
@@ -92,9 +168,7 @@ export async function buildBackup(deps: ExportDeps): Promise<Backup> {
   for (const key of PREF_KEY_LIST) {
     let value = deps.readPref(key);
     if (value === undefined || value === null) continue;
-    if (key === PREF_KEYS.assistant) value = assistantForExport(value);
-    if (key === PREF_KEYS.search) value = searchForExport(value);
-    prefs[key] = scrubSecrets(value);
+    prefs[key] = scrubSecrets(prefForExport(key, value));
   }
   const torrents: BackupTorrent[] = [];
   for (const s of deps.torrents) {
@@ -116,6 +190,7 @@ export async function buildBackup(deps: ExportDeps): Promise<Backup> {
     prefs,
     torrents,
     downloads,
+    ...(deps.debridServices && deps.debridServices.length ? { debridServices: [...deps.debridServices] } : {}),
     ...(deps.stats ? { stats: deps.stats } : {}),
   };
 }

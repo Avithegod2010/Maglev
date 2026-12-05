@@ -749,7 +749,7 @@ export const backupCopy = {
   parts: {
     settings: 'Settings',
     search: 'Search sources',
-    feeds: 'Feeds and rules',
+    feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
     assistant: 'Assistant',
     torrents: 'Torrents',
@@ -767,6 +767,9 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
+  signInAgain: (name: string) => `Sign in again to ${name}`,
+  openDebrid: 'Open Debrid services',
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1

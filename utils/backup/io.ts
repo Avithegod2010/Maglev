@@ -13,9 +13,18 @@ import { maglevEngine, settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { normalizeSearchPrefs, updateSearchPrefs } from '../prefs/search';
 import { importBookmarks } from '../browser/bookmarks';
-import { normalizeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
+import { getBrowserPrefs, normalizeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
 import { updateSchedule, syncScheduleToNative } from '../prefs/schedule';
 import { updateFeedAutomation, syncFeedAutomationToNative } from '../prefs/feedAutomation';
+import { updateUpdatePrefs } from '../prefs/update';
+import { setListsAutoCheck } from '../lists';
+import { updateLinkDownloadPrefs, normalizeDownloadParts, normalizeStreamChunks } from '../prefs/linkDownloads';
+import { setStatsPrefs, normalizeStatsPrefs } from '../stats/prefs';
+import { setCatchCopiedLinks } from '../prefs/clipboard';
+import { saveTransferSort, setTransferNameLines, normalizeNameLines, SORT_KEYS } from '../prefs/transfers';
+import { openSubtitlesPrefs } from '../subtitles/opensubtitlesApp';
+import { importWatches } from '../watch/store';
+import { defaultPlaylistQuality } from '../videoPlaylist';
 import { assistantPrefs } from '../prefs/assistantApp';
 import { normalizeAssistantPrefs } from '../prefs/assistant';
 import { loadFeeds, refreshFeedsNewCountFromStorage, saveFeeds } from '../feeds';
@@ -43,6 +52,16 @@ function readPref(key: PrefKey): unknown {
   }
 }
 
+/** Debrid services with a key on this phone. Names only; the engine never hands out a key. */
+async function connectedDebrid(): Promise<string[]> {
+  try {
+    const res = await maglevEngine.debridAccounts();
+    return res.ok ? res.accounts.filter((a) => a.connected).map((a) => a.service) : [];
+  } catch {
+    return [];
+  }
+}
+
 async function collectBackup(opts: { includeStats?: boolean } = {}): Promise<Backup> {
   const list = await maglevEngine.listTorrents();
   const torrents = list.ok ? list.torrents : [];
@@ -57,6 +76,7 @@ async function collectBackup(opts: { includeStats?: boolean } = {}): Promise<Bac
   }
   return buildBackup({
     stats,
+    debridServices: await connectedDebrid(),
     appVersion: Constants.expoConfig?.version ?? '',
     now: () => Date.now(),
     settings: settingsStore.getSettings(),
@@ -141,6 +161,46 @@ export function applyPref(key: PrefKey, value: unknown): void {
       // Merged, not replaced: what is on this phone stays, and the same page is never saved twice.
       importBookmarks(value);
       return;
+    case PREF_KEYS.update:
+      if (isPlainObject(value)) {
+        const modes = ['ask', 'download', 'auto'];
+        updateUpdatePrefs({
+          ...(modes.includes(value.updateMode as string) ? { updateMode: value.updateMode as 'ask' | 'download' | 'auto' } : {}),
+          ...(typeof value.updateAutoCheck === 'boolean' ? { updateAutoCheck: value.updateAutoCheck } : {}),
+          ...(typeof value.showHighlights === 'boolean' ? { showHighlights: value.showHighlights } : {}),
+          ...(typeof value.videoSitesAuto === 'boolean' ? { videoSitesAuto: value.videoSitesAuto } : {}),
+          ...(typeof value.videoSitesMobile === 'boolean' ? { videoSitesMobile: value.videoSitesMobile } : {}),
+        });
+      }
+      return;
+    case PREF_KEYS.lists:
+      if (isPlainObject(value) && typeof value.listsAutoCheck === 'boolean') setListsAutoCheck(value.listsAutoCheck);
+      return;
+    case PREF_KEYS.linkDownloads:
+      if (isPlainObject(value)) {
+        updateLinkDownloadPrefs({ downloadParts: normalizeDownloadParts(value.downloadParts), streamChunks: normalizeStreamChunks(value.streamChunks) });
+      }
+      return;
+    case PREF_KEYS.statsPrefs:
+      if (isPlainObject(value)) setStatsPrefs(normalizeStatsPrefs(value));
+      return;
+    case PREF_KEYS.openSubtitles:
+      if (isPlainObject(value) && typeof value.useForAuto === 'boolean') openSubtitlesPrefs.setUseForAuto(value.useForAuto);
+      return;
+    case PREF_KEYS.clipboard:
+      if (isPlainObject(value) && typeof value.on === 'boolean') setCatchCopiedLinks(value.on);
+      return;
+    case PREF_KEYS.transfersSort:
+      if (isPlainObject(value) && SORT_KEYS.includes(value.key as never) && (value.dir === 'asc' || value.dir === 'desc')) {
+        saveTransferSort({ key: value.key as never, dir: value.dir });
+      }
+      return;
+    case PREF_KEYS.transfersNameLines:
+      if (isPlainObject(value)) setTransferNameLines(normalizeNameLines(value.lines));
+      return;
+    case PREF_KEYS.watch:
+      importWatches(value);
+      return;
     case PREF_KEYS.assistant: {
       const n = normalizeAssistantPrefs(value);
       // The key never travels in a backup: keep this phone's key only while the provider is the same.
@@ -172,11 +232,15 @@ export async function applyBackup(backup: Backup, parts: ReadonlySet<RestorePart
   const list = await maglevEngine.listTorrents();
   const existingHashes = new Set((list.ok ? list.torrents : []).map((t) => t.id.toLowerCase()));
   const existingUrls = (list.ok ? (list.downloads ?? []) : []).map((d) => d.urlDisplay);
+  const existingPageUrls = (list.ok ? (list.downloads ?? []) : []).flatMap((d) => (d.fromRead && d.pageUrl ? [d.pageUrl] : []));
   return restoreBackup(backup, parts, {
     engine: maglevEngine,
     folderExists,
     existingHashes,
     existingUrls,
+    existingPageUrls,
+    defaultVideoQuality: () => defaultPlaylistQuality(getBrowserPrefs().streamQuality),
+    connectedDebrid,
     currentSettings: settingsStore.getSettings(),
     applySettings: (s) => {
       settingsStore.updateSettings(s);
