@@ -163,7 +163,8 @@ class QuickShareActivity : Activity() {
         val text = try { i.getCharSequenceExtra(key)?.toString() } catch (e: Exception) { null }
         if (LinkShare.wantsReview(text)) {
             setContentView(View(this))
-            reviewLater(shapeAsSent) { text!!.take(LinkShare.MAX_BYTES) }
+            // The cap is in bytes, as for a shared file, and a cut ends at a space so no link is left half there.
+            reviewLater(shapeAsSent) { LinkShare.readCapped(text!!.byteInputStream()) }
             return true
         }
         val stream = textStream(i) ?: return false

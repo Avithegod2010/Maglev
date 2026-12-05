@@ -403,9 +403,14 @@ object EngineHost {
             com.maglev.engine.videosites.signin.SignInGrants.sweep(c)
             com.maglev.engine.videosites.signin.SignInStore.sweepTmp(c)
             com.maglev.engine.videosites.VideoWork.sweepTmp(c)
-            com.maglev.engine.share.LinkShare.sweep(c)
         } catch (t: Throwable) {
             Log.w(TAG, "sign-in sweep skipped: ${t.javaClass.simpleName}")
+        }
+        // On its own: a shared list of links holds what someone pasted, so an earlier sweep failing must not keep it.
+        try {
+            com.maglev.engine.share.LinkShare.sweep(c)
+        } catch (t: Throwable) {
+            Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
         }
         val warm = Runnable {
             try {

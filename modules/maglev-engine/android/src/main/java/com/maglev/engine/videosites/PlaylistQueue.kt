@@ -494,6 +494,9 @@ object PlaylistQueue {
      * is `added` (never ended blindly as stopped, which would leave a download behind that Undo can't see).
      */
     private fun adoptAdding(q: JSONObject) {
+        // A playlist queue keeps its own rule (an entry cut off at `adding` is looked up when it runs again): its page-link
+        // look-up could take another copy of the same video for its own.
+        if (!q.optBoolean("batch")) return
         val cut = entries(q).filter { it.optString("result") == "adding" }
         if (cut.isEmpty()) return
         val snap = snapshot()
@@ -531,7 +534,9 @@ object PlaylistQueue {
             val q = nextRunning(c) ?: return true
             val qid = q.getString("id")
             if (q.optString("state") == "undoing") {
-                finishUndo(c, q)
+                // A remove the engine refused leaves the batch undoing; the next start of the runner tries again, so this
+                // never spins and Undo is never written done with a download left behind.
+                if (!finishUndo(c, q)) return false
                 continue
             }
             val batch = q.optBoolean("batch")
@@ -583,6 +588,8 @@ object PlaylistQueue {
         }
         VideoNotices.cancel(c, qid)
         EngineHost.pollNow()
+        // Wi-Fi may have come back between the check and this write; its wake-up found the batch still running then.
+        if (!EngineHost.wifiOnlyBlocked()) wakeWaiting(c)
     }
 
     /** Puts every batch that waited for Wi-Fi back to running. True when there was one. */
@@ -905,26 +912,33 @@ object PlaylistQueue {
      * repeat (a missing id is fine), so a restart in the middle just runs the rest. Only entries that are `added` and not
      * `preexisting` are touched; an entry cut off at `adding` is looked up first and removed if it went in.
      */
-    private fun finishUndo(c: Context, q: JSONObject) {
+    private fun finishUndo(c: Context, q: JSONObject): Boolean {
         val qid = q.getString("id")
+        var left = false
         for (e in entries(q)) {
             val eid = e.getString("id")
             val target = e.optString("downloadId").ifEmpty { null }
             if (!BatchRules.undoRemoves(e.optString("result"), e.optBoolean("preexisting")) || target == null) continue
             // The torrent with only what it fetched, or the download with its partial file.
-            val res = if (e.optString("kind") == "torrent") EngineHost.deleteTorrent(target, true) else EngineHost.removeDownload(target, true)
-            if (res["ok"] == true || res["code"] == "NOT_FOUND") {
-                update(c, qid, eid, UNDOING) { _, x -> x.put("result", "removed") }
+            // A busy engine gets a few short tries before the batch waits for the next start.
+            var removed = false
+            for (attempt in 0 until 3) {
+                val res = if (e.optString("kind") == "torrent") EngineHost.deleteTorrent(target, true) else EngineHost.removeDownload(target, true)
+                if (res["ok"] == true || res["code"] == "NOT_FOUND") { removed = true; break }
+                Thread.sleep(1_000)
             }
+            if (removed) update(c, qid, eid, UNDOING) { _, x -> x.put("result", "removed") } else left = true
         }
+        if (left) return false
         synchronized(VideoWork.lock) {
-            val fresh = VideoWork.load(c, qid) ?: return
-            if (fresh.optString("state") != "undoing") return
+            val fresh = VideoWork.load(c, qid) ?: return true
+            if (fresh.optString("state") != "undoing") return true
             fresh.put("state", "undone")
             VideoWork.save(c, fresh)
         }
         VideoNotices.cancel(c, qid)
         EngineHost.pollNow()
+        return true
     }
 
     /** The queue as `videoWorkList` sends it. A batch sends counts and no entries unless [withEntries] (`linkQueueGet`). */
