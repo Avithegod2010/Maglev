@@ -85,7 +85,7 @@ import { browserSettingsCopy } from '../constants/browserSettingsCopy';
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';
 
-/** A quiet notice for these, at most one every 5 seconds. */
+/** A quiet notice for these, at most one every 5 seconds (the two missing-site notices are exempt). */
 const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   popup: notices.browser.popup,
   scheme: notices.browser.scheme,
@@ -827,8 +827,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       const message = QUIET_NOTICE[e.reason];
       const now = Date.now();
-      if (id !== activeIdRef.current || !message || !noticeAllowed(lastNoticeAt.current, now)) return;
-      lastNoticeAt.current = now;
+      // A missing site is the page's only explanation, so it is never dropped by the limit that quiets pop-up notices.
+      const explainsFailure = e.reason === 'notFound' || e.reason === 'redirectNotFound';
+      if (id !== activeIdRef.current || !message || (!explainsFailure && !noticeAllowed(lastNoticeAt.current, now))) return;
+      if (!explainsFailure) lastNoticeAt.current = now;
       showNotice({ message }, 3000);
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
