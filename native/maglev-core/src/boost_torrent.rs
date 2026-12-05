@@ -32,6 +32,13 @@ impl librqbit::maglev_mobile::MobileLine for Line {
         arrived_on(handle, socket_mark(stream))
     }
 
+    /// The relay's own address filter decides, so a peer it would refuse (the phone, a local network, an IPv4 address
+    /// written as IPv6) stays on Wi-Fi instead of taking a mobile slot.
+    #[cfg(not(test))]
+    fn reaches(&self, addr: &std::net::SocketAddr) -> bool {
+        boost::public_ip(addr.ip())
+    }
+
     /// Tests run their peers on 127.0.0.1, which the relay lets through in test builds only.
     #[cfg(test)]
     fn reaches(&self, _addr: &std::net::SocketAddr) -> bool {

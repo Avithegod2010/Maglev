@@ -258,7 +258,7 @@ fn public(ip: IpAddr) -> bool {
     cfg!(test) || public_ip(ip)
 }
 
-fn public_ip(ip: IpAddr) -> bool {
+pub(crate) fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();
