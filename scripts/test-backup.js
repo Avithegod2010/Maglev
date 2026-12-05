@@ -177,6 +177,7 @@ async function main() {
     downloads: [...b.downloads, { url: 'https://other.example/z', name: 'z', folder: '/sdcard/Gone', paused: false, state: 'downloading', addedAt: 1 }],
   };
   const r = await I.restoreBackup(bk, all, mk());
+  check('a restore with no video downloads adds no queues', Array.isArray(r.addedQueueIds) && r.addedQueueIds.length === 0);
   check('duplicate torrent (same info hash) is skipped', r.torrentsAdded === 2 && r.torrentsSkipped === 1 && !calls.some((c) => c[0] === 'addTorrent' && parseMagnet(c[1]).infoHash === H2));
   check('duplicate download (same URL, any case or slash) is skipped', r.downloadsAdded === 1 && r.downloadsSkipped === 1);
   check('everything is added paused', calls.filter((c) => c[0] === 'addTorrent' || c[0] === 'addDownload').every((c) => c[2].paused === true));
@@ -247,8 +248,14 @@ async function main() {
   check('restore: the video queue reads the page link', vq.entries.length === 1 && vq.entries[0].url === 'https://video.example/watch?v=abc123');
   check('restore: the sound queue carries the user choice (MP3, variable)', aq.audio.audioFormat === 'mp3' && aq.audio.mp3Bitrate === 'variable' && aq.entries[0].url.endsWith('v=song'));
   check('restore: an item with no page link is counted as expired, not added', rv.downloadsExpired === 1 && rv.downloadsQueued === 2 && rv.downloadsAdded === 0 && rv.downloadsFailed === 0);
+  check('restore: every restored video queue is added paused and its id is kept for Start all', queues.length === 2 && queues.every((q) => q.paused === true) && rv.addedQueueIds.join() === 'q1,q2');
   const rv2 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: ['https://VIDEO.example/watch?v=abc123'] }));
   check('restore: a video already here (same page, same video id) is skipped', rv2.downloadsSkipped === 1 && rv2.downloadsQueued === 1);
+  check('restore: Best keeps Best and 720 stays 720p; Ask (nobody to ask in a background queue) becomes 720p', I.restoreVideoQuality('best') === 'best' && I.restoreVideoQuality('720') === '720p' && I.restoreVideoQuality(undefined) === '720p' && I.restoreVideoQuality('ask') === '720p');
+  const released = [];
+  const sa = await I.startAdded({ addedTorrentIds: [], addedDownloadIds: [], addedQueueIds: rv.addedQueueIds }, { ...engine, videoQueueStartAll: async (id) => { released.push(id); return { ok: true, started: 3 }; } });
+  check('restore: Start all releases each restored video queue and counts what it started', released.join() === 'q1,q2' && sa === 6);
+  check('restore: Start all on an engine without the queue call still resolves', (await I.startAdded({ addedTorrentIds: [], addedDownloadIds: [], addedQueueIds: ['q9'] }, engine)) === 0);
   check('restore: the Video quality setting keeps its own height (360 stays 360p, 1440 stays 1440p)', I.restoreVideoQuality('360') === '360p' && I.restoreVideoQuality('1440') === '1440p' && I.restoreVideoQuality('2160') === '2160p' && I.restoreVideoQuality('1080') === '1080p' && I.restoreVideoQuality('ask') === '720p');
   check('restore: a different video id on the same host is not a duplicate', I.pageKey('https://video.example/watch?v=a') !== I.pageKey('https://video.example/watch?v=b'));
   const pageAudio = (extra) => vid({ pageUrl: 'https://video.example/watch?v=both', ...extra });
