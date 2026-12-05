@@ -1295,7 +1295,7 @@ export const networkCopy = {
     changeLimit: 'Change limit',
     openSettings: 'Open settings',
     onMobileData: 'on mobile data',
-    connectionsOnMobile: (n: number) => `(${n} on mobile data)`,
+    connectionsOnMobile: (n: number) => `${n} on mobile data`,
     oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
   },
 } as const;

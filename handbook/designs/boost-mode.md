@@ -293,8 +293,8 @@ It is one row on `colors.surface` with a 1px `colors.border` hairline and `radiu
 On a transfer:
 
 - The status line stays as it is. A card does not change height or gain a badge for Boost.
-- A link download's page shows **Connections** as `12 (4 on mobile data)`. Its timing row already splits Wi-Fi and mobile bytes (`bytesWifi`, `bytesMobile`), and Boost's bytes are added to the mobile side.
-- A torrent's page shows **Peers** as `48 (6 on mobile data)`.
+- A link download's page shows **Connections** as `12`, with `4 on mobile data` on a small line under it (the cell is too narrow for both on one line). Its timing row already splits Wi-Fi and mobile bytes (`bytesWifi`, `bytesMobile`), and Boost's bytes are added to the mobile side.
+- A torrent's page shows **Peers** as `48`, with `6 on mobile data` on a small line under it.
 - A download Boost skipped or that was refused on mobile data shows, on its page under Connections, one muted line: "This site works on one connection, so it stays on Wi-Fi." Nothing on the card.
 
 ### The notification
