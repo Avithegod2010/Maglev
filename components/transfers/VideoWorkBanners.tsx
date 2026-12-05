@@ -122,7 +122,10 @@ export function VideoWorkBanners() {
         return { label: 'Update', onPress: () => router.push('/settings/updates') };
       case 'choose_videos':
         return { label: C.title, onPress: () => router.push({ pathname: '/choose-videos', params: { url: j.url } }) };
+      case 'storage':
+        return { label: quickShareCopy.video.openStorage, onPress: () => router.push('/settings/storage') };
       default:
+        // Show: the line itself is the answer, and Dismiss sits beside it.
         return null;
     }
   };
@@ -199,12 +202,14 @@ export function VideoWorkBanners() {
         }
         // The headline always says what happened; the video's own title sits under it in quotes, so a title that
         // reads like an alert ("Please don't buy a new phone !!") is never mistaken for one from Maglev or the phone.
-        const reason = videoSiteErrorMessage(j.code ?? undefined, j);
+        // A download folder the engine can't write to is not the video's fault: say what to fix instead.
+        const storage = j.action === 'storage';
+        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j);
         return (
           <Banner
             key={j.id}
             tone="danger"
-            title={C.jobFailedTitle}
+            title={storage ? quickShareCopy.video.storageTitle : C.jobFailedTitle}
             body={j.title ? `\u201C${j.title}\u201D\n${reason}` : reason}
             actionLabel={action?.label}
             onAction={action?.onPress}

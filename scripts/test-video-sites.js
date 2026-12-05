@@ -311,6 +311,28 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   for (const code of Object.keys(M).filter((c) => c !== 'SITE_FAILED')) {
     check(`the app's main step for ${code} is Kotlin's`, (ktStep[code] ?? 'RETRY') === appStep[V.videoSiteErrorAction(code).primary], ktStep[code]);
   }
+  // A background job's one step per code: Kotlin's table (its own branches, else the card's main or second step) is the app's.
+  {
+    const jobKt = stepsKt.slice(stepsKt.indexOf('fun jobAction'));
+    const own = {};
+    for (const m of jobKt.slice(0, jobKt.indexOf('else ->')).matchAll(/((?:"[A-Z_]+",?\s*)+)->\s*"(\w+)"/g)) for (const c of m[1].matchAll(/"([A-Z_]+)"/g)) own[c[1]] = m[2];
+    const ktJob = (code) => {
+      if (own[code]) return own[code];
+      const s = V.videoSiteErrorAction(code);
+      const step = s.primary !== 'close' ? s.primary : s.secondary ?? 'close';
+      return { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' }[step];
+    };
+    const codes = [...Object.keys(M), 'PERMISSION', 'DISK_FULL', 'SOMETHING_NEW'];
+    for (const code of codes) check(`a job's step for ${code} is Kotlin's`, V.videoJobAction(code) === ktJob(code), `${V.videoJobAction(code)} vs ${ktJob(code)}`);
+    check('every job error has a step, never Close', codes.every((c) => ['open_browser', 'try_again', 'update', 'open', 'show', 'storage'].includes(V.videoJobAction(c))));
+    check('a job that may be out by now offers Try again; a lost folder opens Storage settings',
+      V.videoJobAction('SITE_UPCOMING') === 'try_again' && V.videoJobAction('SITE_NO_VIDEO') === 'open_browser' && V.videoJobAction('DISK_FULL') === 'storage' && V.videoJobAction('SITE_RATE_LIMITED') === 'show');
+    const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    check('a job on a sound-only read saves sound whatever Save as says', /fun kindFor\(/.test(jobs) && /!pictures -> true/.test(jobs) && /kindFor\(info, quality/.test(jobs));
+    check('a job refused by the download folder opens Storage settings, and the card may carry that route',
+      /"storage" -> QuickShareText\.OPEN_STORAGE to "settings\/storage"/.test(jobs) &&
+        read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt').includes('settings/(updates|storage)'));
+  }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
   check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));

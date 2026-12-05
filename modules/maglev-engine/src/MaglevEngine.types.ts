@@ -1622,7 +1622,7 @@ export interface VideoJob {
   /** The site that asked for an account, set with a sign-in code. */
   site?: string | null;
   source?: SignInSource | null;
-  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | 'open' | 'storage' | string;
 }
 
 // region sign-in for video sites

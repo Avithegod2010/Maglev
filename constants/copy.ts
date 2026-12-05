@@ -846,6 +846,11 @@ export const quickShareCopy = {
     tooLongBody: "Try again, or open it in Maglev's browser.",
     noSpaceTitle: 'Not enough space for this video',
     alreadyBody: "It's in Transfers.",
+    /** A background job whose add the engine refused because the download folder can't be written. */
+    storageTitle: "Maglev can't save to your download folder",
+    storageBody: 'Pick the folder again in Storage settings.',
+    openStorage: 'Open storage settings',
+    show: 'Show',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,

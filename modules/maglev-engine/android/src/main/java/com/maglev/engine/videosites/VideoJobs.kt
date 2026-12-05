@@ -7,7 +7,6 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
-import com.maglev.engine.share.ErrorStep
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.share.QuickShareText
@@ -246,9 +245,7 @@ object VideoJobs {
         }
         val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         val quality = j.optString("quality", "best")
-        // Audio follows the Audio settings (format, sound quality, MP3 bitrate); every other quality is a picture row.
-        val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, QuickSharePrefs.audio(c)) else null
-        val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
+        val (audio, option) = if (info == null) null to null else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c))
         if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
         if (!j.optBoolean("anyway")) (audio?.needBytes ?: option?.estBytes)?.let { need ->
             QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
@@ -282,25 +279,43 @@ object VideoJobs {
         return false
     }
 
+    /**
+     * What the job saves, as the card switches itself: a read with only sound (a SoundCloud track) saves sound whatever
+     * Save as says, and one with no sound Maglev can save saves the picture. Audio follows the Audio settings (format,
+     * sound quality, MP3 bitrate); a picture row follows [quality], or the Video quality setting ([videoQuality]) when the
+     * job was saved as Audio. Both null when the read has no row Maglev can save.
+     */
+    internal fun kindFor(
+        info: VideoSiteInfo.Info, quality: String, prefs: QuickSharePrefs.AudioPrefs, videoQuality: String,
+    ): Pair<AudioAdd.Choice?, VideoSiteInfo.Option?> {
+        val sound = AudioAdd.choose(info, prefs)
+        val pictures = info.options.any { !it.audioOnly }
+        val asAudio = when {
+            !pictures -> true
+            sound == null -> false
+            else -> quality == "audio"
+        }
+        if (asAudio) return sound to null
+        // "Ask each time" has no height: a job only gets here with Save as on Audio, so the default height stands in.
+        val height = if (quality == "audio") videoQuality.takeIf { it != "ask" } ?: "1080p" else quality
+        return null to VideoSiteInfo.pick(info, height)
+    }
+
     private const val PLAYLIST = "PLAYLIST"
     private const val NO_SPACE = "NO_SPACE"
     private const val DUPLICATE = "DUPLICATE"
+    /** The engine's answers to an add when the download folder can't be written: the job says to pick it again. */
+    private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL")
 
     private fun playlist(c: Context, id: String) = fail(c, id, PLAYLIST)
 
-    /** The step a code's notification offers, as the Transfers line names it (`VideoJob.action`). */
-    private fun actionOf(code: String): String? = when (code) {
+    /** The step a code's notification offers, as the Transfers line names it (`VideoJob.action`). Every code has one. */
+    private fun actionOf(code: String): String = when (code) {
         PLAYLIST -> "choose_videos"
         NO_SPACE -> "free_space"
         DUPLICATE, "ENGINE_UNAVAILABLE" -> "show"
         VideoSites.READ_TIMEOUT -> "try_again"
-        else -> when (VideoErrorSteps.jobAction(code)) {
-            ErrorStep.BROWSER -> "open_browser"
-            ErrorStep.RETRY -> "try_again"
-            ErrorStep.UPDATE -> "update"
-            ErrorStep.OPEN -> "open"
-            else -> null
-        }
+        else -> VideoErrorSteps.jobAction(code)
     }
 
     private fun titleOf(code: String, url: String, source: String?): String = when (code) {
@@ -308,6 +323,7 @@ object VideoJobs {
         NO_SPACE -> QuickShareText.NO_SPACE_TITLE
         DUPLICATE -> QuickShareText.ALREADY_IN
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
+        in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
         else -> QuickShareText.errorTitle(code, source)
     }
@@ -317,6 +333,7 @@ object VideoJobs {
         NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
+        in STORAGE_CODES -> QuickShareText.STORAGE_BODY
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
         else -> QuickShareText.errorBody(code, site, source)
     }
@@ -326,7 +343,7 @@ object VideoJobs {
         // The site that asked for an account and where it would have come from (`details` on the bridge's errors).
         if (site != null) j.put("site", site) else j.remove("site")
         if (source != null) j.put("source", source) else j.remove("source")
-        actionOf(code)?.let { j.put("action", it) } ?: j.remove("action")
+        j.put("action", actionOf(code))
         j.remove("answer")
         j.remove("readAt")
     }
@@ -356,8 +373,8 @@ object VideoJobs {
             "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
             "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url)
             "try_again" -> QuickShareText.TRY_AGAIN to null
-            "show" -> QuickShareText.SHOW to "from/notification"
-            else -> null to null
+            "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
+            else -> QuickShareText.SHOW to "from/notification"
         }
         VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source).ifEmpty { url }, label, route, retry = step == "try_again")
     }

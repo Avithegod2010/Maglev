@@ -302,6 +302,34 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
   }
 }
 
+/** The one step a background job's notification and Transfers line offer (`VideoJob.action`). */
+export type VideoJobStep = 'open_browser' | 'try_again' | 'update' | 'open' | 'show' | 'storage';
+
+/**
+ * The job's step for a read or add error. Mirrors `VideoErrorSteps.jobAction` in QuickShareText.kt. Every code has one:
+ * the card's main step, or its second where the main is Close; where the card only closes, a video that may be out by
+ * now offers Try again and the rest Show (Transfers explains and can dismiss it). A download folder the engine can't
+ * write to opens Storage settings.
+ */
+export function videoJobAction(code: string | undefined): VideoJobStep {
+  switch (code) {
+    case 'SITE_UPCOMING':
+      return 'try_again';
+    case 'SITE_PROTECTED':
+    case 'LAN_ADDRESS':
+    case 'VIDEO_SITES_UNAVAILABLE':
+    case 'SITE_RATE_LIMITED':
+      return 'show';
+    case 'PERMISSION':
+    case 'DISK_FULL':
+      return 'storage';
+  }
+  const { primary, secondary } = videoSiteErrorAction(code);
+  const step = primary !== 'close' ? primary : secondary ?? 'close';
+  const wire: Record<VideoSiteErrorStep, VideoJobStep> = { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' };
+  return wire[step];
+}
+
 /** The error's main action opens Maglev's browser instead of offering a retry. */
 export function errorOffersBrowser(code: string | undefined): boolean {
   return videoSiteErrorAction(code).primary === 'browser';
