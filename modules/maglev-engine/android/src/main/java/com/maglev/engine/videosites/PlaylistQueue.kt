@@ -196,6 +196,10 @@ object PlaylistQueue {
             )
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one link.")
+        // The runner cannot work without the downloader: say so now, so the screen offers to start it, and nothing is saved.
+        EngineHost.attach(c)
+        val started = EngineHost.ensureStarted()
+        if (started["ok"] != true) return Json.failure("NOT_INITIALIZED", (started["message"] as? String) ?: "The downloader isn't running.")
         val id = VideoWork.newId("queue")
         val q = JSONObject()
             .put("id", id)
@@ -723,18 +727,33 @@ object PlaylistQueue {
         val url = e.getString("url")
         val recovering = e.optString("result") == "adding"
         var hash = e.optString("hash").ifEmpty { null } ?: BatchRules.magnetHash(url)
-        if (hash == null) {
-            // A .torrent link has no known hash before it is fetched: fetch it, record the hash, then check as for a magnet.
-            if (!isRunning(c, qid)) return
-            val meta = EngineHost.resolveMetadata(url, METADATA_MS)
-            hash = (meta["info_hash"] as? String)?.lowercase()
+        // The .torrent is fetched once and that same copy is read for its hash and then added, so a link whose file changes
+        // between two fetches cannot be saved under one hash and added as another.
+        var source = url
+        var temp: java.io.File? = null
+        try {
             if (hash == null) {
-                update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(meta["code"] as? String)).put("code", BatchRules.failureCode(meta["code"] as? String)) }
-                return
+                // A .torrent link has no known hash before it is fetched: fetch it, record the hash, then check as for a magnet.
+                if (!isRunning(c, qid)) return
+                val (local, fetchFailure) = EngineHost.fetchTorrentOnce(url)
+                if (local != url) temp = java.io.File(local)
+                source = local
+                val meta = fetchFailure ?: EngineHost.resolveMetadata(local, METADATA_MS)
+                hash = (meta["info_hash"] as? String)?.lowercase()
+                if (hash == null) {
+                    update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(meta["code"] as? String)).put("code", BatchRules.failureCode(meta["code"] as? String)) }
+                    return
+                }
+                val known = hash
+                if (!update(c, qid, eid) { _, y -> y.put("hash", known) }) return
             }
-            val known = hash
-            if (!update(c, qid, eid) { _, y -> y.put("hash", known) }) return
+            addTorrentEntry(c, q, qid, eid, source, hash ?: return, recovering)
+        } finally {
+            temp?.delete()
         }
+    }
+
+    private fun addTorrentEntry(c: Context, q: JSONObject, qid: String, eid: String, source: String, hash: String, recovering: Boolean) {
         val wanted = hash
         val inTorrents = { snap: Map<String, Any?> -> Json.list(snap["torrents"]).any { (it["id"] as? String)?.lowercase() == wanted } }
         if (recovering) {
@@ -746,7 +765,7 @@ object PlaylistQueue {
         val opts = LinkedHashMap<String, Any?>()
         opts["paused"] = q.optBoolean("paused")
         folderOf(q)?.let { opts["outputFolder"] = it }
-        val full = commit(c, qid, eid, recovering = recovering, knownId = hash) { EngineHost.addTorrent(url, opts) }
+        val full = commit(c, qid, eid, recovering = recovering, knownId = hash) { EngineHost.addTorrent(source, opts) }
         if (full == true) storageFull(c, qid)
     }
 
@@ -920,7 +939,10 @@ object PlaylistQueue {
         // Ownership is decided in the same write as `adding`: a copy that appeared while the page was read is not ours. The
         // batch's title rides on that write.
         val marked = if (batch) {
-            claim(c, qid, eid, { snap -> Json.list(snap["downloads"]).any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) } }) { x -> if (readTitle != null) x.put("title", readTitle) }
+            // A copy of the same page that is the other kind (sound or picture) is a request to add it, as on the Quick card.
+            // Undo still spares what was there (see `settle`).
+            val wantsSound = audio != null
+            claim(c, qid, eid, { snap -> Json.list(snap["downloads"]).any { d -> VideoWork.pageLinkMatches(d["page_url"] as? String, url) && VideoJobs.isSound(d) == wantsSound } }) { x -> if (readTitle != null) x.put("title", readTitle) }
         } else {
             update(c, qid, eid) { _, y -> y.put("result", "adding") }
         }

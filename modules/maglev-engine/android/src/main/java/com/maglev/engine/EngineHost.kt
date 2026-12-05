@@ -1461,6 +1461,17 @@ object EngineHost {
     private fun isTempCopy(source: String): Boolean =
         TorrentFetcher.isHttps(source) || source.startsWith("content://", ignoreCase = true)
 
+    /**
+     * An https .torrent link is fetched once into a temp copy: the local path comes back (the caller deletes it) and can be
+     * read for its hash and then added, so both see the same bytes. Any other source comes back as it is.
+     */
+    fun fetchTorrentOnce(source: String): Pair<String, Map<String, Any?>?> {
+        val c = ctx ?: return source to null
+        if (!TorrentFetcher.isHttps(source)) return source to null
+        val (path, failure) = TorrentFetcher.fetch(c, source)
+        return if (path != null) path to null else source to failure
+    }
+
     fun resolveMetadata(source: String, timeoutMs: Long): Map<String, Any?> {
         val (src, failure) = localizeSource(source)
         if (failure != null) return failure
