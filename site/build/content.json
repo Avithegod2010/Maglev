@@ -101,10 +101,10 @@
     {
       "id": "share-download",
       "title": "Share a video and keep watching",
-      "text": "By default a shared video link opens the card. In Settings \u2192 Video sites, under When you share a link, choose Download right away. A small bar at the bottom of the screen then says Adding to Maglev, with the site and the quality, and the video starts at once. Tap Undo to take it back, or Open to see it in Maglev.",
+      "text": "By default a shared video link opens the card. In Settings \u2192 Video sites, under When you share a link, choose Download right away. A small bar at the bottom of the screen then says Adding to Maglev, with the site and the quality, and the video starts at once. Tap Undo to take it back, or Open to see it in Maglev. This needs notifications: if they are off, the card opens instead, with a Turn on notifications button.",
       "specs": [
         "The download uses your Video sites settings, so set the quality there first",
-        "A playlist link still opens the card so you can tick the videos, and so does any link while video quality is set to Ask each time",
+        "A YouTube playlist link still opens the card so you can tick the videos, and so does any link while video quality is set to Ask each time or notifications are off",
         "A video you are already adding is not added twice"
       ],
       "screen": "share-download"

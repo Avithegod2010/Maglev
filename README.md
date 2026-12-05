@@ -123,7 +123,7 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 2. **Pick a quality** from up to 8 qualities.
 3. **Download** as video, or as audio only (best quality, the original sound, Opus, M4A or MP3, with a bitrate list that shows each size), with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
 
-**Share and download at once.** By default a shared video link opens a card. In **Settings → Video sites**, under **When you share a link**, choose **Download right away** and a small bar says **Adding to Maglev** with **Undo** and **Open**, and the video starts at once, using your Video sites settings. A playlist, or video quality set to **Ask each time**, still opens the card.
+**Share and download at once.** By default a shared video link opens a card. In **Settings → Video sites**, under **When you share a link**, choose **Download right away** and a small bar says **Adding to Maglev** with **Undo** and **Open**, and the video starts at once, using your Video sites settings. It needs notifications: if they are off, the card opens with a **Turn on notifications** button. A YouTube playlist, or video quality set to **Ask each time**, still opens the card.
 
 **Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
 
