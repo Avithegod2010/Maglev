@@ -333,6 +333,12 @@ async function main() {
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
+  // MP4 is not a choice: the engine rewraps a single MPEG-TS stream by itself, so the selection never asks for it.
+  const combined = V('combined', 480, 640, 700000, 'muxed');
+  check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
+  const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
+  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
 
   console.log('wiring');
   const exists = (p) => fs.existsSync(path.join(root, p));

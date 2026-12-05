@@ -110,7 +110,7 @@ object VideoHosts {
 
     /**
      * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
-     * (`RD…`). Playlists are YouTube-only in 1.3. Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     * (`RD…`). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
      */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
@@ -122,4 +122,48 @@ object VideoHosts {
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }
+
+    private val SAAVN_HOST = Regex("^(?:www\\.)?(?:jio)?saavn\\.com$")
+    private val SAAVN_LIST = Regex("^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+", RegexOption.IGNORE_CASE)
+
+    /**
+     * A JioSaavn album, playlist, featured list or artist page. yt-dlp reads each as a list of songs, so it opens Choose
+     * videos instead of saving only the first song. Mirrors `isJioSaavnListUrl` in `utils/videoPlaylist.ts`.
+     */
+    fun isJioSaavnList(url: String?): Boolean {
+        val u = url?.trim() ?: return false
+        val h = hostOf(u) ?: return false
+        return SAAVN_HOST.matches(h) && SAAVN_LIST.containsMatchIn(pathOf(u))
+    }
+
+    /** A link Choose videos opens: a YouTube playlist or a JioSaavn list. Mirrors `isPlaylistUrl`. */
+    fun isPlaylist(url: String?): Boolean = isYouTubePlaylist(url) || isJioSaavnList(url)
+
+    /** True for snapchat.com and its subdomains (story.snapchat.com, www.snapchat.com). */
+    fun isSnapchat(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "snapchat.com" || h.endsWith(".snapchat.com")
+    }
+
+    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)")
+    private val SNAP_SHORT = Regex("^/t/[\\w-]+")
+
+    /** A `snapchat.com/t/…` share link, which only redirects to the real page. */
+    fun isSnapchatShort(url: String?): Boolean = isSnapchat(url) && hostOf(url) != "story.snapchat.com" && SNAP_SHORT.containsMatchIn(pathOf(url!!))
+
+    /**
+     * The Spotlight video page yt-dlp's Snapchat reader knows (`snapchat.com/spotlight/<id>`), also from the newer
+     * `/@user/spotlight/<id>` form it doesn't match. Null for any other Snapchat page.
+     */
+    fun snapchatSpotlight(url: String?): String? {
+        if (!isSnapchat(url) || hostOf(url) == "story.snapchat.com") return null
+        val id = SNAP_SPOTLIGHT.find(pathOf(url!!))?.groupValues?.get(1) ?: return null
+        return "https://www.snapchat.com/spotlight/$id"
+    }
+
+    /**
+     * A Snapchat page that is not a Spotlight video and not a short link: a story, a profile, Discover. No reader can
+     * save these, so they get their own plain message instead of a read that fails.
+     */
+    fun isSnapchatStory(url: String?): Boolean = isSnapchat(url) && !isSnapchatShort(url) && snapchatSpotlight(url) == null
 }

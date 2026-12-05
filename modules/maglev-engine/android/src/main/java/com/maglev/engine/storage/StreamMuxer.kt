@@ -94,6 +94,30 @@ object StreamMuxer {
     fun canJoin(videoMime: String?, audioMime: String?): Boolean =
         videoMime?.lowercase() in JOINABLE_VIDEO && audioMime?.lowercase() in joinableAudio()
 
+    /**
+     * Whether a single MPEG-TS stream can be rewrapped into an mp4: H.264 or H.265 picture, and AAC sound or none. That
+     * is what every gallery, chat app and TV plays from an mp4. Anything else keeps the `.ts` it downloaded as, which
+     * the players that can decode it already open.
+     */
+    fun canRewrap(videoMime: String?, audioMime: String?): Boolean =
+        videoMime?.lowercase() in REWRAP_VIDEO && (audioMime == null || audioMime.lowercase() == MIME_AAC)
+
+    private val REWRAP_VIDEO = setOf(MIME_H264, MIME_H265)
+
+    /** A frame reordered for decoding steps back by a fraction of a second; a clock restart at an ad break does more. */
+    private const val MAX_STEP_BACK_US = 1_000_000L
+
+    /** No stream has this long a gap between two frames of one track; an ad break cut out of the stream can. */
+    private const val MAX_STEP_AHEAD_US = 10_000_000L
+
+    /**
+     * True when a track's next sample time [t] breaks from the latest time seen so far, [maxUs] (`Long.MIN_VALUE`
+     * before the first sample): the clock went backwards or leapt ahead, as at an `#EXT-X-DISCONTINUITY` where an ad
+     * is spliced in. An mp4 track has one clock, so such a stream would play out of order or freeze; it stays a `.ts`.
+     */
+    internal fun timeJumps(maxUs: Long, t: Long): Boolean =
+        maxUs != Long.MIN_VALUE && (t < maxUs - MAX_STEP_BACK_US || t > maxUs + MAX_STEP_AHEAD_US)
+
     /** Whether a track's sound can be copied out into an `.m4a`. */
     fun canExtractAudio(audioMime: String?): Boolean = audioMime?.lowercase() in joinableAudio()
 
@@ -291,6 +315,22 @@ object StreamMuxer {
         runWithRoute(context, id, video.length() + audio.length(), output) { dest, durable ->
             writeJoin(video, audio, dest, durable)
         }
+
+    /**
+     * Rewraps a downloaded single MPEG-TS stream [source] into the mp4 [output] by the fastest safe route, without
+     * re-encoding: the join above with the one file as both inputs, its picture from one read and its sound from the
+     * other. Throws [MuxException] when it can't be done ([canRewrap], [timeJumps], the muxer refusing); the caller
+     * then keeps the `.ts`.
+     */
+    fun remux(context: Context, id: String, source: File, output: File): JoinReport =
+        runWithRoute(context, id, source.length(), output) { dest, durable ->
+            writeJoin(source, source, dest, durable, rewrap = true)
+        }
+
+    /** [remux] straight into the save folder, through `<output>.mux.tmp`. */
+    fun remux(source: File, output: File) = writeDirect(output) { dest, durable ->
+        writeJoin(source, source, dest, durable, rewrap = true)
+    }
 
     /**
      * Copies the audio track of [source] into [output] (`.m4a`, no re-encoding) by the fastest safe route.
@@ -524,7 +564,7 @@ object StreamMuxer {
      * on every Android version, which the platform muxer can't do. The file is opened as a plain descriptor, not a
      * path, so the platform doesn't sync it on every write.
      */
-    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean) {
+    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false) {
         Part(video).use { vp ->
             Part(audio).use { ap ->
                 val vx = vp.ex
@@ -532,14 +572,17 @@ object StreamMuxer {
                 val vIdx = firstTrack(vx, "video/")
                 val aIdx = firstTrack(ax, "audio/")
                 if (vIdx < 0) throw MuxException("The video part has no video track")
-                if (aIdx < 0) throw MuxException("The audio part has no audio track")
-                if (!canJoin(mimeOf(vx, vIdx), mimeOf(ax, aIdx))) throw MuxException(CANT_JOIN)
+                // A rewrapped stream with no sound track becomes a picture-only mp4.
+                if (aIdx < 0 && !rewrap) throw MuxException("The audio part has no audio track")
+                val aMime = if (aIdx >= 0) mimeOf(ax, aIdx) else null
+                val fits = if (rewrap) canRewrap(mimeOf(vx, vIdx), aMime) else canJoin(mimeOf(vx, vIdx), aMime)
+                if (!fits) throw MuxException(CANT_JOIN)
                 vx.selectTrack(vIdx)
-                ax.selectTrack(aIdx)
+                if (aIdx >= 0) ax.selectTrack(aIdx)
                 val vMedia = vx.getTrackFormat(vIdx)
-                val aMedia = ax.getTrackFormat(aIdx)
+                val aMedia = if (aIdx >= 0) ax.getTrackFormat(aIdx) else null
                 val vFormat = toFormat(vMedia)
-                val aFormat = toFormat(aMedia)
+                val aFormat = aMedia?.let { toFormat(it) }
                 if (isUnsupportedVp9(vFormat)) throw MuxException(CANT_JOIN)
 
                 val out = FileOutputStream(dest)
@@ -550,16 +593,21 @@ object StreamMuxer {
                     val rotation = validRotation(if (vMedia.containsKey("rotation-degrees")) vMedia.getInteger("rotation-degrees") else null)
                     if (rotation != null && rotation != 0) muxer.addMetadataEntry(Mp4OrientationData(rotation))
                     val vTrack = muxer.addTrack(vFormat)
-                    val aTrack = muxer.addTrack(aFormat)
+                    // Without a sound track the audio side never feeds the muxer (see audioTime), so its track id is
+                    // never used; the video one only stands in to keep the type.
+                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat) else vTrack
+                    val audioTime = { if (aFormat != null) nextTime(ax) else null }
 
-                    val base = timeBase(nextTime(vx), nextTime(ax))
-                    var buf = ByteBuffer.allocate(sampleBufferSize(vMedia, aMedia))
+                    val base = timeBase(nextTime(vx), audioTime())
+                    var buf = ByteBuffer.allocate(sampleBufferSize(*listOfNotNull(vMedia, aMedia).toTypedArray()))
                     var videoSamples = 0L
                     var audioSamples = 0L
                     var lastVideoUs = Long.MIN_VALUE
                     var lastAudioUs = Long.MIN_VALUE
+                    var maxVideoUs = Long.MIN_VALUE
+                    var maxAudioUs = Long.MIN_VALUE
                     while (true) {
-                        val source = nextSource(nextTime(vx), nextTime(ax))
+                        val source = nextSource(nextTime(vx), audioTime())
                         if (source == Source.NONE) break
                         val ex = if (source == Source.VIDEO) vx else ax
                         val track = if (source == Source.VIDEO) vTrack else aTrack
@@ -572,13 +620,23 @@ object StreamMuxer {
                         }
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
+                        if (rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) throw MuxException(CANT_JOIN)
                         muxer.writeSampleData(track, buf, BufferInfo(maxOf(0L, t - base), size, flags))
-                        if (source == Source.VIDEO) { videoSamples++; lastVideoUs = t } else { audioSamples++; lastAudioUs = t }
+                        if (source == Source.VIDEO) {
+                            videoSamples++
+                            lastVideoUs = t
+                            maxVideoUs = maxOf(maxVideoUs, t)
+                        } else {
+                            audioSamples++
+                            lastAudioUs = t
+                            maxAudioUs = maxOf(maxAudioUs, t)
+                        }
                         ex.advance()
                     }
                     // A track with no samples would still be written as an empty track and counted as a success.
-                    if (videoSamples == 0L || audioSamples == 0L) throw MuxException(JOIN_FAILED)
-                    if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || endsTooEarly(lastAudioUs, durationOf(aMedia))) {
+                    if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
+                    val audioShort = aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia))
+                    if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || audioShort) {
                         throw MuxException(JOIN_FAILED)
                     }
                     val done = muxer

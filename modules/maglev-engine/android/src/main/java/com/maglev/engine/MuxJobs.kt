@@ -33,13 +33,17 @@ internal data class AudioConvert(
     }
 }
 
-/** One download that waits for its video+audio parts to be joined or its audio track extracted. */
+/**
+ * One download that waits for its video+audio parts to be joined, its audio track extracted, or (with [remux]) its one
+ * downloaded MPEG-TS stream rewrapped into the mp4 [output]. A failed rewrap is not an error: Rust keeps the `.ts`.
+ */
 internal data class MuxJob(
     val id: String,
     val folder: String,
     val name: String,
     val extractAudio: Boolean = false,
     val convert: AudioConvert? = null,
+    val remux: Boolean = false,
 ) {
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
@@ -69,7 +73,8 @@ internal class MuxTracker {
                         val name = d["name"] as? String
                         val extractAudio = d["extract_audio"] == true
                         val convert = AudioConvert.from(d["audio_convert"])
-                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, extractAudio, convert))
+                        val remux = !extractAudio && d["remux_to_mp4"] == true
+                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, extractAudio, convert, remux))
                     }
                 }
             }
@@ -95,7 +100,7 @@ internal enum class MuxOutcome {
     /** The join is in place (done now, or found done) and Rust was told. */
     JOINED,
 
-    /** The join failed and Rust was told (`MUX_FAILED`, Retry joins again). */
+    /** The join failed and Rust was told (`MUX_FAILED`, Retry joins again; a failed rewrap finishes as the `.ts`). */
     FAILED_REPORTED,
 
     /** Rust could not be told. Nothing is left behind except the parts; the next poll tries again. */
@@ -120,6 +125,7 @@ internal object MuxRunner {
         finish: (id: String, ok: Boolean, message: String) -> Boolean,
         extract: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("Audio extraction isn't configured") },
         convert: (File, File, AudioConvert) -> Unit = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
+        remux: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("The MP4 rewrap isn't configured") },
     ): MuxOutcome {
         val out = job.output
         var ok = false
@@ -128,6 +134,15 @@ internal object MuxRunner {
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
+            } else if (job.remux) {
+                if (!job.source.isFile) {
+                    message = "A downloaded part is missing"
+                } else {
+                    if (out.exists()) out.delete()
+                    remux(job.source, out)
+                    ok = true
+                    createdNow = true
+                }
             } else if (job.extractAudio) {
                 if (!job.source.isFile) {
                     message = "A downloaded part is missing"

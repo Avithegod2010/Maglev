@@ -21,7 +21,8 @@ object ShareClassify {
     private val BTIH = Regex("(?:^|[?&])xt=urn:btih:([a-z0-9]+)", I)
     private val TORRENT_MIME = Regex("^application/x-(?:bittorrent|torrent)$")
     private val PAGE_MIME = Regex("^(?:text/html|application/xhtml\\+xml)$")
-    private val TYPED_MIME = Regex("^(?:application|video|audio)/")
+    /** A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file. */
+    private val TYPED_MIME = Regex("^(?:application|video|audio|image|font|binary)/")
 
     val FILE_EXTENSIONS = setOf(
         "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2", "iso", "img", "dmg", "exe", "msi", "apk", "deb",
