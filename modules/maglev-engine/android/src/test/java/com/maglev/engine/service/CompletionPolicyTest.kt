@@ -878,6 +878,10 @@ class NoticeFollowTest {
         assertEquals(DownloadNoticeModel.ChildAction.PAUSE, rule.action)
 
         assertEquals("Waiting for a free slot", m.childOf(item("d:a", DownloadNoticeModel.Phase.QUEUED)).text)
+
+        // The engine ignores Pause while a file is being checked or converted, so the notice offers none.
+        val verifying = m.childOf(item("d:a").copy(verifying = true))
+        assertEquals(DownloadNoticeModel.ChildAction.NONE, verifying.action)
     }
 
     @Test fun anUnknownSizeShowsNoPercent() {

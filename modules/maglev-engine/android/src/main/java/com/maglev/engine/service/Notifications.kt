@@ -254,7 +254,8 @@ object Notifications {
             .setColor(LIME)
             .setContentTitle(c.title)
             .setContentText(c.text)
-            .setOngoing(true)
+            // Only Android 14+ lets people swipe an ongoing notice away; older phones would have no way to hide it.
+            .setOngoing(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
@@ -281,12 +282,13 @@ object Notifications {
         } else {
             b.setProgress(100, c.pct.coerceAtLeast(0), c.pct < 0)
         }
-        val first = if (c.action == DownloadNoticeModel.ChildAction.RESUME) {
-            NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key))
-        } else {
-            NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key))
+        when (c.action) {
+            DownloadNoticeModel.ChildAction.RESUME ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key)).build())
+            DownloadNoticeModel.ChildAction.PAUSE ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key)).build())
+            DownloadNoticeModel.ChildAction.NONE -> Unit
         }
-        b.addAction(first.build())
         // On a locked phone Cancel asks for the unlock first (Android 12+); below that the hint is ignored.
         b.addAction(
             NotificationCompat.Action.Builder(0, DownloadNoticeText.CANCEL, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_CANCEL, "cancel", c.key))
