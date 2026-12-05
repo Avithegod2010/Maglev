@@ -1621,6 +1621,12 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
+export const longerFileCopy = {
+  title: 'A file with the same name is already here and is bigger than this one.',
+  body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
+} as const;
+
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
 export const audioCopy = {
   qualityLabel: 'Audio quality',

@@ -58,7 +58,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
-| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install: the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. |
+| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
 | `listTorrents()` | `nativeListTorrents` | `{torrents: Snapshot[], downloads?: DownloadSnapshot[]}`. Cheap; the poll loop calls it. |
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck` | User actions. Resume clears a rule's `pausedBy`. |
@@ -477,6 +477,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `moveProgress` | 0 to 1 while `MOVING`, else `null`. |
 | `health` | `null` or a `HealthTag`. |
 | `oldFolder` | `null`, or the folder a Pick a folder answer left files in, while that folder still exists. The torrent page says "The old files are still in <folder>." with Open folder. |
+| `holdReason` | `'longer'` while a `files_foreign` torrent is held because a file of the same name in its folder is bigger than the torrent's file; `null` or absent for an earlier install's files and for every torrent that is not held. The torrent page says a bigger file with that name is there and nothing was changed. |
 | `mainFile` | Largest included file, `null` until metadata. |
 | `resolvingSecs`, `stalledSecs` | How long a magnet has looked for metadata; how long a torrent has waited with no peer. |
 | `allowedAnyway` | "Resume anyway" is active. |
