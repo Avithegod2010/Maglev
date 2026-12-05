@@ -21,7 +21,7 @@ import {
   bucketsFor, busiestBucket, canStepRange, firstBucketIndex, firstStatsDay, mostInOneRange, rangeHolds, rangeOf, rangeStats, stepRange, switchRangeKind,
   type RangeKind, type StatsRange,
 } from '../utils/stats/insights';
-import { CountUpProvider, useCountUp } from '../components/stats/CountUp';
+import { CountUpProvider, useCountUp, useStartCountUp } from '../components/stats/CountUp';
 import { bucketReadout, fmtSize, rangeCaption, rangeTitle, shortDate } from '../utils/stats/format';
 import { dayKey, dayNumber } from '../utils/stats/time';
 import type { DailyRow, StatsRecord } from '../utils/stats/types';
@@ -96,6 +96,7 @@ function StatsBody() {
   const prefs = useStatsPrefs();
   const off = !prefs.keepStats;
   const { rows: loaded, failed, live } = useStatsRows();
+  useStartCountUp(loaded != null || failed);
   const rows = loaded ?? EMPTY;
   const today = dayNumber(dayKey(rows.now));
   const daily = useMemo(() => mergeLive(rows.daily, live), [rows.daily, live]);

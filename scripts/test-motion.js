@@ -126,12 +126,14 @@ async function main() {
   check('morph button: Add a link and the download options use it', /<MorphButton/.test(srcOf('app/add-download.tsx')) && /<MorphButton/.test(srcOf('app/download-options.tsx')));
   const train = srcOf('components/transfers/RefreshTrain.tsx');
   check('refresh train: the brand mark, never held by a minimum', /MARK_BODY/.test(train) && /useReduceMotion/.test(train) && !/setTimeout/.test(train));
+  check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /reduce \|\| settled \?/.test(train));
   const home = srcOf('app/(tabs)/index.tsx');
   check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshControl[^>]*onRefresh=\{pullRefresh\}/.test(home) && /refreshTransfers\(\)\.finally\(\(\) => setRefreshing\(false\)\)/.test(home));
   const row = srcOf('components/add/AddFileRow.tsx');
   check('file rows: stagger only while arriving, reads reduce motion', /fileStaggerDelay\(arrivalIndex\)/.test(row) && /m\.disabled/.test(row) && /arrivalIndex=\{fresh \? index : undefined\}/.test(srcOf('app/add-torrent.tsx')));
   const stats = srcOf('app/stats.tsx');
   check('Stats: totals count up inside one provider, hero and tiles', /<CountUpProvider>/.test(stats) && /useCountUp\(sentence \? sentence\.lead : fmtSize/.test(stats) && /<Text style=\{s\.big\}>\{heroTotal\}<\/Text>\s*\{sentence\.rest\}/.test(stats) && /useCountUp/.test(srcOf('components/stats/StatCard.tsx')));
+  check('Stats: the count-up clock starts when the totals load, not when the screen opens', /useStartCountUp\(loaded != null \|\| failed\)/.test(stats) && /if \(!started\) return undefined;/.test(srcOf('components/stats/CountUp.tsx')));
   const copiedSites = ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx', 'components/settings/DebridAccountSheet.tsx', 'components/transfers/ChangeLinkSheet.tsx'];
   check('copy buttons turn into a check and announce, no toast', copiedSites.every((f) => /useCopied\(\)/.test(srcOf(f)) && /'check' : 'copy'/.test(srcOf(f))));
   check('copy: the check shows only once the clipboard write succeeded', ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx'].every((f) => /\.then\(\(ok\) => ok && flashCopied/.test(srcOf(f))));

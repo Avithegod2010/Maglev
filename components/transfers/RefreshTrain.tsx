@@ -19,7 +19,7 @@ const STRIP_H = 28;
 /**
  * Pull to refresh on Transfers: the Maglev train crosses the strip above the list in 30 hard steps while a refresh runs.
  * It only watches `refreshing`; it never holds the refresh or the list. If the refresh is over first the train
- * finishes its crossing in a quick dash and leaves. With "Remove animations" on it is the still train and one word.
+ * finishes its crossing in a quick dash and leaves; if the crossing ends first, the still train and one word stay until the refresh ends. With "Remove animations" on it is the still train and one word.
  */
 export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   const { colors } = useTheme();
@@ -28,6 +28,8 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   const styles = useMemo(makeStyles, []);
   const [shown, setShown] = useState(false);
   const [w, setW] = useState(0);
+  // The crossing is over but the refresh is not: the still train and one word stay until it ends.
+  const [settled, setSettled] = useState(false);
   const p = useSharedValue(0);
   const live = useRef(refreshing);
   live.current = refreshing;
@@ -35,6 +37,7 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   useEffect(() => {
     if (refreshing) {
       setShown(true);
+      setSettled(false);
       if (reduce) return;
       cancelAnimation(p);
       p.value = 0;
@@ -42,8 +45,9 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
         if (done) scheduleOnRN(settle);
       });
     } else if (shown) {
-      if (reduce) {
+      if (reduce || settled) {
         setShown(false);
+        setSettled(false);
         return;
       }
       // Over already: dash the rest of the way, quickly, and go.
@@ -55,9 +59,9 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshing, reduce]);
 
-  // The crossing ended while the refresh still runs: the train is simply gone until the refresh ends.
+  // The crossing ended while the refresh still runs: the train stops and stays, so the list never looks done early.
   function settle() {
-    if (!live.current) setShown(false);
+    if (live.current) setSettled(true);
   }
   function hide() {
     if (!live.current) setShown(false);
@@ -75,7 +79,7 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
       importantForAccessibility="no-hide-descendants"
       onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}
     >
-      {reduce ? (
+      {reduce || settled ? (
         <View style={styles.still}>
           <Train ink={ink} />
           <Text style={[styles.word, { color: colors.textMuted }]}>{refreshCopy.checking}</Text>
