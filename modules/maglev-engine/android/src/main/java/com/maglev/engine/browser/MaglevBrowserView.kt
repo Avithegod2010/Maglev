@@ -107,6 +107,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val tracker = FoundTracker()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
+    /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
+    private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
     private val flushRunnable = Runnable { flush() }
     // Delayed page scan after a same-document navigation. Main thread only.
@@ -1227,7 +1229,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (p != lastSentPage || t != lastSentTotal) {
             lastSentPage = p
             lastSentTotal = t
-            onBlockedCount(mapOf("page" to p, "total" to t))
+            onBlockedCount(mapOf("page" to p, "total" to t, "view" to viewId))
         }
     }
 
@@ -1251,7 +1253,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         hlsSeen = false
         newNonce()
         lastSentPage = 0
-        onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get()))
+        onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get(), "view" to viewId))
         lastSentTotal = blockedTotal.get()
     }
 
