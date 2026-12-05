@@ -127,21 +127,22 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
       )}
     </View>
   );
-  // The bolt is taller than the 6 px track, which clips, so it sits beside the track in a wrapper.
-  if (!flowing || w === 0) return track;
+  // The bolt rides just past the fill's end, where it shows against the empty track instead of hiding on the fill.
+  // The track gives up the bolt's width on the right, so at 100% the bolt sits at the bar's end inside the card.
+  if (!flowing) return track;
   return (
-    <View>
+    <View style={boltStyles.room}>
       {track}
-      <FlowBolt edge={edge} width={w} />
+      {w > 0 ? <FlowBolt edge={edge} width={w} /> : null}
     </View>
   );
 }
 
-/** A 12 px bolt on the fill's leading edge. It follows the fill's own shared value, so it glides with it. */
+/** A 12 px bolt right after the fill's leading edge. It follows the fill's own shared value, so it glides with it. */
 function FlowBolt({ edge, width }: { edge: SharedValue<number>; width: number }) {
   const style = useAnimatedStyle(() => {
-    const x = Math.round(width + fillTranslateX(edge.value, width)) - 10;
-    return { transform: [{ translateX: Math.min(width - 12, Math.max(0, x)) }] };
+    const end = Math.round(width + fillTranslateX(edge.value, width));
+    return { transform: [{ translateX: Math.min(width + BOLT_GAP, Math.max(0, end) + BOLT_GAP) }] };
   }, [width]);
   return (
     <Reanimated.View pointerEvents="none" style={[boltStyles.bolt, style]}>
@@ -150,7 +151,12 @@ function FlowBolt({ edge, width }: { edge: SharedValue<number>; width: number })
   );
 }
 
-const boltStyles = StyleSheet.create({ bolt: { position: 'absolute', left: 0, top: -3, width: 12, height: 12 } }); // design-exception: bolt is 12 px on a 6 px bar
+/** Space between the fill's end and the bolt. */
+const BOLT_GAP = 2;
+const boltStyles = StyleSheet.create({
+  bolt: { position: 'absolute', left: 0, top: -3, width: 12, height: 12 }, // design-exception: bolt is 12 px on a 6 px bar
+  room: { paddingRight: 12 + BOLT_GAP }, // design-exception: the bolt's width plus its gap, kept free at the bar's end
+});
 
 /**
  * A full-width fill slid left by the missing share and clipped by the track. Only the transform
