@@ -744,14 +744,7 @@ class QuickVideoFlow(
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),
-                    question = v.askSite?.takeIf { !askDone && !leaving }?.let { askedSite ->
-                        Question(
-                            QuickShareText.askNextTime(askedSite),
-                            if (askedSite == SignInSites.YOUTUBE) QuickShareText.YT_RISK else null,
-                            VButton(CardAction.ASK_YES, QuickShareText.YES, primary = true),
-                            VButton(CardAction.ASK_NO, QuickShareText.NO, primary = false),
-                        )
-                    },
+                    question = nextTimeQuestion(v),
                 )
             }
         }
@@ -903,6 +896,17 @@ class QuickVideoFlow(
             listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving), downloadButton()),
             emptyList(), null,
             if (hasSwitch()) segment() else emptyList(),
+            question = nextTimeQuestion(v),
+        )
+    }
+
+    /** "Use your account automatically next time?", asked once after a read that used your account for a site not on the list. */
+    private fun nextTimeQuestion(v: Result.Video): Question? = v.askSite?.takeIf { !askDone && !leaving }?.let { askedSite ->
+        Question(
+            QuickShareText.askNextTime(askedSite),
+            if (askedSite == SignInSites.YOUTUBE) QuickShareText.YT_RISK else null,
+            VButton(CardAction.ASK_YES, QuickShareText.YES, primary = true),
+            VButton(CardAction.ASK_NO, QuickShareText.NO, primary = false),
         )
     }
 
