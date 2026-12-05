@@ -2,6 +2,78 @@
 
 use super::*;
 
+use crate::source::MagnetInfo;
+
+/// The longest a magnet's `xs` links may take together before the DHT lookup is tried.
+const EXACT_SOURCE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A real `.torrent` is far smaller; a bigger answer is not one.
+const MAX_EXACT_SOURCE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_EXACT_SOURCE_REDIRECTS: usize = 3;
+
+/// Resolves names for the `xs` fetch and refuses any answer on the local network, so a public name that points at
+/// a router or a device at home (DNS rebinding) is never connected to.
+struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().trim_end_matches('.').to_ascii_lowercase();
+        Box::pin(async move {
+            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0u16)).await?.collect();
+            let kept: Vec<std::net::SocketAddr> =
+                found.into_iter().filter(|a| !crate::http_dl::rules::is_local_ip(a.ip())).collect();
+            if kept.is_empty() {
+                return Err("That address is on the local network".into());
+            }
+            Ok(Box::new(kept.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Downloads a magnet's `xs` link. https only, at most `MAX_EXACT_SOURCE_REDIRECTS` redirects (each https and
+/// public), `MAX_EXACT_SOURCE_BYTES` of body. With a proxy set, the fetch goes through it like every other
+/// connection, so the user's address is not shown to the `xs` server (the proxy resolves names itself). The caller
+/// checks the info hash.
+pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result<Bytes, String> {
+    if !crate::source::is_fetchable_https(url) {
+        return Err("not a public https link".into());
+    }
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        let ok = attempt.url().scheme() == "https"
+            && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_lan_host(h));
+        if attempt.previous().len() > MAX_EXACT_SOURCE_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if !ok {
+            attempt.error("redirect to an address that is not public https")
+        } else {
+            attempt.follow()
+        }
+    });
+    let mut builder = reqwest::Client::builder()
+        .redirect(policy)
+        .dns_resolver(Arc::new(PublicOnlyResolver))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(EXACT_SOURCE_TIMEOUT);
+    if let Some(p) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(p).map_err(|e| e.to_string())?);
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+    if resp.content_length().is_some_and(|n| n > MAX_EXACT_SOURCE_BYTES as u64) {
+        return Err("too big".into());
+    }
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > MAX_EXACT_SOURCE_BYTES {
+            return Err("too big".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(body))
+}
+
 impl MaglevEngine {
     // ---- adding ---------------------------------------------------------------------------------
 
@@ -12,6 +84,18 @@ impl MaglevEngine {
         limit: Option<Duration>,
     ) -> Result<Resolved, EngineError> {
         check_supported(src)?;
+        // A magnet that names its .torrent (`xs`) is read from there first; with no answer it goes on to the DHT
+        // and trackers as any magnet does.
+        let web_seeds = match src {
+            Source::Magnet(m) => {
+                if let Some(mut r) = self.resolve_from_exact_sources(m, limit).await {
+                    r.web_seeds = m.web_seeds.clone();
+                    return Ok(r);
+                }
+                m.web_seeds.clone()
+            }
+            _ => Vec::new(),
+        };
         let add = match src {
             Source::Magnet(_) | Source::Url(_) => AddTorrent::from_url(raw.trim().to_string()),
             Source::File(path) => {
@@ -28,6 +112,38 @@ impl MaglevEngine {
                 AddTorrent::from_bytes(bytes)
             }
         };
+        let mut resolved = self.resolve_add(add, limit).await?;
+        resolved.web_seeds = web_seeds;
+        Ok(resolved)
+    }
+
+    /// Reads the `xs` links of a magnet in order and returns the first `.torrent` whose info hash is the
+    /// magnet's. A link that fails, is too big, is not a torrent (a Cloudflare page) or has another hash is
+    /// skipped; `None` means the caller falls back to the DHT.
+    async fn resolve_from_exact_sources(&self, m: &MagnetInfo, limit: Option<Duration>) -> Option<Resolved> {
+        if m.exact_sources.is_empty() {
+            return None;
+        }
+        // A short caller limit leaves room for the DHT lookup that follows a miss.
+        let budget = limit.map(|l| l / 2).unwrap_or(EXACT_SOURCE_TIMEOUT).min(EXACT_SOURCE_TIMEOUT);
+        let started = Instant::now();
+        let proxy = self.config.lock().proxy_url.clone();
+        for url in &m.exact_sources {
+            let left = budget.checked_sub(started.elapsed())?;
+            let attempt = async {
+                let bytes = fetch_exact_source(url, proxy.as_deref()).await.ok()?;
+                let r = self.resolve_add(AddTorrent::from_bytes(bytes), Some(Duration::from_secs(10))).await.ok()?;
+                r.info_hash.eq_ignore_ascii_case(&m.info_hash).then_some(r)
+            };
+            if let Ok(Some(r)) = tokio::time::timeout(left, attempt).await {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Lists a torrent's files from whatever `add` carries, without adding it to the session.
+    async fn resolve_add(&self, add: AddTorrent<'static>, limit: Option<Duration>) -> Result<Resolved, EngineError> {
         let opts = AddTorrentOptions {
             list_only: true,
             ..Default::default()
@@ -69,6 +185,7 @@ impl MaglevEngine {
                     total_bytes: r.info.lengths().total_length(),
                     files,
                     torrent_bytes: r.torrent_bytes,
+                    web_seeds: Vec::new(),
                 })
             }
             Ok(_) => Err(EngineError::internal("Unexpected answer while reading the torrent")),
@@ -257,6 +374,8 @@ impl MaglevEngine {
             overwrite: true,
             only_files,
             output_folder,
+            // The magnet's own `ws` links: the torrent bytes carry no web seeds of their own for a magnet.
+            web_seeds: (!r.web_seeds.is_empty()).then(|| r.web_seeds.clone()),
             ..Default::default()
         };
         match self

@@ -30,4 +30,8 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "saavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
   { host: "snapchat.com", name: "Snapchat", path: "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)" },
   { host: "story.snapchat.com", name: "Snapchat", path: "^/[^/]+" },
+  { host: "pinterest.com", name: "Pinterest", path: "^/pin/\\d+" },
+  { host: "pin.it", name: "Pinterest", path: "^/\\w+/?$" },
+  { host: "bsky.app", name: "Bluesky", path: "^/profile/[^/]+/post/\\w+" },
+  { host: "flickr.com", name: "Flickr", path: "^/photos/[^/]+/\\d+" },
 ];

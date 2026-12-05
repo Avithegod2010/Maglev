@@ -370,7 +370,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativeResume(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.resumeTorrent(id) }
         }
         AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeAnyway(id) }

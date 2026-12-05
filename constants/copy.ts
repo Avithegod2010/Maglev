@@ -202,6 +202,13 @@ export const banners = {
   },
   detail: {
     updatesPaused: { title: 'Updates paused' },
+    // A magnet that has found no one to ask for its file list after a couple of minutes.
+    noMetadata: {
+      title: 'No one has sent the file list yet',
+      body: "Some listings aren't shared any more. The site's page or .torrent file may still work.",
+      openPage: 'Open page',
+      tryTorrent: 'Try the .torrent',
+    },
     torrentProblem: { title: 'This torrent has a problem' },
     deleteFailed: { title: "Couldn't delete" },
     removeFailed: { title: "Couldn't remove" },
@@ -1939,4 +1946,13 @@ export const recognisedCopy = {
   song: (site: string) => `${site} song`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
+};
+
+/** A .torrent link tapped in the browser opens Add torrent; this is the way to still keep the file itself. */
+export const torrentLinkCopy = {
+  opening: 'Opening the torrent…',
+  saveFile: 'Save the .torrent file',
+  saved: 'Saved the .torrent file to Transfers.',
+  alreadySaved: 'That .torrent file is already in Transfers.',
+  saveFailed: "Couldn't save the .torrent file.",
 };

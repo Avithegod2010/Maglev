@@ -24,6 +24,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
     const clip = /data-clipboard-text="([^"]+)"/i.exec(r);
     const hash = infoHashFromMagnet(clip ? decodeEntities(clip[1]) : undefined);
     const name = link ? stripTags(link[2]) : '';
+    const torrentPath = /href="(\/Download\/[^"]+\.torrent)"/i.exec(r)?.[1];
     if (!link || !hash || !name) continue;
     const cells = [...r.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => stripTags(m[1]));
     out.push({
@@ -35,6 +36,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
       publishedAt: parseCstDate(cells[3]),
       category: 'anime',
       detailUrl: base + decodeEntities(link[1]),
+      torrentUrl: torrentPath ? base + torrentPath : undefined,
     });
     if (out.length >= ctx.limit) break;
   }

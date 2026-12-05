@@ -231,6 +231,40 @@ async function main() {
     d.isSameUrl('https://www.a.test/f.zip/', 'http://a.test/f.zip?x=1') && !d.isSameUrl('https://a.test/1.zip', 'https://a.test/') && !d.isSameUrl('', ''),
   );
 
+  console.log('torrent links');
+  {
+    const t = await import('../components/browser/torrentLink.ts');
+    check(
+      'a torrent is found by address, file name or type',
+      t.isTorrentDownload({ url: 'https://a.test/x.iso.torrent?k=1' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', name: 'Ubuntu.TORRENT' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', mime: 'application/x-bittorrent; charset=binary' })
+        && !t.isTorrentDownload({ url: 'https://a.test/page?f=x.torrent', mime: 'text/html' })
+        && !t.isTorrentDownload({ url: 'https://a.test/a.zip', name: 'a.zip', mime: 'application/zip' }),
+    );
+    check('a sign-in page is not taken for a torrent', t.looksLikeTorrentFile(new TextEncoder().encode('d8:announce3:abce')) && !t.looksLikeTorrentFile(new TextEncoder().encode('<html>')));
+    const h = t.torrentFetchHeaders({ Cookie: 'a=1', Referer: 'https://a.test/', 'User-Agent': 'UA' });
+    check('the fetch carries the page cookie, referer and agent', h.Cookie === 'a=1' && h.Referer === 'https://a.test/' && h['User-Agent'] === 'UA');
+    const b = read('app/browser.tsx');
+    const a = read('app/add-torrent.tsx');
+    check(
+      'a tapped torrent opens Add torrent, falling back to the save sheet',
+      /isTorrentDownload\(t\)/.test(b) && /pathname: '\/add-torrent'/.test(b) && /if \(!path\) \{\s*setTarget\(t\)/.test(b),
+    );
+    check(
+      'Add torrent removes the cached file and offers to keep the .torrent',
+      /removeCachedTorrent\(p\)/.test(a) && /torrentLinkCopy\.saveFile/.test(a),
+    );
+    check('the cache handoff is not in the route (no file path ownership from a link)', !/tempFile/.test(a) && !/tempFile/.test(b));
+    check('leaving the browser cancels a pending torrent read and drops its file', /pendingTorrent\.current\?\.abort\(\)/.test(b) && /ctl\.signal\.aborted/.test(b) && /removeCachedTorrent\(path\)/.test(b));
+    const enc = (u8) => new Uint8Array(u8);
+    const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
+    check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
+    check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
+    check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
+    check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
+  }
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

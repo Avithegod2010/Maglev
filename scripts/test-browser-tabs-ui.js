@@ -85,7 +85,7 @@ check('image rows', ['openImageNewTab', 'downloadImage', 'copyImageLink', 'share
 check('imageLink: link rows, then Download image', /t\.kind === 'imageLink' && image\) out\.push\(\{ icon: 'download', title: L\.downloadImage/.test(menu) && /if \(link\) out\.push\(\.\.\.linkRows\(link\)\)/.test(menu));
 check('magnet: Add torrent and Copy link only', /startsWith\('magnet:'\)[\s\S]{0,300}L\.addTorrent[\s\S]{0,200}L\.copyLink[\s\S]{0,100}return out/.test(menu));
 check('copy uses expo-clipboard, share uses Share', /Clipboard\.setStringAsync/.test(menu) && /Share\.share/.test(menu));
-check('Download goes through the found-file download card', /downloadLink/.test(scr) && /setTarget\(\{ url, name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
+check('Download goes through the found-file download card', /downloadLink/.test(scr) && /openTarget\(\{ url, name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
 check('Open in background tab opens asleep and offers Switch', /background/.test(scr) && /browserTabs\.openedInNewTab/.test(scr) && /actionLabel: browserTabs\.switchTo/.test(scr));
 check('a magnet goes to the add-torrent route', /addTorrent=\{toAddTorrent\}/.test(scr));
 check('a tab switch closes the menu', /setLinkTarget\(null\);\s*setUndo\(null\);\s*\}, \[activeId\]\)/.test(scr));
