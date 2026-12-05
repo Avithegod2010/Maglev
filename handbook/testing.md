@@ -10,14 +10,14 @@ node scripts/run-checks.js
 
 `npm run check` runs the same script.
 
-It runs what CI runs on every push: `tsc --noEmit`, everything `npm test` chains, and everything `npm run test:assistant` chains. It prints one line per check with PASS, FAIL or SKIP, the seconds, and one sentence saying what the check covers. A short summary follows. It exits 1 if anything fails. A check still running after two minutes is stopped and shown as `FAIL` with `timed out`.
+It runs what CI's JS checks job runs: `tsc --noEmit`, everything `npm test` chains, everything `npm run test:search` chains, and everything `npm run test:assistant` chains. This is the one command to run before you push. It prints one line per check with PASS, FAIL or SKIP, the seconds, and one sentence saying what the check covers. A short summary follows. It exits 1 if anything fails. A check still running after two minutes is stopped and shown as `FAIL` with `timed out`.
 
 ```
 node scripts/run-checks.js --area search      only the checks for one area (tsc always runs)
 node scripts/run-checks.js --area ui,settings several areas
 node scripts/run-checks.js --list             the areas and how many checks each has
 node scripts/run-checks.js --quiet            print only what did not pass
-node scripts/run-checks.js --all              also the checks CI does not run (see below)
+node scripts/run-checks.js --all              also any check CI does not run (a script in `scripts/` that no npm script chains)
 node scripts/run-checks.js --jobs 8           run more checks at once (default 4)
 ```
 
@@ -106,16 +106,6 @@ The must-pass models are the shipped designs (`expect: pass`) of `app-updater`, 
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 
-### Checks CI does not run
-
-Some checks exist and are not in `npm test`, so CI never runs them. You need to run them yourself:
-
-- **`npm run test:search`** adds `test-search-general`, `test-search-dht`, `test-search-anime`, `test-search-niche` and `test-search-outage` to the five search checks CI already runs. If you touched a search provider, run it. `--area search` does.
-- **`test-ux-027`** is chained only by `npm run test:update`.
-- **`test-browser-tabs-native`** is listed in no npm script.
-
-`node scripts/run-checks.js --all` runs all three groups. `test-ux-027` and `test-browser-tabs-native` currently fail, because the code they read moved and the checks weren't updated. CI doesn't run them, so they don't block a pull request. Fix or delete a stale check you find; don't leave it red and unlisted.
-
 ## Reading a failure
 
 A check prints `ok  <what it asserted>` for each assertion and `FAIL <what it asserted>` for each failure, then a count and exit code 1. The FAIL text is the assertion's own name, so read it as a sentence: `FAIL held redirect: !request.hasGesture()` means a source check looked for that text in the Kotlin file and did not find it.
@@ -179,7 +169,7 @@ A PR that changes something on screen should list the steps a reviewer can repea
 | `npm run test:assistant` | The 27 Assistant checks. Run it separately: CI does, and the prompt has a 2,400-token budget |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test:contracts` | The reality contracts only |
-| `npm run test:search` | The ten search and source checks, including five CI does not run |
+| `npm run test:search` | The ten search and source checks (CI runs all of them) |
 | `npm run test:update` | Updater checks, including `test-ux-027` |
 | `npm run test:manifest-permissions` | The release manifest asks only for permissions Maglev uses on purpose |
 | `npm run test:version`, `test:feeds`, `test:rates`, `test:format`, `test:trackers`, `test:error-actions`, `test:admission`, `test:remove-files`, `test:tracker-edit`, `test:follow`, `test:done-actions`, `test:url-download`, `test:font-style`, `test:search-title-lines` | One check each, for a quick loop while you work |
