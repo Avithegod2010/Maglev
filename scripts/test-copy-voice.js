@@ -394,7 +394,8 @@ function scanKt(src) {
 
 // ---- strings.xml ---------------------------------------------------------------------------
 
-const fmtArgs = (s) => [...s.replace(/%%/g, '').matchAll(/%(\d+\$)?[a-zA-Z]/g)].map((m) => m[0]).sort().join(' ');
+// Flags, width and precision (`%1$.1f`, `%1$02d`) only shape the text, so only the argument number and type are compared.
+const fmtArgs = (s) => [...s.replace(/%%/g, '').matchAll(/%(\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?([a-zA-Z])/g)].map((m) => `%${m[1] || ''}${m[2]}`).sort().join(' ');
 const unesc = (s) => s.replace(/<!\[CDATA\[|\]\]>/g, '');
 
 /** Problems in one strings.xml: unbalanced tags, and format arguments that differ between plural items. */
@@ -528,6 +529,8 @@ function hardcodedTextChecks() {
   check('rule: Kotlin comments are not text', kt('// setContentTitle("Hi there")\nfun f() {}') === 0);
   const okLine = '<Text>Hello there</Text> // i18n-ok: sample';
   check('rule: i18n-ok with a reason is accepted, an empty one is flagged', OK_LINE.test(okLine) && !OK_LINE.test('x // i18n-ok:') && OK_EMPTY.test('x // i18n-ok:'));
+  const pl = (a, b) => `<resources><plurals name="p"><item quantity="one">${a}</item><item quantity="other">${b}</item></plurals></resources>`;
+  check('rule: strings.xml plural items may differ in width or precision but not in argument or type', stringsXmlProblems(pl('%1$.1f MB', '%1$.2f MB')).length === 0 && stringsXmlProblems(pl('%1$02d', '%1$d')).length === 0 && stringsXmlProblems(pl('%1$.1f', '%1$.1s')).length === 1 && stringsXmlProblems(pl('%1$.1f %2$d', '%1$.1f')).length === 1 && stringsXmlProblems(pl('100%% %1$d', '100%% %1$5d')).length === 0);
   check('rule: strings.xml plural items must use the same arguments', stringsXmlProblems('<resources><plurals name="p"><item quantity="one">%1$d file</item><item quantity="other">%1$d files left %2$s</item></plurals></resources>').length === 1 && stringsXmlProblems('<resources><plurals name="p"><item quantity="one">%1$d file</item><item quantity="other">%1$d files</item></plurals></resources>').length === 0);
 
   const { result, badOk } = scanRepo();

@@ -41,7 +41,7 @@ export default function BrowserConfiguredSites() {
         title={copy.add}
         subtitle={copy.addHint}
         initial=""
-        placeholder="example.com"
+        placeholder="example.com" // i18n-ok: sample host name, same in every language
         submitLabel="Add"
         validate={(raw) => (hostFromAddress(raw) ? null : copy.invalidSite)}
         onClose={() => setAddOpen(false)}
