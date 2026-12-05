@@ -2281,7 +2281,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return null
             }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
-            val stub = RedirectResponse.responseFor(url, from, type, method)
+            // The block may come from any candidate type (an XHR-only redirect rule on a request guessed as other or XHR),
+            // so the replacement is looked up for each; a type that doesn't block has none.
+            val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(url, from, it, method) }
             logBlocked(if (stub != null) "redirect" else "list", types, url, from, host)
             return stub ?: failedLoad(headers)
         }

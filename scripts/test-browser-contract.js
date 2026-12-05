@@ -164,7 +164,7 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load.
-  assert(/val stub = RedirectResponse\.responseFor\(url, from, type, method\)\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
+  assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
   // The page counter moves once per blocked sub-resource, in the view's own check only.
