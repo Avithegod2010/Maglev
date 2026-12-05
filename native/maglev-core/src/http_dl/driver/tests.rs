@@ -834,6 +834,16 @@ fn pause_all_holds_a_probing_download_and_a_governance_paused_one() {
 }
 
 #[test]
+fn resume_during_the_first_link_check_takes_the_start_paused_hold_away() {
+    let (rt, dir) = (rt(), tmp("resume_probing"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_probe", State::Resolving, |r| r.start_paused = true);
+    d.resume("dl_probe").unwrap();
+    assert_eq!(d.update("dl_probe", |r, _| r.start_paused), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn snapshot_carries_the_download_limit_and_it_survives_a_restart() {
     let (rt, dir) = (rt(), tmp("limit_snap"));
     let d = manager(&rt, &dir, &[]);
