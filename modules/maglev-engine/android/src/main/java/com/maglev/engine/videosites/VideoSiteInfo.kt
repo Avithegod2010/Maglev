@@ -469,6 +469,8 @@ object VideoSiteInfo {
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.
         opts["fromRead"] = true
+        // Marks a sound save, so a duplicate check later tells sound from video by this and not by the file's extension.
+        if (o.audioOnly || o.extractAudio) opts["sound"] = true
         opts["name"] = fileName(info, o)
         if (folder != null) opts["folder"] = folder
         val a = o.audio

@@ -430,8 +430,10 @@ object VideoJobs {
         val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return false }
         if (list["ok"] != true) return false
         return Json.list(list["downloads"]).any {
+            // The saved kind decides; a download from before it was recorded falls back to its extension.
             val ext = (it["name"] as? String)?.substringAfterLast('.', "")?.lowercase() ?: ""
-            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && (ext in AUDIO_EXTS) == audio
+            val sound = it["sound"] as? Boolean ?: (ext in AUDIO_EXTS)
+            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && sound == audio
         }
     }
 

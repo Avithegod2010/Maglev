@@ -758,6 +758,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         /synchronized\(VideoWork\.lock\) \{\s*val here = VideoWork\.load\(c, id\) != null\s*if \(here\) VideoSites\.reserve\(holder\)/.test(jobs));
       check('a failure is posted under the lock Cancel deletes under, so a cancelled job gets no alert back',
         /VideoWork\.save\(c, j\)\s*notify\(c, j, code, extra\)/.test(jobs) && /VideoWork\.save\(c, fresh\)\s*\/\/[^\n]*\n\s*notify\(c, fresh, ended, null\)/.test(jobs));
+      check('the duplicate check tells sound from video by the saved kind, not the extension (an original .webm sound is not a video)',
+        /val sound = it\["sound"\] as\? Boolean \?: \(ext in AUDIO_EXTS\)/.test(jobs) && /if \(o\.audioOnly \|\| o\.extractAudio\) opts\["sound"\] = true/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt')));
       check('Video sites settings counts a blocked Problems channel as notifications off and opens that channel',
         /"videoAlerts" to/.test(perms) && /videoAlerts === 'denied'/.test(page) && /permissionGranted \? 'problems' : 'completed'/.test(page));
     }

@@ -695,6 +695,8 @@ export interface DownloadSnapshot {
   pageUrl?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
+  /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
+  sound?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -946,6 +948,8 @@ export interface DownloadOptions {
    * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
    */
   fromRead?: boolean;
+  /** The download saves sound only, so a later video of the same page isn't taken for a duplicate. */
+  sound?: boolean;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**

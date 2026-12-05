@@ -167,6 +167,9 @@ pub struct DownloadOptions {
     /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
     /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
     pub from_read: bool,
+    /// The download saves sound only (an audio file as it comes, or an extraction or conversion). Kept as `sound` on the
+    /// record, so a later save of the same page's video isn't taken for a duplicate because of the file's extension.
+    pub sound: bool,
     /// For MP3: 0 / none is Variable (about 190 kbps on music); 96, 128, 192, 256 or 320 is that constant bit rate.
     pub mp3_bitrate: Option<u32>,
     /// Written into the MP3 as its title and artist, when not empty.
@@ -313,6 +316,9 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// Saves sound only. Records from before this field load as false, and the app then tells sound by the extension.
+    #[serde(default)]
+    pub sound: bool,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
@@ -395,6 +401,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            sound: false,
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
@@ -2367,6 +2374,7 @@ impl Downloads {
                 page_url: clean_page_url(opts.page_url.as_deref()),
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
+                sound: opts.sound,
                 extract_audio: opts.extract_audio,
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
@@ -2838,6 +2846,7 @@ impl Downloads {
                     "allowed_anyway": r.allowed_anyway,
                     "page_url": r.page_url,
                     "from_read": r.from_read,
+                    "sound": r.sound,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -4546,6 +4555,12 @@ mod tests {
         assert!(!DlRecord::default().from_read);
         assert!(!parse_options("{}").unwrap().from_read);
         assert!(parse_options(r#"{"from_read":true}"#).unwrap().from_read);
+        // The sound mark rides the same way: stored, listed, and false for old records and plain adds.
+        assert!(!old.records[0].sound && !DlRecord::default().sound && !parse_options("{}").unwrap().sound);
+        assert!(parse_options(r#"{"sound":true}"#).unwrap().sound);
+        let rec = DlRecord { id: "dl_s".into(), sound: true, ..DlRecord::default() };
+        let file = json!({ "version": 1, "downloads": [serde_json::to_value(persisted(&rec)).unwrap()] });
+        assert!(parse_store(file.to_string().as_bytes()).records[0].sound);
     }
 
     #[tokio::test]
