@@ -73,7 +73,7 @@ const importPaths = []; // every quoted string, to find which modules something 
 for (const f of new Set(refFiles)) {
   if (path.basename(f) === path.basename(__filename)) continue; // its own allow list names every entry
   let t = stripComments(fs.readFileSync(f, 'utf8'));
-  for (const m of t.matchAll(/['"]([^'"\n]+)['"]/g)) importPaths.push(m[1]);
+  for (const m of t.matchAll(/['"]([^'"\n]+)['"]/g)) importPaths.push(m[1].replace(/\.[jt]sx?$/, '').replace(/\/index$/, '')); // './X.tsx' and './X/index.ts' name module X
   t = t.replace(EXPORT_LIST, ' ').replace(EXPORT_STAR, ' ');
   for (const m of t.matchAll(/[A-Za-z_$][\w$]*/g)) counts.set(m[0], (counts.get(m[0]) || 0) + 1);
 }
