@@ -1,0 +1,11 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/+native-intent.tsx
+app/add-torrent.tsx
+app/settings/watch.tsx
+components/ShareHandoff.tsx
+utils/prefs/search.ts
+utils/search/safety.ts
+utils/watch/cycle.ts
+utils/watch/logic.ts
+utils/watch/task.ts

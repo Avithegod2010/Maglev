@@ -5,15 +5,27 @@
 //   node scripts/check-models.js                       every .cfg under specs/
 //   node scripts/check-models.js specs/share-handoff   one folder (or one .cfg file)
 //   node scripts/check-models.js --jobs 2              use 2 cores (default: every core)
-//   node scripts/check-models.js --skip-unchanged      skip a folder whose files haven't changed since all its models
-//                                                      last passed, except the must-pass models (CI on most runs)
+//   node scripts/check-models.js --skip-unchanged      skip a model whose inputs haven't changed since it last passed
+//                                                      (CI on pull requests into dev and pushes to dev)
 //   node scripts/check-models.js --must-pass           only the must-pass models
+//   node scripts/check-models.js --mapped-code <base>  run no model: name each model whose code (its folder's
+//                                                      code-paths.txt) changed between <base> and HEAD
 //
-// The must-pass models are the shipped designs (expected to pass) of the features listed in MUST_PASS_FOLDERS. They
-// run on every --skip-unchanged run. The rejected designs (expected to fail) and the other folders run only when
-// something in their folder changed. "Unchanged" means the sha256 of every file in the folder, the TLC version and
-// this script are all the same as on a run where every model in the folder passed: that run leaves a marker in
-// .cache/models/passed/. A model only reads files in its own folder, so the same folder gives the same results.
+// A model's inputs are its .cfg, every .tla in its folder (the spec and its helper modules), the TLC jar, this script
+// and the Java version. TLC reads nothing else, so the same inputs give the same result, and a model whose inputs
+// match a run where it passed is skipped: that run left a marker named by their hash in .cache/models/passed/. A
+// changed .tla runs every .cfg in its folder again, rejected designs included, so the reason each was rejected stays
+// checked; a changed .cfg runs only itself; a README runs nothing.
+//
+// The must-pass models are the shipped designs (expected to pass) of the features listed in MUST_PASS_FOLDERS.
+//
+// TLC never reads the app's code, so a code change can't make a model fail. What can go wrong is the code drifting
+// from the model's action table. Each folder's code-paths.txt lists the files its README maps actions to (a line
+// ending in / is a whole folder); --mapped-code turns a change to one of them into a warning naming the model, and
+// every run fails when a listed path no longer exists, so a rename can't quietly drop the mapping.
+//
+// A model gets 5 minutes. One that needs longer says so in its leading comment lines, as "\* timeout: <seconds>"
+// (at most 15 minutes); the limit is what keeps the models small, so raise it for one model, not for all.
 //
 // Models run side by side, one TLC (one Java process) each, sharing the cores: a heavy model gets half of them as TLC
 // workers, every other model one. The heaviest start first, by the times of the last run on this machine
@@ -48,8 +60,8 @@ const JAR = path.join(CACHE, 'tla2tools.jar');
 const STATE = path.join(ROOT, '.cache', 'models');
 const TIMINGS = path.join(STATE, 'timings.json');
 const PASSED = path.join(STATE, 'passed');
-// Features whose shipped design is checked on every run, changed or not: the updater, the transfer rules, link
-// downloads, the service restart, torrents, file downloads and the beta channel. A folder not there yet is ignored.
+// The features whose shipped designs --must-pass runs: the updater, the transfer rules, link downloads, the service
+// restart, torrents, file downloads and the beta channel. A folder not there yet is ignored.
 const MUST_PASS_FOLDERS = new Set([
   'app-updater', 'transfer-rules', 'link-downloads', 'service-restart', 'torrents', 'download-files', 'beta-channel',
 ]);
@@ -58,7 +70,8 @@ const TLA_VERSION = '1.7.4';
 const JAR_URL = `https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar`;
 const JAR_SHA256 = '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88';
 // A model meant to be run on every pull request finishes in seconds. Past this, the constants are too big.
-const TLC_TIMEOUT_MS = 5 * 60 * 1000;
+const TLC_TIMEOUT_SECS = 5 * 60;
+const TLC_MAX_TIMEOUT_SECS = 15 * 60;
 const TLC_MAX_OUTPUT = 64 * 1024 * 1024;
 // A model that took longer than this last time (or one expected to pass that has no time yet, since those explore
 // every state) is heavy: it gets several TLC workers. Every other model runs on one worker, side by side with others.
@@ -75,14 +88,15 @@ function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-/** Java's major version, or null when java is not on the PATH. */
+/** { major, text } for the java on the PATH (text is its full -version output), or null when there is none. */
 function javaVersion() {
   const r = spawnSync('java', ['-version'], { encoding: 'utf8' });
   if (r.error) return null;
+  const text = `${r.stderr}${r.stdout}`.trim();
   // "openjdk version "21.0.10"" or, before Java 9, "java version "1.8.0_392"".
-  const m = /version "(\d+)(?:\.(\d+))?/.exec(`${r.stderr}${r.stdout}`);
-  if (!m) return 0;
-  return m[1] === '1' ? Number(m[2]) : Number(m[1]);
+  const m = /version "(\d+)(?:\.(\d+))?/.exec(text);
+  if (!m) return { major: 0, text };
+  return { major: m[1] === '1' ? Number(m[2]) : Number(m[1]), text };
 }
 
 function stop(message) {
@@ -177,7 +191,7 @@ function specFor(cfg, lines) {
  * (TLCGlobals, and the UniqueString table that also holds each variable's slot), and TLC.main always ends with
  * System.exit, so two models can't safely share one JVM.
  */
-function runTlc(cfg, spec, workers, rules, heapMb) {
+function runTlc(cfg, spec, workers, rules, heapMb, timeoutSecs) {
   const meta = path.join(CACHE, 'states', `${path.basename(path.dirname(cfg))}-${path.basename(cfg, '.cfg')}-${process.pid}-${workers}`);
   // TLC copies the standard modules (Naturals.tla, Sequences.tla...) into java.io.tmpdir before parsing. Two TLCs
   // sharing one folder read each other's half-written copies, so each gets its own.
@@ -214,7 +228,7 @@ function runTlc(cfg, spec, workers, rules, heapMb) {
     const timer = setTimeout(() => {
       stopped = 'ETIMEDOUT';
       child.kill('SIGKILL');
-    }, TLC_TIMEOUT_MS);
+    }, timeoutSecs * 1000);
     let spawnError = null;
     child.on('error', (e) => {
       spawnError = e;
@@ -223,15 +237,15 @@ function runTlc(cfg, spec, workers, rules, heapMb) {
       clearTimeout(timer);
       fs.rmSync(meta, { recursive: true, force: true });
       fs.rmSync(tmp, { recursive: true, force: true });
-      resolve(readTlc({ status, out: Buffer.concat(chunks).toString('utf8'), stopped, spawnError }, rules));
+      resolve(readTlc({ status, out: Buffer.concat(chunks).toString('utf8'), stopped, spawnError }, rules, timeoutSecs));
     });
   });
 }
 
 /** TLC's result from its exit code and output. */
-function readTlc({ status, out, stopped, spawnError }, rules) {
+function readTlc({ status, out, stopped, spawnError }, rules, timeoutSecs) {
   if (stopped === 'ETIMEDOUT') {
-    return { kind: 'error', reason: 'TLC ran longer than 5 minutes; shrink the constants in the .cfg', out: '' };
+    return { kind: 'error', reason: `TLC ran longer than ${timeoutSecs} seconds; shrink the constants in the .cfg`, out: '' };
   }
   if (stopped === 'ENOBUFS') {
     return { kind: 'error', reason: 'TLC printed more than 64 MB; shrink the constants in the .cfg', out: '' };
@@ -299,19 +313,22 @@ function writeTimings(timings) {
 
 /** The options after the script name. Stops with a message on anything else. */
 function parseArgs(argv) {
-  const opts = { target: null, jobs: null, skipUnchanged: false, mustPass: false };
+  const opts = { target: null, jobs: null, skipUnchanged: false, mustPass: false, mappedCode: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--skip-unchanged') {
       opts.skipUnchanged = true;
     } else if (a === '--must-pass') {
       opts.mustPass = true;
+    } else if (a === '--mapped-code') {
+      opts.mappedCode = argv[++i];
+      if (!opts.mappedCode) stop('--mapped-code needs the commit to compare HEAD with.');
     } else if (a === '--jobs') {
       const n = Number(argv[++i]);
       if (!Number.isInteger(n) || n < 1) stop('--jobs needs a whole number of 1 or more.');
       opts.jobs = n;
     } else if (a.startsWith('-')) {
-      stop(`Unknown option ${a}. Pass a folder or a .cfg file under specs/, or nothing for all of them, and optionally --jobs <n>, --skip-unchanged or --must-pass.`);
+      stop(`Unknown option ${a}. Pass a folder or a .cfg file under specs/, or nothing for all of them, and optionally --jobs <n>, --skip-unchanged, --must-pass or --mapped-code <base>.`);
     } else if (opts.target === null) {
       opts.target = a;
     } else {
@@ -327,27 +344,70 @@ function featureDir(file) {
   return rel.startsWith('..') ? path.dirname(file) : path.join(SPECS, rel.split(path.sep)[0]);
 }
 
-/** Every file under dir, sorted, as paths relative to dir. */
-function listFiles(dir, prefix = '') {
-  const out = [];
-  for (const entry of fs.readdirSync(path.join(dir, prefix), { withFileTypes: true })) {
-    const rel = path.join(prefix, entry.name);
-    if (entry.isDirectory()) out.push(...listFiles(dir, rel));
-    else if (entry.isFile()) out.push(rel);
+/**
+ * The marker name for a model as it is now: a hash of everything TLC reads for it (its .cfg and every .tla in its
+ * folder), the TLC jar, this script and the Java that runs it. README files and code-paths.txt are left out.
+ */
+function markerFor(cfg, env) {
+  const dir = path.dirname(cfg);
+  const h = crypto.createHash('sha256');
+  h.update(env);
+  h.update(`cfg ${path.basename(cfg)}\0`);
+  h.update(fs.readFileSync(cfg));
+  for (const tla of fs.readdirSync(dir).filter((f) => f.endsWith('.tla')).sort()) {
+    h.update(`\0tla ${tla}\0`);
+    h.update(fs.readFileSync(path.join(dir, tla)));
   }
-  return out.sort();
+  return `cfg-${h.digest('hex').slice(0, 32)}`;
 }
 
-/** The marker name for a feature folder as it is now: its name and a hash of its files, TLC and this script. */
-function markerFor(dir) {
-  const h = crypto.createHash('sha256');
-  h.update(`tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\n`);
-  for (const rel of listFiles(dir)) {
-    h.update(`${rel.split(path.sep).join('/')}\0`);
-    h.update(fs.readFileSync(path.join(dir, rel)));
-    h.update('\0');
+/** The paths a feature folder's code-paths.txt lists (a trailing / means a whole folder), or [] when it has none. */
+function codePaths(dir) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(dir, 'code-paths.txt'), 'utf8');
+  } catch {
+    return [];
   }
-  return `${path.basename(dir)}-${h.digest('hex').slice(0, 32)}`;
+  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+}
+
+/** A FAIL line for every listed code path that no longer exists. */
+function missingCodePaths(dirs) {
+  const out = [];
+  for (const d of dirs) {
+    for (const p of codePaths(d)) {
+      const abs = path.join(ROOT, p);
+      const ok = p.endsWith('/') ? fs.existsSync(abs) && fs.statSync(abs).isDirectory() : fs.existsSync(abs);
+      if (!ok) out.push(`FAIL ${path.basename(d)}/code-paths.txt: ${p} no longer exists. Point it at the code the model stands for now.`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Prints a warning for each changed file a model's code-paths.txt lists, as a GitHub annotation in Actions. Never
+ * fails: the model may still hold, and only a person reading the action table can tell.
+ */
+function warnMappedCode(base) {
+  const r = spawnSync('git', ['diff', '--name-only', base, 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0) {
+    console.log(`Couldn't list the files changed since ${base}: ${(r.stderr || '').trim()}`);
+    return;
+  }
+  const changed = r.stdout.split('\n').filter(Boolean);
+  const inActions = process.env.GITHUB_ACTIONS === 'true';
+  let count = 0;
+  for (const d of fs.readdirSync(SPECS, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(SPECS, e.name)).sort()) {
+    const paths = codePaths(d);
+    const name = path.basename(d);
+    for (const f of changed.filter((c) => paths.some((p) => (p.endsWith('/') ? c.startsWith(p) : c === p)))) {
+      count++;
+      const msg = `${f} is code that specs/${name} models. Check that its README's action table still holds, or update the model.`;
+      console.log(inActions ? `::warning file=${f},title=Modelled by specs/${name}::${msg}` : `WARN ${msg}`);
+    }
+  }
+  console.log(count ? `${count} changed file${count === 1 ? '' : 's'} map to a model.` : 'No changed file maps to a model.');
 }
 
 /** A must-pass model: a shipped design (expected to pass) of a feature in MUST_PASS_FOLDERS. */
@@ -371,7 +431,23 @@ function planModel(cfg) {
       : rules.invariants.length + rules.properties.length === 0
         ? 'it names no rule to check. List at least one under INVARIANTS (or PROPERTIES), or TLC passes without checking anything'
         : null;
-  return { cfg, name, expect, spec: found.spec, rules, problem };
+  const timeout = readTimeout(lines);
+  return { cfg, name, expect, spec: found.spec, rules, timeout, problem: problem ?? timeout.problem ?? null };
+}
+
+/** { secs } from a "\* timeout: <seconds>" line among the cfg's leading comment lines, else the default. */
+function readTimeout(lines) {
+  for (const line of lines) {
+    if (!line.trim().startsWith('\\*')) break;
+    const m = /^\\\*\s*timeout:\s*(\d+)\s*$/.exec(line.trim());
+    if (!m) continue;
+    const secs = Number(m[1]);
+    if (secs < 1 || secs > TLC_MAX_TIMEOUT_SECS) {
+      return { secs: TLC_TIMEOUT_SECS, problem: `its timeout line asks for ${secs} seconds; it must be 1 to ${TLC_MAX_TIMEOUT_SECS}` };
+    }
+    return { secs };
+  }
+  return { secs: TLC_TIMEOUT_SECS };
 }
 
 /** How many TLC workers a model gets: several for a heavy one, else one. */
@@ -385,13 +461,13 @@ function weightOf(m, timings, cores) {
 async function checkModel(m, workers, heapMb) {
   if (m.problem) return { ok: false, text: `FAIL ${m.name}: ${m.problem}` };
   const t0 = Date.now();
-  let result = await runTlc(m.cfg, m.spec, String(workers), m.rules, heapMb);
+  let result = await runTlc(m.cfg, m.spec, String(workers), m.rules, heapMb, m.timeout.secs);
   // With several workers TLC can report a longer path than the shortest one, or the other of two rules that break.
   // A model expected to fail takes that result only when it is exactly the one expected; anything else is decided
   // again on one worker, where the search order is fixed. A model expected to pass that fails runs again on one
   // worker for a path to read.
   if (workers > 1 && (m.expect.kind === 'pass' ? result.kind === 'fail' : result.kind === 'error' || mismatch(m.expect, result))) {
-    result = await runTlc(m.cfg, m.spec, '1', m.rules, heapMb);
+    result = await runTlc(m.cfg, m.spec, '1', m.rules, heapMb, m.timeout.secs);
   }
   const elapsed = (Date.now() - t0) / 1000;
   const secs = elapsed.toFixed(1);
@@ -450,36 +526,41 @@ async function runAll(models, cores, timings) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.mappedCode !== null) {
+    warnMappedCode(opts.mappedCode);
+    return;
+  }
   const target = path.resolve(opts.target ?? SPECS);
   if (!fs.existsSync(target)) stop(`No such file or folder: ${opts.target}`);
   const cfgs = findCfgs(target);
   if (cfgs.length === 0) stop(`No .cfg files under ${path.relative(ROOT, target) || '.'}`);
 
   const java = javaVersion();
-  if (java === null || java < 11) {
+  if (java === null || java.major < 11) {
     stop(
       java === null
         ? 'Java was not found. The model checker needs Java 11 or newer: install a JDK (for example Temurin 21) and run this again.'
-        : `This Java is version ${java || 'unknown'}. The model checker needs Java 11 or newer.`,
+        : `This Java is version ${java.major || 'unknown'}. The model checker needs Java 11 or newer.`,
     );
   }
   await ensureJar();
 
+  const env = `tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\njava ${java.text}\n`;
   const planned = cfgs.map(planModel);
   const dirs = [...new Set(planned.map((m) => featureDir(m.cfg)))].sort();
-  const markers = new Map(dirs.map((d) => [d, markerFor(d)]));
-  const unchanged = new Set(dirs.filter((d) => fs.existsSync(path.join(PASSED, markers.get(d)))));
+  const markers = new Map(planned.map((m) => [m, markerFor(m.cfg, env)]));
+  const passedBefore = new Set(planned.filter((m) => fs.existsSync(path.join(PASSED, markers.get(m)))));
   let models = planned;
   if (opts.mustPass) models = models.filter(isMustPass);
   if (opts.skipUnchanged) {
-    models = models.filter((m) => isMustPass(m) || !unchanged.has(featureDir(m.cfg)));
+    models = models.filter((m) => !passedBefore.has(m));
     for (const d of dirs) {
       const skipped = planned.filter((m) => featureDir(m.cfg) === d && !models.includes(m)).length;
-      if (skipped && unchanged.has(d)) {
-        console.log(`SKIP ${path.basename(d)}: ${skipped} model${skipped === 1 ? '' : 's'} unchanged since they last all passed`);
-      }
+      if (skipped) console.log(`SKIP ${path.basename(d)}: ${skipped} model${skipped === 1 ? '' : 's'} unchanged since ${skipped === 1 ? 'it' : 'they'} last passed`);
     }
   }
+  const missing = missingCodePaths(dirs);
+  for (const line of missing) console.log(line);
 
   const cores = opts.jobs ?? os.availableParallelism();
   const timings = readTimings();
@@ -489,36 +570,31 @@ async function main() {
     if (results[i].elapsed !== undefined) timings[models[i].name] = Math.round(results[i].elapsed * 10) / 10;
   }
   writeTimings(timings);
-  rememberPassed(dirs, markers, unchanged, models, results);
+  rememberPassed(planned, markers, passedBefore, models, results, target === SPECS);
   const failed = results.filter((r) => !r.ok).length;
   const skipped = planned.length - models.length;
   console.log(`\n${models.length - failed} of ${models.length} models gave the expected result.`);
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)}s on ${cores} cores${skipped ? `; ${skipped} not run` : ''})`);
-  process.exit(failed ? 1 : 0);
+  process.exit(failed || missing.length ? 1 : 0);
 }
 
 /**
- * Leaves a marker for each feature folder whose models all passed: each one ran and passed in this run, or the folder
- * was unchanged since a run where they all did, and none failed now. Removes the folder's older markers and the marker
- * of any folder with a failure. Never fails the run.
+ * Leaves a marker for each model that passed now, or that was skipped because it had passed with the same inputs, and
+ * removes the marker of each that failed. A run over all of specs/ also removes every other marker, so the folder
+ * holds only this tree's passed models; a run over one folder or file leaves the others' markers alone. Never fails
+ * the run.
  */
-function rememberPassed(dirs, markers, unchanged, models, results) {
+function rememberPassed(planned, markers, passedBefore, models, results, everything) {
   try {
     fs.mkdirSync(PASSED, { recursive: true });
-    const existing = fs.readdirSync(PASSED);
-    for (const d of dirs) {
-      const here = models.map((m, i) => [m, results[i]]).filter(([m]) => featureDir(m.cfg) === d);
-      const ranOk = new Set(here.filter(([, r]) => r.ok).map(([m]) => m.cfg));
-      const anyFailed = here.some(([, r]) => !r.ok);
-      const allPassed = !anyFailed && (unchanged.has(d) || findCfgs(d).every((cfg) => ranOk.has(cfg)));
-      const name = path.basename(d);
-      for (const f of existing) {
-        if (f.startsWith(`${name}-`) && /^[0-9a-f]{32}$/.test(f.slice(name.length + 1)) && (f !== markers.get(d) || !allPassed)) {
-          fs.rmSync(path.join(PASSED, f), { force: true });
-        }
-      }
-      if (allPassed) fs.writeFileSync(path.join(PASSED, markers.get(d)), '');
-    }
+    const ran = new Map(models.map((m, i) => [m, results[i]]));
+    const passed = (m) => (ran.has(m) ? ran.get(m).ok : passedBefore.has(m));
+    const keep = new Set(planned.filter(passed).map((m) => markers.get(m)));
+    const drop = everything
+      ? fs.readdirSync(PASSED).filter((f) => !keep.has(f))
+      : planned.filter((m) => !passed(m)).map((m) => markers.get(m));
+    for (const f of drop) fs.rmSync(path.join(PASSED, f), { force: true });
+    for (const f of keep) fs.writeFileSync(path.join(PASSED, f), '');
   } catch {
     // Only lets a later run skip work; a run never fails over it.
   }

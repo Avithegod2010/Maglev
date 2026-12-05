@@ -1,7 +1,10 @@
 name: CI
 
 # Docs-only pushes skip CI (the README badge keeps the last real result). Pull requests always run it, because
-# main requires these checks on the pull request itself; a run started by hand on the same commit does not count.
+# main requires these checks on the pull request itself; a run started by hand on the same commit does not count. A
+# docs-only pull request into dev still starts every job, but the job `changes` sees only docs and the Rust, Android,
+# contract and model jobs skip themselves: a job skipped by its `if:` reports success, so the checks main requires
+# still report (a workflow-level path filter would leave them pending). JS checks always run: tests read .md files.
 on:
   # Flow: feature branches → PR into dev → dev (the main CI run, where features converge) → PR dev → main
   # (the release build: all three ABIs) → main re-signs that PR's build (jobs `reuse`, `sign`),
@@ -23,6 +26,10 @@ on:
         description: 'Also build the app bundle and try the Accrescent APK set with the test key'
         type: boolean
         default: false
+      compare_to:
+        description: 'Run as a pull request into this branch would (docs-only skips, changed models only). Empty: everything'
+        type: string
+        default: ''
   # Nightly, on dev's tree: every model (no skipping) and every build. GitHub runs scheduled workflows only on the
   # default branch (main), so the jobs check out dev themselves (SOURCE_REF below).
   schedule:
@@ -34,6 +41,13 @@ permissions:
 env:
   # What the jobs check out: dev for the nightly run, else the commit that triggered the run.
   SOURCE_REF: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+  # Which runs write the Gradle, ccache, Cargo and npm caches: pushes to dev and main, runs by hand on dev or main, and
+  # the nightly run (ref main). The nightly run is what keeps main's caches warm: main itself almost never builds (it
+  # re-signs the pull request's APKs), and a pull request into main, a run by hand on another branch and the nightly
+  # run read only their own scope and main's. Other branches and pull requests never write: each save would sit in a
+  # scope nothing else reads, and at 1 to 2.5 GB each they pushed the repository over GitHub's 10 GB cap. Jobs read
+  # it in step inputs (env isn't available in a job's `if:` or a reusable workflow's `with:`, which repeat it).
+  SAVE_CACHES: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
 
 concurrency:
   # The nightly run has its own group, so it never cancels a push to main (the ref it runs on) or is cancelled by one.
@@ -41,13 +55,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether a pull request into dev (or a run by hand with compare_to) changed anything besides docs, and which models'
+  # code it touched. Everything else (pushes, the nightly run, pull requests into main, plain runs by hand) counts as
+  # code. The jobs that skip on docs test `code != 'false'`, so if this job fails they run rather than skip.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          # A pull request's merge commit and its first parent, the base. A run by hand that names a branch to compare
+          # with needs the history (without file contents) to find where the two split.
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && 0 || 2 }}
+          filter: blob:none
+
+      - name: Docs only? And which models' code changed?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          COMPARE_TO: ${{ inputs.compare_to }}
+        run: |
+          set -euo pipefail
+          BASE=""
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" != main ]; then
+            BASE=$(git rev-parse HEAD^1)
+          elif [ "$EVENT" = workflow_dispatch ] && [ -n "$COMPARE_TO" ]; then
+            git fetch --no-tags --filter=blob:none origin "$COMPARE_TO"
+            BASE=$(git merge-base FETCH_HEAD HEAD)
+          fi
+          if [ -z "$BASE" ]; then
+            # A pull request into main is the release: it always runs everything on the exact tree main will ship.
+            echo "Everything runs ($EVENT${BASE_REF:+ into $BASE_REF})."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE" HEAD)
+          echo "Changed since $BASE:"; echo "$CHANGED" | awk '{print "  " $0}'
+          # Docs: any .md file, docs/, screens/, handbook/ and LICENSE. Nothing the APK, the Rust crate, the contract
+          # tests or TLC reads is among them; the JS tests that read .md files run either way.
+          NOT_DOCS=$(echo "$CHANGED" | grep -vE '\.md$|^(docs|screens|handbook)/|^LICENSE$' || true)
+          if [ -n "$CHANGED" ] && [ -z "$NOT_DOCS" ]; then
+            echo "Docs only: Rust, the Android build, contract tests and models skip."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+          # A warning (never a failure) for each changed file a model's code-paths.txt lists.
+          node scripts/check-models.js --mapped-code "$BASE"
+
   models:
     name: Models
     # On a push to main whose tree is exactly the pull request's, that pull request's CI already checked every model
     # on this tree (a pull request into main runs them all), so they don't run twice: the job `reuse` found that run.
-    # Whenever main builds for itself instead (no such run), the models run here as everywhere else.
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    # Whenever main builds for itself instead (no such run), the models run here as everywhere else. A docs-only pull
+    # request skips it: README files are not among a model's inputs.
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # Nothing waits for it except the job `sign`, so the builds start at once. A failing model still fails the run
     # and blocks the merge (CI / Models is a required check), and no build is signed with the release key after it.
@@ -78,10 +147,10 @@ jobs:
           path: .cache/tla
           key: tla-1.7.4
 
-      # Which model folders passed, by a hash of their files (and how long each model took, to start the slowest
-      # first). Restored from the newest run this branch can read, saved by every run that passes. A pull request
-      # can't change what dev or main read: its saves stay in its own scope.
-      - name: Remember which model folders passed
+      # Which models passed, by a hash of their inputs (and how long each model took, to start the slowest first).
+      # Restored from the newest run this branch can read, saved by every run that passes. A pull request can't
+      # change what dev or main read: its saves stay in its own scope.
+      - name: Remember which models passed
         uses: actions/cache@v6
         with:
           path: .cache/models
@@ -89,16 +158,21 @@ jobs:
           restore-keys: models-
 
       - name: Check the models
-        # Every model on a pull request into main (the release), on main itself, by hand and nightly. Everywhere else
-        # (pull requests into dev, pushes to dev) the must-pass models plus every folder that changed since its models
-        # last all passed: check-models.js --skip-unchanged.
+        # Every model on a pull request into main (the release), on main itself, nightly and by hand. Everywhere else
+        # (pull requests into dev, pushes to dev, a run by hand with compare_to) only the models whose inputs changed
+        # since they last passed: check-models.js --skip-unchanged. Unchanged inputs give the same result, so running
+        # them again would tell us nothing; the nightly run and the release pull request still run every model.
         env:
-          FULL: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+          FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare_to == '') || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
         run: |
           if [ "$FULL" = true ]; then node scripts/check-models.js; else node scripts/check-models.js --skip-unchanged; fi
 
   rust-test:
     name: Rust tests (no JNI feature)
+    # Skipped on a docs-only pull request, and on a push to main whose tree the pull request's run already tested
+    # (the job `reuse` found it).
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -116,8 +190,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/maglev-core
-          # Same rule as the Gradle cache: only dev and main pushes write it.
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+          # Same rule as the Gradle cache (SAVE_CACHES).
+          save-if: ${{ env.SAVE_CACHES }}
 
       - name: Fetch the filter lists the APK carries
         run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
@@ -142,6 +216,10 @@ jobs:
 
   js:
     name: JS checks (typecheck, tests, assistant eval)
+    # Runs on docs-only pull requests too (tests read release notes and other .md files). Skipped only on a push to main
+    # whose tree the pull request's run already tested (the job `reuse` found it).
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
     # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
     steps:
@@ -175,9 +253,9 @@ jobs:
         run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
       - name: Save npm cache
-        # Pull requests only read: their save would sit in a scope nothing else can read. One job saves it (every job
-        # shares the key), and only when the restore above wasn't an exact hit.
-        if: steps.npm-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        # Pull requests only read: their save would sit in a scope nothing else can read (SAVE_CACHES). One job saves
+        # it (every job shares the key), and only when the restore above wasn't an exact hit.
+        if: steps.npm-cache.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.npm
@@ -247,12 +325,17 @@ jobs:
 
   rust-android:
     name: Rust Android
-    needs: reuse
-    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models.
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    needs: [changes, reuse]
+    # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models, unless
+    # the pull request changed only docs. Skipping it skips Build APK too.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     uses: ./.github/workflows/_rust-android.yml
     with:
       ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      # Reuse a library built from exactly these sources (each ABI's .so, by a hash of native/ and the build workflow).
+      cache-so: true
+      # SAVE_CACHES, repeated: env isn't available here.
+      save-cache: ${{ github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
       # Pushes to dev and main, pull requests into main and the nightly run build all three ABIs; com.maglev.pr builds
       # (pull requests into dev and other branches, runs by hand) build arm64 only. Same rule as MAGLEV_ABIS in `apk`.
       abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || 'arm64-v8a' }}
@@ -324,13 +407,11 @@ jobs:
       - name: Setup Gradle (dependency and build cache)
         uses: gradle/actions/setup-gradle@v6
         with:
-          # Only pushes to dev and main write it. A pull request, feature branch or the nightly run saves 1 to 2.5 GB
-          # that nothing else needs (caches are scoped by ref), which pushed the repository over GitHub's 10 GB cap
-          # and got the useful entries evicted within hours. A pull request reads its base branch's entries and main's
-          # (the default branch).
+          # Only the runs in SAVE_CACHES write it (1 to 2.5 GB a save). A pull request reads its base branch's entries
+          # and main's (the default branch), which the nightly run keeps warm.
           # When no entry matches this job and commit, setup-gradle falls back to this job's newest entry, then to
           # any job's on this OS (https://github.com/gradle/actions/blob/main/docs/setup-gradle.md#caching).
-          cache-read-only: ${{ !(github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) }}
+          cache-read-only: ${{ env.SAVE_CACHES != 'true' }}
 
       - name: Accept Android SDK licenses
         run: |
@@ -356,9 +437,9 @@ jobs:
           restore-keys: android-arm64
           max-size: 2G
           # GitHub scopes caches by ref, and a pull request can read only its base branch's (and the default branch's,
-          # main). Only pushes to dev and main write it: a pull request's save sits in a scope nothing else can read,
-          # and the nightly run only needs to read. `save` is the action's input (hendrikmuhs/ccache-action action.yml).
-          save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+          # main). Only the runs in SAVE_CACHES write it: a pull request's save sits in a scope nothing else can read.
+          # `save` is the action's input (hendrikmuhs/ccache-action action.yml).
+          save: ${{ env.SAVE_CACHES }}
 
       - name: Download jniLibs
         uses: actions/download-artifact@v8
@@ -875,6 +956,9 @@ jobs:
 
   contracts:
     name: Contract tests
+    # Skipped on a docs-only pull request, and on a push to main whose tree the pull request's run already tested.
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -923,7 +1007,8 @@ jobs:
   cache-prune:
     name: Prune old caches
     needs: [models, rust-test, js, rust-android, apk]
-    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
+    # The runs that save caches (SAVE_CACHES). The nightly run's ref is main, so it prunes main's scope.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -952,3 +1037,32 @@ jobs:
             echo "Deleting $key"
             gh cache delete "$id" || true
           done
+
+  # One check that sums up the run, so a poller reads one check per commit instead of walking every job. It fails when
+  # any job failed, was cancelled or timed out, and passes when every job succeeded or was skipped by its condition
+  # (a docs-only pull request, a reused build on main, a job for another event). On a push to main or dev the release
+  # signature must also have happened: those runs exist to produce the signed `apks`.
+  ci-result:
+    name: CI result
+    needs: [changes, models, rust-test, js, reuse, rust-android, apk, apk-set, sign, updater-reach, contracts, cache-prune]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          MUST_SIGN: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+        run: |
+          set -euo pipefail
+          LINES=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"')
+          echo "$LINES"
+          { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          BAD=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')
+          if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi
+          if [ -n "$BAD" ]; then
+            echo "::error::Not passed: $BAD"
+            echo "Not passed: $BAD" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Every job passed or was skipped on purpose." | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,15 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/+native-intent.tsx
+app/add-download.tsx
+app/add-torrent.tsx
+components/HighlightSheet.tsx
+components/ShareHandoff.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/MaglevTileService.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/Notifications.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/update/UpdateNotices.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/watch/WatchNotifier.kt
+plugins/withShareIntents.js
+utils/shareHandoff.ts
