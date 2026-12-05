@@ -139,7 +139,7 @@ Hooks into existing files. Each is a `MAGLEV PATCH` block recorded in `MAGLEV_PA
 | E8 | `src/peer_connection.rs:228-268` (`manage_peer_outgoing`, connect to handshake checks) | see [Outgoing](#outgoing-connections) |
 | E9 | `src/peer_connection.rs:180-198` (`manage_peer_incoming`) | calls `maglev_on_encrypted(incoming.maglev_encrypted, false)` before `on_handshake` |
 | E10 | `src/session.rs:578-585` (`CheckedIncomingConnection`), `:988-993` (`check_incoming_connection`) | field `maglev_encrypted: bool`; `read_buf.read_handshake(..)` becomes `mse::accept_incoming(..)`, see [Incoming](#incoming-connections) |
-| E11 | `src/torrent_state/live/mod.rs` (`PeerHandler` struct `:1160-1170`, impl near `:1265`, `set_peer_live` `:782`) | `PeerHandler.maglev_encrypted: AtomicBool` set by `maglev_on_encrypted`, which also bumps the torrent's diag counters; `set_peer_live` passes it on |
+| E11 | `src/torrent_state/live/mod.rs` (`PeerHandler` struct `:1139-1170`, impl near `:1265`, `set_peer_live` `:782`) | `PeerHandler.maglev_encrypted: AtomicBool` set by `maglev_on_encrypted`, which also bumps the torrent's diag counters; `set_peer_live` passes it on |
 | E12 | `src/torrent_state/live/peer/mod.rs:252-270` (`LivePeerState`), `:36-43`, `:208-216` | field `encrypted: bool` |
 | E13 | `src/torrent_state/live/peers/stats/mod.rs:18,36-50` | `AggregatePeerStats.live_encrypted`, counted in `inc`/`dec` next to `live_tcp`, by the flag (a peer is counted by kind and, separately, by `encrypted`) |
 
