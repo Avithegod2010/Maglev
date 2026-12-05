@@ -17,7 +17,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice, useSaveRoot } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
-import { preferredFoundFileName } from './defaultName';
+import { playlistKind, preferredFoundFileName } from './defaultName';
 import { categoryIdForFolder } from '../../utils/sortDestination';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
@@ -69,9 +69,12 @@ export function FoundDownloadSheet({
   onView,
   relink = null,
   onRelinkDone,
+  onStream,
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
+  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. */
+  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash') => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -123,11 +126,15 @@ export function FoundDownloadSheet({
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
-            mime: target.mime,
+            mime: res.contentType || target.mime,
           });
           if (nextName) setName(nextName);
         }
         setPhase('ready');
+        return;
+      }
+      if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
+        onStream(target, playlistKind(target.mime, url) ?? 'hls');
         return;
       }
       setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
