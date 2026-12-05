@@ -175,7 +175,7 @@ class DownloadNoticeModelTest {
         assertEquals("Ubuntu-24.04.iso", n.title)
         assertEquals("45%${sep}2.00 MB/s${sep}3 min left", n.text)
         assertEquals("45%", n.chip)
-        assertEquals("a", m.idOf(n.tapKey!!))
+        assertEquals("a", n.tapKey)
         assertTrue(n.rows.isEmpty())
         assertEquals("1 on the way${sep}2.00 MB/s", n.publicTitle)
         assertEquals("Unlock to see more", n.publicText)
