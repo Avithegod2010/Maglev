@@ -138,7 +138,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     adBlock: true,
     allowAdsHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
-    builtInApplied: [...DEFAULT_FILTER_LISTS],
+    builtInApplied: DEFAULT_FILTER_LISTS.map(appliedKey),
     customLists: [],
     filterAutoApplied: [],
     desktopMode: false,
@@ -185,6 +185,16 @@ function normalizeSiteList(v: unknown): string[] {
  */
 const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes'];
 
+/**
+ * The mark `builtInApplied` keeps for a default list. Maglev fixes has its own: builds before it loaded from the APK
+ * tried to download it, failed (the address did not exist yet) and switched it off, so every install that never held
+ * this mark gets it switched on once more. A later "off" is kept as for any default.
+ */
+const APPLIED_KEYS: Readonly<Record<string, string>> = { 'maglev-fixes': 'maglev-fixes:apk' };
+function appliedKey(id: string): string {
+  return APPLIED_KEYS[id] ?? id;
+}
+
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
@@ -198,11 +208,11 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   let builtInApplied = Array.isArray(o.builtInApplied)
     ? strings(o.builtInApplied)
     : Array.isArray(o.filterLists)
-      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id))
-      : [...DEFAULT_FILTER_LISTS];
+      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id)).map(appliedKey)
+      : DEFAULT_FILTER_LISTS.map(appliedKey);
   for (const id of DEFAULT_FILTER_LISTS) {
-    if (builtInApplied.includes(id)) continue;
-    builtInApplied = [...builtInApplied, id];
+    if (builtInApplied.includes(appliedKey(id))) continue;
+    builtInApplied = [...builtInApplied, appliedKey(id)];
     if (!lists.filterLists.includes(id)) lists.filterLists = [...lists.filterLists, id];
   }
   // Saved by 1.3 or older: a plain preset id with no list. That value stays valid as it is.
