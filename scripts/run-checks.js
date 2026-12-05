@@ -229,6 +229,7 @@ test-sources-feeds|search,feeds|ShowRSS, DistroWatch and the trusted-uploader fi
 test-sources-anime-adult-games|search|acgrip and u3c3 providers.
 test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which runs Get info once.
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
+export-catalog|ui|The English snapshot and catalog (locales/en.json) match the copy files.
 test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 `.trim().split('\n').reduce((m, l) => {
   const [name, areas, desc] = l.split('|');
@@ -251,10 +252,13 @@ function chain(script) {
   return (pkg.scripts[script] || '')
     .split('&&')
     .map((s) => s.trim())
-    .map((s) => /^node scripts\/(test-[\w-]+)\.js$/.exec(s))
+    .map((s) => /^node scripts\/(test-[\w-]+|export-catalog)\.js(?: --check)?$/.exec(s))
     .filter(Boolean)
     .map((m) => m[1]);
 }
+
+// The catalog check is the one command in `npm test` that is not a test-*.js file; it runs with --check.
+const scriptArgs = (n) => (n === 'export-catalog' ? ['--check'] : []);
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -276,8 +280,8 @@ const orphans = fs
 const extras = [...new Set([...chain('test:update'), ...orphans])].filter((n) => !inTest.has(n));
 const all = [
   { name: 'tsc', cmd: [process.execPath, path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit'] },
-  ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`] })),
-  ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], extra: true })),
+  ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`, ...scriptArgs(n)] })),
+  ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`, ...scriptArgs(n)], extra: true })),
 ];
 const info = (n) => DESCRIPTIONS[n] || { areas: ['other'], desc: '(no description yet; add one to run-checks.js)' };
 
