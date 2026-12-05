@@ -291,6 +291,9 @@ export type EngineErrorCode =
   | 'SITE_UPCOMING'
   | 'PLAYLIST_EMPTY'
   | 'READ_TIMEOUT'
+  /** Snapchat's reader failed (it updates itself), or the link is a story or profile no reader saves. */
+  | 'SITE_SNAPCHAT_DOWN'
+  | 'SITE_SNAPCHAT_STORY'
   /** App updates: checks, downloads and installs. */
   | 'RATE_LIMITED'
   | 'MANAGED'

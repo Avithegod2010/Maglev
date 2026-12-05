@@ -29,6 +29,20 @@ class VideoSiteInfoTest {
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
     }
 
+    /** A JioSaavn song: two plain m4a files with no codec named (128 and 320 kbps). It is Audio only, the 320 one. */
+    @Test fun aJioSaavnSongIsAudioAtItsBestBitrate() {
+        fun f(kbps: Int) = JSONObject().put("format_id", "$kbps").put("url", "https://aac.saavncdn.com/$kbps.mp4")
+            .put("ext", "m4a").put("abr", kbps).put("vcodec", "none").put("protocol", "https")
+        val info = VideoSiteInfo.build(
+            JSONObject().put("title", "Leja Re").put("id", "OQsEfQFVUXk").put("extractor_key", "JioSaavnSong").put("duration", 224)
+                .put("formats", org.json.JSONArray(listOf(f(128), f(320)))),
+        )
+        assertTrue(info.options.isNotEmpty() && info.options.all { it.audioOnly })
+        assertEquals("audio-320", info.options.first().id)
+        assertEquals(null, VideoSiteInfo.pick(info, "1080p"))
+        assertEquals("audio-320", VideoSiteInfo.pick(info, "audio")?.id)
+    }
+
     @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {
         val info = VideoSiteInfo.build(fixture("soundcloud"))
         assertEquals(1, info.options.size)
