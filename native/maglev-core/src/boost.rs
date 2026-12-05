@@ -621,6 +621,11 @@ pub fn init(dir: &Path) {
 /// The limit in bytes and how it is counted. Lowering it below what was used pauses Boost at once.
 pub fn set_limit(limit: u64, period: Period, month_start: u32) {
     let mut c = COUNT.lock();
+    // The clock first, under the old settings: a day that passed since the last look starts at its own count. Only
+    // then does a change of settings move the period, and that move carries the count.
+    if c.dir.is_some() {
+        c.roll();
+    }
     c.limit = limit.max(1);
     c.period = period;
     c.month_start = month_start.clamp(1, 31);
@@ -1281,6 +1286,21 @@ mod tests {
         assert_eq!(on_disk(&d), used);
         set_limit(100 * 1024 * 1024, Period::Day, 1);
         reset_count();
+    }
+
+    #[test]
+    fn a_setting_pushed_on_a_new_day_does_not_carry_yesterdays_count() {
+        let _g = test_lock();
+        let d = tmpdir("newdaysetting");
+        let clock = Clock::at((2026, 12, 5));
+        COUNT.lock().dir = None;
+        init(&d);
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        reset_count();
+        spend();
+        clock.set((2026, 12, 6));
+        set_limit(100 * 1024 * 1024, Period::Day, 1);
+        assert_eq!(COUNT.lock().used, 0);
     }
 
     #[test]
