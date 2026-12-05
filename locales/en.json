@@ -1,0 +1,1344 @@
+{
+  "addMenu": {
+    "title": "Add",
+    "magnet": "Magnet link",
+    "copyFirst": "Copy a link first",
+    "typeHint": "Enter any link, including a magnet link",
+    "fileHint": "Pick one from your phone",
+    "searchHint": "Look in your sources",
+    "browseHint": "Find a file or video on a web page"
+  },
+  "addTorrentFilter": {
+    "placeholder": "Filter files",
+    "clear": "Clear file filter",
+    "label": "Filter files by name",
+    "clearButton": "Clear filter",
+    "match": "match",
+    "matches": "matches",
+    "selectAllMatching": "Select all matching files",
+    "selectAll": "Select all files",
+    "deselectAllMatching": "Deselect all matching files",
+    "deselectAll": "Deselect all files",
+    "selectThese": "Select these"
+  },
+  "addTorrentSpace": {
+    "biggestFirst": "Biggest first",
+    "biggestFirstHint": "Untick the largest files until the rest fits",
+    "skipToFit": "Untick this and it fits",
+    "stagingMaglev": "Maglev storage",
+    "stagingTarget": "Target folder",
+    "stagingNote": "Files wait in Maglev storage before they move, so room there counts twice."
+  },
+  "address": {
+    "back": "Back",
+    "clear": "Clear",
+    "thisPage": "This page",
+    "copyLink": "Copy link",
+    "share": "Share",
+    "edit": "Edit address",
+    "bookmarks": "Bookmarks",
+    "recent": "Recent",
+    "surfaceLabel": "Address suggestions",
+    "addMagnet": "Add this magnet link",
+    "copiedLink": "Link you copied",
+    "copiedMagnet": "Magnet link you copied",
+    "copiedText": "Search for text you copied"
+  },
+  "appIcon": {
+    "label": "App icon",
+    "hint": "Changes when you leave Maglev. Your home screen may take a moment to update."
+  },
+  "audio": {
+    "qualityLabel": "Audio quality",
+    "qualityCaption": "Maglev takes this bitrate, or the closest one below it.",
+    "qualities": {
+      "64": "Up to 64 kbps",
+      "96": "Up to 96 kbps",
+      "128": "Up to 128 kbps",
+      "160": "Up to 160 kbps",
+      "best": "Best",
+      "smallest": "Smallest"
+    },
+    "formatLabel": "Audio format",
+    "formatCaption": "Best quality takes the best sound the site has and saves it as it is. Original keeps the site's file. Opus is the best sound for its size. M4A and MP3 play everywhere.",
+    "formats": {
+      "best": "Best quality",
+      "original": "Original",
+      "opus": "Opus",
+      "m4a": "M4A",
+      "mp3": "MP3"
+    },
+    "mp3Label": "MP3 bitrate",
+    "mp3Caption": "Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.",
+    "mp3Rates": {
+      "96": "96 kbps",
+      "128": "128 kbps",
+      "192": "192 kbps",
+      "256": "256 kbps",
+      "320": "320 kbps",
+      "variable": "Variable"
+    },
+    "soundQuality": "Sound quality",
+    "format": "Format",
+    "mp3Bitrate": "MP3 bitrate",
+    "makingMp3": "Making MP3…",
+    "makingOpus": "Making the Opus file…"
+  },
+  "backup": {
+    "title": "Backup and restore",
+    "export": {
+      "title": "Export backup",
+      "subtitle": "Save your settings, bookmarks and lists to one file."
+    },
+    "restore": {
+      "title": "Restore from backup",
+      "subtitle": "Pick a backup file from this phone."
+    },
+    "includeStats": {
+      "title": "Include stats",
+      "restore": "Stats",
+      "note": "Stats include the names of what you downloaded."
+    },
+    "never": "No backup yet",
+    "secrets": "Passwords, API keys and tokens are never saved in a backup.",
+    "notIncluded": "Downloaded files, browsing history, chat history and the crash log are not included.",
+    "exportFailed": "Couldn't save the backup",
+    "readFailed": "Couldn't read that file",
+    "previewTitle": "Restore this backup",
+    "partsHeader": "What to restore",
+    "parts": {
+      "settings": "Settings",
+      "search": "Search sources",
+      "feeds": "Feeds and rules",
+      "schedule": "Schedule",
+      "assistant": "Assistant",
+      "torrents": "Torrents",
+      "downloads": "Downloads"
+    },
+    "torrentsNote": "Torrents and downloads are added paused. Files are not in the backup, so Maglev checks the saved folder first.",
+    "settingsConfirm": {
+      "title": "Replace your settings?",
+      "body": "The settings in this backup replace the ones on this phone. Bookmarks are added to yours.",
+      "action": "Replace and restore"
+    },
+    "restoreAction": "Restore",
+    "restoring": "Restoring",
+    "doneTitle": "Restore finished",
+    "restartNote": "Some changes show after you restart Maglev.",
+    "startAll": "Start all",
+    "done": "Done"
+  },
+  "banners": {
+    "settings": {
+      "notificationsOff": {
+        "title": "Notifications are off",
+        "body": "Downloads may stop in the background."
+      },
+      "batteryRestricted": {
+        "title": "Android may stop downloads to save battery"
+      },
+      "legacyStorageDenied": {
+        "title": "Storage access denied",
+        "body": "Files are saved in app storage instead."
+      }
+    },
+    "storage": {
+      "folderAccessLost": {
+        "title": "Folder access lost",
+        "body": "Maglev can no longer write to your chosen folder."
+      },
+      "appStorageFallback": {
+        "title": "Files are saved in app storage",
+        "body": "The download folder isn't available right now."
+      }
+    },
+    "browser": {
+      "installer": {
+        "title": "This is an app installer",
+        "body": "Only download it if you trust the site."
+      },
+      "sslRefused": {
+        "title": "Couldn't open this page securely",
+        "body": "The site's certificate isn't trusted, so Maglev stopped."
+      },
+      "localRefused": {
+        "title": "Blocked a device on your network",
+        "body": "Pages can't send you there. Type the address yourself if you trust it."
+      },
+      "streamProtected": {
+        "title": "This video is protected"
+      },
+      "streamLive": {
+        "title": "This is a live stream"
+      },
+      "streamUnsupported": {
+        "title": "Maglev can't save this kind of stream"
+      },
+      "streamFailed": {
+        "title": "Couldn't read this stream"
+      }
+    },
+    "addDownload": {
+      "notEnoughSpace": {
+        "title": "Not enough space",
+        "body": "Free up some storage, then try again."
+      }
+    },
+    "addTorrent": {
+      "addFailed": {
+        "title": "Couldn't add this torrent"
+      }
+    },
+    "transfers": {
+      "magnetInClipboard": {
+        "title": "Add the magnet you copied?"
+      },
+      "torrentLinkInClipboard": {
+        "title": "Add the torrent link you copied?"
+      },
+      "linkInClipboard": {
+        "title": "Add the link you copied?"
+      }
+    },
+    "detail": {
+      "updatesPaused": {
+        "title": "Updates paused"
+      },
+      "torrentProblem": {
+        "title": "This torrent has a problem"
+      },
+      "deleteFailed": {
+        "title": "Couldn't delete"
+      },
+      "removeFailed": {
+        "title": "Couldn't remove"
+      },
+      "shareFailed": {
+        "title": "Couldn't share"
+      },
+      "actionFailed": {
+        "title": "Couldn't do that"
+      },
+      "moveFailed": {
+        "title": "Couldn't move"
+      }
+    },
+    "sources": {
+      "unsafe": {
+        "title": "Unsafe source"
+      }
+    }
+  },
+  "blockedPage": {
+    "siteTitle": "Maglev stopped this site",
+    "linkTitle": "Maglev stopped this link",
+    "openOnce": "If you know it's safe, you can open it this once.",
+    "goBack": "Go back",
+    "openAnyway": "Open anyway",
+    "couldntStartTitle": "Blocking couldn't start",
+    "couldntStartBody": "Maglev couldn't get ad blocking ready, so it didn't open this page without it.",
+    "tryAgain": "Try again"
+  },
+  "browserTabs": {
+    "tabButtonMany": ":D",
+    "switcher": {
+      "title": "Tabs",
+      "newTab": "New tab",
+      "menuLabel": "Tab options",
+      "closeAll": "Close all tabs",
+      "blankTitle": "New tab"
+    },
+    "closedTab": "Tab closed.",
+    "closedAll": "All tabs closed.",
+    "undo": "Undo",
+    "capNotice": "You have 50 tabs open. Close some to open more.",
+    "longPress": {
+      "openNewTab": "Open in new tab",
+      "openBackground": "Open in background tab",
+      "copyLink": "Copy link",
+      "downloadLink": "Download link",
+      "shareLink": "Share link",
+      "openImageNewTab": "Open image in new tab",
+      "downloadImage": "Download image",
+      "copyImageLink": "Copy image link",
+      "shareImageLink": "Share image link",
+      "addTorrent": "Add torrent"
+    },
+    "openedInNewTab": "Opened in a new tab.",
+    "switchTo": "Switch",
+    "popup": {
+      "windowTitle": "This page wants to open a pop-up",
+      "redirectTitle": "This page wants to take you to another site",
+      "appTitle": "This link wants to open another app",
+      "open": "Open",
+      "block": "Block",
+      "noApp": "No app can open this link."
+    },
+    "thisPage": {
+      "popupsRow": "Pop-ups",
+      "clearSiteRow": "Clear this site's data",
+      "clearSiteTitle": "Clear this site's data?",
+      "clearSiteAction": "Clear",
+      "clearSiteDone": "Cleared this site's data"
+    },
+    "settings": {
+      "section": "Pop-ups and redirects",
+      "ask": "Ask me",
+      "block": "Always block",
+      "allow": "Always allow",
+      "allowedSites": "Sites allowed to open pop-ups",
+      "remove": "Remove",
+      "darkPages": "Dark pages",
+      "darkPagesSubtitle": "Darken pages that only have a light look, when Maglev is dark."
+    }
+  },
+  "customSize": {
+    "button": "Custom size",
+    "title": "Custom size",
+    "subtitle": "Files of unknown size always show.",
+    "smallest": "Smallest",
+    "largest": "Largest",
+    "noMinimum": "No minimum",
+    "noMaximum": "No maximum",
+    "clearSmallest": "Clear smallest",
+    "clearLargest": "Clear largest",
+    "smallestUnit": "Smallest unit",
+    "largestUnit": "Largest unit",
+    "apply": "Apply",
+    "cancel": "Cancel",
+    "removeChip": "Remove size filter",
+    "errors": {
+      "bad": "Enter a number, like 1.5",
+      "over": "That's more than 1024 TB",
+      "zero": "Largest must be more than 0",
+      "order": "Smallest must be less than largest"
+    }
+  },
+  "empty": {
+    "transfers": {
+      "none": {
+        "title": "Nothing downloading",
+        "body": "Paste a link to a video, file, magnet or torrent, or find something."
+      },
+      "shareHint": "In another app, tap \"Share\", then Maglev.",
+      "noMatch": {
+        "title": "No matching transfers",
+        "body": "Try a different search."
+      }
+    },
+    "search": {
+      "unavailable": {
+        "title": "Search is unavailable right now",
+        "body": "Check your connection and try again."
+      },
+      "noSource": {
+        "title": "No source covers this category",
+        "body": "Turn on a source that searches it."
+      },
+      "noAnswer": {
+        "title": "No source answered",
+        "body": "Check your connection or try other sources."
+      }
+    },
+    "feeds": {
+      "none": {
+        "title": "No feeds yet",
+        "body": "Follow a feed to see new releases here."
+      },
+      "nothingNew": {
+        "title": "Nothing new yet",
+        "body": "Pull down to check for new releases."
+      }
+    },
+    "addTorrent": {
+      "noFiles": {
+        "title": "No files listed",
+        "body": "This torrent has no files to choose from."
+      },
+      "noMatchingFiles": {
+        "title": "No files match",
+        "body": "Try a different search or clear the filter."
+      },
+      "duplicate": {
+        "title": "Already in Transfers",
+        "body": "This torrent is already added."
+      },
+      "timedOut": {
+        "title": "Couldn't find torrent info"
+      },
+      "timedOutMagnet": "No peers answered in time. Retry, or add it anyway and Maglev keeps looking.",
+      "timedOutFile": "No peers answered in time.",
+      "readFailed": {
+        "title": "Couldn't read this torrent"
+      }
+    },
+    "addDownload": {
+      "waitingForNetwork": {
+        "title": "Waiting for Wi-Fi"
+      },
+      "deviceOnNetwork": {
+        "title": "A device on your network"
+      },
+      "badLink": {
+        "title": "Couldn't use this link"
+      }
+    },
+    "detail": {
+      "notFound": {
+        "title": "Torrent not found",
+        "body": "It may have been removed."
+      },
+      "downloadNotFound": {
+        "title": "Download not found",
+        "body": "It may have been removed."
+      },
+      "loadFailed": {
+        "title": "Couldn't load this torrent"
+      },
+      "noFiles": {
+        "title": "No files yet",
+        "body": "File info appears once the torrent has its metadata."
+      },
+      "noMatchingFiles": {
+        "title": "No files match",
+        "body": "Try a different search or clear the filter."
+      },
+      "noPeers": {
+        "title": "No peers connected",
+        "body": "Peers show up while the torrent is running."
+      },
+      "noTrackers": {
+        "title": "No trackers",
+        "body": "Peers can still be found without one. Add a tracker to look for more."
+      }
+    },
+    "browser": {
+      "start": {
+        "title": "Nothing open yet",
+        "body": "Type an address or search for something above."
+      },
+      "crashed": {
+        "title": "This page stopped working",
+        "body": "Reload to try it again."
+      },
+      "noFiles": {
+        "title": "No files found yet",
+        "body": "Play a video or open a page with files. Maglev lists what it finds here."
+      },
+      "noAllowedSites": {
+        "title": "No allowed sites",
+        "body": "Sites where you turn blocking off show up here."
+      },
+      "historyEmpty": {
+        "title": "No history yet",
+        "body": "Pages you open in the browser show up here."
+      },
+      "historyOff": {
+        "title": "History is off",
+        "body": "Turn it on in the browser settings to keep pages you open."
+      },
+      "historyNoResults": {
+        "title": "No matches",
+        "body": "Try another word or part of an address."
+      },
+      "historyFailed": {
+        "title": "History isn't available",
+        "body": "Maglev couldn't open it. Try again."
+      }
+    },
+    "engineError": {
+      "title": "The downloader didn't start"
+    },
+    "engineStopped": {
+      "title": "The downloader stopped",
+      "noReason": "It couldn't be started again."
+    }
+  },
+  "errorScreen": {
+    "title": "Something went wrong",
+    "body": "Maglev hit a problem on this screen. Reload to try again.",
+    "reload": "Reload",
+    "copy": "Copy crash report",
+    "copied": "Report copied",
+    "copyFailed": "Couldn't copy the report",
+    "about": {
+      "title": "Crash report",
+      "subtitle": "Saved on this phone only. Nothing is sent.",
+      "clear": "Clear crash log"
+    }
+  },
+  "find": {
+    "menuRow": "Find in page",
+    "placeholder": "Find in page",
+    "noMatches": "No matches",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close find"
+  },
+  "fontStyle": {
+    "label": "Font",
+    "hint": "Applies as soon as you pick it.",
+    "sampleName": "Big Buck Bunny 1080p",
+    "sampleSize": "691 MB",
+    "options": {
+      "clean": {
+        "title": "Clean",
+        "description": "Easy to read. Inter for titles, names and numbers."
+      },
+      "retro": {
+        "title": "Retro",
+        "description": "Pixel titles and fixed-width numbers, like an old terminal."
+      },
+      "mono": {
+        "title": "Mono",
+        "description": "Fixed-width titles, names and numbers. Labels and text stay easy to read."
+      }
+    }
+  },
+  "foundTray": {
+    "title": "Files",
+    "clear": "Clear",
+    "clearLabel": "Clear the list of found files",
+    "hideSmall": "Hide small files",
+    "hideAgain": "Hide small files again",
+    "inTransfers": "In Transfers",
+    "view": "View",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "cancelSelect": "Cancel",
+    "copyLink": "Copy link",
+    "scanAgain": "Scan again",
+    "scanAgainLabel": "Forget this list and scan the page again",
+    "undo": "Undo"
+  },
+  "highlight": {
+    "notNow": "Not now",
+    "allNotes": "All release notes",
+    "footer": "You can turn these off in Settings → Updates",
+    "settingTitle": "Show new features after updates",
+    "settingSubtitle": "A short card after an update, when it has a headline feature."
+  },
+  "history": {
+    "title": "History",
+    "menuRow": "History",
+    "searchPlaceholder": "Search history",
+    "searchLabel": "Search history",
+    "clear": "Clear history",
+    "clearLabel": "Clear history",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "remove": "Remove",
+    "loadMore": "Loading more",
+    "retry": "Retry",
+    "suggestionsLabel": "Suggestions from history",
+    "bookmarkHint": "Bookmark",
+    "menuTitlePage": "This page",
+    "menuTitleBlank": "Browser",
+    "recent": {
+      "title": "Recent",
+      "label": "Recent pages",
+      "seeAll": "See all",
+      "seeAllLabel": "See all history"
+    },
+    "settings": {
+      "section": "History",
+      "private": "Private browsing",
+      "privateSubtitle": "Don't keep history or open tabs, and clear cookies and cached pages from sites you visit when you leave the browser. Site storage and third-party cookies can stay.",
+      "privateIndicator": "Private browsing is on",
+      "keepSiteChoices": "Keep pop-up and ad choices from private tabs",
+      "keepSiteChoicesSubtitle": "Off: sites you allow or block in a private tab go back to normal when you leave private browsing.",
+      "save": "Save history",
+      "saveSubtitle": "Keeps the pages you open on this phone.",
+      "suggest": "Suggest from history",
+      "suggestSubtitle": "Shows matching pages while you type an address.",
+      "clearOnClose": "Clear history when Maglev closes",
+      "clearOnCloseSubtitle": "Clears history when you close Maglev, and again when it next starts.",
+      "open": "History",
+      "clear": "Clear history"
+    },
+    "sheet": {
+      "rangeTitle": "Clear history",
+      "rangeSubtitle": "Removes pages you opened in the browser.",
+      "dataTitle": "Clear browsing data",
+      "dataSubtitle": "Cookies sign you out of sites. Clearing them also resets the checks Search passed with Cloudflare.",
+      "ranges": {
+        "hour": "Last hour",
+        "today": "Today",
+        "week": "Last 7 days",
+        "all": "All time"
+      },
+      "history": "History",
+      "cookies": "Cookies and site data",
+      "cache": "Cache",
+      "clear": "Clear",
+      "cancel": "Cancel",
+      "retry": "Retry",
+      "clearing": "Clearing"
+    }
+  },
+  "lists": {
+    "autoUpdate": "Update lists automatically",
+    "checkNow": "Check now",
+    "checking": "Checking",
+    "adList": {
+      "title": "Filter lists"
+    },
+    "sources": {
+      "title": "Search sources and trackers",
+      "builtIn": "Built in"
+    },
+    "values": {
+      "upToDate": "Up to date",
+      "updated": "Updated",
+      "failed": "Couldn't check. Try again."
+    },
+    "hints": {
+      "autoUpdateSubtitle": "Filter lists, search sources and trackers, once a day.",
+      "rejected": "The list didn't pass Maglev's checks, so it wasn't used.",
+      "blocked": "Your network settings block this download right now."
+    },
+    "providers": {
+      "turnedOff": "Turned off by Maglev"
+    },
+    "browser": {
+      "upToDate": "The block list is already up to date."
+    }
+  },
+  "longName": {
+    "more": "Show more",
+    "less": "Show less"
+  },
+  "networkAdvanced": {
+    "rowTitle": "Advanced",
+    "rowSubtitle": "Port, peer finding, proxy and block list.",
+    "pageTitle": "Advanced network",
+    "restartTitle": "Restart the downloader to apply these changes",
+    "restartAction": "Restart",
+    "restarting": "Restarting…",
+    "restarted": "The downloader restarted.",
+    "restartFailed": "Couldn't restart the downloader. Try again.",
+    "noFile": "No file chosen",
+    "unreadable": "Couldn't read the block list"
+  },
+  "notices": {
+    "common": {
+      "retryFailed": "Couldn't try again."
+    },
+    "inline": {
+      "notTorrentFile": "That isn't a .torrent file.",
+      "openFileFailed": "Couldn't open that file.",
+      "clipboardEmpty": "Your clipboard is empty.",
+      "startDownloadFailed": "Couldn't start this download.",
+      "folderPickerFailed": "Couldn't open the folder picker. Try again.",
+      "folderNotDirect": "Maglev can't save straight into that folder. Pick another one.",
+      "storageRefused": "Storage access was refused. Files are saved in app storage instead.",
+      "readFileFailed": "Couldn't read that file. Pick another one.",
+      "removeTorrentFailed": "Couldn't remove this torrent. Try again.",
+      "shareFailed": "Couldn't share. Try again.",
+      "resumeFailed": "Couldn't resume the torrent.",
+      "streamFailed": "Couldn't start the stream.",
+      "noPlayer": "No video player found. Install VLC or another player.",
+      "readInfoFailed": "Couldn't read torrent info.",
+      "apiKeyFailed": "Couldn't save the API key on this device. Try again."
+    },
+    "engine": {
+      "pauseAllFailed": "Couldn't pause all. Try again.",
+      "resumeAllFailed": "Couldn't resume all. Try again."
+    },
+    "browser": {
+      "popup": "Blocked a pop-up.",
+      "scheme": "Blocked a link that opens another app.",
+      "permission": "Blocked a request for your camera, mic or location.",
+      "drm": "This video is protected. Maglev can't save it.",
+      "blob": "This player streams in a way Maglev can't save.",
+      "linkCopied": "Link copied.",
+      "linkCopyFailed": "Couldn't copy the link.",
+      "addedToTransfers": "Added to Transfers.",
+      "listAddressAdded": "List address added.",
+      "dataCleared": "Browsing data cleared.",
+      "dataClearFailed": "Couldn't clear browsing data.",
+      "historyCleared": "History cleared.",
+      "historyClearFailed": "Couldn't clear history.",
+      "historyRemoved": "Removed from history.",
+      "historyRemoveFailed": "Couldn't remove that page.",
+      "historyRestoreFailed": "Couldn't bring it back.",
+      "listError": {
+        "BLOCKED": "Blocked by your network settings.",
+        "INVALID_STATE": "Blocking is busy. Try again in a moment.",
+        "OTHER": "Couldn't update the lists. Blocking still uses the copies on your phone."
+      }
+    },
+    "addDownload": {
+      "duplicate": "This link is already in Transfers.",
+      "alreadyDownloaded": "You already downloaded this."
+    },
+    "addTorrent": {
+      "addedWaiting": "Added. You can choose files once its details arrive.",
+      "addFailed": "Something went wrong. Try again."
+    },
+    "detail": {
+      "keepOneFile": "Keep at least one file.",
+      "finishedCantSkip": "Finished files can't be skipped. Use Remove to delete them.",
+      "priorityFailed": "Couldn't change the file priority.",
+      "lookingForPeers": "Looking for more peers.",
+      "peersFailed": "Couldn't ask for more peers.",
+      "magnetCopied": "Magnet link copied.",
+      "magnetCopyFailed": "Couldn't copy the magnet link.",
+      "magnetShareFailed": "Couldn't share the magnet link.",
+      "torrentSaveFailed": "Couldn't save the .torrent file.",
+      "limitFailed": "Couldn't change the speed limit.",
+      "moving": "Moving files.",
+      "checking": "Checking files.",
+      "openFolderFailed": "Couldn't open the folder.",
+      "stateFailed": "Couldn't change the torrent state.",
+      "resumedToStream": "Resumed to stream."
+    }
+  },
+  "onboarding": {
+    "welcome": {
+      "title": "Download almost any link",
+      "body": "Share it to Maglev, or paste it here. Torrents work too.",
+      "detail": "Search many sources at once, find videos in the browser, and follow feeds for new releases."
+    },
+    "notifications": {
+      "title": "Know when it is done",
+      "body": "Maglev tells you when a download finishes, and shows progress while it runs in the background."
+    },
+    "folder": {
+      "title": "Download folder",
+      "body": "Finished files are saved here. You can change it later in Settings."
+    },
+    "background": {
+      "title": "Keep running",
+      "body": "Android may stop downloads to save battery. Allow Maglev to keep running?"
+    },
+    "mobileData": {
+      "title": "Download on mobile data?",
+      "body": "Large downloads can use a lot of your data plan."
+    }
+  },
+  "pageMenu": {
+    "back": "Back",
+    "forward": "Forward",
+    "reload": "Reload",
+    "stop": "Stop",
+    "bookmark": "Bookmark",
+    "share": "Share",
+    "desktopSite": "Desktop site",
+    "siteSettings": "Site settings",
+    "browserSettings": "Browser settings",
+    "closeBrowser": "Close browser",
+    "adsBlocked": "Blocking on",
+    "adsAllowed": "Blocking off",
+    "reloadWithout": "Reload without blocking",
+    "reloadWithoutLine": "For when this page looks broken.",
+    "reloadWith": "Reload with blocking",
+    "reloadWithLine": "Blocking is off for this visit.",
+    "visitOff": "Blocking is off for this visit",
+    "visitOn": "Turn it back on"
+  },
+  "play": {
+    "label": "Play",
+    "needsResume": "Resume the download first.",
+    "storageFull": "Phone storage is full. Free up space to keep downloading.",
+    "noFile": "There's nothing to play in this torrent yet.",
+    "failed": "Couldn't start playing.",
+    "resumedToPlay": "Resumed so it can play."
+  },
+  "playlist": {
+    "title": "Choose videos",
+    "reading": "Reading the playlist…",
+    "readFailedTitle": "Couldn't read this playlist",
+    "tryAgain": "Try again",
+    "back": "Back",
+    "selectAll": "Select all",
+    "clear": "Clear",
+    "pickRange": "Pick a range",
+    "rangeTitle": "Pick a range",
+    "from": "From",
+    "to": "To",
+    "pickThese": "Pick these",
+    "rangeHelper": "Adds to what's already picked.",
+    "loadMore": "Load 100 more",
+    "loadingMore": "Loading…",
+    "qualityLabel": "Quality for all",
+    "qualities": {
+      "best": "Best",
+      "720p": "720p",
+      "480p": "480p",
+      "audio": "Audio only"
+    },
+    "unavailable": "Can't be downloaded",
+    "pickAtLeastOne": "Pick at least one video",
+    "starting": "Starting…",
+    "startFailed": "Couldn't start the list. Try again.",
+    "stopAdding": "Stop adding",
+    "stopping": "Stopping…",
+    "resultsTitle": "Results",
+    "done": "Done",
+    "gone": "This list isn't here any more.",
+    "results": {
+      "added": "Added",
+      "duplicate": "Already in Maglev",
+      "timeout": "Took too long",
+      "no_space": "Not added: storage full",
+      "stopped": "Not added: you stopped",
+      "listStopped": "The list stopped",
+      "waiting": "Waiting",
+      "reading": "Reading…",
+      "adding": "Adding…"
+    },
+    "showDetails": "Show details",
+    "dismiss": "Dismiss",
+    "openJob": "Open",
+    "jobWaiting": "Waiting to start…",
+    "jobReading": "Reading the video…",
+    "jobAdding": "Adding to Maglev",
+    "jobFailedTitle": "Couldn't add the video"
+  },
+  "quickShare": {
+    "setting": {
+      "title": "Add without asking",
+      "subtitle": "Shared magnets, torrent files and file links start at once. Web pages still show the card."
+    },
+    "gettingDetails": "Getting details…",
+    "magnetName": "Magnet link",
+    "torrentName": "Torrent file",
+    "adding": "Adding…",
+    "sizeUnknown": "Size unknown",
+    "savesTo": "Saves to",
+    "download": "Download",
+    "downloadAnyway": "Download anyway",
+    "openInMaglev": "Open in Maglev",
+    "freeUpSpace": "Free up space",
+    "findVideos": "Find videos on this page",
+    "close": "Close",
+    "webPage": "This is a web page, not a file",
+    "checking": "Checking the link…",
+    "serverBusy": "The server is busy",
+    "couldNotCheck": "Couldn't check this link",
+    "tryAgain": "Try again",
+    "noLink": "No link in what you shared",
+    "copyDetails": "Copy details",
+    "detailsCopied": "Copied. Paste it into your bug report.",
+    "alreadyIn": "Already in Maglev",
+    "added": "Added to Maglev",
+    "addedServiceLater": "Added to Maglev. It starts when you open the app.",
+    "couldNotAdd": "Couldn't add that. Try again.",
+    "engineFailed": "Maglev couldn't start. Open the app and try again.",
+    "video": {
+      "experimental": "Experimental",
+      "readingVideo": "Reading the video…",
+      "lookingForVideo": "Looking for a video on this page…",
+      "readingPlaylist": "Reading the playlist…",
+      "stillReading": "Still reading. Some sites take a while.",
+      "gettingReady": "Getting video support ready…",
+      "moreOptions": "More options",
+      "pickQuality": "Pick a quality",
+      "readThisVideo": "Read this video",
+      "pageLinkTitle": "A link to a video page",
+      "partOfPlaylist": "Part of a playlist",
+      "getPlaylist": "Get the playlist",
+      "chooseVideos": "Choose videos",
+      "openInBrowser": "Open in Maglev's browser",
+      "updateNow": "Update now",
+      "addingToMaglev": "Adding to Maglev",
+      "slowTitle": "This site is taking too long",
+      "slowBody": "Maglev keeps trying for a little longer. You can also open it in Maglev's browser.",
+      "playlistTitle": "This link is a playlist",
+      "playlistBody": "Choose which videos to download.",
+      "tooLongBody": "Try again, or open it in Maglev's browser.",
+      "noSpaceTitle": "Not enough space for this video",
+      "alreadyBody": "It's in Transfers.",
+      "errorTitles": {
+        "SITE_NOT_SUPPORTED": "No video Maglev can read here",
+        "SITE_STREAM_ONLY": "Save this one from Maglev's browser",
+        "SITE_NO_FORMAT": "Maglev can't save this video",
+        "SITE_PROTECTED": "This video is locked",
+        "SITE_UNAVAILABLE": "This video isn't available",
+        "SITE_NEEDS_LOGIN": "Needs your account",
+        "SITE_SIGN_IN_REFUSED": "Your account can't watch this",
+        "SITE_BLOCKED_WITH_SIGN_IN": "YouTube blocked it",
+        "SITE_RATE_LIMITED": "Too many videos for now",
+        "SIGN_IN_PRIVATE": "Private browsing is on",
+        "SIGN_IN_BROWSER_UNSUPPORTED": "Can't use Maglev's browser",
+        "SIGN_IN_MISSING": "Needs your account",
+        "SIGN_IN_MISSING_FILE": "Not in your cookies file",
+        "SIGN_IN_FILE_UNREADABLE": "Import your cookies file again",
+        "SIGN_IN_UNAVAILABLE": "Couldn't use your account",
+        "SITE_NO_VIDEO": "No video in this post",
+        "SITE_SNAPCHAT_DOWN": "Try Snapchat again later",
+        "SITE_SNAPCHAT_STORY": "Maglev can't save this from Snapchat",
+        "STREAM_LIVE": "This is a live stream",
+        "SITE_UPCOMING": "This video hasn't started yet",
+        "NETWORK": "You're offline",
+        "VIDEO_SITES_OUTDATED": "Video support needs an update",
+        "PLAYLIST_EMPTY": "Nothing to download in this playlist",
+        "LAN_ADDRESS": "This address is on your own network",
+        "SITE_FAILED": "Couldn't read this video"
+      }
+    }
+  },
+  "relink": {
+    "rowTitle": "Link",
+    "change": "Change",
+    "copy": "Copy",
+    "slowHint": "Slow? Try another link.",
+    "sheetTitle": "Change link",
+    "pausedWhile": "Paused while you change the link",
+    "currentLink": "Current link",
+    "copyLink": "Copy link",
+    "newLink": "New link",
+    "checking": "Checking the link…",
+    "use": "Use this link",
+    "openSettings": "Open settings",
+    "fromPage": "Find it on the page",
+    "fieldLabel": "Paste a new link to the same file",
+    "pasteLabel": "Paste",
+    "notALink": "That isn't a link.",
+    "clipboardEmpty": "Your clipboard is empty.",
+    "useForThis": "Use this link for this download",
+    "heldWifi": "Waits until Wi-Fi only allows downloads.",
+    "heldVpn": "Waits until VPN only allows downloads.",
+    "updated": "Link updated.",
+    "keepOld": "Keep the old link",
+    "startOver": "Start over with this link",
+    "choiceBody": "Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.",
+    "differentFile": "That link is a different file.",
+    "failed": "Couldn't use that link.",
+    "blocked": "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings."
+  },
+  "saveTo": {
+    "title": "Save to",
+    "defaultFolder": "Default folder",
+    "subfolder": "Subfolder",
+    "namePlaceholder": "Folder name",
+    "onlyThis": "Only for this download.",
+    "nameNeeded": "Type a folder name to continue."
+  },
+  "search": {
+    "turnOnMore": "Turn on more sources"
+  },
+  "signIn": {
+    "needsTitle": "This video needs your account",
+    "needsTitleShort": "Needs your account",
+    "signInToCaption": "Opens Maglev's browser. Come back here when you're done.",
+    "tryWithAccount": "Try again with my account",
+    "anotherAccount": "Sign in with another account",
+    "otherWays": "Use a cookies file",
+    "otherWaysCaption": "For sites that won't sign in here",
+    "yes": "Yes",
+    "no": "No",
+    "ytRisk": "Using your account for lots of downloads can get it limited or banned by YouTube.",
+    "optionsRow": "Your account",
+    "optionsDontUse": "Don't use",
+    "optionsUse": "Use my account",
+    "checkingAgain": "Checking the video again…",
+    "tabBar": "Signed in? Back to the video",
+    "tabNotPrivate": "This tab isn't private, so you stay signed in. Your private tabs stay private.",
+    "privateSignInTitle": "Private browsing is on",
+    "privateSignInBody": "On this phone, signing in only lasts until you leave the browser.",
+    "openSettings": "Open settings",
+    "close": "Close",
+    "tryAgain": "Try again",
+    "openCookiesFile": "Open cookies file",
+    "queueTryWithAccount": "Try these with my account",
+    "queueListStopped": "The list stopped",
+    "queueRetryFailed": "Couldn't run these again.",
+    "queueStopAccount": "Stop using my account",
+    "listStoppedReasons": {
+      "SITE_RATE_LIMITED": "YouTube is limiting your account for up to an hour.",
+      "SIGN_IN_PRIVATE": "Private browsing is on.",
+      "SIGN_IN_FILE_UNREADABLE": "Import your cookies file again.",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglev's browser can't share its sign-in on this phone."
+    },
+    "settingsRow": "Sites that use your account",
+    "settingsRowNone": "None yet",
+    "pageIntro": "When a video needs it, Maglev uses your account for that site only. It gives the downloader a copy of that site's sign-in for one download, then deletes the copy.",
+    "status": {
+      "signedIn": "Signed in",
+      "notSignedIn": "Not signed in",
+      "signedInHere": "Signed in here",
+      "notSignedInYet": "Not signed in yet",
+      "file": "Uses your cookies file",
+      "private": "Turn off private browsing to use it"
+    },
+    "addSite": "Add a site",
+    "siteField": "Site",
+    "add": "Add",
+    "siteBad": "That isn't a site Maglev can use your account on. Try something like youtube.com.",
+    "stopUsing": "Stop using my account",
+    "removeKeep": "Stop, stay signed in",
+    "removeSignOut": "Stop and sign out",
+    "cancel": "Cancel",
+    "removeSignOutCaptionGoogle": "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.",
+    "otherIntro": "If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file.",
+    "otherStep1": "On a computer, sign in to the site in Chrome or Firefox.",
+    "otherStep2": "Use a browser add-on that saves a \"cookies.txt\" file.",
+    "otherStep3": "Send the file to your phone and tap Import here.",
+    "importRow": "Import a cookies file",
+    "importCaption": "Maglev keeps it encrypted on this phone and never backs it up.",
+    "fileRow": "Cookies file",
+    "fileUnreadable": "Import your cookies file again",
+    "importErrors": {
+      "COOKIES_FILE_UNREADABLE": "Maglev couldn't open that file.",
+      "COOKIES_FILE_TOO_BIG": "That file is too big for a cookies file.",
+      "COOKIES_FILE_JSON": "This is a JSON cookies file. Export it as cookies.txt (Netscape format) instead.",
+      "COOKIES_FILE_NOT_NETSCAPE": "This isn't a cookies.txt file. Export it in Netscape format.",
+      "COOKIES_FILE_EMPTY": "That file has no cookies Maglev can use. They may have run out.",
+      "SAVE_FAILED": "Maglev couldn't save it just now. Try again."
+    },
+    "replace": "Replace",
+    "removeFile": "Remove",
+    "ytRotation": "For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.",
+    "privateOffTitle": "Turn off private browsing?",
+    "privateOffBody": "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account.",
+    "privateOffYes": "Turn off and sign out",
+    "privateOffNo": "Keep it on",
+    "titles": {
+      "SITE_NEEDS_LOGIN": "This video needs your account",
+      "SITE_SIGN_IN_REFUSED": "Your account can't watch this",
+      "SITE_BLOCKED_WITH_SIGN_IN": "YouTube blocked it",
+      "SITE_RATE_LIMITED": "Too many videos for now",
+      "SIGN_IN_PRIVATE": "Private browsing is on",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Can't use Maglev's browser",
+      "SIGN_IN_MISSING": "This video needs your account",
+      "SIGN_IN_FILE_UNREADABLE": "Import your cookies file again",
+      "SIGN_IN_UNAVAILABLE": "Couldn't use your account"
+    },
+    "notInCookiesFile": "Not in your cookies file"
+  },
+  "siteSheet": {
+    "title": "Site settings",
+    "secure": "Secure connection",
+    "notSecure": "Not secure",
+    "adsSection": "Ads and trackers",
+    "adsToggle": "Blocking on this site",
+    "adsOff": "Off. Ads and trackers load here.",
+    "popupsSection": "Pop-ups and redirects",
+    "ask": "Ask",
+    "allow": "Allow",
+    "block": "Block",
+    "askHint": "A card asks before a pop-up opens.",
+    "allowHint": "Pop-ups from this site open in a new tab.",
+    "blockHint": "Pop-ups from this site never open.",
+    "clear": "Clear data for this site",
+    "padlockLabel": "Site settings"
+  },
+  "snapchat": {
+    "downTitle": "Try Snapchat again later",
+    "down": "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.",
+    "storyTitle": "Maglev can't save this from Snapchat",
+    "story": "Snapchat stories and profiles can't be saved."
+  },
+  "sortByType": {
+    "toggle": {
+      "title": "Sort by type",
+      "subtitle": "New downloads go into a folder for their type, like Videos or Music."
+    },
+    "section": {
+      "title": "Type folders",
+      "caption": "Only new downloads are sorted. Files you already have stay where they are. A folder you pick for one download is used as it is.",
+      "captionOff": "Turn on Sort by type to rename these."
+    },
+    "subtitles": {
+      "videos": "Films, episodes, clips and subtitles",
+      "music": "Songs, albums, audio-only downloads",
+      "documents": "PDFs, books, text and office files",
+      "archives": "Zip, RAR, 7z and disc images",
+      "apps": "APK files",
+      "images": "Photos and pictures",
+      "other": "Anything else"
+    },
+    "examples": {
+      "videos": "Goes here: mp4, mkv, avi, mov and more.",
+      "music": "Goes here: mp3, flac, m4a, opus and more.",
+      "documents": "Goes here: pdf, epub, docx, txt and more.",
+      "archives": "Goes here: zip, rar, 7z, iso and more.",
+      "apps": "Goes here: apk, xapk, apks, aab and more.",
+      "images": "Goes here: jpg, png, webp, heic and more.",
+      "other": "Goes here: bin, cue and anything else."
+    },
+    "unwritableBanner": {
+      "action": "Rename"
+    },
+    "renameSheet": {
+      "label": "Folder name",
+      "help": "Files already in the old folder stay there.",
+      "rename": "Rename",
+      "cancel": "Cancel",
+      "emptyError": "Enter a folder name."
+    },
+    "preview": {
+      "sortedByType": "Sorted by type",
+      "pickedAsIs": "A folder you pick is used as it is.",
+      "sortedCopiedWhenDone": "Sorted by type. Copied here when the download finishes.",
+      "pickedWhenItStarts": "Folder: picked when it starts"
+    }
+  },
+  "star": {
+    "title": "Enjoying Maglev?",
+    "body": "A star on GitHub helps other people find it.",
+    "star": "Star on GitHub",
+    "notNow": "Not now",
+    "never": "Don't ask again"
+  },
+  "storage": {
+    "pausedTitle": "Paused: phone storage is almost full",
+    "freeUp": "Free up space",
+    "screenTitle": "Free up space",
+    "freeLabel": "Free now",
+    "reserveLabel": "Kept free for your phone",
+    "unknown": "—",
+    "listTitle": "Finished downloads, largest first",
+    "emptyTitle": "Nothing finished to remove",
+    "emptyBody": "Finished torrents and downloads show up here, largest first.",
+    "removeAction": "Remove and delete files",
+    "confirmTitle": "Delete files from your phone?",
+    "removeFailed": "Couldn't remove everything. Try again.",
+    "selectNone": "Select none",
+    "selectAll": "Select all"
+  },
+  "streamSheet": {
+    "title": "Video stream",
+    "reading": "Reading the stream",
+    "quality": "Quality",
+    "audio": "Audio",
+    "name": "Name"
+  },
+  "subtitleSettings": {
+    "languages": {
+      "title": "Languages",
+      "caption": "Maglev looks for the first language on the list, then the next. Leave it empty to follow your phone.",
+      "yours": "Your languages",
+      "all": "All languages",
+      "search": "Search languages",
+      "followsPhone": "Follows your phone until you pick a language."
+    },
+    "hearing": {
+      "title": "Hearing impaired",
+      "caption": "Subtitles that also describe sounds. Show both lists them next to the others."
+    },
+    "sources": {
+      "title": "Subtitle sources",
+      "pageTitle": "Subtitle sources",
+      "caption": "Maglev asks the sources you turn on when you tap Find subtitles.",
+      "empty": "No sources yet",
+      "emptyBody": "Sources arrive with app and list updates.",
+      "off": "Off",
+      "nothingOn": "Nothing is on. Turn on a source below.",
+      "footer": "Maglev doesn't host any subtitles. Sources are third-party websites.",
+      "matchesBy": "Finds subtitles",
+      "spokenLanguages": "Languages",
+      "website": "Website"
+    },
+    "account": {
+      "title": "OpenSubtitles account",
+      "subtitle": "Sign in to raise your daily limit"
+    },
+    "opensubtitles": {
+      "addTitle": "Add OpenSubtitles",
+      "addSubtitle": "Needs a free API key",
+      "title": "OpenSubtitles",
+      "pageTitle": "OpenSubtitles",
+      "enableTitle": "Use OpenSubtitles",
+      "enableSubtitle": "Searches by file fingerprint and title",
+      "enableNeedKey": "Add an API key below first",
+      "keySection": "API key",
+      "keyHelp": "Create a free key under API Consumers on opensubtitles.com. Kept in secure storage.",
+      "testAndSave": "Test & save key",
+      "recheck": "Re-check",
+      "removeKey": "Remove key",
+      "testing": "Testing",
+      "accountSection": "Account",
+      "modeKeyOnly": "Key only · 5/day",
+      "modeAccount": "Free account · 20/day",
+      "anonNote": "Without signing in, OpenSubtitles allows 5 downloads every 24 hours per IP.",
+      "passwordNote": "Exchanged once for a 24-hour token. Your password is never saved.",
+      "signIn": "Sign in",
+      "signingIn": "Signing in",
+      "signOut": "Sign out",
+      "quotaSection": "Today's allowance",
+      "useForAutoTitle": "Use for automatic subtitles",
+      "useForAutoSubtitle": "Downloads exact matches up to your daily limit.",
+      "privacyCaption": "Searching sends file names and a 64 KB fingerprint of finished videos to OpenSubtitles. Typed names never send a fingerprint.",
+      "banners": {
+        "rejectedTitle": "OpenSubtitles didn't accept this key",
+        "rejectedBody": "Paste it again or make a new consumer key on opensubtitles.com.",
+        "badCredentialsTitle": "Couldn't sign in",
+        "badCredentialsBody": "Check your OpenSubtitles username and password and try again.",
+        "exhaustedTitle": "You've used today's OpenSubtitles downloads",
+        "offlineTitle": "Couldn't reach OpenSubtitles",
+        "offlineBody": "Check your connection, then test again.",
+        "tokenExpiredTitle": "OpenSubtitles sign-in expired",
+        "tokenExpiredBody": "Sign in again to use your 20 daily downloads.",
+        "saveFailedTitle": "Couldn't save the key on this phone",
+        "saveFailedBody": "Try again."
+      },
+      "sheet": {
+        "rejectedTitle": "OpenSubtitles didn't accept this key",
+        "openSettings": "Open settings"
+      }
+    }
+  },
+  "tabs": {
+    "label": "Tabs",
+    "hint": "Choose which tabs show and their order. Applies as soon as you change it.",
+    "reorderHint": "Hold a tab and drag to reorder.",
+    "alwaysShown": "Always shown",
+    "assistantNote": "Turn the Assistant on in Settings to add its tab here.",
+    "names": {
+      "index": "Transfers",
+      "search": "Search",
+      "feeds": "Feeds",
+      "assistant": "Assistant",
+      "browse": "Browser",
+      "settings": "Settings"
+    }
+  },
+  "textSize": {
+    "menuRow": "Text size",
+    "title": "Text size",
+    "settingsLabel": "Text size",
+    "smaller": "Smaller text",
+    "larger": "Larger text",
+    "reset": "Reset"
+  },
+  "timeRows": {
+    "started": "Started",
+    "finished": "Finished"
+  },
+  "update": {
+    "versionBadge": "Update available",
+    "check": {
+      "title": "Check for updates",
+      "checking": "Checking…",
+      "upToDate": "You're up to date",
+      "failed": "Couldn't check. Try again.",
+      "unverified": "Couldn't verify the update information",
+      "noKey": "This build can't check for updates"
+    },
+    "unsigned": {
+      "title": "Check for updates another way",
+      "subtitle": "Use this only if the usual check fails. Maglev will ask first.",
+      "dialogTitle": "Check without the signature?",
+      "dialogBody": "Maglev normally offers only releases whose update information is signed. This check reads GitHub's release list instead. Maglev and Android still check that the file is ours and newer before it installs. It won't install on its own, and nothing it finds is remembered.",
+      "confirm": "Check GitHub",
+      "cancel": "Cancel"
+    },
+    "updatesRow": {
+      "title": "Updates",
+      "autoCheck": "Check automatically",
+      "autoCheckHint": "Once a day, Maglev asks GitHub for the latest version."
+    },
+    "modes": {
+      "ask": {
+        "title": "Tell me",
+        "description": "Get a notification when a new version is out."
+      },
+      "download": {
+        "title": "Download on Wi-Fi, then ask",
+        "description": "The file downloads on Wi-Fi. You choose when to install."
+      },
+      "auto": {
+        "title": "Install automatically",
+        "description": "Downloads on Wi-Fi, then installs when nothing is transferring."
+      }
+    },
+    "card": {
+      "whatsNew": "What's new",
+      "noNotes": "No release notes.",
+      "download": "Download",
+      "unsigned": "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
+      "later": "Later",
+      "openNetwork": "Open network settings",
+      "skip": "Skip this version",
+      "checkAgain": "Check again",
+      "stillNewest": "This is still the newest version.",
+      "checkAgainFailed": "Couldn't check. Try again later.",
+      "install": "Install",
+      "retry": "Try again",
+      "allowInstalls": "Allow installs",
+      "downloading": "Downloading",
+      "waitingForWifi": "Waiting for Wi-Fi",
+      "waitingForWifiRule": "Waiting for Wi-Fi. Wi-Fi only is on in Settings → Network.",
+      "installing": "Installing",
+      "confirm": "Confirm on the screen Android shows."
+    },
+    "blockedBy": {
+      "wifi": "Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.",
+      "vpn": "VPN only is on, so this waits for a VPN. Turn on your VPN, or change it in Settings → Network."
+    },
+    "refusals": {
+      "missing file": "The download was damaged.",
+      "size mismatch": "The download was damaged.",
+      "sha256 mismatch": "The download was damaged.",
+      "unreadable package": "The download was damaged.",
+      "installed app unreadable": "Maglev couldn't read the installed app.",
+      "installed signer unreadable": "Maglev couldn't read the installed app.",
+      "not a release copy": "This copy of Maglev can't update itself. Install the release from GitHub.",
+      "wrong package": "It isn't a Maglev update.",
+      "different signer": "It wasn't signed by Maglev.",
+      "signer unreadable": "It wasn't signed by Maglev.",
+      "versionCode not the manifest's": "It doesn't match the release that was announced.",
+      "versionCode not the tag's": "It doesn't match the release that was announced.",
+      "pulled": "This release was withdrawn.",
+      "not newer": "It isn't newer than this version.",
+      "needs a newer Android": "It needs a newer version of Android.",
+      "no code for this phone's ABI": "It isn't built for this phone.",
+      "too large": "It's too large.",
+      "unexpected address": "It came from an unexpected address."
+    },
+    "notices": {
+      "invalid": "This update didn't pass Maglev's checks, so it wasn't installed.",
+      "needsPermission": "To install updates, allow Maglev to install apps.",
+      "restartWarning": "Maglev restarts to finish. Downloads pick up where they left off.",
+      "downloadFailed": "Couldn't download the update. Try again.",
+      "blocked": "Can't download right now. Check your connection, then try again.",
+      "storageFull": "There isn't enough space for the update.",
+      "installFailed": "Android didn't install the update. Try again.",
+      "cantInstallHere": "This update can't install on this phone.",
+      "notOffered": "This update is no longer offered. Checking again.",
+      "androidBlocked": "Android blocked the update. Tap to try again.",
+      "checkFirst": "Couldn't check the update again. Try again later.",
+      "installDidntFinish": "The install didn't finish. Tap Install to try again."
+    },
+    "hints": {
+      "firstUpdate": "Android asks you to confirm the first update. After that, updates can install on their own."
+    },
+    "foreign": {
+      "body": "This copy of Maglev was built by someone else, so it can't update itself. Install the version from GitHub once, and updates work from then on.",
+      "button": "Open GitHub",
+      "devBuild": "This is a debug build, so it doesn't update itself."
+    },
+    "report": {
+      "title": "Report a bug",
+      "subtitle": "Opens GitHub"
+    }
+  },
+  "watch": {
+    "title": "Watches",
+    "rowTitle": "Watches",
+    "intro": "Maglev checks for new copies of a title in the background and tells you when one shows up.",
+    "empty": "You are not watching anything yet. Search for a title and tap Watch.",
+    "watchButton": "Watch",
+    "watchHint": "Watch this search",
+    "watchingBody": "You will get a notification when a new copy shows up. Change it in Settings, Watches.",
+    "capNotice": "You can watch up to 20 titles. Delete one first.",
+    "alreadyNotice": "You are already watching that.",
+    "mobileData": "Use mobile data",
+    "mobileDataHint": "Off means Wi-Fi only.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "paused": "Paused",
+    "delete": "Delete",
+    "deleteTitle": "Delete this watch?",
+    "deleteBody": "You will stop getting notifications for it.",
+    "noneNew": "Nothing new yet",
+    "every": "Check every",
+    "backgroundNote": "Android decides the exact time, so a check can come later than you chose. It does not run after you force-stop Maglev, until you open it again.",
+    "riskyRow": "Download from risky sources",
+    "riskyHint": "Off: a new copy only on a source known for fakes or malware opens Search, where you see the warning.",
+    "riskyHintNoWarnings": "Turn on \"Warn about risky sources\" in Settings, Search sources first."
+  }
+}

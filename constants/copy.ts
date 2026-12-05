@@ -1,4 +1,5 @@
 import { sizeLabel } from './format.ts';
+import { defineCopy } from '../utils/i18n/defineCopy.ts';
 
 /**
  * One voice for notices, banners and empty states. Every string a notice, banner or empty state
@@ -55,7 +56,7 @@ const toName = (s: string | number) => String(s);
 // ---------------------------------------------------------------------------------------------
 // Notices
 // ---------------------------------------------------------------------------------------------
-export const notices = {
+export const notices = defineCopy('notices', {
   /** Used by more than one screen. */
   common: {
     retryFailed: "Couldn't try again.",
@@ -160,12 +161,12 @@ export const notices = {
     stateFailed: "Couldn't change the torrent state.",
     resumedToStream: 'Resumed to stream.',
   },
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // Banners (inline notices with a title, an optional body and at most one action)
 // ---------------------------------------------------------------------------------------------
-export const banners = {
+export const banners = defineCopy('banners', {
   settings: {
     notificationsOff: { title: 'Notifications are off', body: 'Downloads may stop in the background.' },
     batteryRestricted: { title: 'Android may stop downloads to save battery' },
@@ -210,16 +211,17 @@ export const banners = {
   sources: {
     unsafe: { title: 'Unsafe source' },
   },
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // Empty states: a title (what is empty) and a body (how to fill it)
 // ---------------------------------------------------------------------------------------------
 /** Prompt shown when switched-off sources could have answered. */
-export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
+const searchCopy = defineCopy('search', { turnOnMore: 'Turn on more sources' });
+export const SEARCH_TURN_ON_MORE = searchCopy.turnOnMore;
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
-export const empty = {
+export const empty = defineCopy('empty', {
   transfers: {
     none: { title: 'Nothing downloading', body: 'Paste a link to a video, file, magnet or torrent, or find something.' },
     /** Under the finder tiles: the Share route, which the screen's buttons don't cover. */
@@ -294,13 +296,13 @@ export const empty = {
     title: 'The downloader stopped',
     noReason: "It couldn't be started again.",
   },
-} as const;
+} as const);
 
 /**
  * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
  * Short labels and button names, not sentences.
  */
-export const addTorrentFilterCopy = {
+export const addTorrentFilterCopy = defineCopy('addTorrentFilter', {
   placeholder: 'Filter files',
   clear: 'Clear file filter',
   label: 'Filter files by name',
@@ -313,10 +315,10 @@ export const addTorrentFilterCopy = {
   deselectAll: 'Deselect all files',
   /** Files tab: starts selecting with every matching file ticked, so First, Normal, Skip or Remove act on them. */
   selectThese: 'Select these',
-} as const;
+} as const);
 
 /** The selection card on Add torrent: how many files are ticked and whether they fit on the phone. */
-export const addTorrentSpaceCopy = {
+export const addTorrentSpaceCopy = defineCopy('addTorrentSpace', {
   selected: (n: number, of: number) => `${n} of ${of} selected`,
   fits: (leaves: string, afterOthers: boolean) => `Fits. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
   tight: (leaves: string, afterOthers: boolean) => `Tight fit. Leaves ${leaves} free${afterOthers ? ' after your other downloads finish' : ''}.`,
@@ -333,11 +335,11 @@ export const addTorrentSpaceCopy = {
   stagingNote: 'Files wait in Maglev storage before they move, so room there counts twice.',
   barLabel: (picked: string, room: string, over: boolean) =>
     `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
-} as const;
+} as const);
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
 /** The full-screen address surface while the address bar is being edited. */
-export const addressCopy = {
+export const addressCopy = defineCopy('address', {
   back: 'Back',
   clear: 'Clear',
   thisPage: 'This page',
@@ -354,9 +356,9 @@ export const addressCopy = {
   copiedMagnet: 'Magnet link you copied',
   copiedText: 'Search for text you copied',
   fill: (title: string) => `Put ${title} in the address bar`,
-} as const;
+} as const);
 
-export const historyCopy = {
+export const historyCopy = defineCopy('history', {
   title: 'History',
   menuRow: 'History',
   searchPlaceholder: 'Search history',
@@ -408,10 +410,10 @@ export const historyCopy = {
     retry: 'Retry',
     clearing: 'Clearing',
   },
-} as const;
+} as const);
 
 /** Labels for browser tabs, the link menu and pop-ups. */
-export const browserTabs = {
+export const browserTabs = defineCopy('browserTabs', {
   tabButtonLabel: (count: number | string) => `Tabs, ${count} open`,
   /** Shown in the tab button above 99. */
   tabButtonMany: ':D',
@@ -470,10 +472,10 @@ export const browserTabs = {
     darkPages: 'Dark pages',
     darkPagesSubtitle: 'Darken pages that only have a light look, when Maglev is dark.',
   },
-} as const;
+} as const);
 
 /** Labels on the browser's found-files list. Short field names, not notices. */
-export const foundTray = {
+export const foundTray = defineCopy('foundTray', {
   title: 'Files',
   count: (n: string | number) => `${n} found on this page`,
   clear: 'Clear',
@@ -502,31 +504,31 @@ export const foundTray = {
   undo: 'Undo',
   removed: (name: string | number) => `Removed ${name}.`,
   cleared: (n: string | number) => `Cleared ${n} files.`,
-} as const;
+} as const);
 
 /** Labels for the one-download folder choice in the browser's download sheet. Short field names. */
-export const saveTo = {
+export const saveTo = defineCopy('saveTo', {
   title: 'Save to',
   defaultFolder: 'Default folder',
   subfolder: 'Subfolder',
   namePlaceholder: 'Folder name',
   onlyThis: 'Only for this download.',
   nameNeeded: 'Type a folder name to continue.',
-} as const;
+} as const);
 
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */
-export const streamSheet = {
+export const streamSheet = defineCopy('streamSheet', {
   title: 'Video stream',
   reading: 'Reading the stream',
   quality: 'Quality',
   audio: 'Audio',
   name: 'Name',
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // Onboarding: what each step says. Plain, concrete, no hype.
 // ---------------------------------------------------------------------------------------------
-export const onboarding = {
+export const onboarding = defineCopy('onboarding', {
   welcome: {
     title: 'Download almost any link',
     body: 'Share it to Maglev, or paste it here. Torrents work too.',
@@ -548,9 +550,9 @@ export const onboarding = {
     title: 'Download on mobile data?',
     body: 'Large downloads can use a lot of your data plan.',
   },
-};
+});
 /** The + button's menu (components/add/AddMenuSheet.tsx). */
-export const addMenu = {
+export const addMenu = defineCopy('addMenu', {
   title: 'Add',
   magnet: 'Magnet link',
   copyFirst: 'Copy a link first',
@@ -558,7 +560,7 @@ export const addMenu = {
   fileHint: 'Pick one from your phone',
   searchHint: 'Look in your sources',
   browseHint: 'Find a file or video on a web page',
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // Mobile data note on the add screens (one quiet line; the size is formatted at run time)
@@ -578,7 +580,7 @@ export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes:
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a
  * banner body: at most 16 words, ends with a period. The sample is a made-up file shown in each style.
  */
-export const fontStyleCopy = {
+export const fontStyleCopy = defineCopy('fontStyle', {
   label: 'Font',
   hint: 'Applies as soon as you pick it.',
   sampleName: 'Big Buck Bunny 1080p',
@@ -588,10 +590,10 @@ export const fontStyleCopy = {
     { value: 'retro', title: 'Retro', description: 'Pixel titles and fixed-width numbers, like an old terminal.' },
     { value: 'mono', title: 'Mono', description: 'Fixed-width titles, names and numbers. Labels and text stay easy to read.' },
   ],
-} as const;
+} as const);
 
 /** Settings > Interface > Tabs. */
-export const tabsCopy = {
+export const tabsCopy = defineCopy('tabs', {
   label: 'Tabs',
   hint: 'Choose which tabs show and their order. Applies as soon as you change it.',
   reorderHint: 'Hold a tab and drag to reorder.',
@@ -605,18 +607,18 @@ export const tabsCopy = {
     browse: 'Browser',
     settings: 'Settings',
   },
-} as const;
+} as const);
 
 /** Settings > Appearance > App icon. The hint is linted like a banner body: at most 16 words, ends with a period. */
-export const appIconCopy = {
+export const appIconCopy = defineCopy('appIcon', {
   label: 'App icon',
   hint: 'Changes when you leave Maglev. Your home screen may take a moment to update.',
   /** "Teal app icon, selected" */
   a11y: (name: string, selected: boolean) => `${name} app icon${selected ? ', selected' : ''}`,
-} as const;
+} as const);
 
 /** The screen shown when a screen crashes, and the crash log row in Settings > About. */
-export const errorScreenCopy = {
+export const errorScreenCopy = defineCopy('errorScreen', {
   title: 'Something went wrong',
   body: 'Maglev hit a problem on this screen. Reload to try again.',
   reload: 'Reload',
@@ -628,12 +630,12 @@ export const errorScreenCopy = {
     subtitle: 'Saved on this phone only. Nothing is sent.',
     clear: 'Clear crash log',
   },
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // play (0.19: Play while downloading)
 // ---------------------------------------------------------------------------------------------
-export const playCopy = {
+export const playCopy = defineCopy('play', {
   label: 'Play',
   a11y: (name: string) => `Play ${name}`,
   needsResume: 'Resume the download first.',
@@ -641,12 +643,12 @@ export const playCopy = {
   noFile: "There's nothing to play in this torrent yet.",
   failed: "Couldn't start playing.",
   resumedToPlay: 'Resumed so it can play.',
-} as const;
+} as const);
 
 // ---------------------------------------------------------------------------------------------
 // storage (0.19: low-storage protection and the Free up space screen)
 // ---------------------------------------------------------------------------------------------
-export const storageCopy = {
+export const storageCopy = defineCopy('storage', {
   /** Same words as the notification: StorageGuard.PAUSED_TITLE / PAUSED_TEXT. */
   pausedTitle: 'Paused: phone storage is almost full',
   freeUp: 'Free up space',
@@ -666,9 +668,9 @@ export const storageCopy = {
   removeFailed: "Couldn't remove everything. Try again.",
   selectNone: 'Select none',
   selectAll: 'Select all',
-} as const;
+} as const);
 
-export const sortByTypeCopy = {
+export const sortByTypeCopy = defineCopy('sortByType', {
   toggle: {
     title: 'Sort by type',
     subtitle: 'New downloads go into a folder for their type, like Videos or Music.',
@@ -729,10 +731,10 @@ export const sortByTypeCopy = {
     title: (rootName: string) => `Saved to the ${rootName} folder`,
     body: (folderName: string) => `Maglev couldn't write to ${folderName}, so it saved here.`,
   },
-} as const;
+} as const);
 
 // ---- backup (Settings > Backup and restore) ----
-export const backupCopy = {
+export const backupCopy = defineCopy('backup', {
   title: 'Backup and restore',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
@@ -776,7 +778,7 @@ export const backupCopy = {
   startAll: 'Start all',
   started: (n: number) => `Started ${n}`,
   done: 'Done',
-} as const;
+} as const);
 
 // region snapchat
 /**
@@ -784,17 +786,17 @@ export const backupCopy = {
  * updates itself, so the message says to come back later rather than to try again or open the browser. Kotlin's
  * `VideoSites` and `QuickShareText` hold the same words; scripts/test-video-sites.js keeps them equal.
  */
-export const snapchatCopy = {
+export const snapchatCopy = defineCopy('snapchat', {
   downTitle: 'Try Snapchat again later',
   down: "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.",
   storyTitle: "Maglev can't save this from Snapchat",
   story: "Snapchat stories and profiles can't be saved.",
-} as const;
+} as const);
 // endregion snapchat
 
 // region quick share
 /** The card that floats over the app you shared from. Mirrored in share/QuickShareText.kt; scripts/test-quick-share.js keeps them equal. */
-export const quickShareCopy = {
+export const quickShareCopy = defineCopy('quickShare', {
   setting: {
     title: 'Add without asking',
     subtitle: 'Shared magnets, torrent files and file links start at once. Web pages still show the card.',
@@ -894,12 +896,12 @@ export const quickShareCopy = {
       SITE_FAILED: "Couldn't read this video",
     },
   },
-} as const;
+} as const);
 // endregion quick share
 
 // region watch
 /** Watch for a title. Screens: Settings > Watches, the Watch button on Search. */
-export const watchCopy = {
+export const watchCopy = defineCopy('watch', {
   title: 'Watches',
   rowTitle: 'Watches',
   rowValue: (n: number) => (n === 0 ? 'None' : n === 1 ? '1 title' : `${n} titles`),
@@ -928,12 +930,12 @@ export const watchCopy = {
   riskyHintNoWarnings: 'Turn on "Warn about risky sources" in Settings, Search sources first.',
   /** The Add screen banner for a copy a watch found only on risky sources. Same words as the Search row. */
   riskyBanner: (names: string) => `Risky source: ${names}`,
-} as const;
+} as const);
 // endregion watch
 
 // region updates
 /** In-app updates and Report a bug. Screens: Settings > About. */
-export const updateCopy = {
+export const updateCopy = defineCopy('update', {
   versionBadge: 'Update available',
   check: {
     title: 'Check for updates',
@@ -1050,11 +1052,11 @@ export const updateCopy = {
     title: 'Report a bug',
     subtitle: 'Opens GitHub',
   },
-} as const;
+} as const);
 // endregion updates
 
 // region self-updating lists
-export const listsCopy = {
+export const listsCopy = defineCopy('lists', {
   autoUpdate: 'Update lists automatically',
   checkNow: 'Check now',
   checking: 'Checking',
@@ -1087,11 +1089,11 @@ export const listsCopy = {
   browser: {
     upToDate: 'The block list is already up to date.',
   },
-} as const;
+} as const);
 // endregion self-updating lists
 
 // region browser find and text size
-export const findCopy = {
+export const findCopy = defineCopy('find', {
   menuRow: 'Find in page',
   placeholder: 'Find in page',
   noMatches: 'No matches',
@@ -1100,9 +1102,9 @@ export const findCopy = {
   previous: 'Previous match',
   next: 'Next match',
   close: 'Close find',
-} as const;
+} as const);
 
-export const textSizeCopy = {
+export const textSizeCopy = defineCopy('textSize', {
   menuRow: 'Text size',
   title: 'Text size',
   settingsLabel: 'Text size',
@@ -1110,28 +1112,28 @@ export const textSizeCopy = {
   smaller: 'Smaller text',
   larger: 'Larger text',
   reset: 'Reset',
-} as const;
+} as const);
 // endregion browser find and text size
 
 // region long names: a transfer's whole name on its detail screen and above the selection bar
-export const longNameCopy = {
+export const longNameCopy = defineCopy('longName', {
   more: 'Show more',
   less: 'Show less',
-} as const;
+} as const);
 // endregion long names
 
 // region star prompt
-export const starCopy = {
+export const starCopy = defineCopy('star', {
   title: 'Enjoying Maglev?',
   body: 'A star on GitHub helps other people find it.',
   star: 'Star on GitHub',
   notNow: 'Not now',
   never: "Don't ask again",
-} as const;
+} as const);
 // endregion star prompt
 
 // region subtitle settings. Strings shared with the sheet live in utils/subtitles/copy.ts.
-export const subtitleSettingsCopy = {
+export const subtitleSettingsCopy = defineCopy('subtitleSettings', {
   languages: {
     title: 'Languages',
     caption: 'Maglev looks for the first language on the list, then the next. Leave it empty to follow your phone.',
@@ -1216,22 +1218,22 @@ export const subtitleSettingsCopy = {
       quotaLeft: (remaining: number, limit: number) => `OpenSubtitles · ${remaining} of ${limit} left today`,
     },
   },
-} as const;
+} as const);
 // endregion subtitle settings
 
 // region new-feature highlight
-export const highlightCopy = {
+export const highlightCopy = defineCopy('highlight', {
   notNow: 'Not now',
   allNotes: 'All release notes',
   footer: 'You can turn these off in Settings → Updates',
   settingTitle: 'Show new features after updates',
   settingSubtitle: 'A short card after an update, when it has a headline feature.',
-} as const;
+} as const);
 // endregion new-feature highlight
 
 // region network advanced
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
-export const networkAdvancedCopy = {
+export const networkAdvancedCopy = defineCopy('networkAdvanced', {
   rowTitle: 'Advanced',
   rowSubtitle: 'Port, peer finding, proxy and block list.',
   pageTitle: 'Advanced network',
@@ -1243,11 +1245,11 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
-} as const;
+} as const);
 // endregion network advanced
 
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
-export const pageMenuCopy = {
+export const pageMenuCopy = defineCopy('pageMenu', {
   back: 'Back',
   forward: 'Forward',
   reload: 'Reload',
@@ -1270,10 +1272,10 @@ export const pageMenuCopy = {
   visitOn: 'Turn it back on',
   popupsSummary: (mode: 'Ask' | 'Allow' | 'Block') => `Pop-ups: ${mode}`,
   blockedHere: (n: number | string) => `${n} blocked here`,
-} as const;
+} as const);
 
 /** The Site settings sheet: opens from the ⋮ menu and from the padlock in the address bar. */
-export const siteSheetCopy = {
+export const siteSheetCopy = defineCopy('siteSheet', {
   title: 'Site settings',
   secure: 'Secure connection',
   notSecure: 'Not secure',
@@ -1290,13 +1292,13 @@ export const siteSheetCopy = {
   blockHint: 'Pop-ups from this site never open.',
   clear: 'Clear data for this site',
   padlockLabel: 'Site settings',
-} as const;
+} as const);
 
 /**
  * The browser's blocked page: a filter list blocks the whole address (a scam site, a tracking redirect), or the first
  * filter engine never came. What was stopped, why in one plain sentence, and two ways out.
  */
-export const blockedPageCopy = {
+export const blockedPageCopy = defineCopy('blockedPage', {
   siteTitle: 'Maglev stopped this site',
   linkTitle: 'Maglev stopped this link',
   /** Lists of trackers: the page is a tracking link on the way somewhere else. */
@@ -1310,16 +1312,16 @@ export const blockedPageCopy = {
   couldntStartTitle: "Blocking couldn't start",
   couldntStartBody: "Maglev couldn't get ad blocking ready, so it didn't open this page without it.",
   tryAgain: 'Try again',
-} as const;
+} as const);
 
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
-export const timeRowsCopy = {
+export const timeRowsCopy = defineCopy('timeRows', {
   started: 'Started',
   finished: 'Finished',
-} as const;
+} as const);
 
 /** Search: the Custom size sheet under the size slider. */
-export const customSizeCopy = {
+export const customSizeCopy = defineCopy('customSize', {
   button: 'Custom size',
   title: 'Custom size',
   subtitle: 'Files of unknown size always show.',
@@ -1340,10 +1342,10 @@ export const customSizeCopy = {
     zero: 'Largest must be more than 0',
     order: 'Smallest must be less than largest',
   },
-} as const;
+} as const);
 
 /** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
-export const PLAYLIST_COPY = {
+export const PLAYLIST_COPY = defineCopy('playlist', {
   title: 'Choose videos',
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",
@@ -1409,7 +1411,7 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
-} as const;
+} as const);
 
 // region sign-in
 /**
@@ -1417,7 +1419,7 @@ export const PLAYLIST_COPY = {
  * code string); the card's and the notifications' copy is `share/QuickShareText.kt`, mirrored in
  * `quickShareCopy.video.errorTitles`. `{site}` in the spec is the `site` argument, `{n}` a count.
  */
-export const signInCopy = {
+export const signInCopy = defineCopy('signIn', {
   needsTitle: 'This video needs your account',
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
@@ -1529,7 +1531,7 @@ export const signInCopy = {
     SIGN_IN_UNAVAILABLE: "Couldn't use your account",
   },
   notInCookiesFile: 'Not in your cookies file',
-} as const;
+} as const);
 // endregion sign-in
 
 /**
@@ -1582,7 +1584,7 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
 }
 
 /** Giving a link download a new link: the row, the Change link sheet, the choice and the browser's hand-off (`specs/link-downloads`). */
-export const RELINK = {
+export const RELINK = defineCopy('relink', {
   rowTitle: 'Link',
   change: 'Change',
   copy: 'Copy',
@@ -1611,10 +1613,10 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
-} as const;
+} as const);
 
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
-export const audioCopy = {
+export const audioCopy = defineCopy('audio', {
   qualityLabel: 'Audio quality',
   qualityCaption: 'Maglev takes this bitrate, or the closest one below it.',
   qualities: {
@@ -1640,4 +1642,4 @@ export const audioCopy = {
   makingOpus: 'Making the Opus file…',
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
-} as const;
+} as const);

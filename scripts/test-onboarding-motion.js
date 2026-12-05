@@ -62,7 +62,7 @@ check('nothing waits for an animation before the buttons work', !/animating|isAn
 
 const copy = read('constants/copy.ts');
 check('step 1 no longer says "Fast, simple torrents."', !/Fast, simple torrents\./.test(code) && !/Fast, simple torrents\./.test(copy));
-const m = copy.match(/export const onboarding = \{([\s\S]*?)\n\};/);
+const m = copy.match(/export const onboarding = defineCopy\('onboarding', \{([\s\S]*?)\n\}\);/);
 const ob = m ? m[1] : '';
 check('onboarding copy lives in constants/copy.ts', !!m);
 check('promise names links and videos, not only torrents', /link/i.test(ob) && /video/i.test(ob));

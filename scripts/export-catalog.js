@@ -289,6 +289,18 @@ function nest(flat) {
   return out;
 }
 
+function sameTree(a, b, msgs) {
+  if (a === b) return true;
+  const ia = msgs.info(a);
+  const ib = msgs.info(b);
+  if (ia || ib) return JSON.stringify(ia) === JSON.stringify(ib);
+  if (typeof a !== typeof b || !a || !b || typeof a !== 'object') return false;
+  if (a instanceof RegExp) return String(a) === String(b);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => k in b && sameTree(a[k], b[k], msgs));
+}
+
 function copyFiles() {
   const found = [];
   const skip = new Set(['node_modules', 'i18n', 'assistant', '.expo', 'android', 'ios', 'native', 'modules']);
@@ -306,16 +318,79 @@ function copyFiles() {
 }
 
 async function build() {
-  for (const f of copyFiles()) await import(f);
+  const files = copyFiles();
+  const problems = [];
+  const seen = new Map();
+  for (const f of files) {
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/\bdefineCopy\s*\(\s*'([^']*)'/g)) {
+      if (seen.has(m[1])) problems.push(`namespace "${m[1]}" is used in ${path.relative(root, seen.get(m[1]))} and ${path.relative(root, f)}`);
+      else seen.set(m[1], f);
+    }
+  }
+  for (const f of files) await import(f);
   const reg = await import('../utils/i18n/defineCopy.ts');
   const msgs = await import('../utils/i18n/messages.ts');
-  const problems = [];
   const flat = {};
+  const localised = [];
   for (const [ns, tree] of [...reg.registeredTrees()].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (ns.includes('.')) problems.push(`namespace "${ns}" has a dot`);
-    Object.assign(flat, flatten(ns, tree, msgs, problems));
+    const own = flatten(ns, tree, msgs, problems);
+    Object.assign(flat, own);
+    localised.push([ns, tree, own]);
+  }
+  // The walk that swaps in a catalog must use the same keys as this export: feeding it the English catalog has to give the tree back.
+  for (const [ns, tree, own] of localised) {
+    if (!sameTree(tree, reg.localise(ns, tree, own), msgs)) problems.push(`${ns}: defineCopy's keys do not match the exported keys`);
   }
   return { catalog: nest(flat), flat, problems };
+}
+
+/** The layer's own behaviour: interpolation, plural pick, locale tags, and the catalog walk with a made-up language. */
+async function layerChecks(fail) {
+  const { msg, plural } = await import('../utils/i18n/messages.ts');
+  const { interpolate, pickPlural } = await import('../utils/i18n/format.ts');
+  const { pluralCategory } = await import('../utils/i18n/pluralRules.ts');
+  const { normaliseLocaleTag, pickCatalogLocale, uiLocale, formatLocale } = await import('../utils/i18n/locale.ts');
+  const { localise } = await import('../utils/i18n/defineCopy.ts');
+  const eq = (name, got, want) => JSON.stringify(got) === JSON.stringify(want) || fail(`layer: ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+
+  eq('interpolate', interpolate('Adding {{at}} of {{total}}…', { at: 2, total: 5 }), 'Adding 2 of 5…');
+  eq('interpolate keeps a missing name', interpolate('Hi {{who}}', {}), 'Hi {{who}}');
+  eq('interpolate with spaces', interpolate('{{ n }} MB', { n: 3 }), '3 MB');
+  eq('plural en 1', pluralCategory('en', 1), 'one');
+  eq('plural en 0/2/1.5', [0, 2, 1.5].map((n) => pluralCategory('en-US', n)), ['other', 'other', 'other']);
+  eq('plural unknown language', pluralCategory('xx', 1), 'other');
+  eq('pickPlural falls back to other', pickPlural({ other: 'o' }, 'few'), 'o');
+  const download = plural({ one: 'Download {{count}} video', other: 'Download {{count}} videos' });
+  eq('plural fn', [download(1), download(3)], ['Download 1 video', 'Download 3 videos']);
+  eq('msg fn', msg('Added {{name}}.')({ name: 'a.mkv' }), 'Added a.mkv.');
+  eq('tag _ and -u-', normaliseLocaleTag('en_US'), 'en-US');
+  eq('tag extension dropped', normaliseLocaleTag('ko-KR-u-ca-gregory'), 'ko-KR');
+  eq('tag empty/garbage/non-string', [normaliseLocaleTag(''), normaliseLocaleTag('!!'), normaliseLocaleTag(undefined)], ['en', 'en', 'en']);
+  eq('catalog pick', [pickCatalogLocale('es-MX'), pickCatalogLocale('en-GB'), pickCatalogLocale('es-MX', ['en', 'es'])], ['en', 'en', 'es']);
+  eq('phase 1 locale', [uiLocale(), formatLocale()], ['en', 'en-US']);
+
+  const tree = { a: { t: 'Hello', n: 3, list: [{ value: 'x', title: 'X', description: 'Ex' }], fn: () => 'raw' }, m: msg('Hi {{name}}'), p: plural({ one: '{{count}} cat', other: '{{count}} cats' }) };
+  const es = { 'ns.a.t': 'Hola', 'ns.a.list.x.title': 'Equis', 'ns.m': 'Hola {{name}}', 'ns.p_one': '{{count}} gato' };
+  const out = localise('ns', tree, es);
+  eq('localise leaf, array by value, number, function', [out.a.t, out.a.n, out.a.list[0], out.a.fn()], ['Hola', 3, { value: 'x', title: 'Equis', description: 'Ex' }, 'raw']);
+  eq('localise msg', out.m({ name: 'Ana' }), 'Hola Ana');
+  eq('localise plural falls back per form', [out.p(1), out.p(2)], ['1 gato', '2 cats']);
+  eq('localise leaves the source alone', tree.a.t, 'Hello');
+  const rules = async (t) => {
+    const problems = [];
+    flatten('ns', t, await import('../utils/i18n/messages.ts'), problems);
+    return problems.length;
+  };
+  eq('good tree has no problems', await rules({ a: 'x', p: plural({ one: '{{count}} a', other: '{{count}} b' }), l: [{ value: 'v', t: 'T' }] }), 0);
+  eq('array of strings is refused', await rules({ l: ['a'] }), 1);
+  eq('array item without value is refused', await rules({ l: [{ t: 'a' }] }), 1);
+  eq('dot in a key is refused', await rules({ 'a.b': 'x' }), 1);
+  eq('plural without count is refused', await rules({ p: plural({ one: 'a', other: 'b' }) }), 2);
+  eq('plural forms with other placeholders are refused', await rules({ p: plural({ one: '{{count}} {{x}}', other: '{{count}}' }) }), 1);
+  eq('plain key beside a plural suffix is refused', await rules({ p: plural({ one: '{{count}}', other: '{{count}}' }), p_one: 'x' }), 1);
+  eq('duplicate array values are refused', await rules({ l: [{ value: 'v', t: 'a' }, { value: 'v', t: 'b' }] }), 1);
+  eq('localise with an empty catalog is English', localise('ns', tree, {}).a.t, 'Hello');
 }
 
 const sortedJson = (o) => `${JSON.stringify(o, null, 2)}\n`;
@@ -355,6 +430,10 @@ async function main() {
     if (gone.length) console.error(`  keys that disappeared from locales/en.json:\n${gone.map((k) => `    ${k}`).join('\n')}`);
     fail('locales/en.json is stale (run: node scripts/export-catalog.js)');
   } else console.log(`  ok   locales/en.json matches the copy files (${Object.keys(flat).length} keys)`);
+
+  const before = failed;
+  await layerChecks(fail);
+  if (failed === before) console.log('  ok   locale layer behaves (interpolation, plurals, locale tags, catalog walk)');
 
   const snap = await checkSnapshot();
   if (snap.diffs.length) snap.diffs.slice(0, 40).forEach((d) => fail(`English changed: ${d}`));
