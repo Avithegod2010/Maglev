@@ -959,6 +959,9 @@ enum Expect {
     Encrypted,
     Plain { fell_back: bool, from_memory: bool },
     Refused,
+    /// The exchange failed for another reason (a stall, a dropped link): the real error comes
+    /// back and is not counted as a refusal.
+    Failed,
 }
 
 /// (policy, memory before, peer, expected result, sockets opened, memory after)
@@ -989,7 +992,7 @@ async fn policy_table() {
         (Policy::Require, Some(PlainWorked), PlainOnly, Expect::Refused, 1, Some(Refused)),
         // A peer that encrypts but lacks this torrent: refused for this try, never remembered,
         // so the address stays open for the torrents it does serve.
-        (Policy::Require, None, EncryptingOtherTorrent, Expect::Refused, 1, None),
+        (Policy::Require, None, EncryptingOtherTorrent, Expect::Failed, 1, None),
         (Policy::Prefer, None, EncryptingOtherTorrent, Expect::Plain { fell_back: true, from_memory: false }, 2, None),
     ];
     for (policy, before, peer, expect, sockets, after) in table {
@@ -1006,7 +1009,7 @@ async fn policy_table() {
                 from_memory: a.plain_from_memory,
             },
             Err(Error::EncryptionRefused) => Expect::Refused,
-            Err(e) => panic!("{policy:?} {before:?} {peer:?}: unexpected error {e:#}"),
+            Err(_) => Expect::Failed,
         };
         let case = format!("{policy:?} {before:?} {peer:?}");
         assert_eq!(&got, expect, "{case}: result");
@@ -1103,7 +1106,7 @@ async fn silent_peer_ends_at_the_deadline_then_redials_plain() {
 }
 
 #[tokio::test]
-async fn silent_peer_under_require_is_refused_and_not_remembered() {
+async fn silent_peer_under_require_times_out_and_is_not_remembered() {
     let ctx = MseContext::new(Policy::Require);
     let dial = ScriptedDial::new(&[PeerKind::Silent]);
     let timeouts = Timeouts {
@@ -1111,7 +1114,8 @@ async fn silent_peer_under_require_is_refused_and_not_remembered() {
         rw: Duration::from_millis(300),
     };
     let (result, sockets) = attempt(&ctx, &dial, timeouts).await;
-    assert!(matches!(result, Err(Error::EncryptionRefused)));
+    // The real timeout comes back, so diagnostics do not blame the encryption setting.
+    assert!(matches!(result, Err(Error::Timeout("encryption"))));
     assert_eq!(sockets, 1);
     // A timeout may be a slow encrypting peer: left to the normal retry, not remembered.
     assert_eq!(ctx.remembered(ADDR.parse().unwrap()), None);

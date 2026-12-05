@@ -445,7 +445,15 @@ pub(crate) async fn connect_outgoing<D: Dial>(
         // longer has this torrent, or a slow one. Not proof that the address can't encrypt,
         // so it is left to the torrent's normal retry and never blocks the address for the
         // other torrents.
-        Err(e) => (format!("{e:#}"), false),
+        Err(e) => {
+            // Under Require the real error is returned as is, so diagnostics show a timeout or
+            // a handshake failure and not an "encryption refused" the peer never confirmed.
+            if ctx.policy() == Policy::Require {
+                debug!(?addr, "encrypted handshake failed, encryption required: {e:#}");
+                return Err(e);
+            }
+            (format!("{e:#}"), false)
+        }
     };
 
     if ctx.policy() == Policy::Require {
