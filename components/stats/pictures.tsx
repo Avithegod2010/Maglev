@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { alpha, radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
+import { alpha, motion, radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { MaglevMark } from '../brand/MaglevMark';
 import { MARK_RATIO } from '../brand/markPaths';
@@ -232,7 +232,8 @@ function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; se
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={{ top: 11, bottom: 11 }}
+      // A narrow wagon still gets a 44 dp wide target: the slop makes up what its own width lacks (a 2% share can be 6 dp).
+      hitSlop={{ top: 11, bottom: 11, left: Math.max(0, Math.ceil((touch.min - w) / 2)), right: Math.max(0, Math.ceil((touch.min - w) / 2)) }}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected }}
@@ -257,6 +258,16 @@ function Wagon({ wagon, selected, onPress, ink, label }: { wagon: CargoWagon; se
   );
 }
 
+/** The two actions of an adjustable element. */
+export const STEP_ACTIONS = [{ name: 'increment' }, { name: 'decrement' }];
+
+/** The index one step from `i` (or the first, when none is picked), kept inside 0..n-1; -1 when there is nothing to pick. */
+export function stepIndex(i: number, delta: 1 | -1, n: number): number {
+  if (n <= 0) return -1;
+  if (i < 0 || i >= n) return delta > 0 ? 0 : n - 1;
+  return Math.max(0, Math.min(n - 1, i + delta));
+}
+
 export interface CargoTrainProps {
   wagons: readonly CargoWagon[];
   /** Index of the picked wagon, or -1 for none. */
@@ -273,7 +284,16 @@ export function CargoTrain({ wagons, selected, onSelect, label, ink: given }: Ca
   const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
   const locoH = 19;
   return (
-    <View style={cargoStyles.row} accessible accessibilityRole="image" accessibilityLabel={label}>
+    <View
+      style={cargoStyles.row}
+      accessible
+      // With a pick handler the train is one adjustable element: TalkBack steps wagon by wagon, since the wagons themselves are hidden.
+      accessibilityRole={onSelect ? 'adjustable' : 'image'}
+      accessibilityLabel={label}
+      accessibilityValue={onSelect && wagons[selected] ? { text: `${wagons[selected].label} ${wagons[selected].pct}%` } : undefined}
+      accessibilityActions={onSelect ? STEP_ACTIONS : undefined}
+      onAccessibilityAction={onSelect ? (e) => onSelect(stepIndex(selected, e.nativeEvent.actionName === 'increment' ? 1 : -1, wagons.length)) : undefined}
+    >
       <View style={cargoStyles.wagons} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
         {wagons.map((w, i) => (
           <Wagon key={`${w.kind}${i}`} wagon={w} selected={selected === i} onPress={onSelect ? () => onSelect(i) : undefined} ink={ink} label={`${w.label} ${w.pct}%`} />
@@ -337,8 +357,9 @@ export function RouteLine({ stops, label, ink: given }: RouteLineProps) {
 }
 
 const FLAP_CHARS = 'ABCDEF0123456789';
-const FLAP_STEP_MS = 50;
 const FLAP_TICKS = 8;
+// The whole shuffle stays inside the one-off animation ceiling.
+const FLAP_STEP_MS = Math.floor(motion.duration.max / FLAP_TICKS);
 
 /** What the flaps show at one tick of the shuffle: letters and digits spin until their turn, spaces and punctuation stay put. */
 export function flapFrame(text: string, tick: number, rand: () => number = Math.random): string {

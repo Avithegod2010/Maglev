@@ -9,6 +9,7 @@ import { alpha, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { frameD, PixelPic, rectD, type Layer, type PicLabel } from './pixels';
 import { statsInk, type StatsInk } from './ink';
+import { STEP_ACTIONS, stepIndex } from './pictures';
 
 /** Weekday rows (Monday first) by 24 hours. */
 export const HEAT_ROWS = 7;
@@ -97,13 +98,15 @@ export interface HeatmapProps {
   hourLabels: readonly string[];
   selected: HeatCell | null;
   onSelect: (cell: HeatCell | null) => void;
+  /** What the picked cell says, for screen readers, such as "Friday 18, 7 finished". Left out, only the chart's label is read. */
+  selectedText?: string;
   /** One sentence for screen readers: the value text of the whole chart. */
   label: string;
   ink?: StatsInk;
 }
 
 /** Downloads finished by weekday and hour: four shades of cyan, the busiest cell ringed in the accent, the picked one ringed in text. */
-export function Heatmap({ cells, dayLabels, hourLabels, selected, onSelect, label, ink: given }: HeatmapProps) {
+export function Heatmap({ cells, dayLabels, hourLabels, selected, onSelect, selectedText, label, ink: given }: HeatmapProps) {
   const { colors } = useTheme();
   const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
   const [width, setWidth] = useState(0);
@@ -146,7 +149,21 @@ export function Heatmap({ cells, dayLabels, hourLabels, selected, onSelect, labe
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width);
 
   return (
-    <View onLayout={onLayout} accessible accessibilityRole="image" accessibilityLabel={label} style={{ height: scale > 0 ? HEAT_H * scale : undefined }}>
+    <View
+      onLayout={onLayout}
+      accessible
+      // One adjustable element: TalkBack steps through the cells hour by hour, since touch picking has no accessible equivalent.
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={selectedText ? { text: selectedText } : undefined}
+      accessibilityActions={STEP_ACTIONS}
+      onAccessibilityAction={(e) => {
+        const at = selected ? selected.d * HEAT_COLS + selected.h : -1;
+        const next = stepIndex(at, e.nativeEvent.actionName === 'increment' ? 1 : -1, HEAT_ROWS * HEAT_COLS);
+        if (next >= 0) onSelect({ d: Math.floor(next / HEAT_COLS), h: next % HEAT_COLS });
+      }}
+      style={{ height: scale > 0 ? HEAT_H * scale : undefined }}
+    >
       {scale > 0 ? <PixelPic w={HEAT_W} h={HEAT_H} scale={scale} layers={layers} labels={labels} label={label} /> : null}
       {/* The overlay is the touch target, so a touch's position is always measured from the chart's own corner. */}
       <View style={StyleSheet.absoluteFill} {...pick} />
@@ -164,13 +181,15 @@ export interface HistogramProps {
   buckets: readonly HistogramBucket[];
   selected: number;
   onSelect: (index: number) => void;
+  /** What the picked column says, for screen readers. Left out, its range label is read. */
+  selectedText?: string;
   /** One sentence for screen readers: the value text of the whole chart. */
   label: string;
   ink?: StatsInk;
 }
 
 /** Bars built from stacked squares, one column per speed range. The picked column turns accent. */
-export function Histogram({ buckets, selected, onSelect, label, ink: given }: HistogramProps) {
+export function Histogram({ buckets, selected, onSelect, selectedText, label, ink: given }: HistogramProps) {
   const { colors } = useTheme();
   const ink = useMemo(() => given ?? statsInk(colors), [given, colors]);
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -190,7 +209,17 @@ export function Histogram({ buckets, selected, onSelect, label, ink: given }: Hi
   );
 
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={label}>
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={buckets[selected] ? { text: selectedText ?? buckets[selected].label } : undefined}
+      accessibilityActions={STEP_ACTIONS}
+      onAccessibilityAction={(e) => {
+        const next = stepIndex(selected, e.nativeEvent.actionName === 'increment' ? 1 : -1, n);
+        if (next >= 0) onSelect(next);
+      }}
+    >
       <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={s.bars}>
         {buckets.map((b, i) => {
           const on = histSegments(b.value, max);
