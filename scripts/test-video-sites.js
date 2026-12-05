@@ -751,6 +751,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('share caption names why the card still opens', VS.shareActionCaption('card', true, false) === C.captionCard && VS.shareActionCaption('download', false, true) === C.captionDownload &&
         VS.shareActionCaption('download', true, true) === C.captionAsk && VS.shareActionCaption('download', true, false) === C.captionNoNotifications);
     }
+    {
+      const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+      const perms = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/permissions/PermissionHelper.kt');
+      check('a Cancel between the saved read and its reservation stops the read: the job check and the reserve are one step under the lock',
+        /synchronized\(VideoWork\.lock\) \{\s*val here = VideoWork\.load\(c, id\) != null\s*if \(here\) VideoSites\.reserve\(holder\)/.test(jobs));
+      check('a failure is posted under the lock Cancel deletes under, so a cancelled job gets no alert back',
+        /VideoWork\.save\(c, j\)\s*notify\(c, j, code, extra\)/.test(jobs) && /VideoWork\.save\(c, fresh\)\s*\/\/[^\n]*\n\s*notify\(c, fresh, ended, null\)/.test(jobs));
+      check('Video sites settings counts a blocked Problems channel as notifications off and opens that channel',
+        /"videoAlerts" to/.test(perms) && /videoAlerts === 'denied'/.test(page) && /permissionGranted \? 'problems' : 'completed'/.test(page));
+    }
     check('settings search finds the share setting', /"video-sites-share-action",\s*"When you share a link"/.test(read('utils/settingsIndex.ts')));
   }
   check('audio format setting: the default is Best quality; a saved M4A, Opus, Original or MP3 stays; an unknown value reads as Best quality', PB.defaultBrowserPrefs().audioFormat === 'best' && PB.normalizeBrowserPrefs({}).audioFormat === 'best' && ['m4a', 'opus', 'original', 'mp3', 'best'].every((f) => PB.normalizeBrowserPrefs({ audioFormat: f }).audioFormat === f) && PB.normalizeBrowserPrefs({ audioFormat: 'wma' }).audioFormat === 'best');

@@ -572,7 +572,13 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
+                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
+                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+            } else {
+                Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
+            }
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         AsyncFunction("requestLegacyStorage") { promise: Promise ->

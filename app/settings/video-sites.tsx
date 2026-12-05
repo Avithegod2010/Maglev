@@ -55,7 +55,11 @@ export default function VideoSitesSettings() {
   const [signedSites, setSignedSites] = useState<string[]>([]);
   const { permissionStatus, refreshPermissions } = useMaglevEngine();
   // Unknown until the first read: treated as on, so the caption doesn't flash a warning.
-  const notificationsOn = permissionStatus ? permissionStatus.notifications === 'granted' : true;
+  // A blocked Problems channel counts as off too: a failure after the bar would have nowhere to show, so every share
+  // opens the card.
+  const permissionGranted = permissionStatus ? permissionStatus.notifications === 'granted' : true;
+  const alertsBlocked = permissionStatus?.videoAlerts === 'denied';
+  const notificationsOn = permissionGranted && !alertsBlocked;
   const askForVideo = prefs.streamQuality === 'ask' && prefs.videoType === 'video';
 
   const chooseShareAction = useCallback(
@@ -101,7 +105,7 @@ export default function VideoSitesSettings() {
         {prefs.shareAction === 'download' && !notificationsOn ? (
           <ListRow
             title={videoSitesCopy.shareAction.turnOnNotifications}
-            onPress={() => void maglevEngine.openNotificationSettings('completed')}
+            onPress={() => void maglevEngine.openNotificationSettings(permissionGranted ? 'problems' : 'completed')}
             accessibilityHint="Opens Android settings"
           />
         ) : null}

@@ -306,7 +306,18 @@ object VideoJobs {
         if (VideoHosts.isPlaylist(url)) { playlist(c, id); return false }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
-        VideoSites.reserve(holder)
+        // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
+        // the holder in one step means a Cancel in between either leaves no job here (no read starts) or finds the
+        // reservation to cancel; otherwise a cancelled job's read would run to its time limit.
+        val alive = synchronized(VideoWork.lock) {
+            val here = VideoWork.load(c, id) != null
+            if (here) VideoSites.reserve(holder)
+            here
+        }
+        if (!alive) {
+            synchronized(readSlots) { readSlots.remove(id) }
+            return false
+        }
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
         val json = try {
@@ -376,7 +387,6 @@ object VideoJobs {
         if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
-        var ended: String? = null
         try {
             synchronized(VideoWork.lock) {
                 val fresh = VideoWork.load(c, id) ?: return false
@@ -393,16 +403,17 @@ object VideoJobs {
                         (res["id"] as? String)?.let { remember(id, it) }
                     }
                     else -> {
-                        ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
-                        markFailed(fresh, ended!!)
+                        val ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
+                        markFailed(fresh, ended)
                         VideoWork.save(c, fresh)
+                        // Posted under the lock Cancel deletes under, so a cancelled job can't get its alert back.
+                        notify(c, fresh, ended, null)
                     }
                 }
             }
         } finally {
             CoverFetch.delete(c, cover)
         }
-        ended?.let { notify(c, j, it, null) }
         return false
     }
 
@@ -495,14 +506,15 @@ object VideoJobs {
 
     /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
     private fun fail(c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null) {
-        val j = synchronized(VideoWork.lock) {
+        // The post is made under the lock Cancel deletes under: a job Cancel took back between the save and the post
+        // would otherwise get its alert (and a Try again that does nothing) back.
+        synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
             if (j.optString("state") == "failed") return
             markFailed(j, code, extra, site, source)
             VideoWork.save(c, j)
-            j
+            notify(c, j, code, extra)
         }
-        notify(c, j, code, extra)
     }
 
     private fun notify(c: Context, j: JSONObject, code: String, extra: String?) {

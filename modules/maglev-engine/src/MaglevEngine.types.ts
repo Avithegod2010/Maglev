@@ -1024,6 +1024,8 @@ export interface NativePermissionStatus {
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */
   /** Android 16+ Live Updates. 'n/a' below API 36. */
   liveUpdates?: 'granted' | 'denied' | 'n/a';
+  /** Whether a failed video download can reach you: notifications on and the "Problems" channel not blocked. */
+  videoAlerts?: 'granted' | 'denied';
   oemHint?: 'xiaomi' | 'samsung' | 'huawei' | 'oneplus' | 'oppo' | 'vivo' | null;
 }
 
@@ -1170,8 +1172,8 @@ export interface MaglevEngineApi {
   shareExportedTorrent(path: string): Promise<EngineResult>;
   getFreeSpace(): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed'): Promise<void>;
+  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;
