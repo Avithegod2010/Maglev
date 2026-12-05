@@ -76,10 +76,15 @@ pub(super) fn web_seeds_for(magnet_seeds: &[String], torrent_bytes: &[u8]) -> Ve
 }
 
 /// Downloads a magnet's `xs` link. https only, at most `MAX_EXACT_SOURCE_REDIRECTS` redirects (each https and
-/// public), `MAX_EXACT_SOURCE_BYTES` of body. The caller checks the info hash.
+/// public), `MAX_EXACT_SOURCE_BYTES` of body. Never fetched with a proxy set. The caller checks the info hash.
 pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result<Bytes, String> {
     if !crate::source::is_fetchable_https(url) {
         return Err("not a public https link".into());
+    }
+    // The proxy resolves the name itself, so the address it picks can't be checked here. Like web seeds, the link is
+    // skipped behind a proxy and the magnet falls back to the DHT.
+    if proxy.is_some() {
+        return Err("not fetched through a proxy".into());
     }
     let client = public_https_client(proxy, Some(EXACT_SOURCE_TIMEOUT))?;
     let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;

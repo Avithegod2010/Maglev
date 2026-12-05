@@ -52,10 +52,15 @@ fn a_magnet_exact_source_is_never_fetched_from_http_or_the_local_network() {
         "https://192.168.1.1/a.torrent",
         "https://localhost/a.torrent",
         "https://[::1]/a.torrent",
+        "https://127.1/a.torrent",
+        "https://0x7f.0.0.1/a.torrent",
+        "https://198.18.0.1/a.torrent",
         "ftp://example.com/a.torrent",
     ] {
         assert!(rt.block_on(super::add::fetch_exact_source(url, None)).is_err(), "{url} was fetched");
     }
+    // Behind a proxy the name is resolved by the proxy, so the link is skipped rather than fetched unchecked.
+    assert!(rt.block_on(super::add::fetch_exact_source("https://example.com/a.torrent", Some("socks5h://127.0.0.1:9"))).is_err());
 
     // A .torrent's `url-list` is as untrusted as a magnet's `ws`: local, http and credentialed seeds are dropped, and
     // the client the seed workers use refuses plain http (an IP literal skips the name resolver, so https only is

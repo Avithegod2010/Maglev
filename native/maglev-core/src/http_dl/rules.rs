@@ -347,7 +347,17 @@ pub fn is_non_public_host(host: &str) -> bool {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
     match h.parse::<IpAddr>() {
         Ok(ip) => is_non_public_ip(ip),
-        Err(_) => looks_like_lan_name(h),
+        // `127.1`, `0x7f.1` and `2130706433` are not addresses to Rust but the URL parser turns them into one, and an
+        // address never goes through the name resolver. A name whose last part is a number is never a real server.
+        Err(_) => looks_like_lan_name(h) || h.rsplit('.').next().is_some_and(is_numeric_label),
+    }
+}
+
+fn is_numeric_label(label: &str) -> bool {
+    let l = label.to_ascii_lowercase();
+    match l.strip_prefix("0x") {
+        Some(hex) => hex.is_empty() || hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()),
     }
 }
 
@@ -1293,6 +1303,12 @@ mod tests {
         }
         for a in ["8.8.8.8", "198.20.0.1", "198.51.101.1", "192.0.3.1", "2606:4700::1111", "2002:808:808::1", "::ffff:8.8.8.8"] {
             assert!(!is_non_public_ip(ip(a)), "{a}");
+        }
+        for h in ["127.1", "0x7f.0.0.1", "2130706433", "0177.0.0.1", "10.0.0.0x1", "[::1]", "192.168.1.1"] {
+            assert!(is_non_public_host(h), "{h}");
+        }
+        for h in ["example.org", "8.8.8.8", "mirror.example.org.", "a1.example.org"] {
+            assert!(!is_non_public_host(h), "{h}");
         }
     }
 
