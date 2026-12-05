@@ -26,9 +26,9 @@ const fab = read('components', 'FloatingActionButton.tsx');
 
 const inputStart = addTorrent.indexOf('// ---------- Input');
 const inputBlock = inputStart >= 0 ? addTorrent.slice(inputStart) : addTorrent.slice(-2500);
-check('entry screen is titled "Add a link"', /<Screen title="Add a link"/.test(inputBlock));
+check('entry screen is titled "Add a link"', /<Screen title=\{params\.multiple \? addMenu\.multipleTitle : 'Add a link'\}/.test(inputBlock));
 check('entry screen is not titled "Add torrent"', !/<Screen title="Add torrent"/.test(inputBlock));
-check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /help="A video, web page, file, magnet or \.torrent link"/.test(addTorrent) && !addTorrent.includes('info hash"'));
+check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /'A video, web page, file, magnet or \.torrent link'/.test(addTorrent) && !addTorrent.includes('info hash"'));
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
@@ -44,8 +44,48 @@ check('clipboard copy works for any link', /Add the link you copied/.test(copy) 
 check('clipboard chip can show the link host', /link\?:\s*string/.test(chip) && /new URL|host/i.test(chip));
 check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
 
-if (failed) {
-  console.log(`\n${failed} failed`);
-  process.exit(1);
+// Add multiple links: the + menu row, the paste box and the review list.
+const indexTabs = read('app', '(tabs)', 'index.tsx');
+const links = read('app', 'add-links.tsx');
+check('+ menu has Add multiple links and opens the paste box', /multipleTitle: 'Add multiple links'/.test(copy) && /onAddMultiple=\{\(\) => router\.push\(\{ pathname: '\/add-torrent', params: \{ multiple: '1' \} \}\)\}/.test(indexTabs));
+check('paste box counts links, offers Review and Import a .txt file', /Import a \.txt file/.test(copy) && /linkBatchCopy\.review\(found\.length\)/.test(addTorrent) && /type: \['text\/plain'\]/.test(addTorrent) && /MAX_TEXT_BYTES/.test(addTorrent));
+check('review list is a screen and routes engine-first', /name="add-links"/.test(read('app', '_layout.tsx')) && /AddLinksScreen/.test(links));
+check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
+
+async function finder() {
+  const { extractLinks, linkKeys, matchTransfers, MAX_LINKS } = await import('../utils/linkBatch.ts');
+  const { putLinkBatch, takeLinkBatch } = await import('../utils/linkBatchHandoff.ts');
+  const assert = require('assert');
+  // One fixture for both parsers: LinkFinderTest.kt reads the same file.
+  const vectors = JSON.parse(read('utils', 'linkBatch.fixture.json'));
+  for (const v of vectors) {
+    let ok = true;
+    try { assert.deepStrictEqual(linkKeys(v.text), v.keys); } catch { ok = false; }
+    check(`finder: ${v.label}`, ok, JSON.stringify(linkKeys(v.text)));
+  }
+  check('Kotlin finder test reads the shared fixture', /linkBatch\.fixture\.json/.test(read('modules', 'maglev-engine', 'android', 'src', 'test', 'java', 'com', 'maglev', 'engine', 'share', 'LinkFinderTest.kt')));
+  const kinds = (t) => extractLinks(t).map((l) => l.kind).join(',');
+  check('kinds', kinds('https://www.youtube.com/watch?v=x https://192.168.1.2/a.mkv https://e.com/a.torrent https://e.com/s.m3u8 https://e.com/f.zip https://e.com/r https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs ftp://x/y') === 'video,own_network,torrent_file,stream,file,link,playlist,unsupported', kinds('https://www.youtube.com/watch?v=x https://192.168.1.2/a.mkv https://e.com/a.torrent https://e.com/s.m3u8 https://e.com/f.zip https://e.com/r https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs ftp://x/y'));
+  const two = extractLinks('https://a.example/x\nhttps://a.example/x?utm_source=q');
+  check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
+  check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);
+  const f = extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
+  const have = matchTransfers(f, ['0123456789ABCDEF0123456789abcdef01234567'], [{ urlDisplay: 'https://example.com/a.zip' }]);
+  check('Already in Transfers matches a torrent id and a saved link', have.size === 2 && have.has(f[0].key) && have.has(f[1].key) && !have.has(f[2].key));
+  const big = Array.from({ length: 534 }, (_, i) => `https://example.com/f${i}.zip`).join('\n');
+  const t0 = Date.now();
+  check('534 links are found in well under a second', extractLinks(big).length === 534 && Date.now() - t0 < 500 && MAX_LINKS === 500);
+  const id = putLinkBatch(f);
+  check('the handoff is one-time', takeLinkBatch(id) === f && takeLinkBatch(id) === null);
 }
-console.log('\nall add-flow checks passed');
+
+finder().then(() => {
+  if (failed) {
+    console.log(`\n${failed} failed`);
+    process.exit(1);
+  }
+  console.log('\nall add-flow checks passed');
+}).catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

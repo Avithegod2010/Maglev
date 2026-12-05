@@ -558,6 +558,51 @@ export const addMenu = {
   fileHint: 'Pick one from your phone',
   searchHint: 'Look in your sources',
   browseHint: 'Find a file or video on a web page',
+  multipleTitle: 'Add multiple links',
+  multipleHint: 'Paste a list or import a .txt file',
+} as const;
+
+/** Add multiple links: the Add a link field's count, the review screen, and what Add says. */
+export const linkBatchCopy = {
+  title: 'Review links',
+  fieldLabel: 'Links',
+  found: (n: number) => `Found ${n} ${n === 1 ? 'link' : 'links'}`,
+  foundInFile: (file: string, n: number) => `${file}: found ${n} ${n === 1 ? 'link' : 'links'}`,
+  noneFound: 'No links found in this text.',
+  review: (n: number) => `Review ${n} ${n === 1 ? 'link' : 'links'}`,
+  importTxt: 'Import a .txt file',
+  fileTooBig: 'This file is too big to read. Split it and try again.',
+  fileUnreadable: "Couldn't read this file.",
+  counts: {
+    found: (n: number) => `${n} found`,
+    ticked: (n: number) => `${n} ticked`,
+    inTransfers: (n: number) => `${n} already in Transfers`,
+    cantAdd: (n: number) => `${n} can't be added`,
+  },
+  filters: { all: 'All', ticked: 'Ticked', notTicked: 'Not ticked', selectAll: 'Select all', clear: 'Clear' },
+  add: (n: number) => `Add ${n} ${n === 1 ? 'link' : 'links'}`,
+  addNone: 'Tick at least one link',
+  capNote: (n: number) => `Only the first ${n} are added`,
+  lines: {
+    torrent: 'Magnet link',
+    hash: 'Info hash. Tick it to add it as a torrent.',
+    torrentFile: (host: string) => `Torrent file · ${host}`,
+    video: (host: string) => `Video page · ${host}`,
+    stream: (host: string) => `Stream · ${host}`,
+    file: (host: string) => `File · ${host}`,
+    link: (host: string) => `Link · ${host}`,
+    playlist: 'A playlist. Add it on its own to pick videos.',
+    ownNetwork: 'On your own network. Add it on its own.',
+    unsupported: "Not a web link. Maglev can't add it.",
+    inTransfers: 'Already in Transfers',
+    overCap: 'Over the limit for one add',
+    later: 'Not added from here yet. Add it on its own.',
+  },
+  notices: {
+    adding: (n: number) => `Adding ${n} ${n === 1 ? 'link' : 'links'}.`,
+    added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
+    someFailed: (n: number) => `${n} couldn't be added.`,
+  },
 } as const;
 
 // ---------------------------------------------------------------------------------------------

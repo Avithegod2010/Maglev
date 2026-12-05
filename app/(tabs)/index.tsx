@@ -734,6 +734,7 @@ export default function TransfersScreen() {
             clipboard={clipboardMagnet ?? undefined}
             onPaste={addClipboard}
             onType={goAdd}
+            onAddMultiple={() => router.push({ pathname: '/add-torrent', params: { multiple: '1' } })}
             onOpenFile={() => void openFile()}
             onSearch={() => router.navigate('/search')}
             onBrowse={() => openBrowser(router)}
