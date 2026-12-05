@@ -167,6 +167,10 @@ mod tests {
     }
 
     async fn session(dir: &Path, peer_limit: usize) -> std::sync::Arc<Session> {
+        session_with(dir, peer_limit, librqbit::mse::Policy::Disable).await
+    }
+
+    async fn session_with(dir: &Path, peer_limit: usize, encryption: librqbit::mse::Policy) -> std::sync::Arc<Session> {
         Session::new_with_opts(
             dir.to_path_buf(),
             SessionOptions {
@@ -183,6 +187,7 @@ mod tests {
                 disable_local_service_discovery: true,
                 ipv4_only: true,
                 peer_limit: Some(peer_limit),
+                connect: Some(librqbit::ConnectionOptions { maglev_encryption: encryption, ..Default::default() }),
                 ..Default::default()
             },
         )
@@ -278,6 +283,45 @@ mod tests {
 
             // Finished: the mobile peer is let go, so nothing keeps mobile data busy.
             assert!(until(15, || librqbit::maglev_mobile::session_live() == 0).await, "mobile peer kept after finishing");
+            torrents_downloading(false);
+            boost_off();
+            seeder.stop().await;
+            leecher.stop().await;
+        });
+    }
+
+    /// Encryption set to "Always" on both sides, and Wi-Fi has no room: the mobile peer uses the session's encryption
+    /// context, so the download finishes over the relay encrypted, and the seeder never sees a plain handshake.
+    #[test]
+    fn a_mobile_peer_is_encrypted_under_always() {
+        let _g = boost::test_lock();
+        let d = tmpdir("relay-enc");
+        let rt = rt();
+        rt.block_on(async {
+            boost_on(&d);
+            let seed_dir = d.join("seed");
+            let leech_dir = d.join("leech");
+            std::fs::create_dir_all(&seed_dir).unwrap();
+            std::fs::create_dir_all(&leech_dir).unwrap();
+            let torrent = real_torrent(&seed_dir).await;
+
+            let seeder = session_with(&seed_dir, 10, librqbit::mse::Policy::Require).await;
+            let _seeding = add(&seeder, torrent.clone(), &seed_dir, vec![]).await;
+            let seed_addr = seeder.listen_addr().unwrap();
+
+            let leecher = session_with(&leech_dir, 0, librqbit::mse::Policy::Require).await;
+            let h = add(&leecher, torrent, &leech_dir, vec![seed_addr]).await;
+            let done = tokio::time::timeout(Duration::from_secs(60), h.wait_until_completed()).await;
+            assert!(matches!(done, Ok(Ok(()))), "the download did not finish over the relay");
+            assert_eq!(std::fs::read(leech_dir.join("t.bin")).unwrap(), content());
+
+            let live = h.live().unwrap();
+            assert_eq!(live.maglev_mobile_stats().0, SIZE as u64, "every piece came from the mobile peer");
+            assert!(live.maglev_connect_diag().encrypted >= 1, "the mobile peer was not encrypted");
+            let incoming = seeder.maglev_incoming_diag();
+            assert!(incoming.encrypted >= 1, "{incoming:?}");
+            assert_eq!(incoming.plain_refused, 0, "a plain handshake went over the relay");
+
             torrents_downloading(false);
             boost_off();
             seeder.stop().await;

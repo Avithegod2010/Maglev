@@ -58,11 +58,14 @@ fn failed(f: &FamilyDiag) -> u64 {
         + f.handshake_disconnect
         + f.handshake_timeout
         + f.handshake_other
+        + f.encryption_refused
 }
 
 /// A one-word reading of the counters, so the line can be read at a glance. The numbers stay the evidence.
 /// - `none_tried`: peers are known but no connect was made yet.
-/// - `handshake_fails`: sockets connect but no handshake completes (peers that want encryption look like this).
+/// - `handshake_fails`: sockets connect but no handshake completes (with encryption Off, peers that want it look
+///   like this; with it on, those peers get an encrypted handshake instead).
+/// - `encryption_refused`: most attempts ended because encryption is set to Always and the peer can't do it.
 /// - `utp_only`: only uTP connects get through.
 /// - `unreachable`: nearly every connect times out or has no route (NAT, firewall, or no IPv6).
 /// - `connected`: handshakes work; the peers are there but send nothing.
@@ -87,6 +90,11 @@ pub fn hint(d: &ConnectDiag) -> &'static str {
     if d.live > 0 || handshakes > 0 {
         return if tcp == 0 && utp > 0 { "utp_only" } else { "connected" };
     }
+    // Only possible under "Always": that setting is what leaves the torrent without peers.
+    let enc_refused = d.v4.encryption_refused + d.v6.encryption_refused;
+    if enc_refused > 0 && enc_refused * 2 > ended {
+        return "encryption_refused";
+    }
     if sockets > 0 && hs_fail * 2 >= sockets {
         return "handshake_fails";
     }
@@ -100,7 +108,7 @@ fn family(out: &mut String, name: &str, f: &FamilyDiag) {
     let _ = write!(
         out,
         " {name}[try={} tcp_ok={} utp_ok={} hs_ok={} timeout={} refused={} unreach={} conn_err={} \
-         hs_garbage={} hs_closed={} hs_timeout={} hs_other={} dropped_later={}]",
+         hs_garbage={} hs_closed={} hs_timeout={} hs_other={} enc_refused={} dropped_later={}]",
         f.attempts,
         f.connected_tcp,
         f.connected_utp,
@@ -113,6 +121,7 @@ fn family(out: &mut String, name: &str, f: &FamilyDiag) {
         f.handshake_disconnect,
         f.handshake_timeout,
         f.handshake_other,
+        f.encryption_refused,
         f.after_handshake,
     );
 }
@@ -133,10 +142,18 @@ pub fn format_line(id: &str, d: &ConnectDiag, incoming: &IncomingDiag) -> String
     );
     family(&mut out, "v4", &d.v4);
     family(&mut out, "v6", &d.v6);
+    let _ = write!(out, " enc[ok={} plain_fallback={}]", d.encrypted, d.plain_fallbacks);
     let _ = write!(
         out,
-        " in[tcp={} utp={} hs_ok={} hs_garbage={} hs_err={}]",
-        incoming.tcp, incoming.utp, incoming.ok, incoming.garbage, incoming.other_errors
+        " in[tcp={} utp={} hs_ok={} hs_garbage={} hs_err={} enc_ok={} plain_refused={} shed={}]",
+        incoming.tcp,
+        incoming.utp,
+        incoming.ok,
+        incoming.garbage,
+        incoming.other_errors,
+        incoming.encrypted,
+        incoming.plain_refused,
+        incoming.shed
     );
     out
 }
@@ -246,6 +263,51 @@ mod tests {
             ..base
         };
         assert_eq!(hint(&utp), "utp_only");
+        // Under "Always", peers that can't encrypt end as refusals; when they are most of the
+        // failures, that is the reason the torrent is stuck.
+        let always = ConnectDiag {
+            v4: fam(|f| {
+                f.attempts = 50;
+                f.connected_tcp = 30;
+                f.encryption_refused = 30;
+                f.timeouts = 20;
+            }),
+            ..base
+        };
+        assert_eq!(hint(&always), "encryption_refused");
+        // A few refusals among many unreachable addresses do not name encryption.
+        let few = ConnectDiag {
+            v4: fam(|f| {
+                f.attempts = 100;
+                f.connected_tcp = 5;
+                f.encryption_refused = 5;
+                f.timeouts = 95;
+            }),
+            ..base
+        };
+        assert_eq!(hint(&few), "unreachable");
+        // Refusals count as failures: 8 timeouts out of 11 endings is not "nearly every connect".
+        let counted = ConnectDiag {
+            v4: fam(|f| {
+                f.attempts = 11;
+                f.connected_tcp = 3;
+                f.encryption_refused = 3;
+                f.timeouts = 8;
+            }),
+            ..base
+        };
+        assert_eq!(hint(&counted), "mixed");
+        // Once a handshake works the torrent has peers, whatever was refused.
+        let some_encrypted = ConnectDiag {
+            v4: fam(|f| {
+                f.attempts = 50;
+                f.connected_tcp = 31;
+                f.handshakes = 1;
+                f.encryption_refused = 30;
+            }),
+            ..base
+        };
+        assert_eq!(hint(&some_encrypted), "connected");
     }
 
     #[test]
@@ -258,6 +320,8 @@ mod tests {
         let line = format_line("0123456789abcdef0123456789abcdef01234567", &d, &IncomingDiag::default());
         assert!(line.starts_with("peer reach t=01234567 "), "{line}");
         assert!(line.contains(" v6[try=0 ") && line.contains(" unreach=7 "), "{line}");
+        assert!(line.contains(" enc_refused=0 ") && line.contains(" enc[ok=0 plain_fallback=0]"), "{line}");
+        assert!(line.contains(" plain_refused=0 shed=0]"), "{line}");
         assert!(!line.contains("89abcdef"), "only the short id: {line}");
         assert!(!line.contains('.') && !line.contains("::"), "no addresses: {line}");
     }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Add Many Links</title>
+<title>Add Multiple Links</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
@@ -139,7 +139,7 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
 </style>
 </head>
 <body>
-<h1>Add many links at once</h1>
+<h1>Add multiple links at once</h1>
 <p class="lead">Mockup for #552. Paste text with links in it, import a .txt file, or share a block of text from another app. Maglev lists every link it found, you untick what you don't want, and one tap adds the rest with the same folder and options. Everything here is clickable.</p>
 <div class="themes" role="group" aria-label="Theme">
   <button type="button" data-t="dark" aria-pressed="true">Dark</button>
@@ -164,7 +164,7 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
       <div id="menuRows"></div>
     </div>
   </div>
-  <figcaption><b>The + button.</b> One new row, <b>Add many links</b>, sits right after Type a link. It opens the same paste box as the rest of this page, with Import a .txt file inside it, so there is no second screen to learn. Tap it to jump to the paste box.</figcaption>
+  <figcaption><b>The + button.</b> One new row, <b>Add multiple links</b>, sits right after Type a link. It opens the same paste box as the rest of this page, with Import a .txt file inside it, so there is no second screen to learn. Tap it to jump to the paste box.</figcaption>
 </figure>
 </div>
 
@@ -488,7 +488,7 @@ items = parsed.length ? parsed : parse(SAMPLE);
 
 /* the + menu rows (real options from components/add/AddMenuSheet.tsx, plus the new one) */
 (function(){
-  const rows=[['clipboard','Paste link','Copy a link first',1,0],['link','Type a link','Enter any link, including a magnet link',0,0],['queue','Add many links','Paste a list or import a .txt file',0,1],['file','Open a .torrent file','Pick one from your phone',0,0],['search','Find on Search','Look in your sources',0,0],['network','Open the browser','Find a file or video on a web page',0,0]];
+  const rows=[['clipboard','Paste link','Copy a link first',1,0],['link','Type a link','Enter any link, including a magnet link',0,0],['queue','Add multiple links','Paste a list or import a .txt file',0,1],['file','Open a .torrent file','Pick one from your phone',0,0],['search','Find on Search','Look in your sources',0,0],['network','Open the browser','Find a file or video on a web page',0,0]];
   document.getElementById('menuRows').innerHTML=rows.map(r=>`<button type="button" class="lrow ${r[3]?'off':''} ${r[4]?'new':''}" data-n="${r[4]}"><span class="tile">${ic(r[0])}</span><span class="tx"><div class="a">${r[1]}</div><div class="b">${r[2]}</div></span><span class="chev">${ic('chevron-right')}</span></button>`).join('');
   document.querySelector('#menuRows .new').onclick=()=>{document.getElementById('pA').scrollIntoView({behavior:'smooth',block:'center'});};
   const sh=[['magnet','magnet:?xt=urn:btih:2c6b6858d61da9543d4231a71db4b1c9264b0685&dn=ubuntu-24.04.1-desktop-amd64.iso','Ubuntu 24.04.1 desktop','Torrent'],['file-video','https://cdn.example.net/big-buck-bunny-1080p.mp4','big-buck-bunny-1080p.mp4','File'],['file','https://files.example.org/talk-slides.pdf','talk-slides.pdf','File'],['stream','https://www.youtube.com/watch?v=dQw4w9WgXcQ','YouTube video','Video page'],['file','https://releases.example.com/debian-12.torrent','debian-12.torrent','Torrent file']];

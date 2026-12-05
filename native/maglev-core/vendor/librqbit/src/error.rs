@@ -41,6 +41,14 @@ pub enum Error {
     #[error("error reading: {0:#}")]
     Read(#[source] std::io::Error),
 
+    // MAGLEV PATCH: peer connection encryption.
+    /// Encryption is required and this peer did not do it.
+    #[error("peer did not encrypt and encryption is required")]
+    EncryptionRefused,
+    /// Too many incoming key exchanges at once; the connection was closed before any work.
+    #[error("too many incoming encrypted handshakes, connection shed")]
+    EncryptionBusy,
+
     #[error("timeout {0}")]
     Timeout(&'static str),
 

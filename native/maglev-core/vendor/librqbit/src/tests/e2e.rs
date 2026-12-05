@@ -377,3 +377,280 @@ async fn _test_e2e_download(mode: ListenerMode, drop_checks: &DropChecks) {
         info!("all good");
     }
 }
+
+// MAGLEV PATCH: peer connection encryption end to end. One seeder and one leecher on loopback,
+// each with its own policy, for every pair over TCP and the two encrypting pairs over uTP. Over
+// TCP the leecher dials a tap that forwards both ways and keeps every byte, so the test can check
+// what was on the wire.
+mod maglev_encryption {
+    use std::{net::SocketAddr, sync::Arc};
+
+    use parking_lot::Mutex;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{
+            TcpListener, TcpStream,
+            tcp::{OwnedReadHalf, OwnedWriteHalf},
+        },
+    };
+
+    use super::*;
+    use crate::mse::{
+        Policy::{self, Disable, Prefer, Require},
+        policy::Remembered,
+    };
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Expect {
+        Encrypted,
+        Plain,
+        /// The encrypted try fails and the leecher's one plain redial works.
+        PlainAfterRedial,
+        /// No peer within 15 s.
+        NoPeer,
+    }
+
+    const PLAIN_MARKER: &[u8] = b"BitTorrent protocol";
+
+    async fn pump(mut r: OwnedReadHalf, mut w: OwnedWriteHalf, seen: Arc<Mutex<Vec<u8>>>) {
+        let mut buf = vec![0u8; 16384];
+        loop {
+            let n = match r.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            seen.lock().extend_from_slice(&buf[..n]);
+            if w.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+        let _ = w.shutdown().await;
+    }
+
+    /// A TCP forwarder to `to` that records the bytes of both directions.
+    async fn tap(to: SocketAddr) -> (SocketAddr, Arc<Mutex<Vec<u8>>>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_by_task = seen.clone();
+        spawn(async move {
+            while let Ok((from_leecher, _)) = listener.accept().await {
+                let Ok(to_seeder) = TcpStream::connect(to).await else {
+                    continue;
+                };
+                let (lr, lw) = from_leecher.into_split();
+                let (sr, sw) = to_seeder.into_split();
+                spawn(pump(lr, sw, seen_by_task.clone()));
+                spawn(pump(sr, lw, seen_by_task.clone()));
+            }
+        });
+        (addr, seen)
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    async fn run(mode: ListenerMode, leecher: Policy, seeder: Policy, expect: Expect) {
+        setup_test_logging();
+        let dir = create_default_random_dir_with_torrents(2, 300 * 1000, Some("rqbit_e2e_enc"));
+        let torrent_file = create_torrent(
+            dir.path(),
+            crate::CreateTorrentOptions {
+                piece_length: Some(32768),
+                ..Default::default()
+            },
+            &BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let torrent_bytes = torrent_file.as_bytes().unwrap();
+
+        // The seeder.
+        let seed_session = Session::new_with_opts(
+            std::env::temp_dir().join("does_not_exist"),
+            SessionOptions {
+                dht: None,
+                listen: Some(ListenerOptions {
+                    mode,
+                    listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                    ..Default::default()
+                }),
+                connect: Some(ConnectionOptions {
+                    enable_tcp: mode.tcp_enabled(),
+                    maglev_encryption: seeder,
+                    ..Default::default()
+                }),
+                disable_local_service_discovery: true,
+                root_span: Some(error_span!(parent: None, "seeder")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let seed = seed_session
+            .add_torrent(
+                crate::AddTorrent::TorrentFileBytes(torrent_bytes.clone()),
+                Some(AddTorrentOptions {
+                    overwrite: true,
+                    output_folder: Some(dir.path().to_str().unwrap().to_owned()),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap();
+        timeout(Duration::from_secs(30), async {
+            while !seed.live().is_some_and(|l| l.is_finished()) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("seeder did not go live");
+        let seed_addr = seed_session.listen_addr().unwrap();
+
+        let (peer_addr, wire) = if mode.tcp_enabled() {
+            let (a, w) = tap(seed_addr).await;
+            (a, Some(w))
+        } else {
+            (seed_addr, None)
+        };
+
+        // The leecher.
+        let root = tempfile::TempDir::with_prefix("rqbit_e2e_enc_client").unwrap();
+        let leech_session = Session::new_with_opts(
+            root.path().join("out"),
+            SessionOptions {
+                dht: None,
+                listen: if mode.utp_enabled() {
+                    Some(ListenerOptions {
+                        mode: ListenerMode::UtpOnly,
+                        listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                        ..Default::default()
+                    })
+                } else {
+                    None
+                },
+                connect: Some(ConnectionOptions {
+                    enable_tcp: mode.tcp_enabled(),
+                    maglev_encryption: leecher,
+                    ..Default::default()
+                }),
+                disable_local_service_discovery: true,
+                root_span: Some(error_span!(parent: None, "leecher")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let leech = leech_session
+            .add_torrent(
+                crate::AddTorrent::TorrentFileBytes(torrent_bytes),
+                Some(AddTorrentOptions {
+                    initial_peers: Some(vec![peer_addr]),
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap();
+
+        let leech_diag = || leech.live().map(|l| l.maglev_connect_diag()).unwrap_or_default();
+
+        if expect == Expect::NoPeer {
+            // Watched for at least 15 s and until the leecher's retry was refused too (its
+            // backoff varies, so up to 40 s): no byte of the torrent may arrive at any point.
+            let refusals = || {
+                if leecher == Require {
+                    let d = leech_diag();
+                    d.v4.encryption_refused + d.v6.encryption_refused
+                } else {
+                    seed_session.maglev_incoming_diag().plain_refused
+                }
+            };
+            let started = tokio::time::Instant::now();
+            let mut first_refusal = None;
+            while started.elapsed() < Duration::from_secs(15)
+                || (refusals() < 2 && started.elapsed() < Duration::from_secs(40))
+            {
+                assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
+                if first_refusal.is_none() && refusals() > 0 {
+                    first_refusal = Some(started.elapsed());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
+            assert!(first_refusal.is_some(), "no refusal was recorded");
+            assert!(refusals() >= 2, "the retry was not refused too: {}", refusals());
+            assert_eq!(leech_diag().encrypted, 0);
+        } else {
+            timeout(Duration::from_secs(60), leech.wait_until_completed())
+                .await
+                .expect("download timed out")
+                .unwrap();
+            let d = leech_diag();
+            let incoming = seed_session.maglev_incoming_diag();
+            match expect {
+                Expect::Encrypted => {
+                    assert!(d.encrypted >= 1, "{d:?}");
+                    assert_eq!(d.plain_fallbacks, 0, "{d:?}");
+                    assert!(incoming.encrypted >= 1, "{incoming:?}");
+                }
+                Expect::Plain => {
+                    assert_eq!(d.encrypted, 0, "{d:?}");
+                    assert_eq!(d.plain_fallbacks, 0, "{d:?}");
+                    assert_eq!(incoming.encrypted, 0, "{incoming:?}");
+                }
+                Expect::PlainAfterRedial => {
+                    assert_eq!(d.encrypted, 0, "{d:?}");
+                    assert_eq!(d.plain_fallbacks, 1, "{d:?}");
+                    assert_eq!(incoming.encrypted, 0, "{incoming:?}");
+                    // The memory: the next connect to this address goes plain first.
+                    assert_eq!(
+                        leech_session.connector.maglev_mse().remembered(peer_addr),
+                        Some(Remembered::PlainWorked)
+                    );
+                }
+                Expect::NoPeer => unreachable!(),
+            }
+        }
+
+        if let Some(wire) = wire {
+            let wire = wire.lock();
+            let plain_on_wire = contains(&wire, PLAIN_MARKER);
+            match expect {
+                Expect::Encrypted => assert!(!plain_on_wire, "a plain handshake crossed the wire"),
+                Expect::Plain | Expect::PlainAfterRedial => assert!(plain_on_wire),
+                // Under Require the leecher never sends one; under Disable it does and is refused.
+                Expect::NoPeer => assert_eq!(plain_on_wire, leecher == Disable),
+            }
+        }
+
+        leech_session.stop().await;
+        seed_session.stop().await;
+    }
+
+    macro_rules! pair {
+        ($name:ident, $mode:ident, $leecher:ident, $seeder:ident, $expect:ident) => {
+            #[tokio::test(flavor = "multi_thread")]
+            async fn $name() {
+                run(ListenerMode::$mode, $leecher, $seeder, Expect::$expect).await
+            }
+        };
+    }
+
+    pair!(tcp_prefer_prefer, TcpOnly, Prefer, Prefer, Encrypted);
+    pair!(tcp_prefer_require, TcpOnly, Prefer, Require, Encrypted);
+    pair!(tcp_prefer_disable, TcpOnly, Prefer, Disable, PlainAfterRedial);
+    pair!(tcp_require_prefer, TcpOnly, Require, Prefer, Encrypted);
+    pair!(tcp_require_require, TcpOnly, Require, Require, Encrypted);
+    pair!(tcp_require_disable, TcpOnly, Require, Disable, NoPeer);
+    pair!(tcp_disable_prefer, TcpOnly, Disable, Prefer, Plain);
+    pair!(tcp_disable_require, TcpOnly, Disable, Require, NoPeer);
+    pair!(tcp_disable_disable, TcpOnly, Disable, Disable, Plain);
+    pair!(utp_prefer_prefer, UtpOnly, Prefer, Prefer, Encrypted);
+    pair!(utp_require_require, UtpOnly, Require, Require, Encrypted);
+}
