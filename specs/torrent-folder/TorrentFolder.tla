@@ -9,6 +9,10 @@
      earlier install of Maglev. Android 11+ shows them but won't let this
      install open them for writing, and granting the folder in Android's
      folder picker doesn't change that for a file path.
+   - "longer": the folder holds a file with the same name as one of the
+     torrent's files, bigger than the torrent says. Adding the torrent would
+     cut it to the torrent's length before any piece is checked, so whatever
+     was at its end would be lost. It is most likely another file entirely.
 
    Maglev checks the folder when a torrent is added (by you, or in the
    background by a watch, a feed or a magnet's metadata arriving), when you
@@ -21,19 +25,20 @@
 
 CONSTANTS
   DESIGN      \* "choice" (TorrentFolder.cfg), "numbers" (Numbers.cfg, today), "recreate"
-              \* (Recreate.cfg, today), "noGrant" (NoGrant.cfg), "modalAlways" (ModalAlways.cfg)
-              \* or "cancelHides" (CancelHides.cfg)
+              \* (Recreate.cfg, today), "noGrant" (NoGrant.cfg), "modalAlways" (ModalAlways.cfg),
+              \* "cancelHides" (CancelHides.cfg) or "cutLonger" (CutLonger.cfg, before the length check)
 
 VARIABLES
   app,        \* Maglev's process: "front" (on screen), "back" (running, no screen: the service) or "closed"
   st,         \* the torrent: "none" (not added), "running", "paused" (by you), "choice" (Needs your choice)
               \* or "permError" (stopped on a permission error); saved on disk, so it survives Maglev closing
-  cause,      \* why it needs your choice: "none", "gone" or "foreign"; saved on disk
+  cause,      \* why it needs your choice: "none", "gone", "foreign" or "longer"; saved on disk
   folder,     \* where it downloads: "none" before it is added, "A" (Download/Maglev/<name>), "A1" (a
               \* numbered "<name> (1)" next to it) or "B" (another folder); saved on disk
   disk,       \* [folder -> what is on disk there]: "none" (no files of this torrent), "ours" (files this
               \* install wrote, with verified pieces), "missing" (some of those files were deleted outside
-              \* Maglev) or "foreign" (this torrent's files from an earlier install, which may hold valid pieces)
+              \* Maglev), "foreign" (this torrent's files from an earlier install, which may hold valid pieces)
+              \* or "longer" (a file of the same name, bigger than the torrent's file)
   progress,   \* what the row shows: "zero" or "some" verified pieces
   grants,     \* folders Android's folder picker granted to Maglev; Android keeps the grants
   modal,      \* TRUE while the Needs your choice dialog is on screen; gone when the screen goes
@@ -51,12 +56,12 @@ vars == <<app, st, cause, folder, disk, progress, grants, modal, origin, picker,
           touched, silentDrop>>
 
 Folders == {"A", "A1", "B"}
-DiskStates == {"none", "ours", "missing", "foreign"}
+DiskStates == {"none", "ours", "missing", "foreign", "longer"}
 
 TypeOK ==
   /\ app \in {"front", "back", "closed"}
   /\ st \in {"none", "running", "paused", "choice", "permError"}
-  /\ cause \in {"none", "gone", "foreign"}
+  /\ cause \in {"none", "gone", "foreign", "longer"}
   /\ folder \in {"none"} \cup Folders
   /\ disk \in [Folders -> DiskStates]
   /\ progress \in {"zero", "some"}
@@ -70,13 +75,13 @@ TypeOK ==
   /\ silentDrop \in BOOLEAN
 
 \* Before the torrent is added, Download/Maglev/<name> and the other folder may each hold this
-\* torrent's files from an earlier install. TLC tries every mix.
+\* torrent's files from an earlier install, or a bigger file of the same name. TLC tries every mix.
 Init ==
   /\ app = "front"
   /\ st = "none"
   /\ cause = "none"
   /\ folder = "none"
-  /\ \E a, b \in {"none", "foreign"} : disk = [f \in Folders |-> CASE f = "A" -> a [] f = "B" -> b [] OTHER -> "none"]
+  /\ \E a, b \in {"none", "foreign", "longer"} : disk = [f \in Folders |-> CASE f = "A" -> a [] f = "B" -> b [] OTHER -> "none"]
   /\ progress = "zero"
   /\ grants = {}
   /\ modal = FALSE
@@ -88,11 +93,13 @@ Init ==
   /\ touched = FALSE
   /\ silentDrop = FALSE
 
-\* What a check of folder f finds, with grants g.
+\* What a check of folder f finds, with grants g. A bigger file of the same name holds the torrent
+\* whatever the grants: a grant lets Maglev write it, which is exactly what would cut it.
 Problem(f, g) ==
-  CASE disk[f] = "missing"                  -> "gone"
-    [] disk[f] = "foreign" /\ f \notin g    -> "foreign"
-    [] OTHER                                -> "none"
+  CASE disk[f] = "missing"                                -> "gone"
+    [] disk[f] = "foreign" /\ f \notin g                  -> "foreign"
+    [] disk[f] = "longer" /\ DESIGN # "cutLonger"         -> "longer"
+    [] OTHER                                              -> "none"
 
 \* A recheck counts the valid pieces already in the folder, ours or an earlier install's.
 Rechecked(f) == IF disk[f] \in {"ours", "foreign"} THEN "some" ELSE "zero"
@@ -273,13 +280,13 @@ YouPickFolder ==
                  silentDrop>>
 
 \* You choose a folder in the picker and allow access, and Maglev checks the folder you chose. One
-\* that holds an earlier install's files is refused, grant or not, and the dialog comes back with
-\* nothing changed. Otherwise the torrent switches to it and is rechecked.
+\* that holds an earlier install's files, or a bigger file of the same name, is refused, grant or not,
+\* and the dialog comes back with nothing changed. Otherwise the torrent switches to it and is rechecked.
 PickerGrants(f) ==
   /\ picker # "none"
   /\ app = "front"
   /\ picker' = "none"
-  /\ IF disk[f] = "foreign"
+  /\ IF disk[f] = "foreign" \/ (disk[f] = "longer" /\ DESIGN # "cutLonger")
        THEN /\ modal' = TRUE
             /\ origin' = "user"
             /\ UNCHANGED <<st, cause, folder, progress, grants, rowButton, snap, picked>>
@@ -356,6 +363,10 @@ NoSilentRecreate == ~silentDrop
 
 \* A button in the choice never leads to a permission error.
 ChoicesWork == st # "permError"
+
+\* A torrent is never in the session at a folder with a bigger file of the same name: adding it there
+\* cuts that file to the torrent's length before any piece is checked.
+NeverCutLonger == st \in {"running", "paused", "permError"} => disk[folder] # "longer"
 
 \* The row says why whenever, and only when, the torrent needs your choice.
 CauseShown == (st = "choice") <=> (cause # "none")
