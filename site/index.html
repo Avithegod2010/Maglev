@@ -127,6 +127,30 @@
         },
         {
           "@type": "ImageObject",
+          "url": "https://harshdayal.dev/maglev/assets/screens/boost-1080.webp",
+          "width": 1080,
+          "height": 2400,
+          "caption": "Faster downloads with Boost",
+          "description": "The Transfers tab with Boost on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons."
+        },
+        {
+          "@type": "ImageObject",
+          "url": "https://harshdayal.dev/maglev/assets/screens/photos-1080.webp",
+          "width": 1080,
+          "height": 2400,
+          "caption": "Save the photos you want",
+          "description": "Download options for an Instagram post with 4 photos and 2 videos: the All, Video, Audio and Photo switch on All, six rows with a picture and a tick box each (5 of 6 picked), a file name field and a Download button saying 3 photos and 2 videos."
+        },
+        {
+          "@type": "ImageObject",
+          "url": "https://harshdayal.dev/maglev/assets/screens/share-download-1080.webp",
+          "width": 1080,
+          "height": 2400,
+          "caption": "Share it, it downloads",
+          "description": "A video player with a small bar at the bottom reading Adding to Maglev, Video site, Up to 1080p, with Undo and Open buttons."
+        },
+        {
+          "@type": "ImageObject",
           "url": "https://harshdayal.dev/maglev/assets/screens/quality-1080.webp",
           "width": 1080,
           "height": 2400,
@@ -271,7 +295,7 @@
       "name": "How do I save an HLS or m3u8 stream on Android?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and joins them into one video file. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
+        "text": "Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and saves one video file, an MP4 whenever the video allows it. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
       }
     },
     {
@@ -279,7 +303,7 @@
       "name": "What is a good m3u8 or HLS downloader for Android?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and joins the pieces into one video file. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams."
+        "text": "Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and saves the pieces as one video file, an MP4 whenever the video allows it. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams."
       }
     },
     {
@@ -624,7 +648,6 @@
           <li>Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size</li>
           <li>Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones</li>
           <li>An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video</li>
-          <li>Save the photos of an Instagram post at full size with the Photo choice. A post with photos and videos opens on All, and you can tick just the items you want</li>
           <li>A link from any site yt-dlp can read is tried, not only the big ones</li>
           <li>Pick the sound language when a video has dubs, in its original language or your phone's</li>
           <li>A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped</li>
@@ -639,6 +662,43 @@
           <source type="image/avif" srcset="/maglev/assets/screens/quality-540.avif 540w, /maglev/assets/screens/quality-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
           <img src="/maglev/assets/screens/quality-540.webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Add a link for Big Buck Bunny: quality choices 1080p (about 255 MB, selected), 720p, 480p and 360p, Audio only, and a Start button." loading="lazy" decoding="async">
+        </picture>
+      </figure>
+    </article>
+    <article class="ft flip" id="share-download">
+      <div class="ft-text">
+        <h3>Share a video and keep watching</h3>
+        <p>By default a shared video link opens the card. In Settings → Video sites, under When you share a link, choose Download right away. A small bar at the bottom of the screen then says Adding to Maglev, with the site and the quality, and the video starts at once. Tap Undo to take it back, or Open to see it in Maglev.</p>
+        <ul class="specs">
+          <li>The download uses your Video sites settings, so set the quality there first</li>
+          <li>A playlist link still opens the card so you can tick the videos, and so does any link while video quality is set to Ask each time</li>
+          <li>A video you are already adding is not added twice</li>
+        </ul>
+      </div>
+      <figure class="phone">
+        <picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/share-download-540.avif 540w, /maglev/assets/screens/share-download-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/share-download-540.webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="A video player with a small bar at the bottom reading Adding to Maglev, Video site, Up to 1080p, with Undo and Open buttons." loading="lazy" decoding="async">
+        </picture>
+      </figure>
+    </article>
+    <article class="ft" id="photos">
+      <div class="ft-text">
+        <h3>Save the photos of a post</h3>
+        <p>Share or paste an Instagram post that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.</p>
+        <ul class="specs">
+          <li>Pick all or clear all, and see how many photos and videos you will get before you tap Download</li>
+          <li>In a post with photos and videos, All saves photos as photos and videos as video, at the quality from your Video sites settings, one after another</li>
+          <li>A Reel or any single video is only Video or Audio</li>
+          <li>Marked Experimental. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again</li>
+        </ul>
+      </div>
+      <figure class="phone">
+        <picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/photos-540.avif 540w, /maglev/assets/screens/photos-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/photos-540.webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Download options for an Instagram post with 4 photos and 2 videos: the All, Video, Audio and Photo switch on All, six rows with a picture and a tick box each (5 of 6 picked), a file name field and a Download button saying 3 photos and 2 videos." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -698,12 +758,13 @@
     <article class="ft flip" id="streams">
       <div class="ft-text">
         <h3>Streaming video, saved as one file</h3>
-        <p>Many sites play video as small pieces listed in an <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a> (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.</p>
+        <p>Many sites play video as small pieces listed in an <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a> (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and saves one video file, an MP4 whenever the video allows it.</p>
         <ul class="specs">
           <li>Saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption</li>
           <li>Captures videos inside third-party embedded players using the player's referrer, cookies and User-Agent</li>
           <li>Unwraps stream segments disguised with image headers so they play normally</li>
           <li>Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason</li>
+          <li>A stream that comes as one track, which used to save as .ts, now finishes as an MP4 that plays and shares anywhere, with no re-encoding and nothing to switch on. If the video can't go into an MP4 (some codecs, or a time jump such as an ad break), Maglev keeps the .ts file instead</li>
         </ul>
       </div>
       <figure class="phone">
@@ -806,19 +867,27 @@
         <li>No analytics or ads SDKs</li>
       </ul>
     </article>
-    <article class="ft plain" id="boost">
+    <article class="ft flip" id="boost">
       <div class="ft-text">
         <h3>Boost: Wi-Fi and mobile data together</h3>
         <p>With Boost on (Settings → Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.</p>
+        <ul class="specs">
+          <li>Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster</li>
+          <li>Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi</li>
+          <li>A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)</li>
+          <li>Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot</li>
+          <li>Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish</li>
+          <li>Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi</li>
+          <li>While it runs, Transfers shows a Boost strip with the mobile speed, how much of your limit is used and a Stop button</li>
+        </ul>
       </div>
-      <ul class="specs cols">
-        <li>Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster</li>
-        <li>Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi</li>
-        <li>A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)</li>
-        <li>Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot</li>
-        <li>Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish</li>
-        <li>Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi</li>
-      </ul>
+      <figure class="phone">
+        <picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/boost-540.avif 540w, /maglev/assets/screens/boost-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Transfers tab with Boost on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons." loading="lazy" decoding="async">
+        </picture>
+      </figure>
     </article>
     </div>
     <p class="switch-links">Video guides: <a href="/maglev/youtube-downloader-android">YouTube downloader for Android</a> · <a href="/maglev/instagram-reels-downloader">Instagram Reels downloader for Android</a> · <a href="/maglev/twitter-video-downloader">X (Twitter) video downloader for Android</a></p>
@@ -942,11 +1011,11 @@
     </details>
     <details>
       <summary><span class="q">How do I save an HLS or m3u8 stream on Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and joins them into one video file. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption.</p></div>
+      <div class="a"><p>Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and saves one video file, an MP4 whenever the video allows it. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption.</p></div>
     </details>
     <details>
       <summary><span class="q">What is a good m3u8 or HLS downloader for Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and joins the pieces into one video file. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams.</p></div>
+      <div class="a"><p>Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and saves the pieces as one video file, an MP4 whenever the video allows it. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams.</p></div>
     </details>
     <details>
       <summary><span class="q">Which streams can't Maglev save?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

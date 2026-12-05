@@ -20,7 +20,7 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 | Output | What |
 |---|---|
 | `store/images/canon/<id>.png` | Every frame, 1080 x 1920. The first six names stay fixed: other listings link to them. |
-| `fastlane/metadata/android/en-US/images/phoneScreenshots/1.png`..`8.png` | The frames in `FASTLANE` (`frames.mjs`), in that order. Released features only. |
+| `fastlane/metadata/android/en-US/images/phoneScreenshots/1.png`..`8.png` | The frames in `FASTLANE` (`frames.mjs`), in that order.  |
 | `store/render/out/screens/<site id>.png` | Bare 1080 x 2400 screens for frames with a `site` id. `encode-site.py` turns them into `site/assets/screens/<id>-{540,1080}.{webp,avif}`, and `site/build/content.json` refers to them by id. |
 
 `store/render/out/` is scratch (the generated HTML pages and the bare screens) and is not committed.
@@ -38,9 +38,8 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 | Sample content | `data.json`: Blender open movies and Linux releases, no real people and no private data |
 | Film stills | `assets/`: *Big Buck Bunny* and *Sintel* © Blender Foundation, CC BY 3.0 |
 
-`data.json` → `pending` holds the words of features that are still on a branch (Boost, photo choice,
-share and download, streams saved as MP4). Each template uses the app's string as soon as dev has it.
-Frames marked `unreleased` in `frames.mjs` stay out of fastlane and the website.
+A feature that is still on a branch is not drawn here. When one lands, its frame takes the app's own words
+from the files above, and a frame that is not ready for the store stays out of `FASTLANE` and has no `site` id.
 
 ## Layout
 

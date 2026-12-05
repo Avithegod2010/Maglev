@@ -23,7 +23,7 @@ export const ROOT = path.resolve(RENDER, '..', '..');
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, debrid, mark] = await Promise.all([
+const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, debrid, mark, boost, downloadOptions] = await Promise.all([
   load('constants/copy.ts'),
   load('constants/theme.ts'),
   load('components/icons.generated.ts'),
@@ -36,9 +36,11 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('components/transfers/model.ts'),
   load('constants/debridAddCopy.ts'),
   load('components/brand/markPaths.ts'),
+  load('utils/boost.ts'),
+  load('utils/downloadOptions.ts'),
 ]);
 
-export { copy, format, rates, subs, hardening, transfers, debrid };
+export { copy, format, rates, subs, hardening, transfers, debrid, boost, downloadOptions };
 
 /** The Maglev mark as the header draws it (components/brand/markPaths.ts). */
 export const markSvg = (cls = 'mark') =>
@@ -46,7 +48,7 @@ export const markSvg = (cls = 'mark') =>
 
 /** The default look of a new install: OLED dark with the lime accent. */
 export const colors = theme.buildColors(theme.DEFAULT_MODE, theme.DEFAULT_ACCENT);
-export const { radius, spacing } = theme;
+export const { radius, spacing, flowColors } = theme;
 
 /**
  * A string that sits inline in a component. Returns it unchanged when `file` still contains it
@@ -72,16 +74,12 @@ export function inlineKey(file, key, pattern = `${key}:\\s*'([^']+)'`) {
   return m[1];
 }
 
-/** Icons of features still on a branch (data.json `pending.icons`); the app's own path wins once it lands. */
-export const PENDING_ICONS = JSON.parse(fs.readFileSync(path.join(RENDER, 'data.json'), 'utf8')).pending.icons;
-
 /** Pixelarticons path data, as the app draws it (components/icons.generated.ts, plus the tab glyphs at rest). */
 export function iconPath(name) {
   const d = icons.ICON_PATHS[name];
   if (d) return d;
   const g = tabGlyphs.TAB_GLYPHS?.[name];
   if (g) return g.parts.map((p) => p.d).join('');
-  if (PENDING_ICONS[name]) return PENDING_ICONS[name];
   throw new Error(`no icon "${name}" in components/icons.generated.ts`);
 }
 

@@ -168,7 +168,7 @@ const d=g.getImageData(${SCREEN_W / 2},${clipH - 3},1,1).data;document.getElemen
 function contactSheet(file) {
   const tiles = FRAMES.map((f) => {
     const n = FASTLANE.indexOf(f.id);
-    const tag = [n >= 0 ? `fastlane ${n + 1}` : null, f.unreleased ? 'unreleased' : null, f.site ? `site: ${f.site}` : null].filter(Boolean).join(' · ');
+    const tag = [n >= 0 ? `fastlane ${n + 1}` : null, f.site ? `site: ${f.site}` : null].filter(Boolean).join(' · ');
     return `<figure><img src="${pathToFileURL(path.join(CANON, `${f.id}.png`)).href}" loading=lazy><figcaption><b>${f.id}.png</b><span>${tag}</span></figcaption></figure>`;
   }).join('');
   fs.writeFileSync(file, `<!doctype html><html><head><meta charset=utf-8><title>Store screens</title><style>

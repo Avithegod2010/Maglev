@@ -50,6 +50,12 @@
 <div align="center">
   <img src="store/images/canon/ad-blocker.png" alt="Ad blocking browser for Android: ads and trackers blocked before they load, with a switch to turn blocking off for one site" width="31%">
   <img src="store/images/canon/debrid.png" alt="Debrid torrent downloads for Android: a debrid service fetches the torrent, then Maglev saves the files to your phone" width="31%">
+  <img src="store/images/canon/boost.png" alt="Faster downloads for Android with Boost: Wi-Fi and mobile data together, with a mobile data limit and a Stop button" width="31%">
+</div>
+<div align="center">
+  <img src="store/images/canon/photos.png" alt="Instagram photo downloader for Android: pick the photos and videos of a post, one by one or all at once, then save them" width="31%">
+  <img src="store/images/canon/share-download.png" alt="Share a video to Maglev and it downloads at once: a small bar over the app you shared from, with Undo and Open" width="31%">
+  <img src="store/images/canon/streams-mp4.png" alt="Video streams saved as MP4 for Android: a finished stream download shown as one MP4 file in the downloads list" width="31%">
 </div>
 
 <p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
@@ -96,7 +102,7 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 | **Debrid services** | Experimental. Sends a torrent to your own TorBox, AllDebrid, Real-Debrid or Offcloud account, then saves the files to your phone. Each service needs its own paid plan; Maglev itself is free. Off until you turn one on in Settings → Debrid services. |
 | **Multi-part web files** | Splits supported HTTP/HTTPS downloads into concurrent parts (8 by default, up to 32), pauses and resumes across restarts, and lets you Change link when an expired or slow link interrupts a transfer. Video, browser and playlist downloads use parts too, and Settings sets how many video chunks load at once. |
 | **Built-in browser** | A Browser tab (on by default for new installs; Settings → Appearance → Tabs). Its ad blocker runs Brave's blocking engine (`adblock-rust`) on the phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves. It hides empty ad boxes, runs uBlock Origin's page fixes, hides cookie notices, pop-up overlays and "open in app" banners, removes tracking parameters from links and typed addresses, sends the Global Privacy Control signal, and can be switched off for one site from the ⋮ menu. It also upgrades to HTTPS when supported, holds unrequested pop-ups, lets you add your own search engine (such as SearXNG or Kagi), and uses page cookies to download files found on the page. |
-| **HLS and DASH streams** | Detects on-demand `.m3u8` (including AES-128) and `.mpd` streams, lets you choose video quality and audio language, and joins segments into one file. |
+| **HLS and DASH streams** | Detects on-demand `.m3u8` (including AES-128) and `.mpd` streams, lets you choose video quality and audio language, and saves one file, an MP4 whenever the video allows it (otherwise `.ts`). |
 | **Torrent search** | Queries 40+ public indexes from one box, merges duplicate results, warns on sources known for fake uploads, filters by size range, and supports custom Jackett or Prowlarr indexers. |
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
 | **Subtitle lookup** | Searches 21 free sources with no account, plus OpenSubtitles.com with your own free API key (22 in all), for downloaded videos (fingerprint matching on Subtis, Napisy24 and OpenSubtitles, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
@@ -116,6 +122,8 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 1. **Share or paste** the link into Maglev (or long-press a video in Maglev's browser and tap **Download this video**).
 2. **Pick a quality** from up to 8 qualities.
 3. **Download** as video, or as audio only (best quality, the original sound, Opus, M4A or MP3, with a bitrate list that shows each size), with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
+
+**Share and download at once.** By default a shared video link opens a card. In **Settings → Video sites**, under **When you share a link**, choose **Download right away** and a small bar says **Adding to Maglev** with **Undo** and **Open**, and the video starts at once, using your Video sites settings. A playlist, or video quality set to **Ask each time**, still opens the card.
 
 **Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
 
@@ -189,7 +197,7 @@ Yes, from Instagram posts. Share or paste the post link and pick **Photo** to sa
 <details>
 <summary><strong>Can Maglev download m3u8 / HLS or DASH streams?</strong></summary>
 
-Yes, for on-demand HLS (`.m3u8`, including standard AES-128) and DASH streams. Maglev lets you pick quality and audio and joins the pieces into one file. DRM-protected videos and live streams are refused.
+Yes, for on-demand HLS (`.m3u8`, including standard AES-128) and DASH streams. Maglev lets you pick quality and audio and saves the pieces as one file, an MP4 whenever the video allows it. DRM-protected videos and live streams are refused.
 
 </details>
 
