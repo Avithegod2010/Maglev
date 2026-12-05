@@ -244,7 +244,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   ok('the foreground service always starts with the actionful ongoing() notification',
     fs.readFileSync(path.join(dir, 'service/MaglevTorrentService.kt'), 'utf8').includes('Notifications.ongoing(this, EngineHost.foregroundNotice())'));
   ok('the poster skips a post only when the whole content key is the same, so the buttons change with the state',
-    /val pauseAll: Boolean,\s*val resumeAll: Boolean/.test(model) && /val contentKey: String get\(\) = toString\(\)/.test(model) && /Request\(notice\.contentKey\)/.test(poster));
+    /val pauseAll: Boolean,\s*val resumeAll: Boolean/.test(model) && /val contentKey: String get\(\) = toString\(\)/.test(model) && /Request\(notice\.contentKey, notice\.grouped\)/.test(poster));
 }
 
 // Tile and plain notification taps open maglev://from/... so the launch is not "plain" (no new-feature dialog).

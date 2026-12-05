@@ -1362,6 +1362,10 @@ export interface MaglevEngineApi {
   setGovernance(config: GovernanceConfig): Promise<EngineResult>;
   /** Every rule holding transfers right now. Empty when nothing blocks. Never throws. */
   getActiveBlocks(): Promise<ActiveBlock[]>;
+  /** Gives a download (`t:<id>` torrent, `d:<id>` link download) its own notification, or takes it away. Never throws. */
+  setFollowed(key: string, on: boolean): Promise<void>;
+  /** The keys of unfinished downloads that have their own notification, the big-download rule included. Never throws. */
+  getFollowed(): Promise<string[]>;
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
@@ -1436,6 +1440,11 @@ export interface MaglevEngineApi {
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
   videoQueueStop(id: string): Promise<EngineResult<{}>>;
+  /**
+   * "Start all" for a queue that was started with `paused`: later adds are no longer held, and every download the queue
+   * already added is resumed. `started` counts the resumes that took. Harmless on a queue that wasn't held or is gone.
+   */
+  videoQueueStartAll(id: string): Promise<EngineResult<{ started: number }>>;
   /** Every playlist queue and background video job that still has something to show. */
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
@@ -1661,6 +1670,8 @@ export interface VideoQueueRequest {
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };
   folder?: string;
+  /** Every download the queue adds waits paused until `videoQueueStartAll`. Kept on disk with the queue. Restore sets it. */
+  paused?: boolean;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
   signIn?: 'auto' | 'off';
   /** The site the playlist read used your account for, or null. Required with `useAccount`. */

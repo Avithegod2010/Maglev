@@ -70,10 +70,13 @@ VARIABLES
   stoppedSites, \* per site, why its entries stopped themselves: "none", "account" (SIGN_IN_MISSING)
               \* or "other" (rate limit, private browsing, the cookies file, a browser that can't
               \* share its sign-in); kept with the queue on disk
-  removedOther \* TRUE once an undo removed a download the queue didn't add
+  removedOther, \* TRUE once an undo removed a download the queue didn't add
+  held,       \* TRUE while the queue adds every download paused (a restore sets it; "paused" in the saved
+              \* queue); kept with the queue on disk, so Android closing Maglev keeps it
+  started     \* the added entries that are running, not paused
 
 vars == <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
-          adds, frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+          adds, frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 Videos == VideosA \cup VideosB
 Entries == Videos \cup Files \cup Torrents
@@ -108,6 +111,8 @@ TypeOK ==
   /\ deaths \in 0..1
   /\ stoppedSites \in [Sites -> {"none", "account", "other"}]
   /\ removedOther \in BOOLEAN
+  /\ held \in BOOLEAN
+  /\ started \subseteq Entries
 
 Init ==
   /\ picker = "closed"
@@ -131,6 +136,8 @@ Init ==
   /\ deaths = 0
   /\ stoppedSites = [s \in Sites |-> "none"]
   /\ removedOther = FALSE
+  /\ held \in BOOLEAN  \* a restore holds its queue; Choose videos and a batch the user did not hold never do
+  /\ started = {}
 
 \* Every entry still waiting or being read gets this ending. An entry at
 \* "adding" is looked up in Transfers first: the engine call runs under the
@@ -160,14 +167,14 @@ YouOpenPicker ==
   /\ picker' = "open"
   /\ picked' = {e \in Entries : tx[e] = "none"}
   /\ UNCHANGED <<queue, result, preexisting, current, checked, readProc, removing, hangs, tx, adds, frozen,
-                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 YouToggle(e) ==
   /\ alive
   /\ picker = "open"
   /\ picked' = IF e \in picked THEN picked \ {e} ELSE picked \cup {e}
   /\ UNCHANGED <<picker, queue, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Add (Download N videos): start writes the queue and every picked entry to
 \* disk, synced, under the lock.
@@ -180,7 +187,7 @@ YouTapAdd ==
   /\ result' = [e \in Entries |-> IF e \in picked THEN "waiting" ELSE "none"]
   /\ frozen' = Ours
   /\ UNCHANGED <<picked, preexisting, current, checked, readProc, removing, hangs, tx, adds, disk,
-                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Stop adding: under the lock, every entry left is "stopped" and the queue
 \* ends; then (outside the lock) the read in flight is killed. The rejected
@@ -197,7 +204,7 @@ YouStop ==
        ELSE /\ result' = EndAll(result, "stopped")
             /\ readProc' = IF readProc = "running" THEN "killing" ELSE readProc
   /\ UNCHANGED <<picker, picked, preexisting, current, checked, removing, hangs, tx, adds, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Undo (linkQueueUndo), offered for a few seconds after Add: under the lock,
 \* "undoing" is written (synced) before any remove, every entry left is
@@ -213,7 +220,7 @@ YouUndo ==
   /\ result' = EndAll(result, "stopped")
   /\ readProc' = IF readProc = "running" THEN "killing" ELSE readProc
   /\ UNCHANGED <<picker, picked, preexisting, current, checked, removing, hangs, tx, adds, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Dismiss on the Transfers line: refused while undoing.
 YouDismiss ==
@@ -221,7 +228,7 @@ YouDismiss ==
   /\ queue \in {"stopped", "full", "done", "undone"}
   /\ queue' = "dismissed"
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Try these with my account, for one site: on a queue that is done, that
 \* site's entries whose read failed and the ones it stopped go back to
@@ -241,7 +248,17 @@ YouRetryWithAccount(s) ==
   /\ checked' = FALSE
   /\ stoppedSites' = [stoppedSites EXCEPT ![s] = "none"]
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, removedOther>>
+                 fullAdds, wifi, alive, deaths, removedOther, held, started>>
+
+\* Start all on the restore screen (videoQueueStartAll): under the lock the queue's flag goes, so every later add runs
+\* at once, and the downloads it already added are taken; they are resumed right after. Android closing Maglev
+\* between the two leaves some paused with the flag gone: still in Transfers, and each can be resumed by hand.
+YouStartAll ==
+  /\ alive /\ held
+  /\ held' = FALSE
+  /\ started' = started \cup Ours
+  /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
 
 \* ---- The queue ------------------------------------------------------------
 
@@ -255,7 +272,7 @@ QueueChecksPause ==
        THEN StorageFull /\ UNCHANGED checked
        ELSE checked' = TRUE /\ UNCHANGED <<queue, result, frozen>>
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* The next waiting entry: every entry that isn't a video comes first. A video
 \* or a file link is read (or probed); a torrent needs no read.
@@ -270,7 +287,7 @@ NextEntry(e) ==
        THEN result' = [result EXCEPT ![e] = "spaceOk"] /\ UNCHANGED readProc
        ELSE result' = [result EXCEPT ![e] = "reading"] /\ readProc' = "running"
   /\ UNCHANGED <<picker, picked, queue, preexisting, removing, hangs, tx, adds, frozen, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Wi-Fi only, no Wi-Fi, an entry still to read (or one cut off at "adding",
 \* which is read again when its add isn't found): the queue waits, not busy, so
@@ -281,14 +298,14 @@ QueueWaitsNetwork ==
   /\ queue' = "waitingNetwork"
   /\ checked' = FALSE
   /\ UNCHANGED <<picker, picked, result, preexisting, current, readProc, removing, hangs, tx, adds, frozen,
-                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* The network callback the transfer rules use kicks the queue when Wi-Fi is back.
 NetworkKick ==
   /\ alive /\ queue = "waitingNetwork" /\ wifi = "on"
   /\ queue' = "running"
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* After a restart, an entry left at "adding" is settled before anything else.
 \* A video page is looked up by its page link (compared the way the engine
@@ -313,9 +330,11 @@ ResumeAdding(e) ==
                       /\ adds' = [adds EXCEPT ![e] = @ + 1]
                       /\ pausedFull' = (pausedFull \/ disk = "full")
                       /\ fullAdds' = IF disk = "full" THEN fullAdds + 1 ELSE fullAdds
-                 ELSE UNCHANGED <<tx, adds, pausedFull, fullAdds>>
+                      \* The add reads the queue's flag under the lock, and a held queue adds paused.
+                      /\ started' = IF held /\ DESIGN # "ignoresHold" THEN started ELSE started \cup {e}
+                 ELSE UNCHANGED <<tx, adds, pausedFull, fullAdds, started>>
             /\ UNCHANGED <<current, readProc>>
-       ELSE /\ UNCHANGED <<tx, adds, pausedFull, fullAdds>>
+       ELSE /\ UNCHANGED <<tx, adds, pausedFull, fullAdds, started>>
             /\ CASE DESIGN = "resumeBlind" ->
                       result' = result /\ current' = e /\ UNCHANGED readProc
                  [] LookFinds(e) ->
@@ -325,7 +344,7 @@ ResumeAdding(e) ==
                       /\ current' = e
                       /\ readProc' = "running"
   /\ UNCHANGED <<picker, picked, queue, preexisting, removing, hangs, frozen, disk, wifi, alive, deaths,
-                 stoppedSites, removedOther>>
+                 stoppedSites, removedOther, held>>
 
 \* The entry's read answers: found (held in memory) or failed (written). A host
 \* that hangs never answers. After Stop or Undo, the write is refused and the
@@ -340,7 +359,7 @@ EntryReadAnswers(ok) ==
               THEN result' = [result EXCEPT ![current] = "found"] /\ UNCHANGED current
               ELSE result' = [result EXCEPT ![current] = "readFailed"] /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, preexisting, checked, removing, hangs, tx, adds, frozen, disk,
-                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* A video's read answers with a code every later entry on that site would
 \* get too (SITE_RATE_LIMITED, SIGN_IN_PRIVATE, SIGN_IN_MISSING,
@@ -367,7 +386,7 @@ ListStopsItself(why) ==
             /\ queue' = IF DESIGN = "wholeListStops" THEN "done" ELSE queue
        ELSE UNCHANGED <<result, queue, stoppedSites>>
   /\ UNCHANGED <<picker, picked, preexisting, checked, removing, hangs, tx, adds, frozen, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, removedOther>>
+                 fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
 \* The entry's read hits its time limit (90 s for a video, 30 s for a probe) and
 \* is killed. The rejected "noItemLimit" design has no limit, so one stuck entry
@@ -379,7 +398,7 @@ EntryTimeLimit ==
   /\ current' = "none"
   /\ result' = IF Going THEN [result EXCEPT ![current] = "tooLong"] ELSE result
   /\ UNCHANGED <<picker, picked, queue, preexisting, checked, removing, hangs, tx, adds, frozen, disk,
-                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Stop's kill lands: the read throws CANCELLED, and the runner moves on.
 KillLands ==
@@ -387,7 +406,7 @@ KillLands ==
   /\ readProc' = "none"
   /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, checked, removing, hangs, tx, adds, frozen,
-                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* After Stop or Undo, the runner's next write for the entry in hand is refused
 \* (the queue no longer runs), so it drops the entry and goes back to the top.
@@ -395,7 +414,7 @@ RunnerSeesStop ==
   /\ alive /\ current # "none" /\ readProc = "none" /\ ~Going
   /\ current' = "none"
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* With the entry's size known, the runner checks free space (lowSpace); too
 \* little ends the queue (storageFull). With the size unknown there's nothing to
@@ -408,7 +427,7 @@ SpaceCheck(known) ==
               THEN StorageFull /\ current' = "none"
               ELSE result' = [result EXCEPT ![current] = "spaceOk"] /\ UNCHANGED <<queue, frozen, current>>
   /\ UNCHANGED <<picker, picked, preexisting, checked, readProc, removing, hangs, tx, adds, disk, pausedFull,
-                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Under the lock, while the queue runs: the entry is looked up in Transfers
 \* (a torrent by its hash, a file by its full link, a video by its page link).
@@ -424,7 +443,7 @@ MarkAdding ==
                    /\ current' = "none"
               ELSE result' = [result EXCEPT ![current] = "adding"] /\ UNCHANGED <<current, preexisting>>
   /\ UNCHANGED <<picker, picked, queue, checked, readProc, removing, hangs, tx, adds, frozen, disk,
-                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Under the lock: the queue still runs, the add (addDownload with the origin
 \* mark, or addTorrent), the result written. On a full disk the download is
@@ -434,17 +453,19 @@ EngineAdds ==
   /\ current # "none" /\ result[current] = "adding" /\ readProc = "none"
   /\ current' = "none"
   /\ IF ~Going
-       THEN UNCHANGED <<tx, adds, result, pausedFull, fullAdds>>
+       THEN UNCHANGED <<tx, adds, result, pausedFull, fullAdds, started>>
        ELSE IF Kind(current) = "torrent" /\ tx[current] # "none"
               THEN /\ result' = [result EXCEPT ![current] = "duplicate"]
-                   /\ UNCHANGED <<tx, adds, pausedFull, fullAdds>>
+                   /\ UNCHANGED <<tx, adds, pausedFull, fullAdds, started>>
               ELSE /\ tx' = [tx EXCEPT ![current] = IF @ = "none" THEN "ours" ELSE @]
+                   \* The add reads the queue's flag under the lock, and a held queue adds the download paused.
+                   /\ started' = IF held /\ DESIGN # "ignoresHold" THEN started ELSE started \cup {current}
                    /\ adds' = [adds EXCEPT ![current] = @ + 1]
                    /\ result' = [result EXCEPT ![current] = "added"]
                    /\ pausedFull' = (pausedFull \/ disk = "full")
                    /\ fullAdds' = IF disk = "full" THEN fullAdds + 1 ELSE fullAdds
   /\ UNCHANGED <<picker, picked, queue, preexisting, checked, readProc, removing, hangs, frozen, disk, wifi,
-                 alive, deaths, stoppedSites, removedOther>>
+                 alive, deaths, stoppedSites, removedOther, held>>
 
 \* Every picked entry has a result: the queue is done.
 QueueEnds ==
@@ -452,7 +473,7 @@ QueueEnds ==
   /\ \A e \in Entries : result[e] \notin InFlight
   /\ queue' = "done"
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* ---- Undo's removes --------------------------------------------------------
 \* VideoWork.busy and nextRunning treat "undoing" as live, so after a restart
@@ -465,16 +486,17 @@ UndoRemove(e) ==
   /\ result[e] = "added" /\ e \notin preexisting
   /\ removedOther' = (removedOther \/ tx[e] = "other")
   /\ tx' = [tx EXCEPT ![e] = "none"]
+  /\ started' = started \ {e}
   /\ removing' = e
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, hangs, adds, frozen,
-                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites>>
+                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, held>>
 
 UndoMarkRemoved ==
   /\ alive /\ queue = "undoing" /\ removing # "none"
   /\ result' = [result EXCEPT ![removing] = "removed"]
   /\ removing' = "none"
   /\ UNCHANGED <<picker, picked, queue, preexisting, current, checked, readProc, hangs, tx, adds, frozen,
-                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Nothing this queue added is left: "undone" is written.
 UndoEnds ==
@@ -482,7 +504,7 @@ UndoEnds ==
   /\ \A e \in Entries : result[e] # "added" \/ e \in preexisting
   /\ queue' = "undone"
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
-                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* ---- The world ------------------------------------------------------------
 
@@ -496,7 +518,7 @@ SomeoneElseAdds(e) ==
   /\ result[e] \notin {"adding", "added"}
   /\ tx' = [tx EXCEPT ![e] = "other"]
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs,
-                 adds, frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 adds, frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* The disk fills (another app, or a download already running). A download that
 \* was running may be paused with storage_full now, or not.
@@ -506,14 +528,14 @@ DiskFills ==
   /\ disk' = "full"
   /\ \E p \in BOOLEAN : pausedFull' = p
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
-                 adds, frozen, fullAdds, wifi, alive, deaths, stoppedSites, removedOther>>
+                 adds, frozen, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Wi-Fi goes or comes back while the queue has work. No promise that it comes back.
 WifiFlips ==
   /\ queue \in {"running", "waitingNetwork"}
   /\ wifi' = IF wifi = "on" THEN "off" ELSE "on"
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
-                 adds, frozen, disk, pausedFull, fullAdds, alive, deaths, stoppedSites, removedOther>>
+                 adds, frozen, disk, pausedFull, fullAdds, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Android closes Maglev. The read dies, and so does what the runner and Undo
 \* held in memory. An entry at "adding" may or may not have reached the engine
@@ -536,6 +558,7 @@ AndroidKillsMaglev ==
           /\ adds' = IF got THEN [adds EXCEPT ![e] = @ + 1] ELSE adds
           /\ pausedFull' = (pausedFull \/ (got /\ disk = "full"))
           /\ fullAdds' = IF got /\ disk = "full" THEN fullAdds + 1 ELSE fullAdds
+          /\ started' = IF got /\ (~held \/ DESIGN = "ignoresHold") THEN started \cup {e} ELSE started
   /\ CASE DESIGN = "memoryQueue" /\ queue \in {"running", "waitingNetwork"} ->
             queue' = "lost" /\ UNCHANGED result
        [] DESIGN = "undoInMemory" /\ queue = "undoing" ->
@@ -543,7 +566,7 @@ AndroidKillsMaglev ==
        [] OTHER ->
             /\ result' = [e \in Entries |-> IF result[e] \in {"reading", "found", "spaceOk"} THEN "waiting" ELSE result[e]]
             /\ UNCHANGED queue
-  /\ UNCHANGED <<picked, preexisting, hangs, frozen, disk, wifi, stoppedSites, removedOther>>
+  /\ UNCHANGED <<picked, preexisting, hangs, frozen, disk, wifi, stoppedSites, removedOther, held>>
 
 \* The service restarts (RestartPolicy) and VideoWork.resume starts the runner,
 \* which picks the queue up from disk.
@@ -551,7 +574,7 @@ MaglevRestarts ==
   /\ ~alive
   /\ alive' = TRUE
   /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
-                 adds, frozen, disk, pausedFull, fullAdds, wifi, deaths, stoppedSites, removedOther>>
+                 adds, frozen, disk, pausedFull, fullAdds, wifi, deaths, stoppedSites, removedOther, held, started>>
 
 \* Nothing more happens.
 Done ==
@@ -565,6 +588,7 @@ Next ==
   \/ YouOpenPicker \/ \E e \in Entries : YouToggle(e)
   \/ YouTapAdd \/ YouStop \/ YouUndo \/ YouDismiss
   \/ \E s \in Sites : YouRetryWithAccount(s)
+  \/ YouStartAll
   \/ QueueChecksPause \/ QueueWaitsNetwork \/ NetworkKick
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)
   \/ \E ok \in BOOLEAN : EntryReadAnswers(ok)
@@ -641,6 +665,12 @@ UndoRemovesOnlyOwn == ~removedOther
 \* An entry that says "added" is in Transfers: a photo is never counted as saved
 \* because another photo of the same post was. While an undo runs, a removed
 \* entry says "added" until "removed" is written, so the rule holds outside it.
+\* A restored queue never starts a download by itself: while it is held, nothing it added runs.
+HeldMeansNothingRuns == held => started = {}
+
+\* Only entries the queue added (and has not removed) can be running.
+StartedWereAdded == started \subseteq Ours
+
 AddedIsInTransfers == queue # "undoing" => \A e \in Entries : result[e] = "added" => tx[e] # "none"
 
 \* When the queue ends, for whatever reason, every picked entry has a result.

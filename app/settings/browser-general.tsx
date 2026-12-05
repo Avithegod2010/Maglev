@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
+import { openLinksState, setOpenLinks } from 'maglev-engine';
 import { textSizeCopy, browserTabs } from '../../constants/copy';
 import { browserSettingsCopy, searchEngineNames } from '../../constants/browserSettingsCopy';
 import { useTheme } from '../../context/ThemeContext';
@@ -8,7 +9,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { IconButton, ListRow, RadioCard, Toggle } from '../../components/ui';
 import { SearchEngineSheet } from '../../components/settings/SearchEngineSheet';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { Caption, Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { MAX_CUSTOM_ENGINES, SEARCH_ENGINES, SEARCH_TEMPLATES, customEngineId, hostOf, resolveEngine, type CustomEngine } from '../../utils/browserUrl';
@@ -30,6 +31,29 @@ export default function BrowserGeneralSettings() {
   // A selection that no longer exists reads as DuckDuckGo, so the radio list always shows one choice.
   const selected = resolveEngine(prefs.searchEngine, customs).id;
   const full = customs.length >= MAX_CUSTOM_ENGINES;
+
+  // Whether Maglev is the phone's default browser: read when the screen shows, since it changes in Android's settings.
+  const [isDefault, setIsDefault] = useState(false);
+  useFocusEffect(useCallback(() => setIsDefault(openLinksState()?.isDefault === true), []));
+
+  // The pref follows the switch only once Android accepted it, so a refusal leaves the switch where it was.
+  const setLinks = (on: boolean): boolean => {
+    if (!setOpenLinks(on)) {
+      showNotice({ message: copy.openLinksFailed }, UNDO_MS);
+      return false;
+    }
+    setPrefs({ openLinksFromApps: on });
+    return true;
+  };
+  const toggleLinks = (on: boolean) => {
+    const wasDefault = isDefault;
+    if (!setLinks(on)) return;
+    if (on || !wasDefault) return;
+    // Android drops Maglev as the default browser now that it no longer qualifies. Undo turns the switch back on, but does
+    // not give the role back: that is Android's to give.
+    setIsDefault(false);
+    showNotice({ message: copy.openLinksOffNotice, actionLabel: copy.undo, onAction: () => void setLinks(true) }, UNDO_MS);
+  };
 
   const save = (name: string, template: string) => {
     const editing = sheet?.editing;
@@ -116,6 +140,17 @@ export default function BrowserGeneralSettings() {
             <Text style={[s.previewText, { fontSize: Math.round((type.size.base * prefs.browserTextZoom) / 100) }]}>{browserSettingsCopy.textPreview}</Text>
           </View>
         </Card>
+      </Section>
+
+      <Section title={h.otherApps} caption={copy.openLinksCaption}>
+        <Card>
+          <ListRow
+            title={copy.openLinks}
+            subtitle={copy.openLinksSubtitle}
+            accessory={<Toggle value={prefs.openLinksFromApps} onValueChange={toggleLinks} accessibilityLabel={copy.openLinks} />}
+          />
+        </Card>
+        {isDefault ? <Caption>{copy.openLinksDefaultNote}</Caption> : null}
       </Section>
 
       <Section title={h.pages}>

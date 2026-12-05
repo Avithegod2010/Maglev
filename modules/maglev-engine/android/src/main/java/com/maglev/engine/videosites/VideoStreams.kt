@@ -136,13 +136,13 @@ internal object AudioAdd {
         // The converter implies the extraction, as the Download options screen sends it.
         base.remove("extractAudio")
         base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + ".mp3"
-        val convert = LinkedHashMap<String, Any?>()
-        convert["audioFormat"] = "mp3"
-        convert["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        convert["audioTitle"] = info.title
-        info.uploader?.takeIf { it.isNotEmpty() }?.let { convert["audioArtist"] = it }
-        coverPath?.let { convert["audioCoverPath"] = it }
-        return if (row.stream != null) VideoStreams.addStream(base + convert + extra, row.video.url, row.height, true)
-        else EngineHost.addDownload(row.video.url, base + convert + extra)
+        val mp3 = LinkedHashMap<String, Any?>(extra)
+        mp3["audioFormat"] = "mp3"
+        mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
+        mp3["audioTitle"] = info.title
+        info.uploader?.takeIf { it.isNotEmpty() }?.let { mp3["audioArtist"] = it }
+        coverPath?.let { mp3["audioCoverPath"] = it }
+        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
+        else EngineHost.addDownload(row.video.url, base + mp3)
     }
 }

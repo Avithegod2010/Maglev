@@ -200,6 +200,16 @@ export interface DownloadFolder {
   mode: DownloadFolderMode;
 }
 
+/** Downloads in notifications: one calm summary (default) or one notification per download, up to 5. */
+export type DownloadNoticeMode = 'summary' | 'each';
+
+/** Settings › Notifications. Kotlin reads both (through `setGovernance`); the app reads `downloads` to hide the follow switch. */
+export interface NotificationSettings {
+  downloads: DownloadNoticeMode;
+  /** One summary only: downloads over 1 GB get their own notification. */
+  bigOwn: boolean;
+}
+
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
 export const SETTINGS_SCHEMA_VERSION = 4;
 
@@ -216,6 +226,7 @@ export interface MaglevSettings {
   /** UI only. */
   subtitles: SubtitleSettings;
   debrid: DebridSettings;
+  notifications: NotificationSettings;
 }
 
 export const SPEED_PRESET_MAP: Record<SpeedPreset, number> = {
@@ -317,6 +328,10 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     notCached: 'ask',
     removeDone: true,
   },
+  notifications: {
+    downloads: 'summary',
+    bigOwn: false,
+  },
 };
 
 /** Settings that only Kotlin reads. They ride in the `setGovernance` payload and are saved in SharedPreferences. */
@@ -325,4 +340,6 @@ export interface KotlinOnlySettings {
   autoRetry: AutoRetryMode;
   autoRetryDelayMin: AutoRetryDelayMin;
   autoRetryAlways: boolean;
+  downloadNotices: DownloadNoticeMode;
+  bigDownloadOwnNotice: boolean;
 }

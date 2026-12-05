@@ -201,7 +201,7 @@ export const READ_METHODS: readonly string[] = [
   'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
   'getBoostStatus', 'boostStop', 'resetBoostCount',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
@@ -789,6 +789,12 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{}>);
     return sim.videoQueueStop(id);
   }
+  public videoQueueStartAll(id: string): Promise<EngineResult<{ started: number }>> {
+    if (NativeModule) return this.callNative('videoQueueStartAll', id);
+    const sim = simulatorIfAllowed();
+    if (!sim) return Promise.resolve(unavailable("Video sites aren't available in this build.", 'VIDEO_SITES_UNAVAILABLE') as EngineResult<{ started: number }>);
+    return sim.videoQueueStartAll(id);
+  }
   // Sign-in for video sites. Like the other video-site calls they skip `route`; the simulator has no account to use.
   private signInCall<T>(method: string, ...args: unknown[]): Promise<EngineResult<T>> {
     if (NativeModule) return this.callNative(method, ...args);
@@ -921,6 +927,23 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     try {
       const raw = await this.route<unknown>('getActiveBlocks');
       return cleanBlocks(raw);
+    } catch {
+      return [];
+    }
+  }
+  /** Never throws: the toggle just doesn't stick when the engine can't be reached. */
+  public async setFollowed(key: string, on: boolean): Promise<void> {
+    try {
+      await this.route('setFollowed', key, on);
+    } catch {
+      // Nothing to tell the user: the menu reads the real state again when it opens.
+    }
+  }
+  /** Never throws: any failure is an empty list. */
+  public async getFollowed(): Promise<string[]> {
+    try {
+      const raw = await this.route<unknown>('getFollowed');
+      return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : [];
     } catch {
       return [];
     }

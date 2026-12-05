@@ -103,6 +103,12 @@ export interface BrowserPrefs {
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
   httpsFirst: boolean;
+  /**
+   * List Maglev under "Open with" for web links, and so under Settings › Default apps › Browser. Its own switch, not tied
+   * to the Browser tab. On by default, and a missing or non-boolean value reads as on. The manifest alias is switched to
+   * match at start-up and on every change (SettingsContext), so a restored backup applies too.
+   */
+  openLinksFromApps: boolean;
   /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
   globalPrivacyControl: boolean;
 }
@@ -175,6 +181,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
+    openLinksFromApps: true,
   };
 }
 
@@ -262,6 +269,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,
+    openLinksFromApps: o.openLinksFromApps !== false,
   };
 }
 
