@@ -322,7 +322,7 @@ object FilterStore {
         return synchronized(lock) { pendingNext == null && canOpenLocked() }
     }
 
-    /** One request against the engine in use: 1 block, 0 allow, -1 no engine, -2 an address it can't read. */
+    /** One request against the engine in use: 1 block, 0 allow, 2 a block overridden by an exception, -1 no engine, -2 an address it can't read. */
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
         if (!NativeCore.loaded) return -1
         return try {

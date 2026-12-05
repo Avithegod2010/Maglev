@@ -761,11 +761,12 @@ fn an_ad_sdk_frame_allowed_as_a_subdocument_loads_and_the_video_plays() {
     }
 }
 
-/// Blocked only when every candidate type blocks, the way the phone checks a request whose type it can only guess
-/// (`RequestType.candidates`): a playlist or segment is `media` or `xmlhttprequest`, an unknown request `other` or
-/// `xmlhttprequest`.
+/// Blocked the way the phone checks a request whose type it can only guess (`RequestType.candidates`): a playlist or
+/// segment is `media` or `xmlhttprequest`, an unknown request `other` or `xmlhttprequest`. Some candidate must block
+/// and none may have an exception that overrides it; a candidate no rule matches says nothing.
 fn blocks_as_all(e: &Engine, url: &str, source: &str, kinds: &[&str]) -> bool {
-    kinds.iter().all(|k| blocks(e, url, source, k))
+    let answers: Vec<i32> = kinds.iter().map(|k| check_with(e, url, source, k, "GET")).collect();
+    answers.contains(&BLOCK) && !answers.contains(&EXCEPTED)
 }
 
 /// A free streaming site plays its video in a jwplayer / video.js frame embedded from another host. A domain list
@@ -839,6 +840,8 @@ fn a_player_in_an_embedded_frame_loads_its_video_and_its_ads_stay_blocked() {
         assert!(blocks_as_all(&e, "https://ssl.p.jwpltx.com/v1/jwplayer6/ping.gif?e=s", source, UNKNOWN));
         // A typed generic rule still blocks when the type is known for sure.
         assert!(blocks(&e, "https://cdn.othersite.example/preroll/ad.mp4", source, "media"));
+        // The same file asked for with no telling headers is guessed as media or XHR: the media rule still blocks it.
+        assert!(blocks_as_all(&e, "https://cdn.othersite.example/preroll/ad.mp4", source, PLAYER));
     }
     // The ad-test pages' generic third-party host rules don't depend on the guess either.
     assert!(blocks_as_all(&e, "https://adserve.example/pagead.js", "https://adblockertest.pages.dev/", UNKNOWN));

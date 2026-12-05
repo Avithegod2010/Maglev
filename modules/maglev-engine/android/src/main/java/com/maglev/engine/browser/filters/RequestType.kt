@@ -35,10 +35,10 @@ object RequestType {
 
     /**
      * The types the request may be, most likely first. One type when the headers or the extension say for sure; two when
-     * it is a guess between them. A caller blocks only when every candidate blocks. Player fixes in the lists are typed
+     * it is a guess between them. A caller blocks when a candidate blocks and none has an exception overriding it. Player fixes in the lists are typed
      * exceptions (`@@||cdn^$media,xmlhttprequest,domain=...`) while the rule they fix is often untyped (a domain list);
      * checked as the wrong type the exception misses and the video's playlist or segments fail. Checking each candidate
-     * lets such an exception win, and an untyped rule still blocks every candidate, so plain ad and tracker rules keep
+     * lets such an exception win, and an untyped rule still blocks every candidate (so does a typed rule for one of them), so plain ad and tracker rules keep
      * working.
      */
     fun candidates(isMainFrame: Boolean, headers: Map<String, String>?, url: String): List<String> {

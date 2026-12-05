@@ -2286,9 +2286,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return stub ?: failedLoad(headers)
         }
 
-        /** True when the lists block [url] as every one of [types]. Stops at the first type that is let through. */
-        private fun blocksAll(url: String, source: String, types: List<String>, method: String): Boolean =
-            types.all { FilterStore.check(url, source, it, method) == 1 }
+        /**
+         * True when the lists block [url] as at least one of [types] and no type has an exception that overrides a block.
+         * A type no rule matches says nothing (a `$media` rule still blocks a video guessed as media or XHR), while a
+         * typed exception, which a player's fixes use, wins over a block for the other type.
+         */
+        private fun blocksAll(url: String, source: String, types: List<String>, method: String): Boolean {
+            var blocked = false
+            for (t in types) {
+                when (FilterStore.check(url, source, t, method)) {
+                    1 -> blocked = true
+                    2 -> return false
+                }
+            }
+            return blocked
+        }
 
         /**
          * One logcat line per blocked request, in pull request builds only: how it was blocked, the guessed types, the
