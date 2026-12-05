@@ -7,6 +7,7 @@ import com.maglev.engine.videosites.signin.SignInStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -351,6 +352,11 @@ class VideoSitesTest {
         assertTrue(BatchRules.stoppedBy("video", "youtube.com", "youtube.com"))
         assertFalse(BatchRules.stoppedBy("video", "vimeo.com", "youtube.com"))
         assertFalse(BatchRules.stoppedBy("torrent", "youtube.com", "youtube.com"))
+        // A link that isn't a file on a stopped site (an embed page) fails with the stop's code instead of reading it.
+        assertEquals("youtube.com", BatchRules.siteOf("https://www.youtube.com/embed/abc"))
+        assertEquals(VideoSites.RATE_LIMITED, BatchRules.guessStoppedBy("youtube.com", VideoSites.RATE_LIMITED))
+        assertNull(BatchRules.guessStoppedBy("youtube.com", ""))
+        assertNull(BatchRules.guessStoppedBy("", VideoSites.RATE_LIMITED))
     }
 
     @Test fun batchCountsAndUndoTargets() {

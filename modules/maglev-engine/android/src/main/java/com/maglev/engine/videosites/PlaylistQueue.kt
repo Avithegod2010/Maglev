@@ -761,8 +761,9 @@ object PlaylistQueue {
         if (probe["ok"] != true) {
             when (val code = (probe["code"] as? String)?.uppercase()) {
                 "IS_STREAM" -> runStream(c, q, e, url)
-                // The server says it is not a file (or refuses a plain request): the page may still hold a video.
-                "NOT_A_FILE", "LINK_REFUSED" -> runVideo(c, q, e, quiet = true)
+                // The server says it is not a file (or refuses a plain request): the page may still hold a video, unless
+                // its site already stopped the batch (a rate limit, an account), which a read would only ask again.
+                "NOT_A_FILE", "LINK_REFUSED" -> if (!failIfSiteStopped(c, qid, eid, url)) runVideo(c, q, e, quiet = true)
                 else -> update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.failureCode(code)) }
             }
             return
@@ -775,6 +776,17 @@ object PlaylistQueue {
         folderOf(q)?.let { opts["folder"] = it }
         val full = commit(c, qid, eid) { EngineHost.addDownload(url, opts) }
         if (full == true) storageFull(c, qid)
+    }
+
+    /** True, and the entry failed with its site's stop reason, when [url]'s site already stopped this batch. */
+    private fun failIfSiteStopped(c: Context, qid: String, eid: String, url: String): Boolean = synchronized(VideoWork.lock) {
+        val q = VideoWork.load(c, qid) ?: return false
+        if (q.optString("state") != "running") return false
+        val code = BatchRules.guessStoppedBy(BatchRules.siteOf(url), q.optJSONObject("stoppedSites")?.optString(BatchRules.siteOf(url))) ?: return false
+        val x = entries(q).firstOrNull { it.optString("id") == eid } ?: return false
+        x.put("result", "failed").put("code", code)
+        VideoWork.save(c, q)
+        true
     }
 
     /** A playlist link (HLS or DASH): the variant the batch quality asks for, by the 1.3 rule, through the stream download. */
@@ -1134,6 +1146,13 @@ internal object BatchRules {
 
     /** Does a stop on [stoppedSite] stop entry of [kind] on [entrySite]? Only video pages on the same site. */
     fun stoppedBy(kind: String, entrySite: String, stoppedSite: String): Boolean = kind == "video" && entrySite == stoppedSite
+
+    /**
+     * The code a link that isn't a file fails with, without a read, when its site ([stoppedCode] for [entrySite]) already
+     * stopped the batch; null when the site carries on. A file on that site was still added: only the read is skipped.
+     */
+    fun guessStoppedBy(entrySite: String, stoppedCode: String?): String? =
+        stoppedCode?.takeIf { entrySite.isNotEmpty() && it.isNotEmpty() }
 
     /** The share of each result, as `videoWorkList` sends them (keyed `noSpace`, the shape the bridge sends anyway). */
     fun counts(results: List<String>): Map<String, Int> = linkedMapOf(
