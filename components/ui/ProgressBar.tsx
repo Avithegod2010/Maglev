@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import Reanimated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Reanimated, { SharedValue, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, fillTranslateX, motion as motionTokens } from '../../constants/theme';
 import { useReduceMotion } from '../motion';
 import { useMotion } from './useMotion';
+import { BoltGlyph, FlowChevrons, flowFill, type BarFlow } from './FlowChevrons';
 
 /**
  * Lets a screen calm its indeterminate bars. `active: false` stops them (the screen is not focused).
@@ -39,9 +40,14 @@ export interface ProgressBarProps {
    * gliding: a recycled list row must not animate from the previous torrent's progress.
    */
   resetKey?: string;
+  /**
+   * Set only while bytes arrive (downloading, speed above zero): chevrons race through the fill and a bolt rides
+   * its edge. Left unset for paused, waiting and finished bars, and ignored with reduce motion: those stay plain.
+   */
+  flow?: BarFlow | null;
 }
 
-export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey }: ProgressBarProps) {
+export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey, flow = null }: ProgressBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [w, setW] = useState(0);
@@ -49,6 +55,8 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
   const reduceMotion = useReduceMotion();
   const motion = useContext(ProgressMotionContext);
   const [settled, setSettled] = useState(false);
+  const edge = useSharedValue(0);
+  const flowing = flow && !indeterminate && !reduceMotion && motion.active && tone === 'download' ? flow : null;
   const fill = { download: colors.download, seed: colors.upload, paused: colors.paused, error: colors.danger }[tone];
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
   // Material 3's indeterminate bar: a long and a short segment cross the track on one shared clock.
@@ -94,7 +102,7 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
     [clock, secondaryW, w],
   );
 
-  return (
+  const track = (
     <View
       style={styles.track}
       testID={testID}
@@ -113,13 +121,36 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
       ) : indeterminate ? (
         <View style={[styles.fill, { width: '100%', backgroundColor: alpha(fill, 0.35) }]} />
       ) : w > 0 ? (
-        <DeterminateFill progress={p} width={w} color={fill} resetKey={resetKey} animate={motion.active} enterFrom={enterFrom} />
+        <DeterminateFill progress={p} width={w} color={fill} resetKey={resetKey} animate={motion.active} enterFrom={enterFrom} flow={flowing} edge={edge} />
       ) : (
         <View style={[styles.fill, { width: `${p * 100}%`, backgroundColor: fill }]} />
       )}
     </View>
   );
+  // The bolt is taller than the 6 px track, which clips, so it sits beside the track in a wrapper.
+  if (!flowing || w === 0) return track;
+  return (
+    <View>
+      {track}
+      <FlowBolt edge={edge} width={w} />
+    </View>
+  );
 }
+
+/** A 12 px bolt on the fill's leading edge. It follows the fill's own shared value, so it glides with it. */
+function FlowBolt({ edge, width }: { edge: SharedValue<number>; width: number }) {
+  const style = useAnimatedStyle(() => {
+    const x = Math.round(width + fillTranslateX(edge.value, width)) - 10;
+    return { transform: [{ translateX: Math.min(width - 12, Math.max(0, x)) }] };
+  }, [width]);
+  return (
+    <Reanimated.View pointerEvents="none" style={[boltStyles.bolt, style]}>
+      <BoltGlyph />
+    </Reanimated.View>
+  );
+}
+
+const boltStyles = StyleSheet.create({ bolt: { position: 'absolute', left: 0, top: -3, width: 12, height: 12 } }); // design-exception: bolt is 12 px on a 6 px bar
 
 /**
  * A full-width fill slid left by the missing share and clipped by the track. Only the transform
@@ -133,6 +164,8 @@ function DeterminateFill({
   resetKey,
   animate,
   enterFrom,
+  flow = null,
+  edge,
 }: {
   progress: number;
   width: number;
@@ -141,9 +174,16 @@ function DeterminateFill({
   animate: boolean;
   /** Where the fill starts when it first appears; unset starts at `progress`. */
   enterFrom?: number;
+  flow?: BarFlow | null;
+  /** Mirrors the animated amount for the bolt, which lives outside the clipping track. */
+  edge?: SharedValue<number>;
 }) {
   const m = useMotion();
-  const p = useSharedValue(enterFrom ?? progress);
+  const own = useSharedValue(enterFrom ?? progress);
+  const p = flow && edge ? edge : own;
+  useEffect(() => {
+    if (flow && edge) edge.value = own.value;
+  }, [flow, edge, own]);
   const key = useRef(resetKey);
 
   useEffect(() => {
@@ -158,10 +198,15 @@ function DeterminateFill({
   }, [progress, resetKey, animate, m, p]);
 
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: fillTranslateX(p.value, width) }] }), [width]);
-  return <Reanimated.View style={[fillStyles.fill, { width, backgroundColor: color }, style]} />;
+  if (!flow) return <Reanimated.View style={[fillStyles.fill, { width, backgroundColor: color }, style]} />;
+  return (
+    <Reanimated.View style={[fillStyles.fill, fillStyles.clip, { width, backgroundColor: flowFill(flow, color) }, style]}>
+      <FlowChevrons flow={flow} width={width} />
+    </Reanimated.View>
+  );
 }
 
-const fillStyles = StyleSheet.create({ fill: { height: 6, borderRadius: 3 } }); // design-exception: bar geometry: 6 px track, radius stays half the height
+const fillStyles = StyleSheet.create({ fill: { height: 6, borderRadius: 3 }, clip: { overflow: 'hidden' } }); // design-exception: bar geometry: 6 px track, radius stays half the height
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

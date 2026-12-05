@@ -79,6 +79,13 @@ export function contrast(a: string, b: string): number {
 }
 
 /** Tint a #RRGGBB color with an alpha, returning an rgba() string. */
+/** Boost's moving bar: mobile data's chevrons (Wi-Fi's use the download colour), and the debrid bar's light ones. */
+export const flowColors = {
+  mobileDark: '#C4A7FF',
+  mobileLight: '#6D28D9',
+  debridChevron: '#FFFFFF',
+} as const;
+
 export function alpha(hex: string, a: number): string {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${a})`;
