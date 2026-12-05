@@ -15,10 +15,10 @@ node scripts/check-models.js specs/continue-existing-files
 ```mermaid
 stateDiagram-v2
   state "Needs your choice" as Held
-  state "Dialog: Continue from here / Use a new folder" as Dialog
+  state "Sheet: Continue / New folder / Not now" as Dialog
   state "Android folder picker" as Picker
   state "Checking (copy, hash, swap per file)" as Checking
-  state "Ask: Leave them out / Replace them / Use a new folder" as Ask
+  state "Sheet: Skip them / Replace / New folder" as Ask
   [*] --> Held: added, another app's files there
   [*] --> Checking: added, only Maglev's files there
   Held --> Dialog: you open it
@@ -27,12 +27,12 @@ stateDiagram-v2
   Dialog --> Checking: Continue, folder already allowed
   Picker --> Dialog: you back out
   Picker --> Checking: you allow the folder
-  Checking --> Held: Stop
+  Checking --> Held: Cancel
   Checking --> Ask: some files don't match
   Checking --> Running: everything matches
-  Ask --> Running: Leave them out / Replace them
-  Ask --> NewFolder: Use a new folder
-  Dialog --> NewFolder: Use a new folder
+  Ask --> Running: Skip them / Replace
+  Ask --> NewFolder: New folder
+  Dialog --> NewFolder: New folder
 ```
 
 Per file, the swap is `none → copying → copied → gone → none` in the saved journal; Android closing Maglev deletes a `copying` temp, keeps `copied` for the next start, and renames a `gone` temp first thing.

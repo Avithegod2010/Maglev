@@ -2,6 +2,8 @@
 
 Issue: #525. Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged. The screens wait for the owner's approval of the mockups before any UI is built.
 
+Mockups: [continue-existing-files.html](continue-existing-files.html) (open it in a browser; Dark and Light buttons at the top). Screen 3 comes in two variants, A (file list) and B (big numbers); the owner picks one. The owner's decisions are under [Open questions for the owner](#open-questions-for-the-owner), each with the recommended answer, and the work units under [Work split](#work-split).
+
 The torrent half of the check, the swap and process death are modelled in [specs/continue-existing-files/](../../specs/continue-existing-files/README.md). It builds on the Needs your choice hold modelled in [specs/torrent-folder/](../../specs/torrent-folder/README.md); read that README's last two sections first, because they explain why a folder grant alone doesn't help.
 
 ## Contents
@@ -70,7 +72,7 @@ And librqbit 9.1.0 as vendored (`native/maglev-core/vendor/librqbit/src/storage/
 | 1 | **Allow the folder, then take the files over.** Android's picker opens at the torrent's folder (`EXTRA_INITIAL_URI`); you tap Use this folder. For each of the other app's files, Kotlin opens it read-only through the provider and hands the descriptor to Rust, which hashes the torrent's pieces **while copying** the bytes into a temporary file Maglev owns. A file with at least one matching piece is swapped in: the original is deleted through the provider (after checking it didn't change), and the copy is renamed to the real name. From then on it is an ordinary Maglev file, and librqbit's own check and download continue as today. | Complete and partial files, media and non-media, default folder and picked folders | One extra system screen the first time. Reading and writing each file once. Free space for the largest file being taken over. No librqbit patch, no new permission. | **Recommended.** |
 | 2 | Allow the folder, then hand librqbit descriptors from the provider instead of paths (`openFileDescriptor(uri, "rw")`, never `"rwt"`/`"w"`), reopened on every start. | Same | No copy and no extra space. But a librqbit storage patch (descriptor-backed `OpenedFile`, a Kotlin opener called from Rust on every open), and the files stay another app's forever: delete, move, rename, the file-health scan and seeding all need the provider path too, and a revoked grant breaks a seeding torrent. | Second. Worth it only if the copy time or space is judged too high. |
 | 3 | Keep complete files in place read-only (patch `reopen` to fall back to read-only, skip writes to complete files). | Nothing, today: Maglev can't even read them by path. With a new `READ_MEDIA_VIDEO`/`AUDIO` permission, video and audio files only. | A new runtime permission prompt, a librqbit patch (read-only opens, skipped writes, pieces that straddle two files), and subtitles or archives still fail. Partial files never work. | Rejected. |
-| 4 | Copy the matching data into a new Maglev folder, leave the originals. | Nothing without read access; with a grant it is option 1 without the delete, which leaves two copies of a season on the phone. | Twice the space for good. | Rejected as the default; it is what "Use a new folder" plus a manual delete gives anyway. |
+| 4 | Copy the matching data into a new Maglev folder, leave the originals. | Nothing without read access; with a grant it is option 1 without the delete, which leaves two copies of a season on the phone. | Twice the space for good. | Rejected as the default; it is what "New folder" plus a manual delete gives anyway. |
 | 5 | `MANAGE_EXTERNAL_STORAGE` (All files access). | Everything | A broad permission the app has never had, for one feature. | Rejected. |
 
 Option 1 keeps the engine as it is: after the swap the folder holds only Maglev's files, which is the case Maglev already handles. The new code is the read-through-provider copy with hashing, a small journal, and the dialog.
@@ -81,8 +83,8 @@ Option 1 keeps the engine as it is: after the swap the folder holds only Maglev'
 
 | | Own, complete or partial, matches | Own, doesn't match | Other app's, complete or partial, matches | Other app's, doesn't match |
 |---|---|---|---|---|
-| **Torrent** | Today: silently reused. New: the same, plus a card line "Continued from 3 files already here". No dialog. | **Ask** after the check (Leave them out / Replace them / Use a new folder). Today librqbit writes over it: rejected design `SilentOverwrite`. | The dialog before anything is read; Continue opens the picker, then the check takes them over. | Left as it is. After the check, the same ask as "own, doesn't match". |
-| **File link** | Final file, same size: the dialog "Already downloaded?" (Keep / Download again), after comparing a few slices of the file with the link. A `.part` with Maglev's resume record: continues with `Range` + `If-Range` when the validator still matches, otherwise the slice check, otherwise the dialog's Download again. | New name `report (2).pdf`, as today (`unique_name`), with a notice saying why. | Same name and size: the dialog; Keep adds nothing. A shorter file: Continue from here only with a grant and a range server, by taking it over and comparing slices. | New name, as today. |
+| **Torrent** | Today: silently reused. New: the same, plus the card line "5 ready · 7 to go". No sheet. | **Ask** after the check (Skip them / Replace / New folder). Today librqbit writes over it: rejected design `SilentOverwrite`. | The dialog before anything is read; Continue opens the picker, then the check takes them over. | Left as it is. After the check, the same ask as "own, doesn't match". |
+| **File link** | Final file, same size: the sheet "Already downloaded" (Keep file / Download again), after comparing a few slices of the file with the link. A `.part` with Maglev's resume record: continues with `Range` + `If-Range` when the validator still matches, otherwise the slice check, otherwise the dialog's Download again. | New name `report (2).pdf`, as today (`unique_name`), with a notice saying why. | Same name and size: the dialog; Keep adds nothing. A shorter file: Continue only with a grant and a range server, by taking it over and comparing slices. | New name, as today. |
 | **Video site** | Final file: compared by duration and picture height with what the site says (Kotlin reads its own file). Parts (`.video.part`, `.audio.part`) with a resume record that names the same video and quality: continue. | New name. | Final file: name and size only, "Maglev can't check what's in it": Keep / Download again. Never trusted silently. | New name. |
 | **Stream (HLS, DASH)** | Parts with a resume record: continue from the last whole segment once one segment fetched again equals the bytes on disk. Live streams never continue. | New name. | Same as a video site's final file. Another app's half-done stream is never continued. | New name. |
 | **Joined video** | Video part done and audio not: continue the audio; join when both are in. A `.mux.tmp` left by a join cut short is Maglev's and is deleted; the join runs again from the parts. | — | — | — |
@@ -95,12 +97,13 @@ For a torrent, the check is librqbit's own initial check for Maglev's files, and
 
 **Lengths.** Before librqbit opens anything, every existing file is looked at with `stat`. A file **longer** than the torrent's file is counted as "doesn't match" and kept out of librqbit until you answer, because librqbit's `ensure_file_length` would cut it. A shorter one is fine: growing a file loses nothing.
 
-**Progress.** The torrent's card and page show it:
+**Progress.** Shown, not told (mockup screens 3, 3A, 3B):
 
-- Card: phrase "Checking files already here", the percent of bytes read, and on the right "1.7 of 4.2 GB".
-- Page: "Checking 2 of 5 files. Files another app saved are copied, so Maglev can finish them." and a **Stop** button.
+- Card: "Checking · 62%" on the left, "2.6 of 4.2 GB" on the right, and a Cancel button (✕) in the card's action slot.
+- Page, variant A: one bar "2.6 GB of 4.2 GB checked", then one row per file with a Pixelarticons state: ✓ ready, ✕ different, hourglass with its own small bar while it's checked, dash while it waits, ↓ for files not here (folded into one row, "S01E06 – E12 · 7 files"). **Cancel** at the bottom.
+- Page, variant B: three big numbers (ready, different, to download), one tile per file with the same icons, the same bar, **Cancel**.
 
-Stop drops the copy in flight (its temporary file is deleted; the original is untouched) and puts the torrent back in Needs your choice. A swap already past its delete finishes first; that is one rename, so Stop waits a moment at most. Files already taken over stay Maglev's, holding the same bytes as before.
+Cancel drops the copy in flight (its temporary file is deleted; the original is untouched) and puts the torrent back in Needs your choice. A swap already past its delete finishes first; that is one rename, so Cancel waits a moment at most. Files already taken over stay Maglev's, holding the same bytes as before.
 
 **Space.** Taking a file over needs free space for that file, once. Before each copy the free space is checked; a file that doesn't fit stops the check with the "can't use them" dialog ("3.1 GB more is needed"). Nothing already taken over is undone.
 
@@ -108,54 +111,35 @@ Stop drops the copy in flight (its temporary file is deleted; the original is un
 
 ## The dialog
 
-One sheet, opened only for something you did (Add torrent, a shared magnet, Resume, the row's Choose button). A watch, a feed, a debrid hand-over or Maglev starting never opens it; those torrents wait as "Needs your choice" with a **Choose** button, as today.
+One idea per sheet: a title of 3 to 6 words, at most one short line (numbers and an icon), short buttons that say what happens, and anything more behind a **Details** row that is closed by default. No "provider", "hash", "piece" or "SAF" on screen.
 
-**Torrent, other app's files** (before anything is read; counts come from `stat`):
+It opens only for something you did (Add torrent, a shared magnet, Resume, the row's Choose button). A watch, a feed, a debrid hand-over or Maglev starting never opens it; those torrents wait as "Needs your choice" with a **Choose** button, as today.
 
-> **Files already here**
-> 5 of 12 files are already in this folder (4.2 GB). Maglev can check them and download only what's missing.
-> Another app saved them, so Android will ask you to let Maglev use this folder.
->
-> [Continue from here] (primary) · [Use a new folder] · Not now (text button)
+| Sheet (mockup) | Title | Line | Details (closed) | Buttons, primary first |
+|---|---|---|---|---|
+| Torrent, files there (1) | "5 files already here" | folder icon, "4.2 GB of 21.4 GB" | "Another app saved them. Android will ask you to open this folder for Maglev. Files that differ are never changed without asking." (first two sentences only when they're another app's) | **Continue** · New folder · Not now |
+| Some files differ (4) | "2 files are different" | the file names, each with ✕ | — | **Skip them** · Replace (danger) · New folder |
+| Can't use them (5) | "Can't use these files" | one reason: "Not enough space · 3.1 GB more", "No access to this folder", "Storage was removed" | — | **New folder** · Not now |
 
-Continue from here opens Android's folder picker at the torrent's folder. If Maglev already holds a grant that covers it (a folder picked in Settings, or an earlier Continue), the picker is skipped. The grant is checked: a folder that doesn't contain the torrent's folder is refused with "That folder doesn't hold these files. Pick <Season>." and the picker opens again.
+Counts in sheet 1 come from names and sizes; nothing is read before Continue. With only Maglev's own files there and all matching, there is no sheet; with some differing, sheet 4 is the only question. A small file that can't be checked on its own counts as different.
 
-**Torrent, own files only:** no dialog when everything matches (the card says "Continued from 3 files already here"). When some don't match, the ask below is the only question.
+Continue opens Android's folder picker at the torrent's folder (screen 2). If Maglev already has access to a folder that covers it (a folder picked in Settings, or an earlier Continue), the picker is skipped. A picked folder that doesn't contain the torrent's folder is refused with the notice "Pick The.Show.S01." and the picker opens again.
 
-**After the check, when some files don't match or can't be checked yet:**
+Skip them marks those files Skip; the rest downloads. Replace deletes them and downloads them fresh. **New folder** is today's Pick a folder: the picker opens inside `Download/Maglev`, and the folder holding the other app's files is refused as before.
 
-> **2 files here don't match**
-> Episode 03.mkv and 1 more are different from this torrent. Maglev won't change them unless you say so.
->
-> [Leave them out] (primary) · [Replace them] (danger) · [Use a new folder]
-
-Leave them out marks those files Skip; the rest downloads. Replace them deletes them (another app's through the provider, Maglev's by path) and downloads them fresh. The sheet lists the files when you tap "and 1 more".
-
-**Can't use them:**
-
-> **Maglev can't use these files**
-> There isn't enough space to copy them: 3.1 GB more is needed.
->
-> [Use a new folder] (primary) · Not now
-
-Other reasons, one line each: "Android didn't give Maglev access to this folder." · "These files are on storage Maglev can't open." · "This folder is on a drive that was removed."
-
-**Use a new folder** is today's Pick a folder: the picker opens inside `Download/Maglev`, and the folder holding the other app's files is refused as before.
+After Continue, the card's phrase reads "5 ready · 7 to go" for the first minute of downloading (screen 8), then "Downloading" as usual.
 
 ## File links
 
 Today a new link whose file name is taken gets `name (2).ext` (`content_disposition.rs` `unique_name`), and a `.part` left without a record is ignored. New, at the first probe (`do_probe`), before a name is picked:
 
 1. **Maglev's resume record** (`<name>.part` + `<name>.maglev-dl.json`) for the same link (`safe_url` equal): continue. The record's validator goes in `If-Range`; a server that ignores it (answers 200) starts over, as today ("This server can't resume. Starting over."). A record with no validator uses the existing equal-slices check (`overlap_matches`) before trusting the bytes.
-2. **A finished file with the same name** whose size equals `Content-Length`: compare 3 slices of 64 KiB (start, middle, end) with the link when the server answers ranges. All equal: the dialog. A server without ranges: the dialog says "Maglev couldn't check what's in it" instead.
+2. **A finished file with the same name** whose size equals `Content-Length`: compare 3 slices of 64 KiB (start, middle, end) with the link when the server answers ranges.
 
-   > **Already downloaded?**
-   > report.pdf is already in Download/Maglev, the same size as this link (12.4 MB). Maglev checked 3 parts of it against the link and they match.
-   >
-   > [Keep the existing file] (primary) · [Download again]
+   Sheet 6A: title "Already downloaded", line ✓ "report.pdf · 12.4 MB", Details "Same size as the link, and 3 samples of it match. Download again saves report (2).pdf." Buttons **Keep file** · Download again. Without range support the ✓ becomes an info icon and Details says "Maglev couldn't check it."
 
-   Keep adds a Done card pointing at the file when it is Maglev's own; another app's file can't be opened by Maglev, so Keep then adds nothing and says "Kept the file that was already there." Download again saves `report (2).pdf`.
-3. **A shorter file with the same name** (another downloader that writes in place): with a range server and a validator from this probe, the dialog offers Continue from here; Continue takes the file over (the grant, as for torrents), compares the last 64 KiB before its end with the link, and resumes with `Range` + `If-Range`. Anything else: a new name, no dialog.
+   Keep adds a Done card ("Done · kept") when the file is Maglev's own; another app's file can't be opened by Maglev, so Keep then adds nothing and shows the notice "Kept the file already there." Download again saves `report (2).pdf`.
+3. **A shorter file with the same name** (another downloader that writes in place): with a range server and a validator from this probe, sheet 6B offers it (title "Part already here", a bar "48 of 120 MB", buttons **Continue** · Start over); Continue takes the file over (the grant, as for torrents), compares the last 64 KiB before its end with the link, and resumes with `Range` + `If-Range`. Anything else: a new name, no dialog.
 4. Other apps' partial formats (`.crdownload`, `.tmp`, named temp files) are never adopted: there's no record of what they hold.
 
 ## Video downloads
@@ -169,18 +153,18 @@ What's missing today is a way to recognise the same video once Maglev's record i
 - A finished file of Maglev's with the same name: Kotlin reads its duration and picture height (`MediaMetadataRetriever`). Within 1 second of the site's duration and the same height: the dialog says so. Otherwise it is a different video and gets a new name.
 - Another app's finished file: only its name and size are known. Never trusted silently.
 
-The flows and their texts:
+The flows and their sheets:
 
-| Case | Dialog |
-|---|---|
-| Own finished file, same length and quality | **Already downloaded** · "Big Buck Bunny.mp4 is already in Videos: 1080p, 9:56, like this video." · [Keep the existing file] · [Download again] |
-| Another app's file, same name | **A file with this name is already here** · "Big Buck Bunny.mp4 (412 MB) was saved by another app. Maglev can't check what's in it." · [Keep the existing file] · [Download again] (saves "Big Buck Bunny (2).mp4") |
-| Own parts, picture done, sound part way | **Part of this video is already here** · "The picture is done and 40% of the sound (310 MB in all). Maglev can continue from there." · [Continue from here] · [Download again] |
-| Own stream track part way | **Part of this video is already here** · "212 of 530 parts of this video are here (180 MB). Maglev can continue from there." · [Continue from here] · [Download again] |
-| Parts of a different quality | No dialog: new name. The old parts stay; the download page says "Parts of another quality are still in Videos." |
-| A playlist | No dialog per video. Videos already finished are skipped with a line on the playlist card ("3 already downloaded"); parts continue. One notice at the end. |
+| Case | Title | Line | Buttons, primary first |
+|---|---|---|---|
+| Own finished file, same length and quality | "Already downloaded" | ✓ "1080p · 9:56" | **Keep file** · Download again |
+| Another app's file, same name (7B) | "Same name already here" | info icon, "Big Buck Bunny.mp4 · 412 MB"; Details: "Another app saved it, so Maglev can't check it. Download again saves Big Buck Bunny (2).mp4." | **Download again** · Keep file |
+| Own parts, picture done, sound part way (7A) | "Part already here" | two rows: Picture ✓, Sound with a bar and "40%" | **Continue** · Start over |
+| Own stream track part way | "Part already here" | one bar, "212 of 530 parts" | **Continue** · Start over |
+| Parts of a different quality | no sheet: new name; the old parts stay | | |
+| A playlist | no sheet per video: finished ones are skipped and counted on the playlist card ("3 already here"); parts continue | | |
 
-The Quick card's one-tap Download and Download right away (share) never wait on a dialog: they add the video, and the card shows the choice as "Already downloaded · Keep or download again" on the Transfers row, which opens the same sheet.
+The Quick card's one-tap Download and Download right away (share) never wait on a dialog: they add the video, and the Transfers row says "Already here · choose", which opens the same sheet.
 
 ## Android closing Maglev
 
@@ -206,7 +190,7 @@ The ten hardest ways this breaks, and what the design does about each (already f
 5. **A small file with no piece of its own** (`.srt`, `.nfo`) would be taken over unchecked, and librqbit would later rewrite it when its shared piece fails. Fix: hashing across files in torrent order; a file with nothing checkable stays put and goes into the ask.
 6. **Wrong folder granted.** You tap Use this folder one level up or somewhere else. Fix: the tree's path must contain the torrent's folder (`treeToPosixPath` prefix); otherwise refused with the folder's name and the picker opens again. A grant of a parent folder is accepted and covers it.
 7. **Not enough space to copy.** Fix: a free-space check per file, and the "can't use them" dialog naming how much more is needed. Files already taken over stay taken over.
-8. **"Continue from here" without the grant.** A design that writes by path after the grant (`PathAfterGrant.cfg`) starts downloading with another app's files in place and fails on a permission error. Fix: downloading starts only after every file there is Maglev's or answered (`OnlyCheckedFiles`).
+8. **Continue without access.** A design that writes by path after the grant (`PathAfterGrant.cfg`) starts downloading with another app's files in place and fails on a permission error. Fix: downloading starts only after every file there is Maglev's or answered (`OnlyCheckedFiles`).
 9. **A video with the same title is another video**, or a stream's playlist changed under the same name. Fix: `origin` must match before parts are reused; a finished file of Maglev's is compared by duration and height; another app's file is never trusted, only kept or skipped by you; a stream continues only when one segment fetched again equals the bytes on disk.
 10. **Two transfers on one folder.** A second torrent (or the same one added twice, or a file link) could write the paths being checked. Fix: the check registers its paths in the engine's folder registry under the meta lock; an add whose paths overlap is refused with "Another transfer is using these files." The duplicate-hash refusal stays as it is.
 
@@ -227,7 +211,7 @@ Also checked and judged fine: the persisted-grant limit (512 per app on Android 
 
 ## Acceptance rules
 
-1. No file that doesn't match, or can't be checked, is written, cut or deleted without Replace them.
+1. No file that doesn't match, or can't be checked, is written, cut or deleted without Replace.
 2. Another app's file is deleted only after a complete copy of the same bytes exists and the file is unchanged since the copy started.
 3. Android closing Maglev at any step loses no bytes, and the check runs again on start.
 4. Downloading starts only when every file in the folder is Maglev's own or answered.
@@ -237,21 +221,26 @@ Also checked and judged fine: the persisted-grant limit (512 per app on Android 
 
 ## Phone checks
 
-1. With another downloader, save 2 of a 4-file torrent into `Download/Maglev/<name>`. Add the torrent: the dialog says "2 of 4 files are already in this folder (…)". Continue from here, allow the folder: the card says "Checking files already here", then downloads only the 2 missing files. The 2 files are now Maglev's (delete from Maglev works).
-2. Same, but edit one byte in the middle of one file first: the ask says "1 file here doesn't match". Leave them out: that file stays as it was, byte for byte.
+1. With another downloader, save 2 of a 4-file torrent into `Download/Maglev/<name>`. Add the torrent: the sheet says "2 files already here". Continue, allow the folder: the card says "Checking", then downloads only the 2 missing files. The 2 files are now Maglev's (delete from Maglev works).
+2. Same, but edit one byte in the middle of one file first: the sheet says "1 file is different". Skip them: that file stays as it was, byte for byte.
 3. Same as 1, swipe Maglev away during the copy of a large file: on start the check resumes, nothing is missing, no `.maglev-take` file is left behind.
-4. Fill the storage so the largest file doesn't fit twice: "Maglev can't use these files … more is needed".
-5. Download a file link, remove it from the list (keep the file), add the same link: "Already downloaded?" with the slice check line.
-6. Download half a video, remove it from the list keeping files, add the same video at the same quality: "Part of this video is already here", Continue finishes it with the same picture and sound.
+4. Fill the storage so the largest file doesn't fit twice: "Can't use these files", "Not enough space · … more".
+5. Download a file link, remove it from the list (keep the file), add the same link: "Already downloaded".
+6. Download half a video, remove it from the list keeping files, add the same video at the same quality: "Part already here", Continue finishes it with the same picture and sound.
 
 ## Open questions for the owner
 
-1. **Copy or descriptors?** Option 1 copies each other-app file once (time, and free space for the largest one) and leaves only Maglev files. Option 2 avoids the copy but keeps the files another app's forever, with a librqbit patch. Recommended: option 1.
-2. **Own files that all match:** continue silently with the card line (recommended), or always show the dialog?
-3. **The ask after the check** is a second step, shown only when something doesn't match. Accept it, or fold "Leave out files that don't match" into the first dialog as a checkbox?
-4. **What to allow in the picker:** the torrent's own folder each time (narrowest, one tap per torrent), or `Download/Maglev` once (covers every later case, recommended)?
-5. **Keep the existing file** for another app's file adds nothing to Transfers, because Maglev can't open it. Acceptable?
-6. **Playlists:** skip videos already downloaded without asking (recommended), or ask once for the whole playlist?
+Each has the recommended answer. Building can start on the recommended answers; a different answer changes only the unit named.
+
+| # | Question | Recommended | Changes |
+|---|---|---|---|
+| 1 | Copy other apps' files once (option 1), or hand librqbit file handles and never copy (option 2)? | Copy. The files become Maglev's for good, and the engine stays as it is. | W3 |
+| 2 | When Maglev's own files all match, continue with no sheet? | Yes: the card says "5 ready · 7 to go". | W2, W4 |
+| 3 | Accept a second sheet ("2 files are different") shown only when something differs? | Yes. Folding it into the first sheet would ask before anything is known. | W4 |
+| 4 | Which folder to allow in the picker: the torrent's own each time, or `Download/Maglev` once? | `Download/Maglev` once: later cases need no picker. | W3 |
+| 5 | Keep file for another app's file adds no card to Transfers (Maglev can't open it). OK? | Yes, with the notice "Kept the file already there." | W5, W6 |
+| 6 | Playlists: skip videos already downloaded without asking? | Yes, counted on the playlist card. | W6 |
+| 7 | Checking screen: variant A (file list) or B (big numbers)? | A: it names each file, which matters for a season with one bad episode. | W4 |
 
 ## Work split
 
@@ -259,8 +248,8 @@ Also checked and judged fine: the persisted-grant limit (512 per app on Android 
 |---|---|---|
 | W1 | `stat` pass, counts in the hold and the add result, longer-file guard | 0.5 day |
 | W2 | Own-files gate after librqbit's check, `files_mismatch`, answers Skip / Replace | 1.5 days |
-| W3 | Take-over: Rust copy with hashing across files, journal, start-up recovery; Kotlin provider side, grant check, restat, delete; progress and Stop | 3 days |
-| W4 | The sheet, card phrase, page line, copy strings, settings index untouched (no setting) | 2 days |
+| W3 | Take-over: Rust copy with hashing across files, journal, start-up recovery; Kotlin provider side, grant check, restat, delete; progress and Cancel | 3 days |
+| W4 | The sheets (1, 4, 5, 6, 7 in the mockup), the checking page (variant A or B), the card phrases, copy strings; no new setting | 2 days |
 | W5 | File links: record adoption, same-name finished file with slice check, shorter file take-over | 2 days |
 | W6 | Video: `origin` and `last_len` in the record, part and track adoption, own finished file by duration and height, other app's file Keep / Download again, playlist skip | 2.5 days |
 | W7 | Staging-mode folders: read the tree's files into staging through the provider; copy-out skips a file already there only when its hashes match (today `copyFileIntoTree` trusts an equal size) | 1.5 days |
