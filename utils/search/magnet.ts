@@ -49,6 +49,17 @@ export function infoHashFromMagnet(magnet: string | undefined | null): string | 
   return m ? normalizeInfoHash(m[1]) : null;
 }
 
+/**
+ * Adds the `.torrent` link to a magnet as `xs` (BEP 9). The engine then reads that file first and checks its info hash
+ * against the magnet's; if the link fails or the hash differs it looks for peers as it always did. Only an https link is
+ * added, and a magnet that already has an `xs` is left alone.
+ */
+export function withTorrentSource(magnet: string, torrentUrl: string | undefined | null): string {
+  if (!torrentUrl || !/^https:\/\/[^\s/]/i.test(torrentUrl)) return magnet;
+  if (!/^magnet:\?/i.test(magnet) || /[?&]xs=/i.test(magnet)) return magnet;
+  return `${magnet}&xs=${encodeURIComponent(torrentUrl)}`;
+}
+
 export function buildMagnet(infoHash: string, name: string, extraTrackers: string[] = []): string {
   const trackers = [...extraTrackers, ...defaultTrackers()];
   let out = `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;

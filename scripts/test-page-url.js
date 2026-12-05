@@ -3,6 +3,7 @@
 // The behaviour is proven by Rust unit tests (CI runs `cargo test`); this keeps the types, the Kotlin passthrough and
 // the Rust wiring honest, and runs the mock engine's rule for the saved page URL.
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let failed = 0;
@@ -31,7 +32,7 @@ check('snake/camel converter maps pageUrl <-> page_url', (() => {
   return toSnake('pageUrl') === 'page_url' && toCamel('page_url') === 'pageUrl';
 })());
 
-const rs = read('native/maglev-core/src/http_dl/driver.rs');
+const rs = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
 check('rust: DownloadOptions.page_url', /pub page_url: Option<String>,\n\s*\/\/\/ Save an HLS/.test(rs));
 check('rust: DlRecord.page_url is #[serde(default)]', /#\[serde\(default\)\]\n\s*pub page_url: Option<String>,/.test(rs));

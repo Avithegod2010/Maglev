@@ -95,7 +95,7 @@ use crate::{
     piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
-    stream_connect::ConnectionKind,
+    stream_connect::{ConnectionKind, StreamConnector},
     torrent_state::{peer::Peer, utils::atomic_inc},
     type_aliases::{BF, FilePriorities, FileStorage, PeerHandle},
 };
@@ -180,6 +180,17 @@ pub fn half_open_limit(peer_limit: usize) -> usize {
     (peer_limit * 2 / 3).max(1)
 }
 
+/// MAGLEV PATCH: what an outgoing peer holds while it lives: a Wi-Fi slot (peer limit and half-open cap), or one of
+/// the extra mobile data slots with the connector that dials through the app's relay.
+enum OutgoingSlot {
+    Wifi { _permit: OwnedSemaphorePermit },
+    Mobile {
+        _permit: OwnedSemaphorePermit,
+        _session: crate::maglev_mobile::SessionSlot,
+        connector: Arc<StreamConnector>,
+    },
+}
+
 /// MAGLEV PATCH: turns a user order into a complete list of `file_count` unique indices.
 /// Out-of-range and repeated entries are dropped, then missing indices are appended in index order.
 fn normalize_file_priority_order(order: Vec<usize>, file_count: usize) -> FilePriorities {
@@ -228,6 +239,14 @@ pub struct TorrentStateLive {
 
     /// MAGLEV PATCH: why outgoing connects end, per address family.
     pub(crate) maglev_connect_diag: crate::maglev_diag::ConnectDiagAtomic,
+
+    /// MAGLEV PATCH: the extra peers over mobile data, on top of `peer_semaphore` (see `maglev_mobile`).
+    maglev_mobile_semaphore: Arc<Semaphore>,
+    /// MAGLEV PATCH: bytes from peers on mobile data in pieces that passed their hash check. Blocks that are
+    /// cancelled, duplicate or fail the check never count.
+    maglev_mobile_bytes: AtomicU64,
+    /// MAGLEV PATCH: piece requests from peers on mobile data that were dropped instead of served.
+    maglev_mobile_refused: AtomicU64,
 
     // The queue for peer manager to connect to them.
     peer_queue_tx: UnboundedSender<SocketAddr>,
@@ -337,6 +356,11 @@ impl TorrentStateLive {
                 paused.shared.options.peer_limit.unwrap_or(128),
             ))),
             maglev_connect_diag: Default::default(),
+            maglev_mobile_semaphore: Arc::new(Semaphore::new(crate::maglev_mobile::slots_for(
+                paused.shared.options.peer_limit.unwrap_or(128),
+            ))),
+            maglev_mobile_bytes: AtomicU64::new(0),
+            maglev_mobile_refused: AtomicU64::new(0),
             new_pieces_notify: Notify::new(),
             peer_queue_tx,
             finished_notify: Notify::new(),
@@ -541,6 +565,7 @@ impl TorrentStateLive {
             client_name_and_version: self.shared.client_name_and_version().to_owned(),
             half_open: Mutex::new(None),
             handshake_done: AtomicBool::new(false),
+            maglev_mobile: false,
         };
         let _token_guard = handler.cancel_token.clone().drop_guard();
         let options = PeerConnectionOptions {
@@ -585,10 +610,16 @@ impl TorrentStateLive {
     async fn task_manage_outgoing_peer(
         self: Arc<Self>,
         addr: SocketAddr,
-        permit: OwnedSemaphorePermit,
-        half_open: OwnedSemaphorePermit,
+        slot: OutgoingSlot,
+        half_open: Option<OwnedSemaphorePermit>,
     ) -> crate::Result<()> {
         let state = self;
+        // MAGLEV PATCH: a mobile peer has no half-open slot (its own slots cap its connects) and dials through the
+        // app's relay instead of the session's connector.
+        let (connector, mobile) = match &slot {
+            OutgoingSlot::Wifi { .. } => (state.shared.connector.clone(), false),
+            OutgoingSlot::Mobile { connector, .. } => (connector.clone(), true),
+        };
         let (rx, tx) = state.peers.mark_peer_connecting(addr)?;
         let counters = state
             .peers
@@ -606,8 +637,9 @@ impl TorrentStateLive {
             first_message_received: AtomicBool::new(false),
             cancel_token: state.cancellation_token.child_token(),
             client_name_and_version: state.shared.client_name_and_version().to_owned(),
-            half_open: Mutex::new(Some(half_open)),
+            half_open: Mutex::new(half_open),
             handshake_done: AtomicBool::new(false),
+            maglev_mobile: mobile,
         };
         state.maglev_connect_diag.attempt(addr);
         let _token_guard = handler.cancel_token.clone().drop_guard();
@@ -624,7 +656,7 @@ impl TorrentStateLive {
             &handler,
             Some(options),
             state.shared.spawner.clone(),
-            state.shared.connector.clone(),
+            connector,
         );
         let requester = aframe!(
             handler
@@ -644,6 +676,7 @@ impl TorrentStateLive {
         let res = tokio::select! {
             r = requester => {r}
             r = conn_manager => {r}
+            r = state.maglev_watch_mobile_peer(&handler, mobile) => {r}
         };
 
         // MAGLEV PATCH: sort how this connection ended.
@@ -668,8 +701,75 @@ impl TorrentStateLive {
                 handler.on_peer_died(Some(e))?;
             }
         }
-        drop(permit);
+        drop(slot);
         Ok(())
+    }
+
+    /// MAGLEV PATCH: ends a mobile peer that should not be there any more. Never ends for a Wi-Fi peer.
+    /// - The torrent finished: a line that never uploads has nothing left to do (the peer is not needed).
+    /// - Mobile data may no longer be used (Boost off, the limit reached): the relay closes the socket too; this also
+    ///   covers a Boost setting turned off while the network stays.
+    /// - Not a seed and keeps us choked for `CHOKED_DROP`: its slot goes to the next address, and the peer may come
+    ///   back later over Wi-Fi.
+    async fn maglev_watch_mobile_peer(&self, handler: &PeerHandler, mobile: bool) -> crate::Result<()> {
+        use crate::maglev_mobile::{CHOKED_DROP, WATCH_EVERY};
+        if !mobile {
+            return std::future::pending().await;
+        }
+        let mut unchoked_or_seed_at = Instant::now();
+        loop {
+            tokio::time::sleep(WATCH_EVERY).await;
+            if self.is_finished() {
+                return Ok(());
+            }
+            if crate::maglev_mobile::proxy_url().is_none() {
+                return Err(Error::Anyhow(anyhow::anyhow!("mobile data may not be used now")));
+            }
+            let seed = self
+                .peers
+                .with_live(handler.addr, |l| l.seeder)
+                .unwrap_or(false);
+            if seed || !handler.is_choked() {
+                unchoked_or_seed_at = Instant::now();
+            } else if unchoked_or_seed_at.elapsed() >= CHOKED_DROP {
+                return Err(Error::Anyhow(anyhow::anyhow!(
+                    "mobile peer kept us choked and is not a seed"
+                )));
+            }
+        }
+    }
+
+    /// MAGLEV PATCH: one of this torrent's extra mobile slots for `addr`, with its connector, when Boost may use mobile
+    /// data now. Private torrents (a private tracker may read a second address as account sharing) and finished ones
+    /// never get one, nor does a session whose peers go through a user proxy.
+    fn maglev_mobile_slot(&self, addr: SocketAddr, ipv4_only: bool) -> Option<OutgoingSlot> {
+        if self.metadata.info.info().private || self.is_finished() || self.shared.connector.maglev_has_proxy() {
+            return None;
+        }
+        let line = crate::maglev_mobile::line()?;
+        if !line.reaches(&addr) {
+            return None;
+        }
+        let permit = self.maglev_mobile_semaphore.clone().try_acquire_owned().ok()?;
+        let session = crate::maglev_mobile::SessionSlot::try_take()?;
+        let url = line.proxy_url()?;
+        // MAGLEV PATCH: the session's encryption context, so mobile peers follow the same policy and memory.
+        let connector =
+            StreamConnector::maglev_mobile(&url, ipv4_only, self.shared.connector.maglev_mse().clone()).ok()?;
+        Some(OutgoingSlot::Mobile {
+            _permit: permit,
+            _session: session,
+            connector: Arc::new(connector),
+        })
+    }
+
+    /// MAGLEV PATCH: piece bytes this torrent received from peers on mobile data, and how many of their piece requests
+    /// were dropped (never served).
+    pub fn maglev_mobile_stats(&self) -> (u64, u64) {
+        (
+            self.maglev_mobile_bytes.load(Ordering::Relaxed),
+            self.maglev_mobile_refused.load(Ordering::Relaxed),
+        )
     }
 
     async fn task_peer_adder(
@@ -726,12 +826,36 @@ impl TorrentStateLive {
             }
 
             // MAGLEV PATCH: the half-open slot first, so a peer permit is never held while waiting for one.
-            let half_open = state.half_open_semaphore.clone().acquire_owned().await?;
-            let permit = state.peer_semaphore.clone().acquire_owned().await?;
+            // Wi-Fi takes the address whenever it has room. Only when it has none right now may the address go to
+            // one of the extra mobile data slots, so Boost never leaves Wi-Fi with fewer peers. With no mobile line
+            // installed this is upstream's plain wait.
+            let (slot, half_open) = loop {
+                if let Ok(half_open) = state.half_open_semaphore.clone().try_acquire_owned()
+                    && let Ok(permit) = state.peer_semaphore.clone().try_acquire_owned()
+                {
+                    break (OutgoingSlot::Wifi { _permit: permit }, Some(half_open));
+                }
+                if let Some(mobile) = state.maglev_mobile_slot(addr, session.ipv4_only) {
+                    break (mobile, None);
+                }
+                let wifi = async {
+                    let half_open = state.half_open_semaphore.clone().acquire_owned().await?;
+                    let permit = state.peer_semaphore.clone().acquire_owned().await?;
+                    Ok::<_, tokio::sync::AcquireError>((OutgoingSlot::Wifi { _permit: permit }, Some(half_open)))
+                };
+                if crate::maglev_mobile::line().is_none() {
+                    break wifi.await?;
+                }
+                // Mobile data may become usable, or a mobile slot free up, while Wi-Fi stays full.
+                tokio::select! {
+                    r = wifi => break r?,
+                    _ = tokio::time::sleep(crate::maglev_mobile::WATCH_EVERY) => {}
+                }
+            };
             state.spawn(
                 debug_span!(parent: state.shared.span.clone(), "manage_peer", peer = ?addr),
                 format!("[{}][addr={addr}]manage_peer", state.shared.id),
-                aframe!(state.clone().task_manage_outgoing_peer(addr, permit, half_open)),
+                aframe!(state.clone().task_manage_outgoing_peer(addr, slot, half_open)),
             );
         }
     }
@@ -839,7 +963,14 @@ impl TorrentStateLive {
     /// Walks the peer table once; meant for a log line every few tens of seconds, not every tick.
     pub fn maglev_connect_diag(&self) -> crate::maglev_diag::ConnectDiag {
         let (v4, v6) = self.maglev_connect_diag.snapshot();
-        let mut d = crate::maglev_diag::ConnectDiag { v4, v6, ..Default::default() };
+        let (encrypted, plain_fallbacks) = self.maglev_connect_diag.encryption_snapshot();
+        let mut d = crate::maglev_diag::ConnectDiag {
+            v4,
+            v6,
+            encrypted,
+            plain_fallbacks,
+            ..Default::default()
+        };
         for e in self.peers.states.iter() {
             d.seen += 1;
             if let SocketAddr::V6(a) = e.key() {
@@ -1166,6 +1297,9 @@ struct PeerHandler {
 
     /// MAGLEV PATCH: set once the peer's handshake is accepted, to tell handshake failures from later drops.
     handshake_done: AtomicBool,
+
+    /// MAGLEV PATCH: reached over mobile data (Boost): downloaded from only, never uploaded to.
+    maglev_mobile: bool,
 }
 
 impl PeerConnectionHandler for &'_ PeerHandler {
@@ -1217,7 +1351,10 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(
                 metadata_piece_id,
             ))) => {
-                if self.state.metadata.info.info().private {
+                if self.maglev_mobile {
+                    // MAGLEV PATCH: metadata is upload too; nothing is sent over mobile data.
+                    trace!("ignoring a metadata request from a peer on mobile data");
+                } else if self.state.metadata.info.info().private {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
@@ -1262,9 +1399,23 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         Ok(len)
     }
 
+    fn maglev_upload_allowed(&self) -> bool {
+        !self.maglev_mobile
+    }
+
     fn maglev_on_connect_kind(&self, kind: ConnectionKind) {
         if !self.incoming {
             self.state.maglev_connect_diag.connected(self.addr, kind);
+        }
+    }
+
+    fn maglev_on_encrypted(&self, encrypted: bool, fell_back: bool) {
+        // Outgoing only, like every other per-torrent connect counter: incoming encrypted peers
+        // are counted session-wide in the incoming diag.
+        if !self.incoming {
+            self.state
+                .maglev_connect_diag
+                .encryption(encrypted, fell_back);
         }
     }
 
@@ -1320,7 +1471,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             }
         }
 
-        if !self.state.metadata.info.info().private && hs.m.ut_pex.is_some() {
+        // MAGLEV PATCH: peers on mobile data are not sent PEX: mobile data carries downloads only.
+        if !self.state.metadata.info.info().private && hs.m.ut_pex.is_some() && !self.maglev_mobile {
             spawn_with_cancel(
                 debug_span!(
                     parent: self.state.shared.span.clone(),
@@ -1379,6 +1531,12 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         &self,
         handshake: &mut ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
+        // MAGLEV PATCH: a peer on mobile data is not offered metadata, so it does not ask for any. Id 0 is how
+        // BEP 10 says "not supported" (the `m` dictionary can't leave a key out).
+        if self.maglev_mobile {
+            handshake.m.ut_metadata = Some(0);
+            return Ok(());
+        }
         let info_bytes = &self.state.metadata.info_bytes;
         if !info_bytes.is_empty()
             && let Ok(len) = info_bytes.len().try_into()
@@ -1618,6 +1776,13 @@ impl PeerHandler {
     }
 
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
+        // MAGLEV PATCH: a peer on mobile data is never unchoked, so a request from it breaks the protocol; it is
+        // dropped (counted) rather than served, and the connection stays for downloading.
+        if self.maglev_mobile {
+            self.state.maglev_mobile_refused.fetch_add(1, Ordering::Relaxed);
+            trace!(?request, "dropping a piece request from a peer on mobile data");
+            return Ok(());
+        }
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
         }
@@ -1958,6 +2123,7 @@ impl PeerHandler {
                 &piece,
                 &chunk_info,
                 piece.len() as u64,
+                self.maglev_mobile,
             )
             .await
     }
@@ -1968,6 +2134,8 @@ impl TorrentStateLive {
     /// or a web seed) sent; `received` of its bytes came over the network (a web seed does not
     /// ask for the zeros of padding files). Fails with [`crate::webseed::PieceHashFailed`] when
     /// the piece it completed failed the hash check (the piece is back in the queue then).
+    /// MAGLEV PATCH: `mobile` is true for a peer on mobile data; its written blocks count in `maglev_mobile_bytes`
+    /// once their piece passes the check.
     pub(crate) async fn process_received_chunk(
         &self,
         addr: PeerHandle,
@@ -1975,6 +2143,7 @@ impl TorrentStateLive {
         piece: &Piece<ByteBuf<'_>>,
         chunk_info: &ChunkInfo,
         received: u64,
+        mobile: bool,
     ) -> anyhow::Result<()> {
         // This one is used to calculate download speed.
         self.stats
@@ -1991,6 +2160,7 @@ impl TorrentStateLive {
             counters: &AtomicPeerCounters,
             piece: &Piece<ByteBuf<'_>>,
             chunk_info: &ChunkInfo,
+            mobile: bool,
         ) -> anyhow::Result<()> {
             let index = piece.index;
 
@@ -2049,7 +2219,18 @@ impl TorrentStateLive {
 
             let full_piece_download_time = {
                 let mut g = state.lock_write("mark_chunk_downloaded");
+                // MAGLEV PATCH: only a chunk written for the first time adds to the piece's mobile share.
+                let fresh_mobile = mobile && !g.get_pieces_mut()?.chunks().maglev_chunk_written(chunk_info);
                 let chunk_marking_result = g.get_pieces_mut()?.mark_chunk_downloaded(piece);
+                if fresh_mobile
+                    && matches!(
+                        chunk_marking_result,
+                        Some(ChunkMarkingResult::Completed | ChunkMarkingResult::NotCompleted)
+                    )
+                {
+                    g.get_pieces_mut()?
+                        .maglev_add_mobile(chunk_info.piece_index, u64::from(chunk_info.size));
+                }
                 trace!(?piece, chunk_marking_result=?chunk_marking_result);
 
                 match chunk_marking_result {
@@ -2090,6 +2271,13 @@ impl TorrentStateLive {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");
+                        // MAGLEV PATCH: a stolen piece keeps its chunks, so its mobile share is counted per chunk,
+                        // and it is added under this lock before the progress moves: a reader never sees the
+                        // piece in the progress without its mobile share.
+                        let n = g.get_pieces_mut()?.maglev_take_mobile(chunk_info.piece_index);
+                        if n > 0 {
+                            state.maglev_mobile_bytes.fetch_add(n, Ordering::Release);
+                        }
                         g.get_pieces_mut()?
                             .mark_piece_hash_ok(chunk_info.piece_index);
                     }
@@ -2149,7 +2337,7 @@ impl TorrentStateLive {
         self.shared
             .spawner
             .block_in_place_with_semaphore(|| {
-                write_to_disk(self, addr, counters, piece, chunk_info)
+                write_to_disk(self, addr, counters, piece, chunk_info, mobile)
             })
             .await
             .with_context(|| format!("error processing received chunk {chunk_info:?}"))?;

@@ -1,5 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { FlatList, Share, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Linking, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
@@ -42,9 +42,12 @@ import {
   fileHealthStep,
   folderChoiceDialog,
   healthBannerFor,
+  stuckMagnetBanner,
+  STUCK_MAGNET_SECS,
   type BannerButtonId,
   type HealthBanner,
 } from '../../components/detail/fileHealthMachine';
+import { addedFrom } from '../../utils/search/addedFrom';
 import { FileListRow } from '../../components/detail/FileListRow';
 import { PrioritySheet } from '../../components/detail/PrioritySheet';
 import { canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentSituation } from '../../components/transfers/model';
@@ -54,6 +57,7 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { WIFI_ANYWAY_NOTE, torrentResolvingWhy, torrentWhy } from '../../utils/downloadCopy';
+import { useFollowToggle } from '../../utils/useFollowToggle';
 import { FixProblemsSheet, TorrentMoreSheet } from '../../components/detail/TorrentMoreSheet';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
@@ -350,6 +354,10 @@ export default function TorrentDetailScreen() {
   }, [detail]);
 
   const snap = detail?.snapshot ?? null;
+  // Show in notifications only makes sense for a torrent that is still on its way.
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow = settings.notifications.downloads !== 'each' && snap != null && !snap.finished && snap.state !== 'SEEDING' && snap.state !== 'COMPLETED' && snap.state !== 'ERROR';
+  const [followed, setFollowed] = useFollowToggle(snap ? `t:${snap.id}` : null, moreOpen && canFollow);
   // Pause/Resume follows the list row, which shows a tap at once. The polled snapshot can be up to a
   // second behind, and a quick second tap on a stale button would send the same action again.
   const tapView = useTapView(id);
@@ -703,6 +711,20 @@ export default function TorrentDetailScreen() {
     if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
   }, [id, showNotice]);
 
+  // The stuck magnet is removed and the Add screen reads the .torrent link instead, so the file list can be chosen.
+  const handleTryTorrent = useCallback(async () => {
+    if (!id) return;
+    const url = addedFrom(id).torrentUrl;
+    if (!url) return;
+    haptic('tap');
+    const ok = await deleteTorrent(id, false);
+    if (!ok) {
+      showNotice({ tone: 'danger', text: notices.common.retryFailed });
+      return;
+    }
+    router.replace({ pathname: '/add-torrent', params: { source: url } });
+  }, [deleteTorrent, id, router, showNotice]);
+
   const handleBannerButton = useCallback(
     (button: BannerButtonId) => {
       switch (button) {
@@ -734,9 +756,17 @@ export default function TorrentDetailScreen() {
         case 'remove':
           void handleDelete(false);
           return;
+        case 'openPage': {
+          const url = addedFrom(id ?? '').pageUrl;
+          if (url) void Linking.openURL(url).catch(() => showNotice({ tone: 'danger', text: notices.common.retryFailed }));
+          return;
+        }
+        case 'tryTorrent':
+          void handleTryTorrent();
+          return;
       }
     },
-    [handleDelete, handleFreeSpace, handleKeepTrying, sendFh],
+    [handleDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
   );
 
   const handleErrorAction = useCallback(
@@ -867,10 +897,14 @@ export default function TorrentDetailScreen() {
   }
 
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
-  const healthBanner: HealthBanner | null = fileHealthBanner(fh) ?? healthBannerFor(snap.health);
+  const stuckFrom = snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
+  const healthBanner: HealthBanner | null =
+    fileHealthBanner(fh, snap.holdReason) ??
+    healthBannerFor(snap.health) ??
+    (stuckFrom ? stuckMagnetBanner({ secs: snap.resolvingSecs, pageUrl: stuckFrom.pageUrl, torrentUrl: stuckFrom.torrentUrl }) : null);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
   const busyButton = fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck' : null;
-  const choice = choiceOpen ? folderChoiceDialog(fh) : null;
+  const choice = choiceOpen ? folderChoiceDialog(fh, snap.holdReason) : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
@@ -937,7 +971,7 @@ export default function TorrentDetailScreen() {
       ) : null}
       {healthBanner ? (
         <View style={styles.block}>
-          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error} />
+          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error ?? healthBanner.body} />
           <View style={styles.errorActions}>
             {healthBanner.buttons.map((b) => (
               <Button
@@ -1044,6 +1078,7 @@ export default function TorrentDetailScreen() {
             ratio={snap.ratio}
             peersLive={snap.peersLive}
             peersSeen={snap.peersSeen}
+            peersMobile={snap.peersMobile}
             totalBytes={snap.totalBytes}
             timing={{
               activeSecs: snap.activeSecs,
@@ -1334,6 +1369,7 @@ export default function TorrentDetailScreen() {
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         state={snap.state}
+        follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         onCopyMagnet={handleCopyMagnet}
         onShareMagnet={handleShareMagnet}
         onSaveTorrent={handleSaveTorrent}

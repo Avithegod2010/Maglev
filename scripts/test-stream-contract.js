@@ -8,6 +8,7 @@
  */
 const assert = require('assert');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -135,7 +136,7 @@ check('the muxer remuxes without re-encoding and writes through a temp file', ()
 
 check('the part and temp names agree between Rust and Kotlin', () => {
   const rs = read('native/maglev-core/src/http_dl/stream/plan.rs');
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/\{name\}\.video\.part/.test(rs) && /\{name\}\.audio\.part/.test(rs), 'Rust part names');
   assert(/"\$name\.video\.part"/.test(muxJobs) && /"\$name\.audio\.part"/.test(muxJobs), 'Kotlin part names');
   assert(driver.includes('".mux.tmp"') && /\.mux\.tmp/.test(muxer), 'temp name on both sides');
@@ -180,16 +181,38 @@ check('segments go through the shared download rules', () => {
   assert(/404 \| 410 =>/.test(run) && /Event::Auth/.test(run), '404/410 on a segment asks for a new link');
 });
 
-check('the snapshot carries stream and mux_needed', () => {
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+check('the snapshot carries stream and the mux layout', () => {
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/"stream": r\.stream/.test(driver) && /"segments_done"/.test(driver) && /"segments_total"/.test(driver), 'stream object');
   assert(/"mux_needed":/.test(driver), 'mux_needed');
+  assert(/"remux_to_mp4": r\.remux_to_mp4/.test(driver) && /d\["remux_to_mp4"\]/.test(muxJobs), 'the mux job learns a stream waits to be rewrapped into MP4');
   assert(/"extract_audio": r\.extract_audio/.test(driver), 'extract_audio');
   assert(/E::Verifying|S::Verifying, E::MuxFailed/.test(machine) || /\(S::Verifying, E::MuxFailed\)/.test(machine), 'MuxFailed row');
 });
 
+check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that fails', () => {
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
+  const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
+  // Saved with the download; records from before the field load as false and keep their .ts name.
+  assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
+  // Set once, from the plan, never for an audio save.
+  assert(/let rewrap = !extract && resolved\.remuxable_ts\(st\.kind\)/.test(run), 'the flag follows the plan, not a switch');
+  assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
+  // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
+  assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
+  assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
+  // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
+  assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
+  // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
+  assert(/writeJoin\(source, source, dest, durable, rewrap = true\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
+  assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');
+  assert(!/android\.media\.MediaMuxer/.test(muxer) && !fs.existsSync(path.join(ROOT, `${KT}/storage/AdtsAac.kt`)), 'no platform muxer path');
+  assert(/StreamMuxer\.remux\(/.test(host), 'EngineHost hands the rewrap to StreamMuxer.remux');
+});
+
 check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
-  const driver = read('native/maglev-core/src/http_dl/driver.rs');
+  const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
   assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
   assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');

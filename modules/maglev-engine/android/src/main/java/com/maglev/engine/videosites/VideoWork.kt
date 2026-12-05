@@ -5,6 +5,7 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import com.maglev.engine.service.DownloadNoticeModel
 
 /**
  * Video work that outlives a screen, kept on disk: the playlist queues ([PlaylistQueue]) and the Quick card's background
@@ -27,6 +28,9 @@ object VideoWork {
     /** [busy]'s answer until the next write: the service asks on every poll, and the files change far less often. */
     @Volatile private var busyCache: Boolean? = null
 
+    /** [readingJobs]'s answer until the next write, so the notification's poll never reads the disk. */
+    @Volatile private var readingCache: List<DownloadNoticeModel.Reading>? = null
+
     fun newId(prefix: String): String = "$prefix-${System.currentTimeMillis().toString(36)}-${(Math.random() * 1e6).toLong().toString(36)}"
 
     /** Writes [item] durably under its `id`. Call under [lock]. */
@@ -39,6 +43,7 @@ object VideoWork {
             out.fd.sync()
         }
         busyCache = null
+        readingCache = null
         if (!tmp.renameTo(f)) {
             tmp.delete()
             throw java.io.IOException("Couldn't save $id")
@@ -65,6 +70,7 @@ object VideoWork {
         if (!safeId(id)) return
         File(dir(c), "$id.json").delete()
         busyCache = null
+        readingCache = null
     }
 
     /** True while a queue runs or a job waits: the foreground service keeps running and a restart picks them up. */
@@ -77,6 +83,28 @@ object VideoWork {
         }
         busyCache = now
         now
+    }
+
+    /**
+     * The video jobs still being read (`waiting` or `reading`), for the download notification's count and rows. A job
+     * in `adding` is left out: it is about to appear as a download, and counting both would count it twice.
+     */
+    fun readingJobs(c: Context): List<DownloadNoticeModel.Reading> = readingCache ?: synchronized(lock) {
+        val now = try {
+            all(c).filter { it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading") }
+                .map { DownloadNoticeModel.Reading(it.optString("id"), hostOf(it.optString("url")), it.optLong("createdAt")) }
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        readingCache = now
+        now
+    }
+
+    /** "youtube.com" from a page link; the whole link, cut, when it has no host. */
+    private fun hostOf(url: String): String = try {
+        java.net.URI(url).host?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: url.take(40)
+    } catch (t: Throwable) {
+        url.take(40)
     }
 
     /** Starts the runners for whatever is on disk. Safe to call any number of times. */

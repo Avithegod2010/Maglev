@@ -166,8 +166,40 @@ async function main() {
   const w = web[0] || { data: [], cats: [] };
   const mimes = w.data.map((d) => d['android:mimeType']).filter(Boolean);
   check('http(s) filter has both schemes', w.data.some((d) => d['android:scheme'] === 'http') && w.data.some((d) => d['android:scheme'] === 'https'));
-  check('http(s) filter lists the types', ['application/octet-stream', 'application/zip', 'application/x-7z-compressed', 'application/x-iso9660-image', 'application/x-bittorrent', 'application/pdf', 'application/x-msdownload', 'application/force-download', 'binary/octet-stream', 'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/epub+zip', 'video/*', 'audio/*'].every((t) => mimes.includes(t)), mimes.join(','));
-  check('no APK type', !mimes.some((t) => /android\.package-archive/.test(t)));
+  check('http(s) filter takes whole type families', ['application/*', 'binary/octet-stream', 'video/*', 'audio/*', 'image/*', 'font/*'].every((t) => mimes.includes(t)), mimes.join(','));
+  check('http(s) filter has no text type', !mimes.some((t) => /^text\//.test(t) || t === '*/*' || t === '*'));
+
+  // A small copy of IntentFilter.match for VIEW intents: every intent category must be in the filter, the scheme must
+  // be listed, a typed filter needs a matching type (a partial "x/*" takes any subtype), an untyped one needs no type,
+  // and host/path rules apply when present (pathPattern ".*\\.ext" read as a suffix test, good enough here).
+  const matches = (f, intent) => {
+    if (!f.actions.includes('VIEW')) return false;
+    if (!intent.cats.every((c) => f.cats.includes(c))) return false;
+    const u = new URL(intent.url);
+    const scheme = u.protocol.slice(0, -1);
+    if (!f.data.some((d) => d['android:scheme'] === scheme)) return false;
+    const types = f.data.map((d) => d['android:mimeType']).filter(Boolean);
+    if (types.length) {
+      if (!intent.type) return false;
+      const [major] = intent.type.split('/');
+      if (!types.some((t) => t === intent.type || t === `${major}/*`)) return false;
+    } else if (intent.type) return false;
+    const pp = f.data.map((d) => d['android:pathPattern'] || d['android:pathSuffix']).filter(Boolean);
+    if (pp.length && !pp.some((p) => u.pathname.endsWith(p.replace(/^(\.\*(\\\.\.\*)*)/, '').replace(/\\\./g, '.')))) return false;
+    return true;
+  };
+  const answers = (intent) => qf.some((f) => matches(f, intent));
+  // Firefox and its forks (Fennec, Iceraven, ...): "Downloads managed by another app" asks for VIEW url + Content-Type
+  // + BROWSABLE, and drops any app that answers an untyped BROWSABLE VIEW of a sample page (a browser).
+  const ff = (type) => ({ url: 'https://dl.example.com/get?id=1', type, cats: ['BROWSABLE'] });
+  for (const t of ['application/octet-stream', 'application/vnd.android.package-archive', 'application/x-apple-diskimage', 'application/x-xz', 'application/x-rar', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/png', 'video/x-matroska', 'audio/mpeg', 'font/woff2', 'binary/octet-stream']) {
+    check(`Firefox download prompt lists Maglev for ${t}`, answers(ff(t)));
+  }
+  check('a page opened with type text/html never offers Maglev', !answers(ff('text/html')));
+  check('Firefox browser probe (untyped sample page) never matches: Maglev is not a browser', !answers({ url: 'http://www.mozilla.org/index.html', type: null, cats: ['BROWSABLE'] }) && !answers({ url: 'https://www.mozilla.org/index.html', type: null, cats: ['BROWSABLE'] }));
+  check('a plain link tap (untyped, BROWSABLE) to a file never offers Maglev', !answers({ url: 'https://example.com/a/movie.mp4', type: null, cats: ['BROWSABLE'] }));
+  check('Kiwi probe (untyped, no category) still lists Maglev', answers({ url: 'http://test.com/file.rar', type: null, cats: [] }));
+  check('an untyped page link from another app never matches', !answers({ url: 'https://example.com/news/article', type: null, cats: [] }));
   check('typed http(s) filter is BROWSABLE and DEFAULT', w.cats.includes('BROWSABLE') && w.cats.includes('DEFAULT') && w.cats.length === 2);
 
   // Download manager pickers (issue #89). Kiwi and its forks list apps that answer
@@ -226,6 +258,32 @@ async function main() {
   check('#162 the first candidate with a link wins (a shared file no longer hides the URL text)', /ShareClassify\.classifyFirst\(/.test(act));
   check('#162 the No-link card offers Copy details with the hand-off shape, never values',
     /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
+  // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
+  {
+    const gate = /if \(!fromBrowser && !VideoHosts\.isYouTubePlaylist\(link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
+    check('a share starts at once only with the setting on, never from a web page or for a playlist', gate.test(act));
+    const direct = act.slice(act.indexOf('private fun shareDirect('), act.indexOf('private fun showBar('));
+    const askAt = direct.indexOf('quality == "ask"');
+    const notifAt = direct.indexOf('VideoNotices.canPost(app)');
+    const writeAt = direct.indexOf('VideoJobs.createDirect(');
+    check('Ask each time for video and notifications off open the card before any job is written',
+      askAt > 0 && notifAt > askAt && writeAt > notifAt && /!audio && quality == "ask"/.test(direct) && /askHint = true/.test(direct) && /shareNote = QuickShareText\.NEEDS_NOTIFICATIONS/.test(direct));
+    check('the bar shows only after the job is on disk; a failed write opens the card saying so, and a live job of the link gets Already',
+      /is VideoJobs\.Direct\.Added -> showBar\(/.test(direct) && /VideoJobs\.Direct\.Already -> showBar\(QuickShareText\.BAR_ALREADY, site, null\)/.test(direct) &&
+        /VideoJobs\.Direct\.Failed -> \{\s*startVideo\(url[^)]*\)\s*video\?\.writeFailed\(\)/.test(direct) && /BAR_STARTS_LATER/.test(direct));
+    const show = act.slice(act.indexOf('private fun showBar('), act.indexOf('/** The title the sending app put'));
+    check('the bar window wraps the bar, lets outside taps through and closes on them; Undo cancels the job, then says Cancelled',
+      /setLayout\(ViewGroup\.LayoutParams\.MATCH_PARENT, ViewGroup\.LayoutParams\.WRAP_CONTENT\)/.test(show) && /FLAG_NOT_TOUCH_MODAL or WindowManager\.LayoutParams\.FLAG_WATCH_OUTSIDE_TOUCH/.test(show) &&
+        /MotionEvent\.ACTION_OUTSIDE\) \{\s*finish\(\)/.test(act) && /VideoJobs\.cancel\(app, id\)/.test(show) && /BAR_CANCELLED/.test(show) && /launchApp\("maglev:\/\/from\/notification"\)/.test(show));
+    const barKt = read(ENGINE_KT + 'share/QuickShareBar.kt');
+    check('the bar: a Pixelarticons tile, 44 dp buttons, no progress, announced, stays at most as long as Undo can take back an add',
+      /IconView\(context, Icon\.VIDEO/.test(barKt) && /minHeight = dp\(44\)/.test(barKt) && /minWidth = dp\(44\)/.test(barKt) && !/ProgressBar|animate\(\)/.test(barKt) &&
+        /getRecommendedTimeoutMillis\(/.test(barKt) && /RECENT_ADD_MS - /.test(barKt) && /ACCESSIBILITY_LIVE_REGION_POLITE/.test(barKt));
+    const notices = read(ENGINE_KT + 'videosites/VideoNotices.kt');
+    check('the notifications check covers the app switch and a blocked Problems channel', /fun canPost\(/.test(notices) && /areNotificationsEnabled\(\)/.test(notices) && /IMPORTANCE_NONE/.test(notices));
+    const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
+    check('the card shows the Ask each time hint with Change only when the share opened it', /askHint && asks/.test(flow) && /CardAction\.CHANGE_SETTINGS, QuickShareText\.CHANGE/.test(flow) && /settings\/video-sites\?focus=video-sites-quality/.test(flow));
+  }
   // Issue #309: Soul Browser sends no action, the link as data and a mime type. 1.1 closed the card on it with nothing shown.
   check('#309 only a maglev:// route closes the card silently',
     /action == null && original\.data\?\.scheme\.equals\("maglev", ignoreCase = true\)\)\s*\{\s*rejectRoute\(\)/.test(act)
@@ -241,10 +299,27 @@ async function main() {
   check('video card: a read with no picture row switches to audio, one with no audio row to video',
     /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
   check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
+  // The choices match the post: a video is Video | Audio (never Photo, its cover is not a photo), photos only are Photo
+  // with no switch, photos and videos are All | Video | Audio | Photo opening on All, a sound only is Audio.
+  const kindsFn = /private fun kinds\(\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
+  check('video card: the switch lists All, Video, Audio, Photo in that order, each only when the read has it',
+    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
+  check('video card: Photo needs photos in the read (a video\'s thumbnail never counts), All needs photos and videos',
+    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true && hasVideo\(\)/.test(flow)
+      && /val mixed: Boolean get\(\) = photos\.isNotEmpty\(\) && videoItems\.isNotEmpty\(\)/.test(read(ENGINE_KT + 'videosites/VideoSiteInfo.kt')));
+  check('video card: photos only open on Photo, photos and videos on All, a video or a sound as before',
+    /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow));
+  check('video card: Photo and All are never "Ask each time"', /private val asks get\(\) = quality == "ask" && !audio && !photo && !all/.test(flow));
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+  check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
+    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(url\)\) \{ playlist\(c, id\)/.test(jobs));
+  const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
+  check('video card: Snapchat errors have their own title and body and end on Close',
+    /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
+      && /"SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY"[^\n]*-> ErrorStep\.CLOSE to null/.test(qtext));
   check('a job joins the live read its holder already has instead of starting a second one',
     /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
   check('a cookies file domain with a leading dot or #HttpOnly_ is a site',

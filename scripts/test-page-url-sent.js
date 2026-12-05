@@ -3,6 +3,7 @@
 // (it is what a refresh later opens). Field path: TS options.pageUrl -> MaglevNativeBridge.addDownload -> Kotlin
 // MaglevEngineModule "addDownload" -> EngineHost.addDownload (Json.snakeify) -> Rust DownloadOptions.page_url.
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
@@ -69,7 +70,7 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
   // 4. The native side keeps the field.
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  const rs = read('native/maglev-core/src/http_dl/driver.rs');
+  const rs = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   check('bridge forwards the options object unchanged', /addDownload\(url: string, options: DownloadOptions = \{\}\)[\s\S]{0,120}route\('addDownload', url, options\)/.test(bridge));
   check('EngineHost snakeifies options (pageUrl -> page_url)', /Json\.snakeify\(options\)/.test(host.slice(host.indexOf('fun addDownload('), host.indexOf('fun pauseDownload('))));
   check('Rust DownloadOptions reads page_url', /pub page_url: Option<String>,/.test(rs));

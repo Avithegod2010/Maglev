@@ -3,6 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { Button, Sheet } from '../ui';
+import { useCopied } from '../motion';
+import { copiedCopy } from '../../constants/copy';
 import { LinkFields } from './LinkFields';
 import { RelinkChoice } from './RelinkChoice';
 import { RELINK } from './relink';
@@ -44,11 +46,13 @@ export function ChangeLinkSheet({
   onPaste: () => void;
   onUse: () => void;
   onFromPage: () => void;
-  onCopy: () => void;
+  /** Resolves true when the link is on the clipboard: the button then shows its check instead of a toast. */
+  onCopy: () => Promise<boolean>;
   onStartOver: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [copied, flashCopied] = useCopied();
   return (
     <Sheet visible={visible} onClose={onClose} title={RELINK.sheetTitle} subtitle={pausedWhile ? RELINK.pausedWhile : undefined} stableHeight testID="change-link-sheet">
       <View style={styles.stack}>
@@ -60,7 +64,14 @@ export function ChangeLinkSheet({
                 {host}
               </Text>
             </View>
-            <Button label={RELINK.copyLink} icon="copy" variant="secondary" disabled={busy} onPress={onCopy} testID="link-copy" />
+            <Button
+              label={RELINK.copyLink}
+              icon={copied ? 'check' : 'copy'}
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void onCopy().then((ok) => ok && flashCopied(copiedCopy.link))}
+              testID="link-copy"
+            />
           </View>
         )}
         {choice ? (

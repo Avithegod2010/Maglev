@@ -103,7 +103,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const readIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
 
-  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
+  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, url);
 
   const stopRead = useCallback(() => {
     const id = readIdRef.current;
@@ -512,14 +512,14 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
   const retry = async () => {
     if (!queue || busy) return;
-    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind ? { kind: e.kind } : {}) }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
     const res = await maglevEngine.videoQueueStart({
       title: queue.title,
       pageUrl: queue.pageUrl,
-      quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
+      quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, queue.pageUrl),
       ...(queue.audio ? { audio: queue.audio } : {}),
       ...(queue.folder ? { folder: queue.folder } : {}),
       signIn: queue.signIn ?? 'auto',

@@ -30,6 +30,7 @@
       "permissions": [
         "INTERNET",
         "ACCESS_NETWORK_STATE",
+        "CHANGE_NETWORK_STATE",
         "ACCESS_WIFI_STATE",
         "WAKE_LOCK",
         "FOREGROUND_SERVICE",

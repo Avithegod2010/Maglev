@@ -37,6 +37,9 @@ pub enum Outcome {
     HandshakeOther,
     /// The handshake worked; the connection ended later (normal churn, not a reachability problem).
     AfterHandshake,
+    /// Encryption is required and the peer did not do it, or refused it within the last half hour
+    /// (then no socket was opened).
+    EncryptionRefused,
 }
 
 fn io_outcome(e: &io::Error) -> Outcome {
@@ -87,6 +90,7 @@ pub fn classify(err: &Error, handshake_done: bool) -> Outcome {
         Error::SocksConnect(_) | Error::ConnectDisabled | Error::UtpDisabled | Error::TcpDisabled => {
             Outcome::ConnectOther
         }
+        Error::EncryptionRefused => Outcome::EncryptionRefused,
         Error::DeserializeHandshake(_) => Outcome::HandshakeGarbage,
         Error::PeerDisconnectedReadingHandshake | Error::ReadHandshake(_) | Error::WriteHandshake(_) => {
             Outcome::HandshakeDisconnect
@@ -102,7 +106,7 @@ struct FamilyAtomic {
     connected_utp: AtomicU64,
     connected_other: AtomicU64,
     handshakes: AtomicU64,
-    outcomes: [AtomicU64; 9],
+    outcomes: [AtomicU64; 10],
 }
 
 fn outcome_index(o: Outcome) -> usize {
@@ -116,6 +120,7 @@ fn outcome_index(o: Outcome) -> usize {
         Outcome::HandshakeTimeout => 6,
         Outcome::HandshakeOther => 7,
         Outcome::AfterHandshake => 8,
+        Outcome::EncryptionRefused => 9,
     }
 }
 
@@ -136,6 +141,7 @@ pub struct FamilyDiag {
     pub handshake_timeout: u64,
     pub handshake_other: u64,
     pub after_handshake: u64,
+    pub encryption_refused: u64,
 }
 
 impl FamilyAtomic {
@@ -156,6 +162,7 @@ impl FamilyAtomic {
             handshake_timeout: o(6),
             handshake_other: o(7),
             after_handshake: o(8),
+            encryption_refused: o(9),
         }
     }
 }
@@ -165,6 +172,8 @@ impl FamilyAtomic {
 pub(crate) struct ConnectDiagAtomic {
     v4: FamilyAtomic,
     v6: FamilyAtomic,
+    encrypted: AtomicU64,
+    plain_fallbacks: AtomicU64,
 }
 
 impl ConnectDiagAtomic {
@@ -186,7 +195,7 @@ impl ConnectDiagAtomic {
         match kind {
             ConnectionKind::Tcp => &f.connected_tcp,
             ConnectionKind::Utp => &f.connected_utp,
-            ConnectionKind::Socks => &f.connected_other,
+            ConnectionKind::Socks | ConnectionKind::Mobile => &f.connected_other,
         }
         .fetch_add(1, Relaxed);
     }
@@ -201,6 +210,25 @@ impl ConnectDiagAtomic {
 
     pub(crate) fn snapshot(&self) -> (FamilyDiag, FamilyDiag) {
         (self.v4.snapshot(), self.v6.snapshot())
+    }
+
+    /// An outgoing peer's handshake was accepted: over an encrypted stream, or plain after the
+    /// encrypted try failed (`fell_back`), or plain from the start (neither).
+    pub(crate) fn encryption(&self, encrypted: bool, fell_back: bool) {
+        if encrypted {
+            self.encrypted.fetch_add(1, Relaxed);
+        }
+        if fell_back {
+            self.plain_fallbacks.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// `(encrypted, plain_fallbacks)`.
+    pub(crate) fn encryption_snapshot(&self) -> (u64, u64) {
+        (
+            self.encrypted.load(Relaxed),
+            self.plain_fallbacks.load(Relaxed),
+        )
     }
 }
 
@@ -219,6 +247,10 @@ pub struct ConnectDiag {
     pub never_tried: u64,
     /// Known addresses that are IPv6.
     pub seen_v6: u64,
+    /// Outgoing handshakes accepted over an encrypted stream, both families, since the torrent went live.
+    pub encrypted: u64,
+    /// Outgoing handshakes accepted plain after the encrypted try to that peer failed.
+    pub plain_fallbacks: u64,
 }
 
 /// Session-wide incoming connections: peers that reached us, and how their handshake went.
@@ -227,9 +259,16 @@ pub struct IncomingDiag {
     pub tcp: u64,
     pub utp: u64,
     pub ok: u64,
-    /// The first bytes were not a BitTorrent handshake: almost always an encrypted (MSE/PE) peer.
+    /// The first bytes were not a BitTorrent handshake. With encryption off, almost always an
+    /// encrypted (MSE/PE) peer.
     pub garbage: u64,
     pub other_errors: u64,
+    /// Handshakes accepted over an encrypted stream (also counted in `ok`).
+    pub encrypted: u64,
+    /// Plain handshakes refused because encryption is required.
+    pub plain_refused: u64,
+    /// Closed before any key exchange because too many were already running.
+    pub shed: u64,
 }
 
 #[derive(Default)]
@@ -239,6 +278,9 @@ pub(crate) struct IncomingDiagAtomic {
     ok: AtomicU64,
     garbage: AtomicU64,
     other_errors: AtomicU64,
+    encrypted: AtomicU64,
+    plain_refused: AtomicU64,
+    shed: AtomicU64,
 }
 
 impl IncomingDiagAtomic {
@@ -254,9 +296,17 @@ impl IncomingDiagAtomic {
         match res {
             Ok(()) => &self.ok,
             Err(Error::DeserializeHandshake(_)) => &self.garbage,
+            Err(Error::EncryptionRefused) => &self.plain_refused,
+            Err(Error::EncryptionBusy) => &self.shed,
             Err(_) => &self.other_errors,
         }
         .fetch_add(1, Relaxed);
+    }
+
+    /// A successful handshake came over an encrypted stream. `handshake_result` sees plain and
+    /// encrypted successes alike as `Ok`, so the caller reports this one separately.
+    pub(crate) fn encrypted(&self) {
+        self.encrypted.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn snapshot(&self) -> IncomingDiag {
@@ -266,6 +316,9 @@ impl IncomingDiagAtomic {
             ok: self.ok.load(Relaxed),
             garbage: self.garbage.load(Relaxed),
             other_errors: self.other_errors.load(Relaxed),
+            encrypted: self.encrypted.load(Relaxed),
+            plain_refused: self.plain_refused.load(Relaxed),
+            shed: self.shed.load(Relaxed),
         }
     }
 }

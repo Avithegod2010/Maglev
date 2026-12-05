@@ -2,8 +2,19 @@ import { sizeLabel } from '../constants/format.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
 import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
 
-/** What one download is: the picture and sound, or the sound alone. */
-export type DownloadMode = 'video' | 'audio';
+/**
+ * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
+ * and videos (`all`: photos as photos, videos as video).
+ */
+export type DownloadMode = 'all' | 'video' | 'audio' | 'photo';
+
+/** The kinds a read has. `hasAll` is a post with photos and videos together. */
+export interface ModeChoices {
+  hasVideo: boolean;
+  hasAudio: boolean;
+  hasPhoto: boolean;
+  hasAll: boolean;
+}
 
 /** The old two-tier MP3 quality, kept only for the estimate and the line below when no fixed bitrate is given. Normal is variable bit rate (`mp3Bitrate` 0), up to about 190 kbps; quiet or narrow sound comes out lower, so the size below is a ceiling. Small is variable too, at about 130 kbps, so it is always the smaller file. */
 export type Mp3Quality = 'normal' | 'small';
@@ -45,9 +56,41 @@ export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height'>): str
   return o.audioOnly ? 'audio' : String(o.height);
 }
 
-/** The Video | Audio switch: only when the video has both a picture row and an audio row. */
-export function modeChoices(options: readonly VideoSiteOption[]): { hasVideo: boolean; hasAudio: boolean } {
-  return { hasVideo: options.some((o) => !o.audioOnly), hasAudio: options.some((o) => o.audioOnly) };
+/**
+ * The kinds the switch offers match the post: a video (a reel, a video tweet) is Video and Audio, never Photo (its cover
+ * is not a photo); a post of photos only is Photo; photos with videos add All; a sound only is Audio. [photoCount] and
+ * [videoItemCount] are the post's photos and the videos placed among them (`info.photos`, `info.videoItems`).
+ */
+export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0, videoItemCount = 0): ModeChoices {
+  const hasVideo = options.some((o) => !o.audioOnly);
+  return { hasVideo, hasAudio: options.some((o) => o.audioOnly), hasPhoto: photoCount > 0, hasAll: hasVideo && photoCount > 0 && videoItemCount > 0 };
+}
+
+/**
+ * The mode the screen is on: what you picked when the read has it; a post of photos only is Photo; else the one kind
+ * the read has. The switch shows only when there are two kinds or more. A post with photos and videos opens on All
+ * ([picked] false: you haven't touched the switch yet).
+ */
+export function activeModeOf(mode: DownloadMode, c: ModeChoices, picked = true): DownloadMode {
+  if (!c.hasVideo && !c.hasAudio) return 'photo';
+  if (c.hasAll && (!picked || mode === 'all')) return 'all';
+  if (mode === 'photo') return c.hasPhoto ? 'photo' : c.hasVideo ? 'video' : 'audio';
+  if (mode === 'all') return c.hasVideo ? 'video' : 'audio';
+  return !c.hasAudio ? 'video' : !c.hasVideo ? 'audio' : mode;
+}
+
+/** The switch's halves, in its order: only the kinds the read has. */
+export function modeOptions(c: ModeChoices): DownloadMode[] {
+  return [c.hasAll ? 'all' : null, c.hasVideo ? 'video' : null, c.hasAudio ? 'audio' : null, c.hasPhoto ? 'photo' : null].filter((m): m is DownloadMode => m !== null);
+}
+
+/**
+ * The queue quality All saves a post's videos at, from the Video quality setting ('2160' … '360', 'ask'): the setting
+ * when the queue has it, else "best" (up to 1080p). As `QuickVideoFlow.allQuality` in Kotlin.
+ */
+export function allQueueQuality(setting: string): 'best' | '1080p' | '720p' | '480p' | '360p' {
+  const q = setting.endsWith('p') ? setting : `${setting}p`;
+  return q === '1080p' || q === '720p' || q === '480p' || q === '360p' ? q : 'best';
 }
 
 /**
@@ -118,12 +161,6 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 }
 
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
-export interface OptionsParams {
-  url?: string;
-  holder?: string;
-  since?: string;
-}
-
 export const OPTIONS_COPY = {
   title: 'Download options',
   reading: 'Reading the video…',

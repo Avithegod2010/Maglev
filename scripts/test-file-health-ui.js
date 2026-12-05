@@ -136,6 +136,12 @@ async function main() {
   check('a second folder answer says the torrent already has one', m.resolveErrorCopy('INVALID_STATE', m.ALREADY_HAS_FOLDER) === 'This torrent already has a folder.' && m.resolveErrorCopy('INVALID_STATE', 'busy') === 'Wait until the move or check finishes.');
   const md = m.folderChoiceDialog(missing);
   check('missing dialog keeps Use same folder and Pick a folder', md.buttons.map((b) => b.label).join('|') === 'Use same folder|Pick a folder', JSON.stringify(md.buttons));
+  const lb = m.fileHealthBanner(foreign, 'longer');
+  check('longer-file hold: its own title, Pick a folder only', lb.title === 'A file with the same name is already here and is bigger than this one.' && lb.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(lb));
+  check('longer-file hold keeps its title while the picker is open', m.fileHealthBanner(fPick, 'longer').title === lb.title);
+  const ld = m.folderChoiceDialog(foreign, 'longer');
+  check('longer-file dialog says the file is kept and to pick another folder, never Use same folder', ld.title === lb.title && /left it alone/.test(ld.body) && /Pick a different folder/.test(ld.body) && ld.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(ld));
+  check('no hold reason: the earlier-install copy', m.fileHealthBanner(foreign, null).title === 'Files from an earlier install are in this folder.');
   check('no dialog while a picker or a call owns the screen', m.folderChoiceDialog(fPick) === null && m.folderChoiceDialog(working) === null);
   check('the machine has no Use same folder event for foreign files', !/USE_SAME|sameFailed/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/detail/fileHealthMachine.ts'), 'utf8')));
   const page = require('fs').readFileSync(require('path').join(__dirname, '../app/torrent/[id].tsx'), 'utf8');
@@ -158,6 +164,8 @@ async function main() {
   check('elapsed minutes', m.formatElapsed(185) === '3m 05s', m.formatElapsed(185));
   check('elapsed hours', m.formatElapsed(3720) === '1h 02m', m.formatElapsed(3720));
   check('resolving line', m.resolvingLine(7, 12) === 'Looking for peers · 7 found · 12s');
+
+  check('stuck magnet: line and banner after two minutes', m.resolvingLine(null, 130).startsWith('No one has sent the file list') && m.stuckMagnetBanner({ secs: 119 }) === null && m.stuckMagnetBanner({ secs: 120, pageUrl: 'https://a.test/p', torrentUrl: 'https://a.test/t.torrent' }).buttons.map((b) => b.id).join() === 'tryTorrent,openPage' && m.stuckMagnetBanner({ secs: 200 }).buttons.length === 0);
 
   // Magnet
   const mag = buildMagnet('abc', 'My File', ['udp://t1.example:80/announce', 'http://t2.example/a?x=1&y=2', 'udp://t1.example:80/announce']);

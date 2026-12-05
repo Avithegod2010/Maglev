@@ -2,6 +2,7 @@
 // restartEngine, the blocklist status and the VPN rule at start. Static checks on the TS,
 // Kotlin and Rust sources (Rust and Gradle are never run locally; CI compiles them). Rust unit tests cover the logic.
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -34,7 +35,7 @@ const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const nativeCore = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt');
 const jni = read('native/maglev-core/src/jni.rs');
-const engine = read('native/maglev-core/src/engine.rs');
+const engine = readRustModule('native/maglev-core/src/engine.rs');
 const config = read('native/maglev-core/src/config.rs');
 
 console.log('TS API and types');

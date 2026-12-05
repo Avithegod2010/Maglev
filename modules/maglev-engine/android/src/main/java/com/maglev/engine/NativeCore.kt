@@ -72,6 +72,12 @@ object NativeCore {
     @JvmStatic external fun nativeSetNetworkMetered(metered: Boolean): String
     @JvmStatic external fun nativeSetNetworkOff(off: Boolean): String
     @JvmStatic external fun nativeNetworkChanged(): String
+    // Boost (Wi-Fi and mobile data together). All process-wide and safe before nativeInit. A handle of 0 turns it off and
+    // cancels every mobile connection before the call returns.
+    @JvmStatic external fun nativeSetBoostNetwork(handle: Long): String
+    @JvmStatic external fun nativeSetBoostLimit(json: String): String
+    @JvmStatic external fun nativeResetBoostCount(): String
+    @JvmStatic external fun nativeBoostStatus(): String
     @JvmStatic external fun nativeGetPieceBitfield(id: String, out: ByteBuffer): Int
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
     @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
@@ -89,6 +95,8 @@ object NativeCore {
     @JvmStatic external fun nativeResumeDownloadAnyway(id: String): String
     @JvmStatic external fun nativeRetryDownload(id: String): String
     @JvmStatic external fun nativeRemoveDownload(id: String, deleteFiles: Boolean): String
+    /** Removes an unfinished download with its partial file; refuses one that has finished. */
+    @JvmStatic external fun nativeCancelDownload(id: String): String
     @JvmStatic external fun nativeRefreshDownloadUrl(id: String, url: String, optionsJson: String): String
     @JvmStatic external fun nativeSetDownloadLimits(id: String, json: String): String
     @JvmStatic external fun nativeAllowLanHost(id: String): String
@@ -114,7 +122,7 @@ object NativeCore {
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;
     // nativeFiltersCheck is the only one request threads call, and it answers an Int (1 block, 0 allow,
-    // -1 no engine, -2 an address the engine can't read).
+    // 2 a block an exception overrides, -1 no engine, -2 an address the engine can't read).
     @JvmStatic external fun nativeFiltersCompile(epoch: Long, listsJson: String, outPath: String): String
     @JvmStatic external fun nativeFiltersLoad(path: String, epoch: Long): String
     @JvmStatic external fun nativeFiltersCheck(url: String, sourceUrl: String, type: String, method: String): Int

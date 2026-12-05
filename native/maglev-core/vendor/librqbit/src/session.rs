@@ -582,6 +582,8 @@ pub(crate) struct CheckedIncomingConnection {
     pub writer: BoxAsyncWrite,
     pub read_buf: ReadBuf,
     pub handshake: Handshake,
+    /// MAGLEV PATCH: the peer's handshake came over an encrypted stream.
+    pub maglev_encrypted: bool,
 }
 
 struct InternalAddResult {
@@ -779,6 +781,13 @@ impl Session {
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
                     ipv4_only: opts.ipv4_only,
+                    // MAGLEV PATCH: peer connection encryption, one context per session.
+                    maglev_mse: Arc::new(crate::mse::MseContext::new(
+                        opts.connect
+                            .as_ref()
+                            .map(|c| c.maglev_encryption)
+                            .unwrap_or_default(),
+                    )),
                 })
                 .await
                 .context("error creating stream connector")?,
@@ -961,7 +970,7 @@ impl Session {
         self: Arc<Self>,
         addr: SocketAddr,
         kind: ConnectionKind,
-        mut reader: BoxAsyncReadVectored,
+        reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
     ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
         let rwtimeout = self
@@ -985,13 +994,37 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
-        let mut read_buf = ReadBuf::new();
         // MAGLEV PATCH: count incoming connections and whether their first bytes were a BitTorrent handshake.
         self.maglev_incoming.accepted(kind);
-        let h = read_buf.read_handshake(&mut reader, rwtimeout).await;
+        // MAGLEV PATCH: the handshake is plain or encrypted, as the session's policy allows. The
+        // torrents' hashes are read only once an encrypted peer reaches the step that needs them.
+        let accepted = crate::mse::policy::accept_incoming(
+            self.connector.maglev_mse(),
+            reader,
+            writer,
+            rwtimeout,
+            || {
+                self.db
+                    .read()
+                    .torrents
+                    .values()
+                    .map(|t| t.info_hash().0)
+                    .collect()
+            },
+        )
+        .await;
         self.maglev_incoming
-            .handshake_result(&h.as_ref().map(|_| ()));
-        let h = h.context("error reading handshake")?;
+            .handshake_result(&accepted.as_ref().map(|_| ()));
+        let crate::mse::policy::Accepted {
+            handshake: h,
+            reader,
+            writer,
+            read_buf,
+            encrypted,
+        } = accepted.context("error reading handshake")?;
+        if encrypted {
+            self.maglev_incoming.encrypted();
+        }
         trace!("received handshake from {addr}: {:?}", h);
 
         if h.peer_id == self.peer_id {
@@ -1021,6 +1054,7 @@ impl Session {
                 kind,
                 handshake: h,
                 read_buf,
+                maglev_encrypted: encrypted,
             },
         ))
     }

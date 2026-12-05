@@ -43,6 +43,7 @@ async function main() {
   settings.network.proxy = { ...settings.network.proxy, enabled: true, host: 'h', port: 1, username: 'bob', password: 'hunter2' };
   settings.downloadFolder = { uri: 'content://tree/x', displayName: 'X', mode: 'direct' };
   settings.storage.customSafUri = 'content://tree/x';
+  settings.network.boost = { enabled: true, limitMb: 2000, period: 'month', monthStartDay: 15, chargingOnly: true };
 
   const prefs = {
     'maglev.search.prefs.v2': {
@@ -72,7 +73,7 @@ async function main() {
   const parsed = M.parseBackup(text);
   check('round trip: parse ok', parsed.ok === true);
   const b = parsed.backup;
-  check('envelope: format and version', b.format === 'maglev-backup' && b.v === 1 && b.app === '0.19' && b.created === 1763000000000);
+  check('envelope: format and version', b.format === 'maglev-backup' && b.v === 2 && b.app === '0.19' && b.created === 1763000000000);
   check('round trip: three torrents', b.torrents.length === 3);
   check('round trip: skipped needs_link and non-http downloads', b.downloads.length === 1 && b.downloads[0].url === 'https://host.example/a/file.zip');
   const t1 = b.torrents.find((t) => t.infoHash === H1);
@@ -113,7 +114,7 @@ async function main() {
   check('scrubUrl drops credentials and secret params', F.scrubUrl('https://u:p@h.example/x?token=1&a=2') === 'https://h.example/x?a=2');
 
   // ---- Version and shape --------------------------------------------------------------------
-  const future = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 2 }));
+  const future = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 3 }));
   check('future version is refused with a plain message', !future.ok && future.reason === 'too_new' && /newer Maglev/.test(future.message));
   for (const [name, input] of [['not JSON', 'nope{'], ['wrong format', '{"format":"x","v":1}'], ['no version', '{"format":"maglev-backup"}'], ['v0', '{"format":"maglev-backup","v":0}'], ['an array', '[]'], ['null', 'null']]) {
     const r = M.parseBackup(input);
@@ -128,6 +129,15 @@ async function main() {
   check('old or broken settings are migrated to the current schema', old.ok && old.backup.settings.appearance.fontStyle === 'clean' && old.backup.settings.bandwidth.maxActiveDownloads === DEFAULT_SETTINGS.bandwidth.maxActiveDownloads && old.backup.settings.power && old.backup.settings.network.proxy);
   const merged = F.mergeDeviceBound(b.settings, settings);
   check("import keeps this phone's folder and proxy login", merged.downloadFolder.uri === 'content://tree/x' && merged.network.proxy.password === 'hunter2' && merged.storage.customSafUri === 'content://tree/x');
+  check('Boost settings survive the backup round trip', JSON.stringify(b.settings.network.boost) === JSON.stringify(settings.network.boost));
+  const noBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { wifiOnly: true } } } }));
+  check('a backup without Boost reads as off, 1 GB, per day, day 1', noBoost.ok && JSON.stringify(noBoost.backup.settings.network.boost) === JSON.stringify(DEFAULT_SETTINGS.network.boost) && noBoost.backup.settings.network.boost.limitMb === 1000);
+  const { toGovernance } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
+  const gb = toGovernance(settings).boost;
+  check('governance carries Boost and whether a proxy is set', gb && gb.enabled === true && gb.limitMb === 2000 && gb.period === 'month' && gb.monthStartDay === 15 && gb.chargingOnly === true && gb.proxySet === true);
+  const oddBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 777, period: 'week', monthStartDay: 40, chargingOnly: 'yes' } } } } }));
+  const ob = oddBoost.ok && oddBoost.backup.settings.network.boost;
+  check('odd Boost values fall back one by one', ob && ob.enabled === true && ob.limitMb === 1000 && ob.period === 'day' && ob.monthStartDay === 1 && ob.chargingOnly === false);
   check('import does not change onboarding state', F.mergeDeviceBound({ ...b.settings, onboarded: true }, { ...settings, onboarded: false }).onboarded === false);
 
   // ---- Bookmarks ----------------------------------------------------------------------------
@@ -208,6 +218,123 @@ async function main() {
   check('stats: restore skips stats when unticked', !SO.restoreParts(withStats, ['torrents'], false).includes('stats'));
   check('stats: restore skips stats when the file has none', !SO.restoreParts(noStats, ['torrents'], true).includes('stats') && !SO.hasStats(noStats));
   check('stats: the screen passes the tick and offers the restore row', /exportBackup\(exportOptions\(includeStats\)\)/.test(read('app/settings/backup.tsx')) && /hasStats\(step\.backup\)/.test(read('app/settings/backup.tsx')));
+
+
+  // ---- Video-site downloads (page link, not the signed file address) ------------------------------
+  const vid = (over = {}) => ({ ...dl('https://cdn.example/v/clip.mp4', { fromRead: true, pageUrl: 'https://video.example/watch?v=abc123', name: 'clip.mp4' }), ...over });
+  const v1 = E.downloadToBackup(vid());
+  check('video site: the page link is saved with its video id, not the file address', v1.url === 'https://video.example/watch?v=abc123' && v1.video.page === v1.url && v1.video.kind === 'video');
+  check('video site: a signed query on the page link is still scrubbed', E.downloadToBackup(vid({ pageUrl: 'https://video.example/watch?v=abc&sig=SECRET9&token=T' })).video.page === 'https://video.example/watch?v=abc');
+  check('video site: a stream read from a video site keeps its page link', E.downloadToBackup(dl('https://cdn.example/m.m3u8', { fromRead: true, stream: { kind: 'hls', segmentsDone: 0, segmentsTotal: 5 }, pageUrl: 'https://video.example/p/1' })).video.page === 'https://video.example/p/1');
+  check('video site: a stream saved from a browser page is not read back by its page (it may hold several videos)', E.downloadToBackup(dl('https://cdn.example/m.m3u8', { stream: { kind: 'hls', segmentsDone: 0, segmentsTotal: 5 }, pageUrl: 'https://video.example/p/1' })).video.page === null);
+  check('video site: an item with no page link is kept with page null so restore can count it', E.downloadToBackup(vid({ pageUrl: null })).video.page === null);
+  const mp3 = E.downloadToBackup(vid({ audioConvert: { format: 'mp3', kbps: 320, title: '', artist: '', coverPath: '' } })).video;
+  const opus = E.downloadToBackup(vid({ audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } })).video;
+  const m4a = E.downloadToBackup(vid({ extractAudio: true })).video;
+  check('video site: audio choices (MP3 bitrate, Opus, M4A) are kept', mp3.kind === 'audio' && mp3.audio.format === 'mp3' && mp3.audio.mp3Bitrate === 320 && opus.audio.format === 'opus' && m4a.audio.format === 'm4a');
+  check('video site: an unfinished video whose file link expired is still saved by its page link', E.downloadToBackup(vid({ state: 'needs_link' })).video.page === 'https://video.example/watch?v=abc123');
+  check('plain file link has no video part', E.downloadToBackup(dl('https://host.example/a.zip')).video === undefined);
+  const vText = E.serializeBackup(await E.buildBackup({ ...deps, downloads: [vid(), vid({ pageUrl: null, urlDisplay: 'https://cdn.example/v/other.mp4' }), vid({ pageUrl: 'https://video.example/watch?v=song', audioConvert: { format: 'mp3', kbps: 0, title: '', artist: '', coverPath: '' } })] }));
+  const vb = M.parseBackup(vText).backup;
+  check('video site: entries survive the file round trip', vb.downloads.length === 3 && vb.downloads[0].video.page === 'https://video.example/watch?v=abc123' && vb.downloads[1].video.page === null && vb.downloads[2].video.audio.mp3Bitrate === 0);
+  const queues = [];
+  const vEngine = { ...engine, videoQueueStart: async (q) => { queues.push(q); return { ok: true, id: `q${queues.length}` }; } };
+  calls.length = 0;
+  const rv = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [], defaultVideoQuality: () => '720p' }));
+  check('restore: video downloads go through the video-site queue, not addDownload', calls.filter((c) => c[0] === 'addDownload').length === 0 && queues.length === 2);
+  const vq = queues.find((q) => q.quality === '720p');
+  const aq = queues.find((q) => q.quality === 'audio');
+  check('restore: the video queue reads the page link', vq.entries.length === 1 && vq.entries[0].url === 'https://video.example/watch?v=abc123');
+  check('restore: the sound queue carries the user choice (MP3, variable)', aq.audio.audioFormat === 'mp3' && aq.audio.mp3Bitrate === 'variable' && aq.entries[0].url.endsWith('v=song'));
+  check('restore: an item with no page link is counted as expired, not added', rv.downloadsExpired === 1 && rv.downloadsQueued === 2 && rv.downloadsAdded === 0 && rv.downloadsFailed === 0);
+  const rv2 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: ['https://VIDEO.example/watch?v=abc123'] }));
+  check('restore: a video already here (same page, same video id) is skipped', rv2.downloadsSkipped === 1 && rv2.downloadsQueued === 1);
+  check('restore: the Video quality setting keeps its own height (360 stays 360p, 1440 stays 1440p)', I.restoreVideoQuality('360') === '360p' && I.restoreVideoQuality('1440') === '1440p' && I.restoreVideoQuality('2160') === '2160p' && I.restoreVideoQuality('1080') === '1080p' && I.restoreVideoQuality('ask') === '720p');
+  check('restore: a different video id on the same host is not a duplicate', I.pageKey('https://video.example/watch?v=a') !== I.pageKey('https://video.example/watch?v=b'));
+  const pageAudio = (extra) => vid({ pageUrl: 'https://video.example/watch?v=both', ...extra });
+  const both = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [pageAudio({ name: 'both.mp4' }), pageAudio({ name: 'both.m4a' })] })));
+  check('video site: a plain M4A file is saved as sound, not as a video', both.backup.downloads[1].video.kind === 'audio' && both.backup.downloads[1].video.audio.format === 'm4a' && both.backup.downloads[0].video.kind === 'video');
+  check('video site: a video and its sound from one page both survive the file', both.backup.downloads.length === 2);
+  queues.length = 0;
+  const rb = await I.restoreBackup(both.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [] }));
+  check('restore: a video and its sound from one page are both queued', rb.downloadsQueued === 2 && rb.downloadsSkipped === 0 && queues.length === 2);
+  queues.length = 0;
+  const twoSites = M.parseBackup(E.serializeBackup(await E.buildBackup({ ...deps, downloads: [vid({ pageUrl: 'https://video.example/watch?v=s1' }), vid({ pageUrl: 'https://www.video.example/watch?v=s2' }), vid({ pageUrl: 'https://other.example/watch?v=s3' })] })));
+  await I.restoreBackup(twoSites.backup, new Set(['downloads']), mk({ engine: vEngine, existingUrls: [], existingPageUrls: [] }));
+  check('restore: videos from different sites go in separate queues (one site rate-limiting cannot stop the other)', queues.length === 2 && queues.some((q) => q.entries.length === 2) && queues.some((q) => q.entries.length === 1 && q.entries[0].url.includes('other.example')));
+  const rv3 = await I.restoreBackup(vb, new Set(['downloads']), mk({ engine: { ...engine, videoQueueStart: async () => ({ ok: false, code: 'X', message: '' }) }, existingUrls: [] }));
+  check('restore: a queue that cannot start counts as failed', rv3.downloadsFailed === 2);
+  const oldV1 = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, downloads: [{ url: 'https://host.example/old.zip', name: 'old.zip' }] }));
+  const rOld = await I.restoreBackup(oldV1.backup, new Set(['downloads']), mk({ existingUrls: [] }));
+  check('a version 1 file still restores (plain link, no video part, no debrid)', oldV1.ok && oldV1.backup.downloads[0].video === undefined && rOld.downloadsAdded === 1 && rOld.downloadsExpired === 0 && rOld.debridSignIn.length === 0);
+
+  // ---- Debrid services: names only ----------------------------------------------------------
+  const withDebrid = await E.buildBackup({ ...deps, debridServices: ['torbox'] });
+  const dText = E.serializeBackup(withDebrid);
+  check('debrid: connected service names are saved', M.parseBackup(dText).backup.debridServices[0] === 'torbox');
+  const rd = await I.restoreBackup(M.parseBackup(dText).backup, new Set(['settings']), mk({ connectedDebrid: async () => [] }));
+  check('debrid: restore lists the service to sign in to again', rd.debridSignIn.length === 1 && rd.debridSignIn[0] === 'torbox');
+  const rd2 = await I.restoreBackup(M.parseBackup(dText).backup, new Set(['settings']), mk({ connectedDebrid: async () => ['torbox'] }));
+  check('debrid: a service already connected here is not listed', rd2.debridSignIn.length === 0);
+  check('debrid: no service, no field', !('debridServices' in b));
+
+  // ---- The settings 1.3 and 1.4 added -------------------------------------------------------
+  const extra = {
+    'maglev.update.prefs.v1': { updateMode: 'ask', updateAutoCheck: false, showHighlights: false, videoSitesAuto: false, videoSitesMobile: true, lastCheckAt: 5, skippedVersion: '9', pending: { info: {}, path: '/data/x.apk' }, available: { version: '9' }, refused: [{ sha256: 'a', at: 1 }] },
+    'maglev.lists.prefs.v1': { listsAutoCheck: false, appliedSerial: 4, sourcesFile: { serial: 4 }, lastListCheckAt: 7 },
+    'maglev.linkDownloads.prefs.v1': { downloadParts: 16, streamChunks: 9 },
+    'maglev.stats.prefs.v1': { keepStats: false, mobileLimitMb: 500 },
+    'opensubtitles.prefs': { useForAuto: true, keyState: 'working', hasKey: true, username: 'someone', tokenState: 'valid' },
+    'maglev.clipboard.catch.v1': 0,
+    'maglev.transfers.sort': { key: 'size', dir: 'asc' },
+    'maglev.transfers.nameLines.v1': 3,
+    'maglev.watch.v1': [{ id: 'w1', query: 'some show', category: 'tv', mustContain: [], intervalHours: 6, mobileData: false, paused: false, createdAt: 1, lastCheckedAt: 99, lastNewAt: 5, lastNewName: 'x', seen: ['k1', 'k2'] }],
+  };
+  const eb = (await E.buildBackup({ ...deps, readPref: (k) => extra[k] ?? prefs[k] }));
+  const ep = M.parseBackup(E.serializeBackup(eb)).backup.prefs;
+  check('extra prefs: update choices are saved, update files and history are not', ep['maglev.update.prefs.v1'].videoSitesAuto === false && ep['maglev.update.prefs.v1'].videoSitesMobile === true && ep['maglev.update.prefs.v1'].updateMode === 'ask' && ep['maglev.update.prefs.v1'].updateAutoCheck === false && ep['maglev.update.prefs.v1'].pending === undefined && ep['maglev.update.prefs.v1'].available === undefined && ep['maglev.update.prefs.v1'].refused === undefined && ep['maglev.update.prefs.v1'].lastCheckAt === undefined);
+  check('extra prefs: list auto-check only', JSON.stringify(ep['maglev.lists.prefs.v1']) === '{"listsAutoCheck":false}');
+  check('extra prefs: link download parts and chunks', ep['maglev.linkDownloads.prefs.v1'].downloadParts === 16 && ep['maglev.linkDownloads.prefs.v1'].streamChunks === 9);
+  check('extra prefs: stats prefs', ep['maglev.stats.prefs.v1'].keepStats === false && ep['maglev.stats.prefs.v1'].mobileLimitMb === 500);
+  check('extra prefs: OpenSubtitles use-for-auto only, no account state', JSON.stringify(ep['opensubtitles.prefs']) === '{"useForAuto":true}');
+  check('extra prefs: clipboard, Transfers sort and name lines', ep['maglev.clipboard.catch.v1'].on === false && ep['maglev.transfers.sort'].key === 'size' && ep['maglev.transfers.nameLines.v1'].lines === 3);
+  check('extra prefs: watches travel without what they have seen', ep['maglev.watch.v1'].length === 1 && ep['maglev.watch.v1'][0].query === 'some show' && ep['maglev.watch.v1'][0].seen.length === 0 && ep['maglev.watch.v1'][0].lastCheckedAt === 0);
+  check('extra prefs: new pref keys sit in a restore part', ['update', 'lists', 'linkDownloads', 'statsPrefs', 'openSubtitles', 'clipboard', 'transfersSort', 'transfersNameLines', 'watch'].every((k) => Object.values(F.PART_PREFS).flat().includes(F.PREF_KEYS[k])));
+  const rx = await I.restoreBackup({ ...b, prefs: ep }, new Set(['settings', 'search', 'feeds', 'schedule', 'assistant']), mk());
+  check('extra prefs: restore hands every one to its store', Object.values(F.PREF_KEYS).every((k) => !ep[k] || rx.prefsApplied.includes(k)) && rx.prefsApplied.includes('maglev.watch.v1'));
+
+  // ---- Feed and source addresses: cleaned under any field name ------------------------------
+  const cleaned = F.scrubSecrets({ feeds: [{ link: 'https://t.example/rss?rsskey=AAA&torrent_pass=BBB&uid=7', href: 'https://t.example/r?authkey=CCC&cat=1', nested: { endpoint: 'https://t.example/x?passkey=DDD' } }], note: 'see https://x.example?token=EEE for details' });
+  const cText = JSON.stringify(cleaned);
+  check('addresses are cleaned in any field, not only one called url', !/AAA|BBB|CCC|DDD/.test(cText) && cText.includes('uid=7') && cText.includes('cat=1'));
+  check('text that only contains an address is left alone', cleaned.note === 'see https://x.example?token=EEE for details');
+  check('a field named url is cleaned even with a space in the address', !F.scrubSecrets({ url: 'https://example.com/api?token=PRIVATE&name=My Feed' }).url.includes('PRIVATE') && F.scrubSecrets({ url: 'https://example.com/api?token=PRIVATE&name=My Feed' }).url.includes('name=My Feed'));
+  check('an ordinary query is kept', F.scrubUrl('https://v.example/watch?v=abc&list=PL1') === 'https://v.example/watch?v=abc&list=PL1');
+  check('feed export never carries a passkey', !E.serializeBackup(await E.buildBackup({ ...deps, readPref: (k) => (k === 'maglev.feeds.list.v1' ? [{ id: 'f', name: 'F', feedLink: 'https://f.example/rss?passkey=ZZZ9&x=1' }] : undefined) })).includes('ZZZ9'));
+
+  // ---- Every stored key is in the backup or on the "never" list ------------------------------
+  const keyFiles = [];
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      if (ent.name === 'node_modules' || ent.name.startsWith('.')) continue;
+      const rel = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(rel);
+      else if (/\.(ts|tsx)$/.test(ent.name)) keyFiles.push(rel);
+    }
+  };
+  for (const d of ['app', 'components', 'context', 'hooks', 'utils', 'modules/maglev-engine/src']) { if (fs.existsSync(path.join(root, d))) walk(d); }
+  const found = new Map();
+  for (const f of keyFiles) {
+    const src = read(f);
+    for (const m of src.matchAll(/\b[A-Za-z_]*(?:KEY|SECRET)[A-Za-z_]*\s*(?::\s*string\s*)?=\s*['"]([A-Za-z][A-Za-z0-9]*\.[A-Za-z0-9_.-]+)['"]/g)) found.set(m[1], f);
+  }
+  check('key scan finds the stored keys (guards the scan itself)', found.size >= 30 && found.has('maglev.watch.v1') && found.has('maglev.update.prefs.v1'), `found ${found.size}`);
+  const covered = new Set(Object.values(F.PREF_KEYS));
+  const missing = [...found].filter(([k]) => !covered.has(k) && !(k in F.NEVER_BACK_UP)).map(([k, f]) => `${k} (${f})`);
+  check('every stored key is in the backup (PREF_KEYS) or on NEVER_BACK_UP', missing.length === 0, `add to utils/backup/format.ts: ${missing.join(', ')}`);
+  check('no key is both backed up and on the never list', [...covered].every((k) => !(k in F.NEVER_BACK_UP)));
+  check('every NEVER_BACK_UP entry still exists in the code (no stale entries)', Object.keys(F.NEVER_BACK_UP).every((k) => found.has(k)), Object.keys(F.NEVER_BACK_UP).filter((k) => !found.has(k)).join(', '));
+  check('no secret-named key is ever backed up', [...covered].every((k) => !/(apikey|token|secret|password)/i.test(k)));
 
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');

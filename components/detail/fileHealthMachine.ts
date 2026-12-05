@@ -3,7 +3,8 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-export type HealthTagName = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
+import { banners, longerFileCopy } from '../../constants/copy.ts';
+
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
 /**
@@ -173,7 +174,9 @@ export type BannerButtonId =
   | 'freeSpace'
   | 'move'
   | 'keepTrying'
-  | 'remove';
+  | 'remove'
+  | 'openPage'
+  | 'tryTorrent';
 
 export interface BannerButton {
   id: BannerButtonId;
@@ -184,6 +187,8 @@ export interface BannerButton {
 export interface HealthBanner {
   tone: 'warning' | 'danger' | 'info';
   title: string;
+  /** A line under the title, when the banner has no error text of its own to show there. */
+  body?: string;
   buttons: BannerButton[];
 }
 
@@ -198,10 +203,13 @@ const FOREIGN_TITLE = 'Files from an earlier install are in this folder.';
 export const FOREIGN_REASON = "Android doesn't let this install of Maglev change files an earlier install made.";
 const MISSING_TITLE = 'Some files were deleted outside Maglev.';
 
+/** Why a `files_foreign` hold waits, from the snapshot: `longer` is a bigger file of the same name in the folder. */
+export type HoldReason = 'longer' | null | undefined;
+
 /** The file-health banner for the machine's state, or null when none shows. */
-export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
+export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason): HealthBanner | null {
   if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
-    return { tone: 'warning', title: FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
+    return { tone: 'warning', title: holdReason === 'longer' ? longerFileCopy.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
   }
   if (state.kind === 'missing' || (state.kind === 'picking') || (state.kind === 'working' && state.back === 'missing')) {
     const n = state.indices.length;
@@ -240,7 +248,11 @@ export interface FolderChoiceDialog {
  * the screen). The screen shows it only for something the person did there: adding, resuming or opening the torrent,
  * or tapping its Choose folder button. Background checks only change the row.
  */
-export function folderChoiceDialog(state: FileHealthState): FolderChoiceDialog | null {
+export function folderChoiceDialog(state: FileHealthState, holdReason?: HoldReason): FolderChoiceDialog | null {
+  if (state.kind === 'foreign' && holdReason === 'longer') {
+    // The same hold, but the file isn't an earlier install's: there's nothing Android refuses, only a file to keep.
+    return { title: longerFileCopy.title, body: longerFileCopy.body, buttons: FOREIGN_BUTTONS };
+  }
   if (state.kind === 'foreign') {
     return {
       title: FOREIGN_TITLE,
@@ -324,5 +336,23 @@ export function formatElapsed(secs: number): string {
 export function resolvingLine(peersSeen: number | null, secs: number): string {
   // No count when none was measured: "0 found" would claim a search that came up empty.
   const found = peersSeen == null ? '' : ` · ${peersSeen} found`;
+  // After this long the usual wait is over: say so plainly instead of promising peers.
+  if (secs >= STUCK_MAGNET_SECS) return `No one has sent the file list${found} · ${formatElapsed(secs)}`;
   return `Looking for peers${found} · ${formatElapsed(secs)}`;
+}
+
+/** A magnet with no file list after this many seconds is called stuck. */
+export const STUCK_MAGNET_SECS = 120;
+
+/**
+ * The banner for a magnet that is stuck without a file list, with a way out when the add's page or `.torrent` link
+ * is known. Null before the wait is long enough. The banner shows even with no link, so the wait is explained.
+ */
+export function stuckMagnetBanner(i: { secs: number | null; pageUrl?: string; torrentUrl?: string }): HealthBanner | null {
+  if (i.secs == null || i.secs < STUCK_MAGNET_SECS) return null;
+  const c = banners.detail.noMetadata;
+  const buttons: BannerButton[] = [];
+  if (i.torrentUrl) buttons.push({ id: 'tryTorrent', label: c.tryTorrent, variant: 'primary' });
+  if (i.pageUrl) buttons.push({ id: 'openPage', label: c.openPage, variant: i.torrentUrl ? 'secondary' : 'primary' });
+  return { tone: 'info', title: c.title, body: c.body, buttons };
 }

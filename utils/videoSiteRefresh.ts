@@ -2,7 +2,7 @@
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
 import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
-import { isVideoSiteUrl, type VideoSiteInfo, type VideoSiteOption } from './videoSites.ts';
+import { isVideoSiteUrl, photoAtPage, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
 
 /** One automatic try per download per hour. */
 export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
@@ -61,6 +61,19 @@ export function pickSameOption(info: VideoSiteInfo, name: string, bytes?: number
   // No height in the name (Instagram): the one video without a height, if the page has exactly one.
   const plain = info.options.filter((o) => o.height === null && o.ext !== 'm4a');
   return plain.length === 1 ? plain[0] : null;
+}
+
+/** True for a download saved as a photo (a post's photo on Photo): its name ends in a picture type. */
+export function isPhotoName(name: string): boolean {
+  return /\.(jpe?g|png|webp|heic|heif|avif)$/i.test((name ?? '').trim());
+}
+
+/**
+ * The same photo in a fresh read: the one at the place its page link names (`img_index`, else the first). Never by
+ * size: a carousel's photos often share one size, and a fresh read gives the same place the same photo.
+ */
+export function pickSamePhoto(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string): VideoSitePhoto | null {
+  return photoAtPage(info, pageUrl);
 }
 
 /**

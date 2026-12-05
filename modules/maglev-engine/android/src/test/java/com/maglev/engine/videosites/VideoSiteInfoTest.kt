@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,6 +28,69 @@ class VideoSiteInfoTest {
         assertTrue(VideoSiteInfo.pick(info, "audio")?.audioOnly == true)
         val opts = VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null)
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
+        // The Stats tag says video, the quality saved and the run it belongs to.
+        val tag = opts["stats"] as Map<*, *>
+        assertEquals("video", tag["via"])
+        assertEquals("1080p", tag["format"])
+        assertEquals(null, tag["batch"])
+        assertEquals("0123456789ab", (VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null, "0123456789ab")["stats"] as Map<*, *>)["batch"])
+        assertEquals("mp3", (VideoSiteInfo.addOptions(info, info.options.last(), "https://www.youtube.com/watch?v=x", null, null, "mp3")["stats"] as Map<*, *>)["format"])
+    }
+
+    /** The same photo pick scripts/test-video-sites.js checks for the TypeScript builder. */
+    @Test fun photosPickTheLargestSizeAndAJpgOnATie() {
+        fun c(u: String, w: Int? = null, h: Int? = null) = JSONObject().put("url", "https://scontent.cdninstagram.com/v/$u?stp=x&oe=1").apply {
+            if (w != null) put("width", w)
+            if (h != null) put("height", h)
+        }
+        val r = JSONObject().put("title", "Post by someone").put("extractor_key", "Instagram").put("formats", org.json.JSONArray())
+            .put("images", org.json.JSONArray(listOf(
+                JSONObject().put("position", 2).put("candidates", org.json.JSONArray(listOf(c("s150.jpg", 150, 150), c("p640.webp", 640, 800), c("p1080.webp", 1080, 1350), c("p1080.jpg", 1080, 1350)))),
+                JSONObject().put("position", 3).put("candidates", org.json.JSONArray(listOf(c("n1.jpg"), c("n2.heic")))),
+            )))
+        val info = VideoSiteInfo.build(r)
+        assertTrue(info.options.isEmpty())
+        assertEquals(listOf(2, 3), info.photos.map { it.position })
+        assertTrue(info.photos[0].url.contains("p1080.jpg"))
+        assertEquals("jpg", info.photos[0].ext)
+        assertTrue(info.photos[1].url.contains("n2.heic"))
+        assertEquals("heic", info.photos[1].ext)
+        assertEquals(null, info.photos[1].width)
+        assertEquals("jpg", VideoSiteInfo.photoExtOf("https://a.test/x"))
+    }
+
+    /** The choices match the post: a sound (SoundCloud) or a video (YouTube, X) never gets Photo or All, whatever its cover. */
+    @Test fun aSoundOrAVideoHasNoPhotos() {
+        for (name in listOf("soundcloud", "youtube", "x", "instagram")) {
+            val info = VideoSiteInfo.build(fixture(name))
+            assertTrue(name, info.photos.isEmpty())
+            assertTrue(name, info.videoItems.isEmpty())
+            assertFalse(name, info.mixed)
+        }
+        // Bad places are skipped, and a picture link must be https.
+        val r = JSONObject().put("video_items", org.json.JSONArray(listOf(
+            JSONObject().put("position", 0), JSONObject().put("position", 2).put("thumbnail", "http://a.test/x.jpg").put("duration", 4.0),
+            JSONObject().put("position", 2), JSONObject().put("position", 1).put("thumbnail", "https://a.test/y.jpg"),
+        )))
+        val items = VideoSiteInfo.videoItemsOf(r)
+        assertEquals(listOf(1, 2), items.map { it.position })
+        assertEquals("https://a.test/y.jpg", items[0].thumbnail)
+        assertEquals(null, items[1].thumbnail)
+        assertEquals(4.0, items[1].durationSec)
+    }
+
+    /** A JioSaavn song: two plain m4a files with no codec named (128 and 320 kbps). It is Audio only, the 320 one. */
+    @Test fun aJioSaavnSongIsAudioAtItsBestBitrate() {
+        fun f(kbps: Int) = JSONObject().put("format_id", "$kbps").put("url", "https://aac.saavncdn.com/$kbps.mp4")
+            .put("ext", "m4a").put("abr", kbps).put("vcodec", "none").put("protocol", "https")
+        val info = VideoSiteInfo.build(
+            JSONObject().put("title", "Leja Re").put("id", "OQsEfQFVUXk").put("extractor_key", "JioSaavnSong").put("duration", 224)
+                .put("formats", org.json.JSONArray(listOf(f(128), f(320)))),
+        )
+        assertTrue(info.options.isNotEmpty() && info.options.all { it.audioOnly })
+        assertEquals("audio-320", info.options.first().id)
+        assertEquals(null, VideoSiteInfo.pick(info, "1080p"))
+        assertEquals("audio-320", VideoSiteInfo.pick(info, "audio")?.id)
     }
 
     @Test fun streamOnlySiteGivesAnAudioRowForTheStreamPath() {
@@ -41,6 +105,23 @@ class VideoSiteInfoTest {
         val opts = VideoSiteInfo.addOptions(info, o, "https://soundcloud.com/forss/flickermood", null)
         assertEquals("https://soundcloud.com/", (opts["headers"] as Map<*, *>)["Referer"])
         assertTrue(opts["parts"] == null && opts["extractAudio"] == null)
+    }
+
+    @Test fun aJobFollowsTheKindTheReadHas() {
+        val prefs = com.maglev.engine.share.QuickSharePrefs.AudioPrefs("best", "best", "variable")
+        // Save as Video on a sound-only read (a SoundCloud track) saves the sound, as the card does.
+        val (sound, row) = VideoJobs.kindFor(VideoSiteInfo.build(fixture("soundcloud")), "1080p", prefs, "1080p")
+        assertTrue(sound != null && row == null)
+        // A read with both kinds keeps what Save as says.
+        val yt = VideoSiteInfo.build(fixture("youtube"))
+        val (a1, v1) = VideoJobs.kindFor(yt, "720p", prefs, "1080p")
+        assertTrue(a1 == null && v1?.height == 720)
+        val (a2, v2) = VideoJobs.kindFor(yt, "audio", prefs, "1080p")
+        assertTrue(a2 != null && v2 == null)
+        // Save as Audio on a read with no sound Maglev can save takes the picture at the Video quality setting.
+        val noSound = yt.copy(options = yt.options.filter { !it.audioOnly }, audioSources = emptyList())
+        val (a3, v3) = VideoJobs.kindFor(noSound, "audio", prefs, "480p")
+        assertTrue(a3 == null && v3?.height == 480)
     }
 
     @Test fun anMp3PlaylistIsNotAnAudioRow() {

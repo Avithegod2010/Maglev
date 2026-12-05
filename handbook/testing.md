@@ -10,15 +10,15 @@ node scripts/run-checks.js
 
 `npm run check` runs the same script.
 
-It runs what CI runs on every push: `tsc --noEmit`, everything `npm test` chains, and everything `npm run test:assistant` chains. It prints one line per check with PASS, FAIL or SKIP, the seconds, and one sentence saying what the check covers. A short summary follows. It exits 1 if anything fails. A check still running after two minutes is stopped and shown as `FAIL` with `timed out`.
+It runs what CI's JS checks job runs: `tsc --noEmit`, everything `npm test` chains, everything `npm run test:search` chains, and everything `npm run test:assistant` chains. This is the one command to run before you push. It prints one line per check with PASS, FAIL or SKIP, the seconds, and one sentence saying what the check covers. A short summary follows. It exits 1 if anything fails. A check still running after two minutes is stopped and shown as `FAIL` with `timed out`.
 
 ```
 node scripts/run-checks.js --area search      only the checks for one area (tsc always runs)
 node scripts/run-checks.js --area ui,settings several areas
 node scripts/run-checks.js --list             the areas and how many checks each has
 node scripts/run-checks.js --quiet            print only what did not pass
+node scripts/run-checks.js --all              also any check CI does not run (a script in `scripts/` that no npm script chains)
 node scripts/run-checks.js --no-models        skip the TLA+ models (CI runs them in their own job)
-node scripts/run-checks.js --all              also the checks CI does not run (see below)
 node scripts/run-checks.js --jobs 8           run more checks at once (default 4)
 ```
 
@@ -80,12 +80,11 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 |---|---|---|---|
 | `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual, and nightly at 02:17 UTC on `dev`'s tree | **Models** | Installs Java and runs `scripts/check-models.js` (see [Models](#models)): every model on pull requests into `main`, on `main`, by hand and nightly; elsewhere the must-pass models plus every folder that changed. Runs side by side with the other jobs; only **Sign with the release key** waits for it. Skipped on a push to `main` whose tree is exactly the pull request's (the pull request's run checked every model) |
 | | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. The job first fetches the seven filter lists the APK carries (`scripts/build-filter-lists.js`) and the filter tests compile them and run the canaries. Clippy runs but does not block |
-| | | **JS checks** | `node scripts/run-checks.js --no-models --quiet` (tsc, `npm test` and `npm run test:assistant` in one parallel runner that also fails on a printed FAIL), `npm run check:bridge`, `npm run check:exports`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
+| | | **JS checks** | `node scripts/run-checks.js --no-models --quiet` (tsc, `npm test`, `npm run test:search` and `npm run test:assistant` in one parallel runner that also fails on a printed FAIL), `npm run check:bridge`, `npm run check:exports`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI (arm64-v8a only for `com.maglev.pr` builds, all three otherwise). Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
 | | | **Build APK** | Prebuild and release build signed with the public test key, a check that every APK carries the test key and the expected app id (`com.maglev.pr` for pull requests into `dev` and other branches, `com.maglev` for `dev`, `main` and pull requests into `main`), a check that the build made exactly the APKs it should (arm64-v8a only for `com.maglev.pr` builds, no universal APK; all three ABIs plus the universal APK for pushes to `dev` and `main`, pull requests into `main` and the nightly run), versionCode check (base × 10 + ABI digit), a check that every `libpython.zip.so` (yt-dlp's Python runtime) was rewritten without its dead entries by `scripts/slim-python-runtime.py` and still holds what yt-dlp needs, then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`). Every Gradle call goes through `scripts/ci/gradle-retry.sh`, which runs it again (up to three times, with `--refresh-dependencies`) only when a dependency download failed |
 | | | **Build app bundle (Accrescent APK set)** | Off unless CI is started by hand with `accrescent: true` (Accrescent isn't accepting new developers, and its rules forbid self-updaters): the app bundle, its versionCode and package, and a trial `bundletool build-apks` with the test key |
 | | | **Sign with the release key** | Pushes to `dev` and `main` only, in the `release-signing` environment: re-signs the test-signed `com.maglev` build with the release key, checks every APK against the certificate pinned in `ReleaseSigner.kt` and that no file inside changed. See [maintaining.md](maintaining.md#signing) |
-| | | **Contract tests** | The reality contracts (this step is `continue-on-error`), ABI splits, config plugins, a subset of the search checks, feed rules, version scheme |
 | | | **Reuse pull request APKs** | On a push to `main`, finds the pull request's own CI run when the tree is identical, so **Sign with the release key** re-signs its APKs and bundle instead of building again. Not a test |
 | | | **Legacy updaters still reach the next release** | Pull requests that touch versioning, the ABI split, the updater or the release scripts: simulates this version, the next patch and the next minor against every legacy updater (`check-updater-reach.js --simulate`) |
 | `e2e.yml` | manual (tag runs are off until the flows are repaired) | **Maestro flows** | The flows in `.maestro/` on an API 34 x86_64 emulator, against the APK CI built. Report-only: a failing flow warns and writes a summary but never turns the run red |
@@ -110,13 +109,12 @@ The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate r
 
 ### Checks CI does not run
 
-Some checks exist and are not in `npm test`, so CI never runs them. You need to run them yourself:
+Two checks exist that no npm script that CI runs chains, so CI never runs them. You need to run them yourself:
 
-- **`npm run test:search`** adds `test-search-general`, `test-search-dht`, `test-search-anime`, `test-search-niche` and `test-search-outage` to the five search checks CI already runs. If you touched a search provider, run it. `--area search` does.
 - **`test-ux-027`** is chained only by `npm run test:update`.
 - **`test-browser-tabs-native`** is listed in no npm script.
 
-`node scripts/run-checks.js --all` runs all three groups. `test-ux-027` and `test-browser-tabs-native` currently fail, because the code they read moved and the checks weren't updated. CI doesn't run them, so they don't block a pull request. Fix or delete a stale check you find; don't leave it red and unlisted.
+`node scripts/run-checks.js --all` runs them. `test-ux-027` and `test-browser-tabs-native` currently fail, because the code they read moved and the checks weren't updated. CI doesn't run them, so they don't block a pull request. Fix or delete a stale check you find; don't leave it red and unlisted.
 
 ## Drift checks
 
@@ -188,7 +186,7 @@ A PR that changes something on screen should list the steps a reviewer can repea
 | `npm run test:assistant` | The 27 Assistant checks. Run it separately: CI does, and the prompt has a 2,400-token budget |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run test:contracts` | The reality contracts only |
-| `npm run test:search` | The ten search and source checks, including five CI does not run |
+| `npm run test:search` | The ten search and source checks (CI runs all of them) |
 | `npm run test:update` | Updater checks, including `test-ux-027` |
 | `npm run test:manifest-permissions` | The release manifest asks only for permissions Maglev uses on purpose |
 | `npm run test:version`, `test:feeds`, `test:rates`, `test:format`, `test:trackers`, `test:error-actions`, `test:admission`, `test:remove-files`, `test:tracker-edit`, `test:follow`, `test:done-actions`, `test:url-download`, `test:font-style`, `test:search-title-lines` | One check each, for a quick loop while you work |

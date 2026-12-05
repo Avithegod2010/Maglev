@@ -110,7 +110,7 @@ object VideoHosts {
 
     /**
      * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
-     * (`RD…`). Playlists are YouTube-only in 1.3. Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     * (`RD…`). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
      */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
@@ -122,4 +122,105 @@ object VideoHosts {
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }
+
+    /** True for instagram.com and its subdomains. */
+    fun isInstagram(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "instagram.com" || h.endsWith(".instagram.com")
+    }
+
+    /** True for pinterest.com and its subdomains (in.pinterest.com and so on), and its pin.it short links, which yt-dlp follows. */
+    fun isPinterest(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "pinterest.com" || h.endsWith(".pinterest.com") || h == "pin.it"
+    }
+
+    private fun isX(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "x.com" || h.endsWith(".x.com") || h == "twitter.com" || h.endsWith(".twitter.com")
+    }
+
+    private val IMG_INDEX = Regex("([?&])img_index=([^&#]*)&?")
+    /** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`), N counting photos and videos alike. */
+    private val X_ITEM = Regex("(/status(?:es)?/\\d+)/(?:photo|video)/(\\d+)/?(?=$|[?#])")
+
+    /**
+     * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when the link has none.
+     * Each photo of a carousel is saved with the post link plus its place, so it can be read again by place, never by size.
+     * Mirrors `photoPosition` in utils/videoSites.ts.
+     */
+    fun photoPosition(url: String?): Int? {
+        val u = url ?: return null
+        val v = (if (isX(u)) X_ITEM.find(u.substringBefore('#').substringBefore('?'))?.groupValues?.get(2) else null)
+            ?: IMG_INDEX.find(u.substringBefore('#'))?.groupValues?.get(2) ?: return null
+        return v.toIntOrNull()?.takeIf { it in 1..99 }
+    }
+
+    /** The post link without its `img_index`: what a photo's read is (the read cache then answers every photo of one post). */
+    fun postLink(url: String): String {
+        val hash = url.indexOf('#')
+        val body = if (hash >= 0) url.substring(0, hash) else url
+        val tail = if (hash >= 0) url.substring(hash) else ""
+        val cut0 = IMG_INDEX.replace(body) { m -> if (m.value.endsWith("&")) m.groupValues[1] else "" }
+        val cut = if (isX(url)) X_ITEM.replace(cut0) { m -> m.groupValues[1] } else cut0
+        return cut.removeSuffix("?").removeSuffix("&") + tail
+    }
+
+    /** The post link of the photo at [position]: `?img_index=N` (or `&img_index=N`). Mirrors `photoLink`. */
+    fun photoLink(url: String, position: Int): String {
+        val post = postLink(url)
+        val hash = post.indexOf('#')
+        val body = if (hash >= 0) post.substring(0, hash) else post
+        // On X the place is in the path, where yt-dlp reads it too (a video picked this way is read alone).
+        if (isX(url)) {
+            val q = body.indexOf('?')
+            val path = (if (q >= 0) body.substring(0, q) else body).trimEnd('/')
+            return "$path/photo/$position" + (if (q >= 0) body.substring(q) else "")
+        }
+        return body + (if (body.contains('?')) "&" else "?") + "img_index=$position"
+    }
+
+    private val SAAVN_HOST = Regex("^(?:www\\.)?(?:jio)?saavn\\.com$")
+    private val SAAVN_LIST = Regex("^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+", RegexOption.IGNORE_CASE)
+
+    /**
+     * A JioSaavn album, playlist, featured list or artist page. yt-dlp reads each as a list of songs, so it opens Choose
+     * videos instead of saving only the first song. Mirrors `isJioSaavnListUrl` in `utils/videoPlaylist.ts`.
+     */
+    fun isJioSaavnList(url: String?): Boolean {
+        val u = url?.trim() ?: return false
+        val h = hostOf(u) ?: return false
+        return SAAVN_HOST.matches(h) && SAAVN_LIST.containsMatchIn(pathOf(u))
+    }
+
+    /** A link Choose videos opens: a YouTube playlist or a JioSaavn list. Mirrors `isPlaylistUrl`. */
+    fun isPlaylist(url: String?): Boolean = isYouTubePlaylist(url) || isJioSaavnList(url)
+
+    /** True for snapchat.com and its subdomains (story.snapchat.com, www.snapchat.com). */
+    fun isSnapchat(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "snapchat.com" || h.endsWith(".snapchat.com")
+    }
+
+    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)")
+    private val SNAP_SHORT = Regex("^/t/[\\w-]+")
+
+    /** A `snapchat.com/t/…` share link, which only redirects to the real page. */
+    fun isSnapchatShort(url: String?): Boolean = isSnapchat(url) && hostOf(url) != "story.snapchat.com" && SNAP_SHORT.containsMatchIn(pathOf(url!!))
+
+    /**
+     * The Spotlight video page yt-dlp's Snapchat reader knows (`snapchat.com/spotlight/<id>`), also from the newer
+     * `/@user/spotlight/<id>` form it doesn't match. Null for any other Snapchat page.
+     */
+    fun snapchatSpotlight(url: String?): String? {
+        if (!isSnapchat(url) || hostOf(url) == "story.snapchat.com") return null
+        val id = SNAP_SPOTLIGHT.find(pathOf(url!!))?.groupValues?.get(1) ?: return null
+        return "https://www.snapchat.com/spotlight/$id"
+    }
+
+    /**
+     * A Snapchat page that is not a Spotlight video and not a short link: a story, a profile, Discover. No reader can
+     * save these, so they get their own plain message instead of a read that fails.
+     */
+    fun isSnapchatStory(url: String?): Boolean = isSnapchat(url) && !isSnapchatShort(url) && snapchatSpotlight(url) == null
 }

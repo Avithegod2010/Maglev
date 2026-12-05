@@ -15,7 +15,10 @@
 
 use std::collections::VecDeque;
 
+use tokio::task::JoinError;
+
 use super::*;
+use crate::boost;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
@@ -103,16 +106,74 @@ fn end_of_fail(f: FetchFail) -> TrackEnd {
     }
 }
 
+type Fetched = Result<Vec<u8>, FetchFail>;
+
+/// One segment being fetched. The window holds them in file order, the first being the next to write.
+struct Flight {
+    /// The segment's number in its track.
+    seq: usize,
+    /// `None` while the segment waits for a Wi-Fi slot after a mobile fetch of it ended, or once its mobile fetch was
+    /// collected into `result`.
+    handle: Option<JoinHandle<Fetched>>,
+    /// What the request is expected to weigh (decides how many open at once).
+    weight: u64,
+    /// Fetched (or being fetched) over mobile data.
+    mobile: bool,
+    /// A mobile fetch that ended before its turn to be written.
+    result: Option<Result<Fetched, JoinError>>,
+}
+
 /// The segments being fetched. Dropping it cancels them.
-struct Window(VecDeque<JoinHandle<Result<Vec<u8>, FetchFail>>>, VecDeque<u64>);
+struct Window(VecDeque<Flight>);
 
 impl Drop for Window {
     fn drop(&mut self) {
-        for h in self.0.iter() {
-            h.abort();
+        for f in self.0.iter() {
+            if let Some(h) = &f.handle {
+                h.abort();
+            }
         }
     }
 }
+
+/// What a failed mobile fetch means.
+enum MobileMiss {
+    /// An answer Wi-Fi would call a fallback (401, 403, 410, a range the server ignored, any status that is not a
+    /// retry): mobile data is off for this download.
+    Refused,
+    /// 429 or 503: mobile data takes fewer at once.
+    Busy(Option<Duration>),
+    /// A broken connection, or 408/5xx: the segment goes back to Wi-Fi.
+    Lost,
+}
+
+fn mobile_miss(r: &Result<Fetched, JoinError>) -> Option<MobileMiss> {
+    match r {
+        Ok(Ok(_)) => None,
+        Ok(Err(FetchFail::Status(429 | 503, ra))) => Some(MobileMiss::Busy(*ra)),
+        Ok(Err(FetchFail::Status(408 | 500 | 502 | 504, _))) => Some(MobileMiss::Lost),
+        Ok(Err(FetchFail::Status(..) | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
+        Ok(Err(_)) | Err(_) => Some(MobileMiss::Lost),
+    }
+}
+
+/// Boost's side of one stream download: its own fetch slots on mobile data beside the Wi-Fi ones.
+struct StreamBoost {
+    /// The request context whose connections leave over mobile data.
+    ctx: ReqCtx,
+    /// Segments that may be fetched over mobile data at once: half the Wi-Fi count, 1 to 4, lowered by a 429 or 503.
+    cap: usize,
+    pause_until: Option<Instant>,
+    /// Mobile data refused this download.
+    off: bool,
+    /// Kotlin keeps mobile data requested while this is held.
+    want: Option<boost::Want>,
+}
+
+/// Nothing starts on mobile data this long after a mobile fetch broke.
+const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
+/// After a 429 or 503 on mobile data with no mobile fetch left running.
+const MOBILE_BUSY_PAUSE: Duration = Duration::from_secs(30);
 
 /// What every call of the track loop needs.
 struct StreamCtx<'a> {
@@ -173,9 +234,13 @@ impl Downloads {
         // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
         // stream without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
         let (extract, mp3) = self.update(id, |r, _| (r.extract_audio, r.audio_convert.is_some())).unwrap_or((false, false));
+        // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
+        // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
+        let rewrap = !extract && resolved.remuxable_ts(st.kind);
         let ext = match (extract, mp3) {
             (true, true) => "mp3",
             (true, false) => "m4a",
+            _ if rewrap => "mp4",
             _ => resolved.extension(),
         };
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
@@ -209,6 +274,11 @@ impl Downloads {
                         || folder.join(format!("{n}.audio.part")).exists()
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
                 });
+                rec.remux_to_mp4 = rewrap;
+            } else if rec.remux_to_mp4 && !rewrap {
+                // The name is fixed at the first probe. A later probe (a new link, a restart) that no longer finds one
+                // MPEG-TS track has bytes that already end as the `.mp4` the name says, with no rewrap.
+                rec.remux_to_mp4 = false;
             }
         }
         Ok(())
@@ -251,14 +321,62 @@ impl Downloads {
         }
         if ok {
             self.dispatch(id, Event::HashOk);
-        } else {
-            if let Some(m) = message {
-                let kind = if extract { "extracting audio" } else { "joining video and audio" };
-                warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
-            }
-            self.dispatch_inner(id, Event::MuxFailed, None, message);
+            return Ok(());
         }
+        if self.keep_as_ts(id, message) {
+            return Ok(());
+        }
+        if let Some(m) = message {
+            let kind = if extract { "extracting audio" } else { "joining video and audio" };
+            warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
+        }
+        self.dispatch_inner(id, Event::MuxFailed, None, message);
         Ok(())
+    }
+
+    /// The rewrap of a single MPEG-TS stream into an MP4 failed: the picture or sound can't go into an MP4, the
+    /// timestamps run backwards (an ad break spliced in), or the muxer refused. The download still has every byte, so
+    /// it finishes as the `.ts` file it was before the rewrap existed, never as a failed download, and a Retry has
+    /// nothing to loop on.
+    ///
+    /// Two steps, because the rename and the save of the list can't be one: first the `.ts` name is chosen and saved
+    /// while the download still waits, then `<name>.part` is renamed to it and the download finishes under one lock.
+    /// Android closing Maglev between the rename and the next save leaves the saved wait with the part gone; the next
+    /// start rewraps again, finds no part, reports a failure, and lands here, where the saved name points at the file
+    /// already in place. False when this download is not a rewrap, or when neither its part nor that file is there
+    /// (then it fails like a join with a missing part).
+    fn keep_as_ts(self: &Arc<Self>, id: &str, message: Option<&str>) -> bool {
+        let waiting = |r: &DlRecord| r.remux_to_mp4 && r.mux_needed && r.state == State::Verifying;
+        let chose = self
+            .update(id, |r, _| {
+                if !waiting(r) {
+                    return false;
+                }
+                if r.ts_fallback.is_none() {
+                    let folder = PathBuf::from(&r.folder);
+                    r.ts_fallback = Some(unique_name(&ts_name(&r.name), |n| final_path(&folder, n).exists()));
+                }
+                true
+            })
+            .unwrap_or(false);
+        if !chose {
+            return false;
+        }
+        self.save();
+        self.dispatch_if(id, None, None, |r, _| {
+            let folder = PathBuf::from(&r.folder);
+            let renamed_before = r.ts_fallback.as_deref().is_some_and(|n| final_path(&folder, n).is_file());
+            if !waiting(r) || !(part_path(&folder, &r.name).is_file() || renamed_before) {
+                return None;
+            }
+            if let Some(m) = message {
+                tracing::info!("stream {id}: kept as .ts, the MP4 rewrap failed: {}", m.chars().take(200).collect::<String>());
+            }
+            r.mux_needed = false;
+            r.mux_progress = None;
+            Some(Event::HashOk)
+        })
+        .is_some()
     }
 
     /// Kotlin reports how far the sound conversion has come, in thousandths. Negative means unknown. Ignored when the
@@ -432,7 +550,7 @@ impl Downloads {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
                     }
-                    Err(ProbeFail::Html) => {
+                    Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
@@ -493,7 +611,7 @@ impl Downloads {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
                     }
-                    ProbeFail::Html => {
+                    ProbeFail::Html | ProbeFail::Playlist => {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
@@ -556,6 +674,24 @@ impl Downloads {
         });
 
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        // Boost, decided once for the whole download: its fetches may also go over mobile data.
+        let mut boost = self.boost_client(&id).map(|client| {
+            let chunks = self.update(&id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
+            // The same headers as the Wi-Fi fetches; only the client (the one that reaches mobile data) differs.
+            let mut mobile_ctx = ctx.clone();
+            mobile_ctx.client = client;
+            StreamBoost {
+                ctx: mobile_ctx,
+                cap: ((chunks as usize) / 2).clamp(1, 4),
+                pause_until: None,
+                off: false,
+                want: Some(boost::Want::new()),
+            }
+        });
+        self.update(&id, |_, live| {
+            live.mobile_bytes.store(0, Ordering::Relaxed);
+            live.stream_mobile = 0;
+        });
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
         for ti in 0..tracks.len() {
@@ -563,7 +699,7 @@ impl Downloads {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
                 }
-                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock).await {
+                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost).await {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
@@ -610,8 +746,9 @@ impl Downloads {
         });
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
         // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
-        let extract = self.update(&id, |r, _| r.extract_audio).unwrap_or(false);
-        let mux = resolved.mux_needed() || extract;
+        // So does a single MPEG-TS track that Kotlin rewraps into an MP4.
+        let (extract, rewrap) = self.update(&id, |r, _| (r.extract_audio, r.remux_to_mp4)).unwrap_or((false, false));
+        let mux = resolved.mux_needed() || extract || rewrap;
         self.update(&id, |r, _| {
             r.held = held;
             r.size = Some(held);
@@ -634,6 +771,82 @@ impl Downloads {
         }
     }
 
+    /// Starts the request for one segment of a track on the network `ctx` belongs to.
+    fn spawn_piece(
+        &self,
+        ctx: &ReqCtx,
+        url: &str,
+        range: Option<(u64, u64)>,
+        seq: usize,
+        budget: &Arc<stream::ByteBudget>,
+    ) -> JoinHandle<Fetched> {
+        let (cx, b, url) = (ctx.clone(), budget.clone(), url.to_string());
+        b.open(seq, range.map(|(_, len)| len));
+        self.handle.spawn(async move { fetch::fetch_segment(&cx, &url, range, MAX_SEGMENT_BYTES, &b, seq).await })
+    }
+
+    /// Looks at the segments fetched over mobile data. One that ended in a miss goes back to Wi-Fi without counting as
+    /// a retry of the download. After mobile data was refused (or Boost was switched off) every mobile fetch is
+    /// stopped, and each such segment goes back to Wi-Fi only after its mobile request has ended: a segment never has
+    /// two requests writing into memory for the same place.
+    async fn mobile_housekeeping(
+        &self,
+        id: &str,
+        m: &mut StreamBoost,
+        window: &mut Window,
+        budget: &stream::ByteBudget,
+    ) {
+        for f in window.0.iter_mut() {
+            if f.mobile && f.result.is_none() && f.handle.as_ref().is_some_and(|h| h.is_finished()) {
+                if let Some(h) = f.handle.take() {
+                    f.result = Some(h.await);
+                }
+            }
+        }
+        let (mut refused, mut lost, mut busy) = (false, false, None);
+        for f in window.0.iter_mut().filter(|f| f.mobile) {
+            let Some(miss) = f.result.as_ref().and_then(mobile_miss) else { continue };
+            f.result = None;
+            f.mobile = false;
+            budget.release(f.seq);
+            match miss {
+                MobileMiss::Refused => refused = true,
+                MobileMiss::Busy(ra) => busy = Some(ra),
+                MobileMiss::Lost => lost = true,
+            }
+        }
+        let running = |w: &Window| w.0.iter().filter(|f| f.mobile && f.handle.is_some()).count();
+        let now = Instant::now();
+        if refused {
+            m.off = true;
+            m.want = None;
+            self.update(id, |rec, _| rec.boost_off = true);
+            self.save();
+        }
+        if let Some(retry_after) = busy {
+            m.cap = m.cap.min(running(window)).max(1);
+            let wait = if running(window) == 0 {
+                MOBILE_BUSY_PAUSE.max(retry_after.unwrap_or_default().min(Duration::from_secs(120)))
+            } else {
+                MOBILE_LOST_PAUSE
+            };
+            m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + wait));
+        }
+        if lost {
+            m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + MOBILE_LOST_PAUSE));
+        }
+        if refused || !boost::enabled() {
+            for f in window.0.iter_mut().filter(|f| f.mobile) {
+                if let Some(h) = f.handle.take() {
+                    h.abort();
+                    let _ = h.await;
+                    f.mobile = false;
+                    budget.release(f.seq);
+                }
+            }
+        }
+    }
+
     /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
     async fn run_track(
         self: &Arc<Self>,
@@ -642,6 +855,7 @@ impl Downloads {
         runs: &mut Vec<TrackRun>,
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
+        boost: &mut Option<StreamBoost>,
     ) -> TrackEnd {
         let items = &c.tracks[ti].items;
         let total = items.len();
@@ -699,7 +913,7 @@ impl Downloads {
 
         let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
         let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new(), VecDeque::new());
+        let mut window = Window(VecDeque::new());
         let mut biggest_seen: u64 = 0;
         // The estimates above only decide how many requests to open; this counts the real bytes of every body.
         let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
@@ -712,44 +926,114 @@ impl Downloads {
         let mut report_held: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut bps_smooth = 0.0_f64;
 
+        let mut quiet_for = Duration::ZERO;
+
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
+            if let Some(m) = boost.as_mut() {
+                self.mobile_housekeeping(c.id, m, &mut window, &budget).await;
+            }
+            // A segment mobile data gave back can be the next to write while Wi-Fi's slots are taken by later ones. It
+            // must start now, so the newest open Wi-Fi requests behind it are stopped and asked again later; the
+            // number open never passes the setting. Requests already answered hold no connection and are kept.
+            if window.0.front().is_some_and(|f| !f.mobile && f.handle.is_none() && f.result.is_none()) {
+                let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
+                loop {
+                    let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
+                    if stream::may_start(&flying, window.0[0].weight, chunks) {
+                        break;
+                    }
+                    let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
+                    if let Some(h) = f.handle.take() {
+                        h.abort();
+                        let _ = h.await;
+                    }
+                    budget.release(f.seq);
+                }
+            }
+            // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
+            // (the next to write is always started, or the track could never go on).
+            for i in 0..window.0.len() {
+                let f = &window.0[i];
+                if f.mobile || f.handle.is_some() || f.result.is_some() {
+                    continue;
+                }
+                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
+                if i != 0 && !stream::may_start(&flying, f.weight, chunks) {
+                    break;
+                }
+                let seq = f.seq;
+                let handle = self.spawn_piece(&c.ctx, &items[seq].url, items[seq].range, seq, &budget);
+                window.0[i].handle = Some(handle);
+            }
             while next < total {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
-                let flying: Vec<u64> = window.1.iter().copied().collect();
+                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 if !stream::may_start(&flying, weight, chunks) {
                     break;
                 }
-                let seg = items[next].clone();
-                let cx = c.ctx.clone();
-                let b = budget.clone();
-                let seq = next;
-                b.open(seq, seg.range.map(|(_, len)| len));
-                window.1.push_back(weight);
-                window.0.push_back(self.handle.spawn(async move {
-                    fetch::fetch_segment(&cx, &seg.url, seg.range, MAX_SEGMENT_BYTES, &b, seq).await
-                }));
+                let handle = self.spawn_piece(&c.ctx, &items[next].url, items[next].range, next, &budget);
+                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None });
                 next += 1;
             }
+            // Mobile data takes the next new segments on top of the Wi-Fi slots.
+            if let Some(m) = boost.as_ref() {
+                let open = !m.off
+                    && boost::enabled()
+                    && m.pause_until.is_none_or(|t| Instant::now() >= t)
+                    && boost::network_on()
+                    && !boost::cap_hit();
+                while open
+                    && next < total
+                    && window.0.iter().filter(|f| f.mobile).count() < m.cap
+                    && !boost::skip_host(&host_lower(&items[next].url))
+                {
+                    let weight = stream::segment_weight(items[next].range, biggest_seen);
+                    let handle = self.spawn_piece(&m.ctx, &items[next].url, items[next].range, next, &budget);
+                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None });
+                    next += 1;
+                }
+            }
+            let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
+            self.update(c.id, |_, live| live.stream_mobile = running_mobile);
+            // With mobile fetches running, a mobile one behind the front is looked at every half second; the stall rule
+            // still runs every `STALL_TICK`.
+            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) { Duration::from_millis(500) } else { STALL_TICK };
             let Some(front) = window.0.front_mut() else { break };
-            let waited = tokio::time::timeout(STALL_TICK, &mut *front).await;
-            let joined = match waited {
-                Ok(j) => {
-                    window.0.pop_front();
-                    window.1.pop_front();
-                    j
-                }
-                Err(_) => {
-                    // Nothing finished for a few seconds.
-                    if self.stall_step(c.id, limit, clock) {
-                        self.flush_stream_side(c, runs);
-                        return TrackEnd::Stalled;
+            let joined = if let Some(r) = front.result.take() {
+                r
+            } else if let Some(h) = front.handle.as_mut() {
+                match tokio::time::timeout(slice, h).await {
+                    Ok(j) => {
+                        if front.mobile {
+                            // A mobile fetch is judged with the others (a miss goes back to Wi-Fi), at the top.
+                            front.handle = None;
+                            front.result = Some(j);
+                            continue;
+                        }
+                        j
                     }
-                    continue;
+                    Err(_) => {
+                        // Nothing finished for a short while.
+                        quiet_for += slice;
+                        if quiet_for >= STALL_TICK {
+                            quiet_for = Duration::ZERO;
+                            if self.stall_step(c.id, limit, clock) {
+                                self.flush_stream_side(c, runs);
+                                return TrackEnd::Stalled;
+                            }
+                        }
+                        continue;
+                    }
                 }
+            } else {
+                // Not reachable: the segment at the front was just started above.
+                continue;
             };
+            quiet_for = Duration::ZERO;
+            let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
                 Ok(Err(f)) => return end_of_fail(f),
@@ -816,6 +1100,9 @@ impl Downloads {
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
             let alive = self.update(c.id, |rec, live| {
+                if was_mobile {
+                    live.mobile_bytes.fetch_add(len, Ordering::Relaxed);
+                }
                 rec.held = held;
                 // The size is an estimate; never show less than what is written.
                 if rec.size.map(|s| s < held).unwrap_or(false) {
@@ -993,6 +1280,118 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn rewrap_record(id: &str, folder: &Path) -> DlRecord {
+        DlRecord { remux_to_mp4: true, ..waiting_record(id, folder) }
+    }
+
+    #[test]
+    fn a_rewrap_waits_through_a_restart_then_finishes_as_the_mp4() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-ok");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
+        // Android closed the app mid-rewrap: the wait is still there and the rewrap runs again.
+        m.shutdown();
+        drop(m);
+        let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        assert_eq!(m.snapshots()[0]["mux_needed"], true);
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        m.finish_mux("dl_r", true, None).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert!(!part.exists());
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.mp4".into(), 8.into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_rewrap_finishes_as_the_ts_and_never_fails() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-ts");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        // A file of the same name is already there: the kept stream takes a free name, never overwrites.
+        std::fs::write(d.join("Film 1080p.ts"), b"older").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        m.finish_mux("dl_r", false, Some("This video and sound can't be joined into one file.")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        let snap = m.snapshots();
+        assert_eq!(snap[0]["name"], "Film 1080p (1).ts");
+        assert!(snap[0]["error"].is_null());
+        assert_eq!(snap[0]["mux_needed"], false);
+        assert_eq!(snap[0]["remux_to_mp4"], false);
+        assert_eq!(snap[0]["size"], 16);
+        assert!(!part.exists());
+        assert_eq!(std::fs::read(d.join("Film 1080p (1).ts")).unwrap(), b"transport stream");
+        assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"older");
+        // A late second report changes nothing, and Retry has no failure to repeat.
+        assert_eq!(m.finish_mux("dl_r", false, None).unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        // The finish was saved: a restart finds the `.ts`, not a wait for the rewrap.
+        m.shutdown();
+        drop(m);
+        let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rewrap_whose_download_is_gone_fails_like_a_join() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-gone");
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn android_closing_maglev_between_the_ts_rename_and_the_save_still_finishes_the_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-killed");
+        // Saved: still waiting, with the `.ts` name chosen. On disk: the part already renamed to it.
+        let rec = DlRecord { ts_fallback: Some("Film 1080p.ts".into()), ..rewrap_record("dl_r", &d) };
+        std::fs::write(d.join("Film 1080p.ts"), b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rec]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        // The next start rewraps again, finds no part, and says so.
+        m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.ts".into(), 16.into()));
+        assert!(snap[0]["error"].is_null());
+        assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"transport stream");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_record_from_before_the_rewrap_still_finishes_as_ts() {
+        let d = dir("rewrap-old");
+        // A stream download saved by an older build: no `remux_to_mp4` field, a `.ts` name, verifying without a wait.
+        let old = r#"{"version":1,"downloads":[{"id":"dl_o","url":"https://x.test/index.m3u8","name":"Clip 720p.ts",
+            "folder":"FOLDER_HERE","state":"Verifying","mux_needed":false,
+            "stream":{"kind":"hls","variant_id":"v1","audio_id":null,"segments_done":3,"segments_total":3}}]}"#;
+        let file: StoreFile = serde_json::from_str(&old.replace("FOLDER_HERE", &d.to_string_lossy())).unwrap();
+        assert!(!file.downloads[0].remux_to_mp4);
+        assert!(!file.downloads[0].mux_needed);
+        // Its finish is the plain rename: the name keeps `.ts`.
+        let mut rec = file.downloads[0].clone();
+        std::fs::write(d.join("Clip 720p.ts.part"), b"ts").unwrap();
+        crate::http_dl::driver::finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "Clip 720p.ts");
+        assert!(d.join("Clip 720p.ts").exists());
+        // The fallback name works for a name in any script, and for one without the `.mp4` ending.
+        assert_eq!(crate::http_dl::driver::ts_name("映画 1080p.mp4"), "映画 1080p.ts");
+        assert_eq!(crate::http_dl::driver::ts_name("Clip.MP4"), "Clip.ts");
+        assert_eq!(crate::http_dl::driver::ts_name("Clip"), "Clip.ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn finish_mux_refuses_a_download_that_is_not_waiting() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -1003,6 +1402,29 @@ mod tests {
         let m = manager_with(&rt, &d, vec![done]);
         assert_eq!(m.finish_mux("dl_s", true, None).unwrap_err().code, ErrorCode::InvalidState);
         assert_eq!(m.finish_mux("dl_nope", true, None).unwrap_err().code, ErrorCode::NotFound);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finish_mux_guards_pending_layout_and_rejects_a_removed_downloads_late_callback() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("join-guard");
+        let mut ordinary = waiting_record("ordinary", &d);
+        ordinary.mux_needed = false;
+        let m = manager_with(&rt, &d, vec![ordinary, waiting_record("removed", &d), waiting_record("pending", &d)]);
+        m.update("ordinary", |r, _| r.state = State::Verifying).unwrap();
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("ordinary", ok, None).unwrap_err().code, ErrorCode::InvalidState);
+            assert_eq!(m.state_of("ordinary"), Some(State::Verifying));
+        }
+        m.remove("removed", false).unwrap();
+        // Kotlin must receive failure for both late callbacks so a just-created output is cleaned up.
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("removed", ok, None).unwrap_err().code, ErrorCode::NotFound);
+        }
+        m.finish_mux("pending", false, None).unwrap();
+        assert_eq!(m.state_of("pending"), Some(State::Error(DlError::MuxFailed)));
+        assert_eq!(m.finish_mux("pending", false, None).unwrap_err().code, ErrorCode::InvalidState);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1046,5 +1468,222 @@ mod tests {
         misaligned[70 + TS_PACKET_LEN] = TS_SYNC_BYTE;
         misaligned[70 + TS_PACKET_LEN * 2] = TS_SYNC_BYTE;
         assert_eq!(strip_ts_prefix(&misaligned), misaligned.as_slice());
+    }
+
+    // ---- Boost: segments over mobile data ----
+
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const PIECES: usize = 24;
+    const PIECE_LEN: usize = 192 * 1024;
+
+    #[derive(Default)]
+    struct HlsStats {
+        /// Path of every segment request and whether it came through the Boost relay.
+        nets: Mutex<Vec<(String, bool)>>,
+        refused: AtomicUsize,
+        /// Wi-Fi segment requests so far.
+        wifi_asked: AtomicUsize,
+        wifi_now: AtomicUsize,
+        wifi_max: AtomicUsize,
+    }
+
+    struct WifiOne(Arc<HlsStats>);
+    impl Drop for WifiOne {
+        fn drop(&mut self) {
+            self.0.wifi_now.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn piece(n: usize) -> Vec<u8> {
+        // Starts with the TS sync byte so the segment is taken as it is.
+        let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
+        v[0] = TS_SYNC_BYTE;
+        v
+    }
+
+    async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
+        let mobile = crate::boost::test_is_relay_port(sock.peer_addr()?.port());
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 2048];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut tmp).await?;
+            if n == 0 {
+                return Ok(());
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        if path == "/index.m3u8" {
+            let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+            for i in 0..PIECES {
+                m.push_str(&format!("#EXTINF:2,\nseg{i}.ts\n"));
+            }
+            m.push_str("#EXT-X-ENDLIST\n");
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m.len());
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(m.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
+        let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
+        st.nets.lock().push((path.clone(), mobile));
+        if refuse_mobile && mobile {
+            // Refused late, after the first two Wi-Fi segments were written and two more began behind it: the
+            // segment it gives back is then the next to write while both of those are still open.
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            st.refused.fetch_add(1, Ordering::SeqCst);
+            sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let _wifi = (!mobile).then(|| {
+            let now = st.wifi_now.fetch_add(1, Ordering::SeqCst) + 1;
+            st.wifi_max.fetch_max(now, Ordering::SeqCst);
+            WifiOne(st.clone())
+        });
+        // A little time per segment, so several are in flight at once. When mobile data is refused, Wi-Fi's third and
+        // fourth requests take long enough to still be open when the refusal comes.
+        let asked = if mobile { 0 } else { st.wifi_asked.fetch_add(1, Ordering::SeqCst) };
+        let wait = if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
+        // A request the app gave up on ends here, so it is not counted as open.
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
+            r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
+        }
+        let body = piece(n);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        sock.write_all(head.as_bytes()).await?;
+        drop(_wifi);
+        sock.write_all(&body).await?;
+        sock.shutdown().await
+    }
+
+    async fn serve_hls(refuse_mobile: bool) -> (u16, Arc<HlsStats>) {
+        let st = Arc::new(HlsStats::default());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else { return };
+                let st3 = st2.clone();
+                tokio::spawn(async move {
+                    let _ = hls_answer(sock, st3, refuse_mobile).await;
+                });
+            }
+        });
+        (port, st)
+    }
+
+    fn boost_on(tag: &str) {
+        let count = dir(&format!("{tag}-count"));
+        crate::boost::set_network(0);
+        crate::boost::test_reset_relay();
+        crate::boost::init(&count);
+        crate::boost::set_limit(1_000_000_000, crate::boost::Period::Day, 1);
+        crate::boost::reset_count();
+        crate::boost::set_enabled(true);
+        crate::boost::set_network(7);
+    }
+
+    fn boost_reset() {
+        crate::boost::set_enabled(false);
+        crate::boost::set_network(0);
+    }
+
+    async fn run_hls(tag: &str, refuse_mobile: bool, boost_enabled: bool) -> (Arc<Downloads>, PathBuf, Arc<HlsStats>, Value, u64) {
+        boost_on(tag);
+        crate::boost::set_enabled(boost_enabled);
+        let d = dir(tag);
+        let (port, stats) = serve_hls(refuse_mobile).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        m.boost_test.store(true, Ordering::Relaxed);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let mut most_mobile = 0u64;
+        let snap = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            most_mobile = most_mobile.max(cur["segments_mobile"].as_u64().unwrap_or(0));
+            if cur["state"] == "finished" {
+                break cur;
+            }
+            // The test stream is MPEG-TS, so it waits for Kotlin's MP4 rewrap; with no Kotlin here, report it
+            // failed and the download finishes as the `.ts` it downloaded.
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        };
+        (m, d, stats, snap, most_mobile)
+    }
+
+    fn whole_stream() -> Vec<u8> {
+        (0..PIECES).flat_map(piece).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stream_segments_also_come_over_mobile_data_and_are_written_in_order() {
+        let _g = crate::boost::test_lock();
+        let (_m, d, stats, snap, most_mobile) = run_hls("hls-on", false, true).await;
+        let name = snap["name"].as_str().unwrap().to_string();
+        assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
+        let nets = stats.nets.lock();
+        assert!(nets.iter().any(|(_, mobile)| *mobile), "no segment came through the relay");
+        // Each segment was fetched once: nothing was lost or repeated.
+        let mut paths: Vec<&String> = nets.iter().map(|(p, _)| p).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), PIECES);
+        assert_eq!(nets.len(), PIECES);
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
+        assert!(crate::boost::status_json()["used_bytes"].as_u64().unwrap_or(0) > 0);
+        assert!(most_mobile >= 1, "the snapshot never showed a mobile segment");
+        assert!(snap["bytes_mobile"].as_u64().unwrap_or(0) > 0, "{snap}");
+        assert_eq!(snap["boost_off"], false);
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Mobile data refused one segment: the download stops using it for good, that segment is fetched again over Wi-Fi,
+    /// and the file is still every segment in order.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_mobile_segment_turns_boost_off_and_wifi_fetches_it_again() {
+        let _g = crate::boost::test_lock();
+        let (m, d, stats, snap, _) = run_hls("hls-403", true, true).await;
+        let name = snap["name"].as_str().unwrap().to_string();
+        assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
+        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "mobile data was never refused");
+        assert_eq!(snap["boost_off"], true);
+        assert!(m.inner.lock().records.values().all(|r| r.boost_off));
+        let saved = std::fs::read_to_string(d.join(STORE_FILE)).unwrap();
+        assert!(saved.contains("\"boost_off\":true"), "{saved}");
+        // The refused segment is among the ones Wi-Fi fetched.
+        let nets = stats.nets.lock();
+        for (p, mobile) in nets.iter().filter(|(_, mobile)| *mobile) {
+            assert!(nets.iter().any(|(q, m2)| q == p && !*m2), "{p} was not fetched again over Wi-Fi");
+            let _ = mobile;
+        }
+        // The segment given back is the next to write while two Wi-Fi requests are open: it still waits for a slot.
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_boost_off_stream_segments_never_use_the_relay() {
+        let _g = crate::boost::test_lock();
+        let (_m, d, stats, snap, _) = run_hls("hls-off", false, false).await;
+        assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
+        assert!(stats.nets.lock().iter().all(|(_, mobile)| !*mobile));
+        assert_eq!(snap["bytes_mobile"].as_u64(), Some(0));
+        assert_eq!(snap["segments_mobile"].as_u64(), Some(0));
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

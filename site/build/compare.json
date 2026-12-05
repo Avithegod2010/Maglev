@@ -10,7 +10,7 @@
       "sources": [
         "https://github.com/Kaos599/Maglev"
       ],
-      "summary": "Downloads video links (yt-dlp), multi-part web files, browser HLS/DASH streams and torrents in one free, GPL-3.0 Android app with 40+ source search, RSS/watches, 21-source subtitles and no ads."
+      "summary": "Downloads video links (yt-dlp), multi-part web files, browser HLS/DASH streams and torrents in one free, GPL-3.0 Android app with 40+ source search, RSS/watches, 22-source subtitles and no ads."
     },
     {
       "id": "libretorrent",
@@ -258,7 +258,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Download options can save the site's own subtitles, each language as its own file next to the video. It also searches 21 free subtitle sources for saved videos and torrents.",
+        "maglev": "Download options can save the site's own subtitles, each language as its own file next to the video. It also searches 21 free subtitle sources, plus OpenSubtitles.com with your own free key, for saved videos and torrents.",
         "seal": "Downloads site subtitles and auto-generated captions and embeds soft subtitles into the video.",
         "ytdlnis": "Downloads, embeds or burns in subtitles from the video site, and searches synced lyrics on lrclib.net.",
         "newpipe": "README lists downloading videos, audios and closed captions."
@@ -357,7 +357,7 @@
       "id": "subtitles",
       "group": "Video downloading",
       "label": "Finds subtitles for saved videos",
-      "help": "Searches 21 external subtitle sources for a video you already downloaded or a video inside a torrent.",
+      "help": "Searches 22 external subtitle sources for a video you already downloaded or a video inside a torrent.",
       "values": {
         "maglev": "Yes",
         "libretorrent": "No",
@@ -371,7 +371,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Searches 21 free sources with no account (Gestdown and Subf2m on by default, 19 regional switches), matches by file fingerprint on Subtis and Napisy24, supports season one-tap matching, and can run automatically for new videos.",
+        "maglev": "Searches 21 free sources with no account (Gestdown and Subf2m on by default, 19 regional switches) plus OpenSubtitles.com with your own free API key, matches by file fingerprint on Subtis, Napisy24 and OpenSubtitles, supports season one-tap matching, and can run automatically for new videos.",
         "seal": "Embeds subtitles from the video site itself; does not search external subtitle databases for saved files.",
         "ytdlnis": "Embeds or burns in subtitles from the video site itself; does not search external subtitle databases for saved files.",
         "1dm": "The Play listing checked does not mention subtitles."
@@ -605,7 +605,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Blocks ads and trackers with full filter lists (EasyList, EasyPrivacy and uBlock Origin lists), plus custom lists and per-site exceptions.",
+        "maglev": "Blocks ads and trackers with full filter lists (EasyList, EasyPrivacy and uBlock Origin lists), plus every uBlock Origin list, lists for your language, custom lists and per-site exceptions.",
         "1dm": "Play listing describes an adblock browser with resource filtering and hide-element tool.",
         "adm": "Play listing describes a browser but does not mention ad blocking."
       }
@@ -690,7 +690,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Refreshes daily on Wi-Fi from GitHub with a jsDelivr CDN fallback.",
+        "maglev": "Refreshes daily on Wi-Fi, each list from its own site, with the list of lists from a CDN.",
         "1dm": "Play listing describes ad blocking without stating automatic daily list updates."
       }
     },
@@ -1578,21 +1578,21 @@
         "body": [
           "Seal and YTDLnis are dedicated open-source front-ends for yt-dlp. If video and audio sites are your main focus, both do more than Maglev: SponsorBlock, full metadata and cover art in video files, embedded captions, and custom yt-dlp command templates. All three read playlists and save MP3. YTDLnis goes even further with timestamp cutting, cropping, chapter splitting, synced lyrics from lrclib.net, an in-app bash terminal and Tasker intents.",
           "NewPipe is a lightweight open-source player and downloader for YouTube, SoundCloud, Bandcamp, PeerTube and media.ccc.de with background play, PiP popups and local subscriptions.",
-          "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 8 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 21 external subtitle sources for saved videos."
+          "Maglev keeps video-link downloading simple: paste or share a link, pick from up to 8 qualities or Audio only, and get pause/resume alongside your files and torrents. Maglev also adds an ad-blocking browser that saves HLS and DASH streams and 22 external subtitle sources (21 free plus OpenSubtitles.com) for saved videos."
         ]
       },
       {
         "heading": "Compared with torrent apps (LibreTorrent, BiglyBT, Flud)",
         "body": [
           "LibreTorrent, BiglyBT and Flud are dedicated BitTorrent clients. LibreTorrent is GPL-3.0 on F-Droid with BitTorrent 2.0, WebTorrent, .torrent creation, Atom/RSS auto-downloading and an Android TV/tablet UI. BiglyBT adds swarm merging, v2 torrents, Android TV Leanback UI and desktop remote control. Flud offers sequential downloads, VPN interface binding, proxy and IP filtering, RSS feeds and a two-pane tablet UI (with ads unless removed via IAP).",
-          "Maglev lacks BitTorrent v2-only magnets, .torrent file creation and tablet/TV layouts. In return, it adds 40+ source torrent search (with Jackett/Prowlarr and Watches), multi-part HTTP downloads, video-site links, an ad-blocking browser and 21-source subtitles."
+          "Maglev lacks BitTorrent v2-only magnets, .torrent file creation and tablet/TV layouts. In return, it adds 40+ source torrent search (with Jackett/Prowlarr and Watches), multi-part HTTP downloads, video-site links, an ad-blocking browser and 22-source subtitles."
         ]
       },
       {
         "heading": "Compared with download managers (1DM+, ADM, FDM)",
         "body": [
           "1DM+, ADM and FDM are mature closed-source download managers for HTTP links and torrents. 1DM+ (paid, ad free) offers up to 32-part acceleration, batch .txt link import, an ad-block browser with userscripts, custom DNS and an overlay PiP player. ADM offers 16-part downloads, connection profiles, batch .txt import and a home-screen widget (with ads/IAP). FDM focuses on multi-section links, torrents and traffic balancing with no ads and no data collected.",
-          "Maglev uses up to 32 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 21-source subtitle lookup."
+          "Maglev uses up to 32 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 22-source subtitle lookup."
         ]
       },
       {
@@ -1655,7 +1655,7 @@
             "Maglev handles torrents and magnet links via Rust librqbit with file selection, sequential playback, moving files mid-download and RSS auto-download rules.",
             "Maglev downloads plain HTTP/HTTPS files in up to 32 concurrent parts with pause, resume, auto-retry and expired-link refreshing.",
             "Maglev includes an ad-blocking browser that saves on-demand HLS (including AES-128) and DASH streams from general websites with quality and audio language choices.",
-            "Maglev searches 40+ public torrent sources (with Jackett/Prowlarr support and Watches) and searches 21 external subtitle sources for saved videos and torrents."
+            "Maglev searches 40+ public torrent sources (with Jackett/Prowlarr support and Watches) and searches 22 external subtitle sources (21 free plus OpenSubtitles.com) for saved videos and torrents."
           ]
         },
         {
@@ -1672,7 +1672,7 @@
         },
         {
           "q": "What does Maglev do that Seal doesn't?",
-          "a": "Maglev adds torrents and magnet links, multi-part web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 21-source subtitle lookup for saved videos."
+          "a": "Maglev adds torrents and magnet links, multi-part web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 22-source subtitle lookup for saved videos."
         },
         {
           "q": "Can Maglev download YouTube videos and audio like Seal?",
@@ -1716,7 +1716,7 @@
             "Maglev downloads torrents and magnet links with file selection, sequential video playback, moving files mid-download and RSS auto-download rules.",
             "Maglev downloads plain HTTP/HTTPS web files in up to 32 parts with pause, resume, auto-retry and expired-link refreshing.",
             "Maglev has an ad-blocking browser that saves on-demand HLS (including AES-128) and DASH streams with quality and audio language choices.",
-            "Maglev searches 40+ public torrent sources from one box (plus Jackett/Prowlarr) and searches 21 external subtitle sources for saved videos and torrents."
+            "Maglev searches 40+ public torrent sources from one box (plus Jackett/Prowlarr) and searches 22 external subtitle sources (21 free plus OpenSubtitles.com) for saved videos and torrents."
           ]
         },
         {
@@ -1733,7 +1733,7 @@
         },
         {
           "q": "What does Maglev have that YTDLnis does not?",
-          "a": "Maglev adds torrents and magnet links, multi-part plain web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 21-source subtitle lookup for saved videos."
+          "a": "Maglev adds torrents and magnet links, multi-part plain web file downloads, an ad-blocking browser that captures HLS and DASH streams, 40+ source torrent search, RSS feeds and 22-source subtitle lookup for saved videos."
         },
         {
           "q": "Does Maglev download YouTube videos like YTDLnis?",
@@ -1776,7 +1776,7 @@
           "body": [
             "Maglev downloads plain HTTP/HTTPS web files in up to 32 parts with pause, resume, auto-retry and expired-link refreshing.",
             "Maglev reads video pages from YouTube, Instagram, X, Reddit, Vimeo, TikTok and many more sites with yt-dlp, and has an ad-blocking browser that saves on-demand HLS and DASH streams.",
-            "Maglev searches 40+ public torrent sources in one box (with Jackett/Prowlarr support and Watches) and searches 21 external subtitle sources for saved videos and torrents.",
+            "Maglev searches 40+ public torrent sources in one box (with Jackett/Prowlarr support and Watches) and searches 22 external subtitle sources (21 free plus OpenSubtitles.com) for saved videos and torrents.",
             "Maglev also adds VPN-only pause, low-battery/charging-only rules, a Quick Settings tile, full settings/transfer backup and an optional AI assistant."
           ]
         },
@@ -1794,7 +1794,7 @@
         },
         {
           "q": "What does Maglev add over LibreTorrent?",
-          "a": "Maglev adds multi-part web file downloads, yt-dlp video links, an ad-blocking browser that saves HLS and DASH streams, 40+ source torrent search, Watches, 21-source subtitles and VPN-only rules."
+          "a": "Maglev adds multi-part web file downloads, yt-dlp video links, an ad-blocking browser that saves HLS and DASH streams, 40+ source torrent search, Watches, 22-source subtitles and VPN-only rules."
         },
         {
           "q": "Does Maglev have RSS feeds and IP blocklists like LibreTorrent?",
@@ -1837,7 +1837,7 @@
           "body": [
             "Maglev is GPL-3.0 open source with no ads, no in-app purchases and no analytics. Flud's Play listing notes ads, in-app purchases and data safety collection.",
             "Maglev adds speed limits and schedules (Flud intentionally runs with no speed limits), low-battery and charging-only rules, and full backup/restore.",
-            "Maglev downloads plain HTTP/HTTPS web files in up to 32 parts, reads video links with yt-dlp, includes an ad-blocking browser that saves HLS and DASH streams, searches 40+ torrent sources, and finds subtitles from 21 sources."
+            "Maglev downloads plain HTTP/HTTPS web files in up to 32 parts, reads video links with yt-dlp, includes an ad-blocking browser that saves HLS and DASH streams, searches 40+ torrent sources, and finds subtitles from 22 sources (21 free plus OpenSubtitles.com)."
           ]
         },
         {
@@ -1894,7 +1894,7 @@
             "Maglev is free and open source under GPL-3.0 with zero tracking. 1DM+ is closed source and notes device IDs in Play data safety.",
             "Maglev reads YouTube, Instagram, X, Reddit, Vimeo and TikTok video links with yt-dlp (1DM+ states YouTube downloads are not supported).",
             "Maglev saves DASH (.mpd) and AES-128 encrypted HLS streams with quality and audio language choices, blocks crypto-mining scripts, upgrades pages to HTTPS and holds unrequested pop-ups.",
-            "Maglev lets you pick files inside torrents, follow RSS feeds, search 40+ torrent sources in one box, and find subtitles from 21 sources."
+            "Maglev lets you pick files inside torrents, follow RSS feeds, search 40+ torrent sources in one box, and find subtitles from 22 sources (21 free plus OpenSubtitles.com)."
           ]
         },
         {
@@ -1948,8 +1948,8 @@
           "heading": "What Maglev adds",
           "body": [
             "Maglev is GPL-3.0 open source with no ads, no in-app purchases and no tracking. ADM's Play listing notes ads, in-app purchases and third-party data sharing.",
-            "Maglev's browser blocks 42,000+ ad, tracker and crypto-mining domains, holds unrequested pop-ups, upgrades to HTTPS and saves on-demand HLS (including AES-128) and DASH streams with quality and audio choices.",
-            "Maglev reads YouTube, Instagram, X, Reddit, Vimeo and TikTok video links with yt-dlp, searches 40+ torrent sources, follows RSS feeds and finds subtitles from 21 sources."
+            "Maglev's browser blocks ads and trackers with Brave's blocking engine and uBlock Origin's filter lists, hides cookie notices and empty ad boxes, removes tracking from links, holds unrequested pop-ups, upgrades to HTTPS and saves on-demand HLS (including AES-128) and DASH streams with quality and audio choices.",
+            "Maglev reads YouTube, Instagram, X, Reddit, Vimeo and TikTok video links with yt-dlp, searches 40+ torrent sources, follows RSS feeds and finds subtitles from 22 sources (21 free plus OpenSubtitles.com)."
           ]
         },
         {

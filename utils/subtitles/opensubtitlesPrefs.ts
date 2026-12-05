@@ -179,7 +179,8 @@ export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: Secret
       const apiKey = await secrets.get(OPENSUBTITLES_API_KEY_SECRET).catch(() => null);
       if (!apiKey) {
         if (state.hasKey || state.keyState !== 'none') {
-          state = { ...DEFAULT_OPENSUBTITLES_PREFS };
+          // The "use for auto" choice stays: a restored backup carries it without the key, and it takes effect once a key is added.
+          state = { ...DEFAULT_OPENSUBTITLES_PREFS, useForAuto: state.useForAuto };
           persist();
           emit();
         }
@@ -274,5 +275,3 @@ export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: Secret
     },
   };
 }
-
-export type OpenSubtitlesPrefsStore = ReturnType<typeof createOpenSubtitlesPrefsStore>;

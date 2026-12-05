@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub peers_seen: Option<u32>,
     /// Connected peers that have the whole torrent. `None` while there are no live stats.
     pub seeds_live: Option<u32>,
+    /// Of `peers_live`, the extra peers reached over mobile data for Boost (download only).
+    pub peers_mobile: u32,
     /// Web seeds (BEP 19) configured for the torrent, from `url-list`, `ws=` or added later. 0 when none.
     pub web_seeds: u32,
     pub eta_secs: i64,
@@ -65,6 +67,9 @@ pub struct Snapshot {
     pub health: Option<String>,
     /// The folder a "Pick a folder" answer left the old files in, while it still exists; otherwise null.
     pub old_folder: Option<String>,
+    /// Why a `files_foreign` hold waits: `longer` when a file of the same name in its folder is bigger than the
+    /// torrent's file. Null for an earlier install's files, and whenever the torrent isn't held.
+    pub hold_reason: Option<String>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
     /// File name (last path part) of the largest included, non-padding file, so the list can
@@ -91,6 +96,61 @@ pub struct Snapshot {
     pub sorted_into: Option<String>,
     /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
     pub sort_fallback: bool,
+    /// What the Stats screen needs to know about where the item came from. Echoed as it was added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatsTag>,
+}
+
+/// Longest text a stats tag keeps for `via`, `format` and `batch`.
+const STATS_TEXT_MAX: usize = 24;
+/// Longest `site`: the longest host name there is.
+const STATS_SITE_MAX: usize = 253;
+/// A duration outside this many seconds (1 s to 48 h) is not a real video length, so it is not kept.
+const STATS_DURATION_MAX: u64 = 172_800;
+
+/// The origin of an add, tagged by the app and stored unchanged with the item. Older files and older builds
+/// never see it: every field is optional and an empty tag is not stored.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StatsTag {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_seconds")]
+    pub duration_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_site: bool,
+}
+
+/// Reads a length in seconds from any JSON value. A whole or fractional positive number is rounded; anything else
+/// (negative, not a number, too big for the type) reads as absent. A stray stats value must never fail an add.
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_f64().filter(|f| f.is_finite() && *f >= 0.0 && *f < u64::MAX as f64).map(|f| f.round() as u64))
+}
+
+impl StatsTag {
+    /// The tag with every field that is too long or out of range dropped, or `None` when nothing is left.
+    /// Done where the tag comes in, so a stray value from any caller never reaches the saved record.
+    pub fn cleaned(self) -> Option<StatsTag> {
+        fn text(v: Option<String>, max: usize) -> Option<String> {
+            v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.chars().count() <= max)
+        }
+        let tag = StatsTag {
+            via: text(self.via, STATS_TEXT_MAX),
+            format: text(self.format, STATS_TEXT_MAX),
+            duration_sec: self.duration_sec.filter(|d| (1..=STATS_DURATION_MAX).contains(d)),
+            batch: text(self.batch, STATS_TEXT_MAX),
+            site: text(self.site, STATS_SITE_MAX),
+            no_site: self.no_site,
+        };
+        (tag != StatsTag::default()).then_some(tag)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +214,8 @@ pub struct AddOptions {
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name when already previewed.
     pub category: Option<String>,
+    /// Where the add came from, for the Stats screen. Stored with the torrent as it is.
+    pub stats: Option<StatsTag>,
     /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
     #[serde(skip)]
     pub sort_folders: Option<crate::config::SortByTypeFolders>,
@@ -188,6 +250,18 @@ pub fn foreign_file_in(dir: &std::path::Path, rel_files: &[String], can_write: &
     rel_files.iter().any(|rel| {
         let p = dir.join(rel);
         p.symlink_metadata().is_ok() && !can_write(&p)
+    })
+}
+
+/// True when a file of the torrent already sits under `dir` and is longer than the torrent says it is.
+/// librqbit sets every included file to the torrent's length when it adds the torrent, before any piece is
+/// checked, so such a file would lose its end: most likely it is another file that only shares the name.
+/// A shorter or equal file is fine: growing a file loses nothing, and the pieces in it are checked.
+/// `files` holds the included files only, as `(relative path, length)`; skipped files are never opened.
+pub fn longer_file_in(dir: &std::path::Path, files: &[(String, u64)]) -> bool {
+    files.iter().any(|(rel, len)| {
+        // Followed like librqbit's open: a link to a longer file would be cut the same way.
+        std::fs::metadata(dir.join(rel)).is_ok_and(|m| m.is_file() && m.len() > *len)
     })
 }
 
@@ -269,6 +343,23 @@ mod tests {
         // Real probe: an existing file we own is writable; a missing one is not.
         assert!(can_open_for_write(&dir.join("sub/a.srt")));
         assert!(!can_open_for_write(&PathBuf::from(dir.join("nope"))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_a_longer_included_file_counts_as_longer() {
+        let root = std::env::temp_dir().join(format!("maglev-longer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.srt"), b"12345").unwrap();
+        let f = |len: u64| vec![("sub/a.srt".to_string(), len), ("missing.bin".to_string(), 1)];
+        assert!(longer_file_in(&root, &f(4)), "bigger than the torrent says");
+        assert!(!longer_file_in(&root, &f(5)), "same length");
+        assert!(!longer_file_in(&root, &f(6)), "shorter");
+        // A file left out of the list (skipped) is never looked at.
+        assert!(!longer_file_in(&root, &[("missing.bin".to_string(), 0)]));
+        // A folder where a file should be is not a file to cut.
+        assert!(!longer_file_in(&root, &[("sub".to_string(), 0)]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

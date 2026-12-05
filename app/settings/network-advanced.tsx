@@ -1,14 +1,23 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
+import type { EncryptionMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
-import { Banner, Button, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Banner, Button, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import type { PixelIconName } from '../../components/PixelIcon';
 import { Caption, Card, InputSheet, SettingsPage, parseIntIn } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
 import { networkAdvancedCopy as copy, notices } from '../../constants/copy';
 import { blocklistSubtitle } from '../../utils/networkStatus';
 
 type Field = 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
+
+// The three encryption choices in the order the sheet shows them, each with its own line.
+const ENCRYPTION_CHOICES: { value: EncryptionMode; title: string; detail: string; icon: PixelIconName }[] = [
+  { value: 'PREFERRED', title: copy.encryptionPrefer, detail: copy.encryptionPreferDetail, icon: 'shield' },
+  { value: 'REQUIRED', title: copy.encryptionRequire, detail: copy.encryptionRequireDetail, icon: 'lock' },
+  { value: 'DISABLED', title: copy.encryptionOff, detail: copy.encryptionOffDetail, icon: 'power-off' },
+];
 
 /** Torrent internals: port, peer finding, proxy and the IP block list. The everyday network rules stay on Network. */
 export default function NetworkAdvancedSettings() {
@@ -17,6 +26,8 @@ export default function NetworkAdvancedSettings() {
   const n = settings.network;
   const [field, setField] = useState<Field | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [encryptionOpen, setEncryptionOpen] = useState(false);
+  const encryptionRowRef = useRef(null);
 
   const set = (patch: Partial<typeof n>) => updateSettings((prev) => ({ network: { ...prev.network, ...patch } }));
   const setProxy = (patch: Partial<typeof n.proxy>) =>
@@ -40,6 +51,7 @@ export default function NetworkAdvancedSettings() {
   const proxyHostValue = n.proxy.host || '—';
   const blocklistName = n.ipFilterPath ? decodeURIComponent(n.ipFilterPath.split('/').pop() ?? '') : '';
   const blocklistLine = blocklistSubtitle(blocklistName, n.ipFilterEnabled && n.ipFilterPath ? blocklist : null);
+  const encryption = ENCRYPTION_CHOICES.find((o) => o.value === n.encryption) ?? ENCRYPTION_CHOICES[0];
 
   return (
     <SettingsPage title={copy.pageTitle}>
@@ -68,6 +80,11 @@ export default function NetworkAdvancedSettings() {
       </Card>
       <Caption>Peer and web traffic only</Caption>
 
+      <SectionHeader title="Encryption" />
+      <Card>
+        <ListRow title={copy.encryptionTitle} subtitle={encryption.title} pressableRef={encryptionRowRef} onPress={() => setEncryptionOpen(true)} />
+      </Card>
+
       <SectionHeader title="IP blocklist" />
       <Card>
         <ListRow
@@ -80,6 +97,24 @@ export default function NetworkAdvancedSettings() {
       {fileError ? <Banner tone="danger" title={fileError} actionLabel="Retry" onAction={pickBlocklist} /> : null}
       <Button label={n.ipFilterPath ? 'Choose another file' : 'Choose blocklist file'} variant="secondary" onPress={pickBlocklist} />
 
+      <Sheet visible={encryptionOpen} onClose={() => setEncryptionOpen(false)} title={copy.encryptionTitle} returnFocusRef={encryptionRowRef} testID="encryption-sheet">
+        {ENCRYPTION_CHOICES.map((o) => (
+          <RadioCard
+            key={o.value}
+            title={o.title}
+            description={o.detail}
+            icon={o.icon}
+            selected={encryption.value === o.value}
+            accessibilityLabel={`${o.title}. ${o.detail}`}
+            onPress={() => {
+              if (encryption.value !== o.value) set({ encryption: o.value });
+              setEncryptionOpen(false);
+            }}
+            testID={`encryption-${o.value}`}
+          />
+        ))}
+        <Caption>{copy.encryptionNote}</Caption>
+      </Sheet>
       <InputSheet
         visible={field === 'port'}
         title="Incoming port"

@@ -1,8 +1,10 @@
 /**
- * Maglev Phase 3 — Reality Contracts (red-phase TDD suite)
+ * Maglev reality contracts.
  *
- * These contracts describe what a REAL, shippable torrent client must satisfy.
- * They are expected to FAIL until the corresponding work lands.
+ * Source-level checks that the app is a real, shippable torrent client: the engine and its Rust gates, persistence,
+ * the foreground service, permissions, safety, search, settings, navigation and the assistant wiring.
+ * Every contract passes today; one is skipped when no local libmaglev_core.so exists (CI's Rust Android job checks it).
+ * A failure here is a regression.
  *
  * Usage:
  *   node scripts/test-p3-reality-contracts.js
@@ -12,6 +14,7 @@
  */
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -124,7 +127,7 @@ contract('C-ENG-1', 'P0',
   () => {
     const rel = 'native/maglev-core/src/engine.rs';
     assert(exists(rel), `${rel} exists`);
-    const src = code(rel);
+    const src = readRustModule(rel, (s) => stripComments(s, true));
     assert(/\buse\s+librqbit\b/.test(src), 'engine.rs contains `use librqbit` in code');
     for (const m of ['12_500_000', '3_400_000', 'payload.mkv', 'downloaded + delta']) {
       assert(!src.includes(m), `engine.rs has no simulator marker "${m}"`);
@@ -523,7 +526,7 @@ contract('C-NAV-1', 'P0', 'A hidden tab sets href:null without tabBarButton', ()
 
 // The assistant's logic stays pure and testable in node: only the tool runner may reach the engine or React Native.
 contract('C-PORT-1', 'P1', 'A busy listening port falls back to a free port with a warning (issue #76)', () => {
-  const src = code('native/maglev-core/src/engine.rs');
+  const src = readRustModule('native/maglev-core/src/engine.rs', (s) => stripComments(s, true));
   const msg = 'Port {port} is used by another app, so Maglev picked a free port for now. Change it in Settings > Network > Incoming port if you need a fixed one.';
   assert(src.includes(msg), 'engine.rs holds the exact warning text');
   assert(/cfg\.listen_port\s*!=\s*0\s*&&\s*is_addr_in_use\(/.test(src), 'retry only when a fixed port was busy');
@@ -554,7 +557,7 @@ contract('C-ASSIST-8', 'P1', 'Assistant modules import neither react-native nor 
 
 function main() {
   console.log('\n======================================================');
-  console.log('   MAGLEV PHASE 3 — REALITY CONTRACTS (red-phase TDD)  ');
+  console.log('   MAGLEV PHASE 3 — REALITY CONTRACTS             ');
   console.log('======================================================');
   const results = [];
   for (const c of contracts) {

@@ -14,4 +14,4 @@ Use any of these sections, in this order, and leave out the ones a release doesn
 ## What's fixed
 ```
 
-Each section is a list of `- ` lines written for people who use the app: what they can do now and where to find it, not how it was built. `node scripts/release-notes.js check` (part of `npm test`) fails if the file for the current version is missing or uses any other heading. `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.
+Each section is a list of `- ` lines written for people who use the app: what they can do now and where to find it, not how it was built. Keep each section to 8 short lines at most, one thing per line, with related changes grouped; the full rule is in [handbook/maintaining.md](../handbook/maintaining.md#release-notes). `node scripts/release-notes.js check` (part of `npm test`) fails if the file for the current version is missing or uses any other heading. `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.

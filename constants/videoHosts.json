@@ -1,5 +1,5 @@
 {
-  "comment": "Video sites Maglev reads with yt-dlp. TypeScript imports this file; plugins/withShareIntents.js copies it into the APK's assets at prebuild for Kotlin (videosites/VideoHosts.kt), so the two can't drift. A host matches itself and its subdomains, the longest name first. A link on a host whose path doesn't match `path` (a channel, a profile, a feed) is not a video page: it takes the server check like any other link. `path` is a regular expression on the path only (no query), written so JavaScript and Java read it the same way.",
+  "comment": "Video and photo sites Maglev reads with yt-dlp (and, for a photo post, the site's own public data). TypeScript imports this file; plugins/withShareIntents.js copies it into the APK's assets at prebuild for Kotlin (videosites/VideoHosts.kt), so the two can't drift. A host matches itself and its subdomains, the longest name first. A link on a host whose path doesn't match `path` (a channel, a profile, a feed) is not a video page: it takes the server check like any other link. `path` is a regular expression on the path only (no query), written so JavaScript and Java read it the same way.",
   "hosts": [
     { "host": "youtube.com", "name": "YouTube", "path": "^/(?:watch/?$|shorts/[\\w-]+|live/[\\w-]+|playlist/?$)" },
     { "host": "youtu.be", "name": "YouTube", "path": "^/[\\w-]{6,}" },
@@ -18,6 +18,14 @@
     { "host": "linkedin.com", "name": "LinkedIn", "path": "^/(?:posts/[^/]+|feed/update/[^/]+)" },
     { "host": "rumble.com", "name": "Rumble", "path": "^/(?:v[A-Za-z0-9]+-[^/]*\\.html$|embed/[\\w.-]+)" },
     { "host": "bilibili.com", "name": "Bilibili", "path": "^/video/(?:BV\\w+|av\\d+)" },
-    { "host": "b23.tv", "name": "Bilibili", "path": "^/[\\w-]+" }
+    { "host": "b23.tv", "name": "Bilibili", "path": "^/[\\w-]+" },
+    { "host": "jiosaavn.com", "name": "JioSaavn", "path": "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
+    { "host": "saavn.com", "name": "JioSaavn", "path": "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
+    { "host": "snapchat.com", "name": "Snapchat", "path": "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)" },
+    { "host": "story.snapchat.com", "name": "Snapchat", "path": "^/[^/]+" },
+    { "host": "pinterest.com", "name": "Pinterest", "path": "^/pin/\\d+" },
+    { "host": "pin.it", "name": "Pinterest", "path": "^/\\w+/?$" },
+    { "host": "bsky.app", "name": "Bluesky", "path": "^/profile/[^/]+/post/\\w+" },
+    { "host": "flickr.com", "name": "Flickr", "path": "^/photos/[^/]+/\\d+" }
   ]
 }

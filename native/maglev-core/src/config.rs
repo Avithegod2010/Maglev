@@ -36,6 +36,18 @@ pub enum Encryption {
     Disable,
 }
 
+/// The setting's three choices are librqbit's three policies: "When possible" encrypts first and
+/// falls back to plain, "Always" talks only to peers that encrypt, "Off" never encrypts.
+impl From<Encryption> for librqbit::mse::Policy {
+    fn from(e: Encryption) -> Self {
+        match e {
+            Encryption::Prefer => Self::Prefer,
+            Encryption::Require => Self::Require,
+            Encryption::Disable => Self::Disable,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NativeConfig {
@@ -48,7 +60,7 @@ pub struct NativeConfig {
     pub enable_lsd: bool,
     /// Stored only. librqbit has no switch for peer exchange.
     pub enable_pex: bool,
-    /// Stored only. librqbit 9.1 has no protocol encryption (MSE).
+    /// Applied: peer connection encryption, read when the session is built (needs a restart).
     pub encryption: Encryption,
     /// 0 = no limit.
     #[serde(deserialize_with = "lenient_u32")]
@@ -362,6 +374,7 @@ impl NativeConfig {
             || self.proxy_url != new.proxy_url
             || self.ip_filter_path != new.ip_filter_path
             || self.max_connections_per_torrent != new.max_connections_per_torrent
+            || self.encryption != new.encryption
     }
 }
 
@@ -492,6 +505,12 @@ mod tests {
         assert_eq!(cfg.encryption, Encryption::Require);
         assert_eq!(cfg.seed_ratio_limit, 1.5);
         assert_eq!(cfg.max_active_seeds, 3);
+        // Each stored choice reaches librqbit as its own policy.
+        use librqbit::mse::Policy;
+        for (stored, policy) in [("prefer", Policy::Prefer), ("require", Policy::Require), ("disable", Policy::Disable)] {
+            let cfg = NativeConfig::from_json(&format!(r#"{{"encryption":"{stored}"}}"#)).unwrap();
+            assert_eq!(Policy::from(cfg.encryption), policy, "{stored}");
+        }
     }
 
     #[test]
@@ -539,13 +558,14 @@ mod tests {
         c.max_active_downloads = 9;
         c.download_limit_bps = 10;
         c.seed_ratio_limit = 2.0;
-        c.encryption = Encryption::Disable;
         assert!(!base.restart_required(&c));
-        let changes: [fn(&mut NativeConfig); 4] = [
+        let changes: [fn(&mut NativeConfig); 6] = [
             |c| c.listen_port = 1234,
             |c| c.enable_dht = false,
             |c| c.enable_upnp = false,
             |c| c.proxy_url = Some("socks5://h:1".into()),
+            |c| c.encryption = Encryption::Disable,
+            |c| c.encryption = Encryption::Require,
         ];
         for change in changes {
             let mut c = base.clone();

@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -88,6 +89,11 @@
         </receiver>
 
         <!-- PackageInstaller status for the in-app updater. Not exported; the PendingIntent is explicit. -->
+        <!-- Swipe on a followed download's notification. Not exported: only our own PendingIntent reaches it. -->
+        <receiver
+            android:name=".service.NoticeDismissReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />

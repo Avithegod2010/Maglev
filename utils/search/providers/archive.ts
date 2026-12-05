@@ -5,6 +5,8 @@ import { toInt, toMs } from '../text.ts';
 
 export const ID = 'archive';
 
+const WEB_SEED = 'https://archive.org/download/';
+
 // Maglev category -> Internet Archive mediatype list. 'all' has no mediatype filter.
 const MEDIA_TYPES: Partial<Record<Category, string[]>> = {
   movies: ['movies'],
@@ -46,7 +48,12 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
       providerId: ID,
       name,
       infoHash: hash,
-      magnet: buildMagnet(hash, name, ['http://bt1.archive.org:6969/announce', 'http://bt2.archive.org:6969/announce']),
+      // The Archive has no BitTorrent peers; its files are served over https. The torrent file lists them, and `ws`
+      // lets the engine fetch them from the Archive when the file list is known.
+      magnet:
+        buildMagnet(hash, name, ['http://bt1.archive.org:6969/announce', 'http://bt2.archive.org:6969/announce']) +
+        `&ws=${encodeURIComponent(WEB_SEED)}`,
+      torrentUrl: `${WEB_SEED}${id}/${id}_archive.torrent`,
       sizeBytes: toInt(d.item_size),
       publishedAt: toMs(first(d.publicdate)),
       category: categoryFromMediaType(first(d.mediatype)),

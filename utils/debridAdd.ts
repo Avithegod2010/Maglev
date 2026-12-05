@@ -124,5 +124,3 @@ export function onlyFilesFor(meta: Metadata, selected: ReadonlySet<number>): str
   if (meta.files.length === 0 || selected.size >= meta.files.length) return undefined;
   return meta.files.filter((f) => selected.has(f.index)).map((f) => f.path);
 }
-
-export const serviceName = (s: DebridService): string => DEBRID_NAMES[s];

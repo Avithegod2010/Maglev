@@ -20,6 +20,34 @@ pub struct MagnetInfo {
     pub name: Option<String>,
     /// The `tr` announce URLs, percent-decoded, in link order.
     pub trackers: Vec<String>,
+    /// The `xs` exact sources (BEP 9): https links to the `.torrent`, percent-decoded, in link order.
+    /// Anything else (`http`, `urn:`, a local address) is dropped here, so a caller never has to re-check.
+    pub exact_sources: Vec<String>,
+    /// The `ws` web seeds (BEP 19): https links, percent-decoded, in link order, local addresses dropped.
+    pub web_seeds: Vec<String>,
+}
+
+/// At most this many `xs` / `ws` links are kept from one magnet; a link can carry hundreds.
+pub const MAX_MAGNET_LINKS: usize = 8;
+
+/// A link a magnet may make the engine fetch: https, a host, and nowhere on the local network. A link in a pasted
+/// magnet is untrusted, so it must never reach a router page or a device at home.
+pub fn is_fetchable_https(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Credentials in the link are not allowed; `user@host` also hides which host is really used.
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    !host.trim_start_matches('[').is_empty() && !crate::http_dl::rules::is_lan_host(host)
 }
 
 fn invalid(msg: &str) -> EngineError {
@@ -48,6 +76,8 @@ pub fn parse_source(raw: &str) -> Result<Source, EngineError> {
             info_hash: s.to_ascii_lowercase(),
             name: None,
             trackers: Vec::new(),
+            exact_sources: Vec::new(),
+            web_seeds: Vec::new(),
         }));
     }
     if s.starts_with('/') {
@@ -88,6 +118,8 @@ fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
     let mut saw_v2_only = false;
     let mut name: Option<String> = None;
     let mut trackers: Vec<String> = Vec::new();
+    let mut exact_sources: Vec<String> = Vec::new();
+    let mut web_seeds: Vec<String> = Vec::new();
     for pair in query.split('&') {
         let (k, v) = match pair.split_once('=') {
             Some(kv) => kv,
@@ -111,10 +143,20 @@ fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
             name = Some(percent_decode(v));
         } else if (key == "tr" || key.starts_with("tr.")) && !v.is_empty() {
             trackers.push(percent_decode(v));
+        } else if (key == "xs" || key.starts_with("xs.")) && exact_sources.len() < MAX_MAGNET_LINKS {
+            let link = percent_decode(v);
+            if is_fetchable_https(&link) && !exact_sources.contains(&link) {
+                exact_sources.push(link);
+            }
+        } else if (key == "ws" || key.starts_with("ws.")) && web_seeds.len() < MAX_MAGNET_LINKS {
+            let link = percent_decode(v);
+            if is_fetchable_https(&link) && !web_seeds.contains(&link) {
+                web_seeds.push(link);
+            }
         }
     }
     match info_hash {
-        Some(info_hash) => Ok(MagnetInfo { info_hash, name, trackers }),
+        Some(info_hash) => Ok(MagnetInfo { info_hash, name, trackers, exact_sources, web_seeds }),
         None if saw_v2_only => Err(invalid(
             "This magnet link only has a BitTorrent v2 hash, which isn't supported yet",
         )),
@@ -217,6 +259,42 @@ mod tests {
             ),
             _ => panic!("expected a magnet"),
         }
+    }
+
+    #[test]
+    fn magnet_keeps_only_public_https_exact_sources_and_web_seeds() {
+        let src = format!(
+            "magnet:?xt=urn:btih:{HEX}\
+             &xs=https%3A%2F%2Farchive.org%2Fdownload%2Fx%2Fx_archive.torrent\
+             &xs=http%3A%2F%2Fexample.com%2Fa.torrent\
+             &xs=https%3A%2F%2F192.168.1.1%2Fa.torrent\
+             &xs=https%3A%2F%2Flocalhost%2Fa.torrent\
+             &xs=https%3A%2F%2Fuser%40example.com%2Fa.torrent\
+             &xs=urn%3Abtih%3A{HEX}\
+             &ws=https%3A%2F%2Farchive.org%2Fdownload%2F\
+             &ws=https%3A%2F%2F[::1]%2F\
+             &ws=https%3A%2F%2Farchive.org%2Fdownload%2F"
+        );
+        match parse_source(&src).unwrap() {
+            Source::Magnet(m) => {
+                assert_eq!(m.exact_sources, vec!["https://archive.org/download/x/x_archive.torrent".to_string()]);
+                assert_eq!(m.web_seeds, vec!["https://archive.org/download/".to_string()]);
+            }
+            _ => panic!("expected a magnet"),
+        }
+    }
+
+    #[test]
+    fn fetchable_links_are_public_https_only() {
+        assert!(is_fetchable_https("https://example.com:8443/a.torrent"));
+        assert!(is_fetchable_https("HTTPS://Example.com/a"));
+        assert!(!is_fetchable_https("http://example.com/a"));
+        assert!(!is_fetchable_https("https://"));
+        assert!(!is_fetchable_https("https://10.0.0.2/a"));
+        assert!(!is_fetchable_https("https://[fd00::1]/a"));
+        assert!(!is_fetchable_https("https://nas/a"));
+        assert!(!is_fetchable_https("https://router.local/a"));
+        assert!(!is_fetchable_https("https://a@example.com/a"));
     }
 
     #[test]

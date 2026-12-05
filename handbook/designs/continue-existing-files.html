@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Continue From Files</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.85);--page:#0a0d12;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+    --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+    --download:#0369A1;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.55);--page:#e9e9e2;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+  --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+  --download:#0369A1;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.55);--page:#e9e9e2;
+}
+:root[data-theme="dark"]{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.85);--page:#0a0d12;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;padding:24px 16px 48px}
+h1{font:700 22px Inter;margin:0 0 4px}
+.lead{color:var(--muted);max-width:760px;margin:0 0 12px}
+.themes{display:flex;gap:8px;margin:0 0 24px}
+.themes button{height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--borderStrong);background:var(--surface);color:var(--text);font:600 14px Inter;cursor:pointer}
+.themes button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
+h3{font:700 15px Inter;margin:28px 0 12px;color:var(--muted)}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+figure{margin:0;width:340px;max-width:100%}
+figcaption{color:var(--muted);font-size:13px;margin:10px 2px 0}
+figcaption b{color:var(--text);font-weight:600}
+.phone{position:relative;width:340px;max-width:100%;height:680px;background:var(--bg);border:1px solid var(--border);border-radius:28px;overflow:hidden;display:flex;flex-direction:column}
+.bar{height:56px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--border);flex:none}
+.bar .t{font:700 17px Inter;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.content{padding:16px;display:flex;flex-direction:column;gap:12px;flex:1;min-height:0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px 12px 10px;display:flex;gap:10px;align-items:flex-start}
+.card .body{flex:1;min-width:0}
+.name{font:500 13px/18px Inter;font-variant-numeric:tabular-nums;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prog{height:4px;background:var(--raised);border-radius:2px;margin:8px 0 6px;overflow:hidden}
+.prog.big{height:8px;border-radius:4px}
+.prog i{display:block;height:100%}
+.status{display:flex;justify-content:space-between;gap:8px;font:12px/18px "Space Mono",monospace;white-space:nowrap}
+.status .l{overflow:hidden;text-overflow:ellipsis}
+.btn44{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;color:var(--text);border:1px solid var(--borderStrong)}
+.muted{color:var(--muted)}.acc{color:var(--accentText)}.dl{color:var(--download)}.warn{color:var(--warning)}.dang{color:var(--danger)}.faint{color:var(--faint)}
+.scrim{position:absolute;inset:0;background:var(--overlay)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);border-radius:20px 20px 0 0;padding:8px 16px 20px}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--borderStrong);margin:0 auto 16px}
+.sheet h2{font:700 20px/26px Inter;margin:0 0 4px;display:flex;gap:10px;align-items:center}
+.line{font:13px/18px "Space Mono",monospace;color:var(--muted);margin:0 0 14px;display:flex;gap:8px;align-items:center}
+.b{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:10px;font:600 15px Inter;width:100%;margin-top:8px;border:1px solid transparent}
+.b.primary{background:var(--accent);color:var(--onAccent)}
+.b.secondary{background:transparent;color:var(--text);border-color:var(--borderStrong)}
+.b.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+.b.ghost{background:transparent;color:var(--muted);height:44px}
+.duo{display:flex;gap:8px}.duo .b{flex:1}
+details{border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin:0 0 12px}
+summary{list-style:none;min-height:44px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;color:var(--muted);font-size:14px}
+summary::-webkit-details-marker{display:none}
+details[open] summary svg{transform:rotate(180deg)}
+details div{color:var(--muted);font-size:13px;line-height:18px;padding:0 0 12px}
+.files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.files li{display:flex;align-items:center;gap:10px;min-height:40px;border-bottom:1px solid var(--border);font:12px/16px "Space Mono",monospace}
+.files li .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.files li .s{color:var(--muted)}
+.files li.miss .n{color:var(--faint)}
+.mini{width:56px;height:4px;background:var(--raised);border-radius:2px;overflow:hidden}.mini i{display:block;height:100%;background:var(--accent)}
+.big{display:flex;gap:10px}
+.stat{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px}
+.stat .v{font:700 32px/36px "Space Mono",monospace;font-variant-numeric:tabular-nums}
+.stat .k{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-top:2px}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.tile{aspect-ratio:1;border-radius:6px;border:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:center}
+.tile.ok{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:var(--accent);color:var(--accentText)}
+.tile.bad{border-color:var(--danger);color:var(--danger)}
+.tile.now{border-color:var(--text);color:var(--text)}
+.tile.miss{border-style:dashed;color:var(--faint)}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted)}
+.legend span{display:flex;gap:4px;align-items:center}
+.sum{font:13px/18px "Space Mono",monospace;display:flex;justify-content:space-between}
+.part{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--border);font-size:14px}
+.part .grow{flex:1}
+.counts{font:13px/18px "Space Mono",monospace;color:var(--muted)}
+.sgrid{display:grid;gap:6px}
+.st{position:relative;overflow:hidden;min-height:56px;border-radius:10px;border:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px 4px;color:var(--text)}
+.st .sl{position:relative;font:12px/16px "Space Mono",monospace;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st svg{position:relative}
+.st.ok{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:var(--accent);color:var(--accentText)}
+.st.bad{border-color:var(--danger);color:var(--danger)}
+.st.now{border-color:var(--text)}
+.st .sfill{position:absolute;left:0;right:0;bottom:0;background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.st.wait{color:var(--muted)}
+.st.miss{border-style:dashed;color:var(--faint)}
+.picker{position:absolute;inset:0;background:#1b1f24;display:flex;flex-direction:column}
+.picker .top{padding:16px;border-bottom:1px solid #2a2f36;font:500 15px Inter;color:#e3e3e3}
+.picker .crumb{padding:10px 16px;font:13px Inter;color:#a8c7fa}
+.picker .f{padding:12px 16px;display:flex;gap:12px;align-items:center;color:#e3e3e3;font:14px Inter;border-bottom:1px solid #23272d}
+.picker .use{margin:auto 16px 20px;height:44px;border-radius:22px;background:#a8c7fa;color:#062e6f;font:600 14px Inter;display:flex;align-items:center;justify-content:center}
+.spacer{flex:1}
+svg{flex:none}
+</style>
+</head>
+<body>
+<h1>Continue from files already here</h1>
+<p class="lead">Mockups for #525, second round. One idea per screen: a short title, at most one line, numbers and icons, and short buttons. Anything more sits behind Details.</p>
+<div class="themes" role="group" aria-label="Theme">
+ <button type="button" data-set="dark" aria-pressed="false">Dark</button>
+ <button type="button" data-set="light" aria-pressed="false">Light</button>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></symbol>
+ <symbol id="i-close" viewBox="0 0 24 24"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></symbol>
+ <symbol id="i-hourglass" viewBox="0 0 24 24"><path fill="currentColor" d="M16 22H8v-2h8v2Zm-8-2H6v-4h2v4Zm10 0h-2v-4h2v4Zm-8-4H8v-2h2v2Zm6 0h-2v-2h2v2Zm-6-6h4v4h-4v-4Zm0 0H8V8h2v2Zm6 0h-2V8h2v2ZM8 8H6V4h2v4Zm10 0h-2V4h2v4Zm-2-4H8V2h8v2Z"/></symbol>
+ <symbol id="i-minus" viewBox="0 0 24 24"><path fill="currentColor" d="M4 11h16v2H4z"/></symbol>
+ <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M13 12h6v2h-2v2h-2v2h-2v2h-2v-2H9v-2H7v-2H5v-2h6V4h2v8Z"/></symbol>
+ <symbol id="i-chev" viewBox="0 0 24 24"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></symbol>
+ <symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"/></symbol>
+ <symbol id="i-file" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2z"/><path fill="currentColor" d="M12 8h6v2h-6z"/></symbol>
+ <symbol id="i-video" viewBox="0 0 24 24"><path fill="currentColor" d="M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"/></symbol>
+ <symbol id="i-alert" viewBox="0 0 24 24"><path fill="currentColor" d="M4 2h16v2H4zm0 18h16v2H4zM20 4h2v16h-2zM2 4h2v16H2zm9 2h2v8h-2zm0 10h2v2h-2z"/></symbol>
+ <symbol id="i-info" viewBox="0 0 24 24"><path fill="currentColor" d="M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zm-9 5h2V7h-2zm0 8h2v-6h-2z"/></symbol>
+ <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z"/></symbol>
+</svg>
+
+<h3>Torrent: ask, allow, check</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">The.Show.S01.1080p</span></div>
+  <div class="content">
+   <div class="card"><svg width="24" height="24" class="warn"><use href="#i-folder"/></svg><div class="body">
+    <div class="name">The.Show.S01.1080p.WEB</div>
+    <div class="prog"><i style="width:0"></i></div>
+    <div class="status"><span class="l warn">Needs your choice</span><span class="muted">21.4 GB</span></div></div></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>5 files already here</h2>
+   <p class="line"><svg width="16" height="16"><use href="#i-folder"/></svg>4.2 GB of 21.4 GB</p>
+   <details><summary>Details<svg width="20" height="20"><use href="#i-chev"/></svg></summary>
+    <div>Another app saved them. Android will ask you to open this folder for Maglev. Files that differ are never changed without asking.</div></details>
+   <button class="b primary">Continue</button>
+   <button class="b secondary">New folder</button>
+   <button class="b ghost">Not now</button>
+  </div>
+ </div>
+ <figcaption><b>1. The one dialog.</b> Only Maglev's own files there, and all match: no dialog.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="picker">
+   <div class="top">Choose a folder</div>
+   <div class="crumb">Internal storage › Download › Maglev › The.Show.S01</div>
+   <div class="f"><svg width="20" height="20"><use href="#i-file"/></svg>The.Show.S01E01.mkv</div>
+   <div class="f"><svg width="20" height="20"><use href="#i-file"/></svg>The.Show.S01E02.mkv</div>
+   <div class="f"><svg width="20" height="20"><use href="#i-file"/></svg>The.Show.S01E03.mkv</div>
+   <div class="f"><svg width="20" height="20"><use href="#i-file"/></svg>The.Show.S01E04.mkv</div>
+   <div class="f"><svg width="20" height="20"><use href="#i-file"/></svg>The.Show.S01E05.mkv</div>
+   <div class="use">Use this folder</div>
+  </div>
+ </div>
+ <figcaption><b>2. Android's picker</b>, opened at the folder. Skipped when Maglev already has it.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Checking files</span></div>
+  <div class="content">
+   <div>
+    <div class="sum"><span>2.6 GB of 4.2 GB checked</span><span class="acc">62%</span></div>
+    <div class="prog big"><i style="width:62%;background:var(--accent)"></i></div>
+   </div>
+   <ul class="files">
+    <li><svg width="20" height="20" class="acc" aria-label="Ready"><use href="#i-check"/></svg><span class="n">S01E01.mkv</span><span class="s">880 MB</span></li>
+    <li><svg width="20" height="20" class="acc" aria-label="Ready"><use href="#i-check"/></svg><span class="n">S01E02.mkv</span><span class="s">860 MB</span></li>
+    <li><svg width="20" height="20" class="dang" aria-label="Different"><use href="#i-close"/></svg><span class="n">S01E03.mkv</span><span class="s">870 MB</span></li>
+    <li><svg width="20" height="20" aria-label="Checking"><use href="#i-hourglass"/></svg><span class="n">S01E04.mkv</span><span class="mini"><i style="width:45%"></i></span></li>
+    <li><svg width="20" height="20" class="faint" aria-label="Waiting"><use href="#i-minus"/></svg><span class="n">S01E05.mkv</span><span class="s">840 MB</span></li>
+    <li class="miss"><svg width="20" height="20" class="faint" aria-label="To download"><use href="#i-down"/></svg><span class="n">S01E06 – E12</span><span class="s">7 files</span></li>
+   </ul>
+   <div class="spacer"></div>
+   <button class="b secondary">Cancel</button>
+  </div>
+ </div>
+ <figcaption><b>3A. Checking: file list.</b> Each file gets ✓, ✕, hourglass (with its own bar), dash (waiting) or ↓ (not here, will download). Missing files fold into one row.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Checking files</span></div>
+  <div class="content">
+   <div class="counts"><span class="acc">2 ready</span> · <span class="dang">1 different</span> · <span>9 to download</span></div>
+   <div class="sgrid" style="grid-template-columns:repeat(4,1fr)"><div class="st ok" aria-label="E01, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">E01</span></div><div class="st ok" aria-label="E02, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">E02</span></div><div class="st bad" aria-label="E03, different"><svg width="16" height="16"><use href="#i-close"/></svg><span class="sl">E03</span></div><div class="st now" aria-label="E04, checking"><span class="sfill" style="height:45%"></span><svg width="16" height="16"><use href="#i-hourglass"/></svg><span class="sl">E04</span></div><div class="st wait" aria-label="E05, waiting"><svg width="16" height="16"><use href="#i-minus"/></svg><span class="sl">E05</span></div><div class="st miss" aria-label="E06, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E06</span></div><div class="st miss" aria-label="E07, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E07</span></div><div class="st miss" aria-label="E08, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E08</span></div><div class="st miss" aria-label="E09, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E09</span></div><div class="st miss" aria-label="E10, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E10</span></div><div class="st miss" aria-label="E11, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E11</span></div><div class="st miss" aria-label="E12, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">E12</span></div></div>
+   <div class="spacer"></div>
+   <div>
+    <div class="sum"><span>2.6 GB of 4.2 GB checked</span><span class="acc">62%</span></div>
+    <div class="prog big"><i style="width:62%;background:var(--accent)"></i></div>
+   </div>
+   <button class="b secondary">Cancel</button>
+  </div>
+ </div>
+ <figcaption><b>3B. Checking: season grid.</b> Each tile shows the part of the name that differs (E01…E12): ✓ ready, ✕ different, hourglass filling while checked, dash waiting, ↓ not here.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Checking files</span></div>
+  <div class="content">
+   <div class="counts"><span class="acc">1 ready</span> · <span class="dang">0 different</span> · <span>1 to download</span></div>
+   <div class="sgrid" style="grid-template-columns:repeat(3,1fr)"><div class="st now" aria-label="ubuntu-24.04…, checking"><span class="sfill" style="height:30%"></span><svg width="16" height="16"><use href="#i-hourglass"/></svg><span class="sl">ubuntu-24.04…</span></div><div class="st ok" aria-label="README, ready"><svg width="16" height="16"><use href="#i-check"/></svg><span class="sl">README</span></div><div class="st miss" aria-label="checksums, not here"><svg width="16" height="16"><use href="#i-down"/></svg><span class="sl">checksums</span></div></div>
+   <div class="spacer"></div>
+   <div>
+    <div class="sum"><span>1.4 GB of 4.7 GB checked</span><span class="acc">30%</span></div>
+    <div class="prog big"><i style="width:30%;background:var(--accent)"></i></div>
+   </div>
+   <button class="b secondary">Cancel</button>
+  </div>
+ </div>
+ <figcaption><b>3B with unrelated files.</b> No shared part to strip, so tiles show the short name (extension dropped, cut with … past 12 characters).</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Transfers</span></div>
+  <div class="content">
+   <div class="card"><svg width="24" height="24" class="acc"><use href="#i-video"/></svg><div class="body">
+    <div class="name">The.Show.S01.1080p.WEB</div>
+    <div class="prog"><i style="width:62%;background:var(--accent)"></i></div>
+    <div class="status"><span class="l acc">Checking · 62%</span><span class="acc">2.6 of 4.2 GB</span></div></div>
+    <div class="btn44" aria-label="Cancel check"><svg width="24" height="24"><use href="#i-close"/></svg></div></div>
+  </div>
+ </div>
+ <figcaption><b>3. On the Transfers card</b> (both variants). Tapping the card opens 3A or 3B.</figcaption>
+</figure>
+
+</div>
+
+<h3>Torrent: when something is off</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">The.Show.S01.1080p</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>2 files are different</h2>
+   <ul class="files" style="margin:4px 0 12px">
+    <li><svg width="20" height="20" class="dang"><use href="#i-close"/></svg><span class="n">S01E03.mkv</span></li>
+    <li><svg width="20" height="20" class="dang"><use href="#i-close"/></svg><span class="n">S01E03.srt</span></li>
+   </ul>
+   <button class="b primary">Skip them</button>
+   <button class="b danger">Replace</button>
+   <button class="b secondary">New folder</button>
+  </div>
+ </div>
+ <figcaption><b>4. Different files.</b> Skip them keeps them as they are. Replace downloads them again over the old ones.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">The.Show.S01.1080p</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2><svg width="24" height="24" class="dang"><use href="#i-alert"/></svg>Can't use these files</h2>
+   <p class="line">Not enough space · 3.1 GB more</p>
+   <button class="b primary">New folder</button>
+   <button class="b ghost">Not now</button>
+  </div>
+ </div>
+ <figcaption><b>5. Can't use them.</b> Other one-line reasons: "No access to this folder", "Storage was removed".</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Transfers</span></div>
+  <div class="content">
+   <div class="card"><svg width="24" height="24" class="dl"><use href="#i-video"/></svg><div class="body">
+    <div class="name">The.Show.S01.1080p.WEB</div>
+    <div class="prog"><i style="width:23%;background:var(--download)"></i></div>
+    <div class="status"><span class="l dl">5 ready · 7 to go · 23%</span><span class="dl">8.4 MB/s</span></div></div>
+    <div class="btn44" aria-label="Pause"><svg width="24" height="24"><use href="#i-pause"/></svg></div></div>
+   <div class="card"><svg width="24" height="24" class="acc"><use href="#i-check"/></svg><div class="body">
+    <div class="name">report-2026.pdf</div>
+    <div class="prog"><i style="width:100%;background:var(--accent)"></i></div>
+    <div class="status"><span class="l acc">Done · kept</span><span class="acc">12.4 MB</span></div></div>
+    <div class="btn44" aria-label="Open"><svg width="24" height="24"><use href="#i-file"/></svg></div></div>
+  </div>
+ </div>
+ <figcaption><b>8. After Continue.</b> "5 ready · 7 to go" for the first minute, then the usual "Downloading".</figcaption>
+</figure>
+
+</div>
+
+<h3>File links and videos</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Add link</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>Already downloaded</h2>
+   <p class="line"><svg width="16" height="16" class="acc"><use href="#i-check"/></svg>report-2026.pdf · 12.4 MB</p>
+   <details><summary>Details<svg width="20" height="20"><use href="#i-chev"/></svg></summary>
+    <div>Same size as the link, and 3 samples of it match. Download again saves report-2026 (2).pdf.</div></details>
+   <div class="duo"><button class="b secondary">Download again</button><button class="b primary">Keep file</button></div>
+  </div>
+ </div>
+ <figcaption><b>6A. File link, already here.</b></figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Add link</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>Part already here</h2>
+   <div class="sum"><span>48 of 120 MB</span><span class="acc">40%</span></div>
+   <div class="prog big" style="margin-bottom:16px"><i style="width:40%;background:var(--accent)"></i></div>
+   <div class="duo"><button class="b secondary">Start over</button><button class="b primary">Continue</button></div>
+  </div>
+ </div>
+ <figcaption><b>6B. File link, part here.</b> Shown only when the server can continue.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Video</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>Part already here</h2>
+   <div class="part"><svg width="20" height="20"><use href="#i-video"/></svg><span class="grow">Picture</span><svg width="20" height="20" class="acc" aria-label="Done"><use href="#i-check"/></svg></div>
+   <div class="part" style="margin-bottom:14px"><svg width="20" height="20"><use href="#i-file"/></svg><span class="grow">Sound</span><span class="mini" style="width:80px"><i style="width:40%"></i></span><span class="muted" style="font:12px 'Space Mono',monospace">40%</span></div>
+   <div class="duo"><button class="b secondary">Start over</button><button class="b primary">Continue</button></div>
+  </div>
+ </div>
+ <figcaption><b>7A. Video, Maglev's own parts.</b> A stream shows one bar: "212 of 530 parts".</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="t">Video</span></div>
+  <div class="scrim"></div>
+  <div class="sheet">
+   <div class="grab"></div>
+   <h2>Same name already here</h2>
+   <p class="line"><svg width="16" height="16" class="warn"><use href="#i-info"/></svg>Big Buck Bunny.mp4 · 412 MB</p>
+   <details><summary>Details<svg width="20" height="20"><use href="#i-chev"/></svg></summary>
+    <div>Another app saved it, so Maglev can't check it. Download again saves Big Buck Bunny (2).mp4.</div></details>
+   <div class="duo"><button class="b secondary">Keep file</button><button class="b primary">Download again</button></div>
+  </div>
+ </div>
+ <figcaption><b>7B. Video, another app's file.</b> Can't be checked, so Download again is the primary. Maglev's own matching file says "Already downloaded · 1080p · 9:56" with Keep file as primary.</figcaption>
+</figure>
+
+</div>
+<script>
+(function(){
+  var root=document.documentElement, btns=document.querySelectorAll('.themes button');
+  function sync(){var cur=root.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+    btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.set===cur));});}
+  btns.forEach(function(b){b.addEventListener('click',function(){root.setAttribute('data-theme',b.dataset.set);sync();});});
+  sync();
+})();
+</script>
+</body>
+</html>

@@ -30,6 +30,7 @@ import {
   sourceHost,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
+import { useFollowToggle } from '../../utils/useFollowToggle';
 import { DownloadMoreSheet } from '../../components/detail/DownloadMoreSheet';
 import { SpeedLimitSheet } from '../../components/detail/SpeedLimitSheet';
 import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, Screen, Sheet, type ProgressTone } from '../../components/ui';
@@ -122,6 +123,11 @@ export default function DownloadScreen() {
 
   // An id that is not in the list (removed, or a stale link) shows the missing state below.
   const d = useMemo(() => downloads.find((x) => x.id === id) ?? null, [downloads, id]);
+  // Show in notifications only makes sense until the download is done or has stopped for good.
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow =
+    settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
+  const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
   // A new page for another download starts with a clean field.
   useEffect(() => {
@@ -298,19 +304,23 @@ export default function DownloadScreen() {
   }, []);
 
   // Copy link: the address goes to the clipboard and the app's one notice toast says so, as the browser does.
-  const copyLink = useCallback(async () => {
-    if (!d) return;
+  // `quiet` is the Change link sheet's Copy button, which shows a check instead of the success toast.
+  // The private-link and failure notices carry news the check cannot, so they always show. Resolves true when copied.
+  const copyLink = useCallback(async (quiet = false): Promise<boolean> => {
+    if (!d) return false;
     if (d.secretLink || d.debridJobId) {
       showNotice({ message: LINK_PRIVATE_TEXT }, 2500);
-      return;
+      return false;
     }
     try {
       dismissClip(d.urlDisplay);
       await Clipboard.setStringAsync(d.urlDisplay);
       haptic('done');
-      showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      if (!quiet) showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      return true;
     } catch {
       showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
     }
   }, [d, showNotice]);
 
@@ -604,7 +614,7 @@ export default function DownloadScreen() {
         onPaste={() => void pasteLink()}
         onUse={() => void applyLink(link)}
         onFromPage={linkFromPage}
-        onCopy={() => void copyLink()}
+        onCopy={() => copyLink(true)}
         onStartOver={() => void startOver()}
       />
 
@@ -613,6 +623,7 @@ export default function DownloadScreen() {
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         title={d.name}
+        follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         onOpenFolder={d.folder ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
         onShare={fileThere ? () => { setMoreOpen(false); actions.share(d.id); } : undefined}
         onCopyLink={() => {
