@@ -343,6 +343,10 @@ object NoticePoster {
                 summaryGrouped = req.group
                 // The summary is out of the group now: the children it held back can go.
                 if (!req.group) flushDeferred()
+            } else if (ok && e.prio == Prio.CHILD && req.group) {
+                // A replacement child is up in the group, so the group is no longer down to its last children and the
+                // ones that waited to leave can go now.
+                flushDeferred()
             }
         }
 
