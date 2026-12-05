@@ -507,7 +507,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 ### FoundItem (`MaglevBrowserView` `onFound` event)
 
-`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download`), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional), `userAgents` (`string[]`, optional, at most 3).
+`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download` | `stream-sniff`; `stream-sniff` is a playlist a frame fetched, found by its response type in the isolated world, with the Referer and User-Agent its own request carried, or the frame's origin when the request wasn't seen), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional), `userAgents` (`string[]`, optional, at most 3).
 
 `referer` and `userAgent` are captured from `shouldInterceptRequest` headers (falling back to the cached WebView user agent for `userAgent`) so cross-origin iframe players send their own `Referer` and derived `Origin` rather than the outer page's.
 

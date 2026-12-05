@@ -279,4 +279,112 @@ class FoundClassifierTest {
         // A repeat with no new header info is still deduped.
         assertFalse(t.add(fromNet))
     }
+
+    // ---- playlists found by response type ----
+
+    @Test fun mimeMakesAStreamWhateverTheAddress() {
+        val megavid = FoundClassifier.classifyByMime("https://s-91.megavid.test/i/a/b/s/deeznuts.txt", "application/vnd.apple.mpegurl")!!
+        assertEquals("video", megavid.kind)
+        assertEquals("hls", megavid.stream)
+        assertEquals("m3u8", megavid.ext)
+        assertEquals("hls", FoundClassifier.classifyByMime("https://cdnx.test/uwu/v1.FuVKDycOKx", "application/x-mpegURL; charset=utf-8")!!.stream)
+        assertEquals("hls", FoundClassifier.classifyByMime("https://s-94.test/i/x/p/sQEw.jpg", "audio/mpegurl")!!.stream)
+        val dash = FoundClassifier.classifyByMime("https://cdn.test/manifest", "application/dash+xml")!!
+        assertEquals("dash", dash.stream)
+        assertEquals("mpd", dash.ext)
+        assertNull(FoundClassifier.classifyByMime("https://cdn.test/a.txt", "text/plain"))
+        assertNull(FoundClassifier.classifyByMime("https://cdn.test/a.m3u8", null))
+        assertNull(FoundClassifier.classifyByMime("blob:https://cdn.test/1", "application/vnd.apple.mpegurl"))
+    }
+
+    @Test fun sniffGateDedupesRotatingTokensAndCapsAHost() {
+        val g = StreamSniffGate(perHost = 3)
+        assertTrue(g.admit("https://s-94.test/i/x/master.txt?token=a"))
+        assertFalse(g.admit("https://s-94.test/i/x/master.txt?token=b"))
+        assertFalse(g.admit("https://S-94.test/i/x/master.txt#f"))
+        assertTrue(g.admit("https://s-94.test/i/x/p/v.jpg"))
+        assertTrue(g.admit("https://s-94.test/i/x/p/a.jpg"))
+        assertFalse(g.admit("https://s-94.test/i/x/p/b.jpg"))
+        assertTrue(g.admit("https://other.test/i/x/master.txt"))
+        assertFalse(g.admit("data:text/plain,x"))
+        g.clear()
+        assertTrue(g.admit("https://s-94.test/i/x/p/b.jpg"))
+    }
+
+    @Test fun recentHeadersRememberTheRequestByAddress() {
+        val h = RecentRequestHeaders(cap = 2)
+        h.put("https://cdnx.test/uwu/v1.abc#x", "https://megacloud.test/", "UA-1")
+        assertEquals(SeenHeaders("https://megacloud.test/", "UA-1"), h.get("https://CDNX.test/uwu/v1.abc"))
+        // A request seen without a Referer is remembered as such, so none is made up for it later.
+        h.put("https://a.test/1", null, " ")
+        assertEquals(SeenHeaders(null, null), h.get("https://a.test/1"))
+        h.put("https://a.test/2", "https://p.test/", null)
+        h.put("https://a.test/3", "https://p.test/", null)
+        assertNull("the oldest goes past the cap", h.get("https://cdnx.test/uwu/v1.abc"))
+        assertNotNull(h.get("https://a.test/3"))
+    }
+
+    @Test fun sniffMessagesAreValidated() {
+        val m = StreamSniff.parse("""{"t":"m","u":"https://s-91.test/s/deeznuts.txt","m":"application/vnd.apple.mpegurl"}""")!!
+        assertEquals("https://s-91.test/s/deeznuts.txt", m.url)
+        assertEquals("application/vnd.apple.mpegurl", m.mime)
+        assertFalse(m.blob)
+        assertTrue(StreamSniff.parse("""{"t":"b"}""")!!.blob)
+        assertNull(StreamSniff.parse("""{"t":"m","u":"https://a.test/x.js","m":"text/javascript"}"""))
+        assertNull(StreamSniff.parse("""{"t":"m","u":"javascript:1","m":"application/vnd.apple.mpegurl"}"""))
+        assertNull(StreamSniff.parse("""{"t":"m","m":"application/vnd.apple.mpegurl"}"""))
+        assertNull(StreamSniff.parse("""{"t":"x"}"""))
+        assertNull(StreamSniff.parse("not json"))
+        assertNull(StreamSniff.parse("x".repeat(StreamSniff.MAX_MESSAGE_CHARS + 1)))
+    }
+
+    @Test fun sniffRefererIsWhatTheRequestSentOrTheFrameOrigin() {
+        val page = "https://animex.test/watch/1"
+        assertEquals("https://megacloud.test/", StreamSniff.refererFor(SeenHeaders("https://megacloud.test/", "UA"), "https://megacloud.test", page))
+        // The request went out with no Referer (a no-referrer page): none is made up.
+        assertNull(StreamSniff.refererFor(SeenHeaders(null, "UA"), "https://megacloud.test", page))
+        // Not seen: only the frame's origin, never its full address.
+        assertEquals("https://megacloud.test/", StreamSniff.refererFor(null, "https://MegaCloud.test/", page))
+        assertEquals(page, StreamSniff.refererFor(null, "null", page))
+        assertEquals(page, StreamSniff.refererFor(null, null, page))
+    }
+
+    @Test fun aPlaylistResponsePromotesAnEarlierFileEntry() {
+        val url = "https://cdn.test/s/deeznuts.txt"
+        val t = FoundTracker()
+        val asLink = PageScan.toItem(ScanEntry(url, "link", 0, 0), "https://site.test/w", "W")!!
+        assertEquals("document", asLink.kind)
+        assertTrue(t.add(asLink))
+        t.drain()
+        val sniffed = FoundClassifier.item(
+            url, FoundClassifier.classifyByMime(url, "application/vnd.apple.mpegurl")!!, "stream-sniff", "https://site.test/w", "W",
+            mime = "application/vnd.apple.mpegurl",
+        )!!
+        assertTrue(t.add(sniffed))
+        val out = t.drain().single()
+        assertEquals("video", out.kind)
+        assertEquals("hls", out.stream)
+        assertEquals("m3u8", out.ext)
+        assertEquals("stream-sniff", out.source)
+        assertFalse("a stream is never turned back into a file", t.add(asLink))
+    }
+
+    @Test fun sniffedItemKeepsItsRealHeadersAndDedupesWithTheNetworkHit() {
+        val url = "https://cdn.test/live/master.m3u8?t=1"
+        val fromNet = FoundClassifier.item(url, net(url)!!, "network", "https://site.test/w", "W", referer = "https://p.test/")!!
+        val fromSniff = FoundClassifier.item(
+            url, FoundClassifier.classifyByMime(url, "application/vnd.apple.mpegurl")!!, "stream-sniff", "https://site.test/w", "W",
+            mime = "application/vnd.apple.mpegurl", referer = "https://p.test/",
+        )!!
+        assertEquals(fromNet.id, fromSniff.id)
+        val t = FoundTracker()
+        assertTrue(t.add(fromNet))
+        assertFalse("the same playlist found both ways is one item", t.add(fromSniff))
+        assertEquals(1, t.size())
+    }
+
+    @Test fun logsNeverCarryTheToken() {
+        assertEquals("https://s-94.test/i/x/master.txt", FoundClassifier.forLog("https://s-94.test/i/x/master.txt?token=secret#a"))
+        assertEquals("", FoundClassifier.forLog(null))
+    }
 }
