@@ -110,6 +110,13 @@ class QuickVideoFlow(
     /** Download or More options was tapped: the card is on its way out and ignores any answer. */
     private var leaving = false
     private var addFailed = false
+    /**
+     * A muted line the share adds when Download right away is on but the card opened anyway because notifications are
+     * off: a failure after the bar would have nowhere to show.
+     */
+    var shareNote: String? = null
+    /** Download right away is on and Video quality is Ask each time: a line under the chips says how to skip the card. */
+    var askHint = false
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
@@ -135,6 +142,24 @@ class QuickVideoFlow(
         }
         VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
         startRead(fresh = false)
+    }
+
+    /** The share couldn't write its job: the card it opened instead says so, and Download tries again. */
+    fun writeFailed() {
+        addFailed = true
+        host.render()
+    }
+
+    /** The lines the share path adds to a reading or read card. */
+    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (askHint && asks) QuickShareText.ASK_HINT else null)
+
+    /** Change, beside the Ask each time hint: Settings › Video sites with Video quality in view. */
+    private fun changeButton(): List<VButton> = if (askHint && asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
+
+    fun changeSettings() {
+        if (leaving) return
+        leaving = true
+        host.launch("maglev://settings/video-sites?focus=video-sites-quality", null)
     }
 
     /** Kills the card's read and forgets it: `YouClose`, a second share, Try again and the hard limit all go through here. */
@@ -597,7 +622,7 @@ class QuickVideoFlow(
                 VideoCardState(
                     site, if (list) Icon.QUEUE else Icon.VIDEO, null, title, if (slow) null else status, !slow,
                     if (slow) Notice(Icon.CLOCK, QuickShareText.SLOW_TITLE, QuickShareText.SLOW_BODY, null, error = true) else null,
-                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), emptyList(), emptyList(),
+                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
                     if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
                     // Download and More options stay on, also after 60 s: the read keeps going.
                     if (list) listOf(close) else listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving), downloadButton()),
@@ -605,7 +630,7 @@ class QuickVideoFlow(
                         VButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN, primary = false),
                         VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER, primary = false),
                     // A guess on an unlisted page can be called off: Close stops the read with the card.
-                    ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else emptyList(),
+                    ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else changeButton(),
                     null,
                     if (list) emptyList() else segment(),
                 )
@@ -626,6 +651,7 @@ class QuickVideoFlow(
                 val want = quality.removeSuffix("p").toIntOrNull()
                 val tallest = info.options.filter { !it.audioOnly }.maxOfOrNull { it.height ?: 0 } ?: 0
                 if (!audio && !ask && want != null && pick?.height != null && pick.height < want && pick.height == tallest) lines += QuickShareText.TALLEST
+                lines += shareLines()
                 val low = if (ask) null else if (audio) v.lowAudio else v.lowVideo
                 val row = if (low != null) {
                     listOf(
@@ -647,7 +673,7 @@ class QuickVideoFlow(
                     if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, row,
-                    if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else emptyList(),
+                    if (low != null) listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = false, enabled = !leaving)) else changeButton(),
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST, primary = false) else null,
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),

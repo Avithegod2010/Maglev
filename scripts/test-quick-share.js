@@ -226,6 +226,32 @@ async function main() {
   check('#162 the first candidate with a link wins (a shared file no longer hides the URL text)', /ShareClassify\.classifyFirst\(/.test(act));
   check('#162 the No-link card offers Copy details with the hand-off shape, never values',
     /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
+  // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
+  {
+    const gate = /if \(!fromBrowser && !VideoHosts\.isYouTubePlaylist\(link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
+    check('a share starts at once only with the setting on, never from a web page or for a playlist', gate.test(act));
+    const direct = act.slice(act.indexOf('private fun shareDirect('), act.indexOf('private fun showBar('));
+    const askAt = direct.indexOf('quality == "ask"');
+    const notifAt = direct.indexOf('VideoNotices.canPost(app)');
+    const writeAt = direct.indexOf('VideoJobs.createDirect(');
+    check('Ask each time for video and notifications off open the card before any job is written',
+      askAt > 0 && notifAt > askAt && writeAt > notifAt && /!audio && quality == "ask"/.test(direct) && /askHint = true/.test(direct) && /shareNote = QuickShareText\.NEEDS_NOTIFICATIONS/.test(direct));
+    check('the bar shows only after the job is on disk; a failed write opens the card saying so, and a live job of the link gets Already',
+      /is VideoJobs\.Direct\.Added -> showBar\(/.test(direct) && /VideoJobs\.Direct\.Already -> showBar\(QuickShareText\.BAR_ALREADY, site, null\)/.test(direct) &&
+        /VideoJobs\.Direct\.Failed -> \{\s*startVideo\(url[^)]*\)\s*video\?\.writeFailed\(\)/.test(direct) && /BAR_STARTS_LATER/.test(direct));
+    const show = act.slice(act.indexOf('private fun showBar('), act.indexOf('/** The title the sending app put'));
+    check('the bar window wraps the bar, lets outside taps through and closes on them; Undo cancels the job, then says Cancelled',
+      /setLayout\(ViewGroup\.LayoutParams\.MATCH_PARENT, ViewGroup\.LayoutParams\.WRAP_CONTENT\)/.test(show) && /FLAG_NOT_TOUCH_MODAL or WindowManager\.LayoutParams\.FLAG_WATCH_OUTSIDE_TOUCH/.test(show) &&
+        /MotionEvent\.ACTION_OUTSIDE\) \{\s*finish\(\)/.test(act) && /VideoJobs\.cancel\(app, id\)/.test(show) && /BAR_CANCELLED/.test(show) && /launchApp\("maglev:\/\/from\/notification"\)/.test(show));
+    const barKt = read(ENGINE_KT + 'share/QuickShareBar.kt');
+    check('the bar: a Pixelarticons tile, 44 dp buttons, no progress, announced, stays at most as long as Undo can take back an add',
+      /IconView\(context, Icon\.VIDEO/.test(barKt) && /minHeight = dp\(44\)/.test(barKt) && /minWidth = dp\(44\)/.test(barKt) && !/ProgressBar|animate\(\)/.test(barKt) &&
+        /getRecommendedTimeoutMillis\(/.test(barKt) && /RECENT_ADD_MS - /.test(barKt) && /ACCESSIBILITY_LIVE_REGION_POLITE/.test(barKt));
+    const notices = read(ENGINE_KT + 'videosites/VideoNotices.kt');
+    check('the notifications check covers the app switch and a blocked Problems channel', /fun canPost\(/.test(notices) && /areNotificationsEnabled\(\)/.test(notices) && /IMPORTANCE_NONE/.test(notices));
+    const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
+    check('the card shows the Ask each time hint with Change only when the share opened it', /askHint && asks/.test(flow) && /CardAction\.CHANGE_SETTINGS, QuickShareText\.CHANGE/.test(flow) && /settings\/video-sites\?focus=video-sites-quality/.test(flow));
+  }
   // Issue #309: Soul Browser sends no action, the link as data and a mime type. 1.1 closed the card on it with nothing shown.
   check('#309 only a maglev:// route closes the card silently',
     /action == null && original\.data\?\.scheme\.equals\("maglev", ignoreCase = true\)\)\s*\{\s*rejectRoute\(\)/.test(act)

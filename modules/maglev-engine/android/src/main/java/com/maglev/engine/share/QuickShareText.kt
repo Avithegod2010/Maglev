@@ -64,6 +64,17 @@ object QuickShareText {
     const val NO_SPACE_TITLE = "Not enough space for this video"
     const val ALREADY_BODY = "It's in Transfers."
     const val SHOW = "Show"
+    // Download right away: the bar, and the lines a card shows when the share opened it anyway. Mirrors
+    // `quickShareCopy.bar` and `quickShareCopy.video` in constants/copy.ts.
+    const val BAR_STARTS_LATER = "It starts when you open the app."
+    const val BAR_ALREADY = "Already adding this video"
+    const val BAR_CANCELLED = "Cancelled"
+    const val UNDO = "Undo"
+    const val ASK_HINT = "You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites."
+    const val CHANGE = "Change"
+    const val NEEDS_NOTIFICATIONS = "Download right away needs notifications. Turn them on in Settings."
+    /** The bar's muted line before anything is read: the site and what will be saved, never a claim about the video. */
+    fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
     const val OPEN_STORAGE = "Open storage settings"
