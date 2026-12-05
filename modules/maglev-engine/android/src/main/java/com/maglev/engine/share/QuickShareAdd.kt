@@ -202,9 +202,9 @@ object QuickShareAdd {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         val serviceStarted = BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val res = if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(cls.source ?: "", emptyMap())
+            EngineHost.addDownload(cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
         } else {
-            EngineHost.addTorrent(localTorrent ?: cls.source ?: "", emptyMap())
+            EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
         }
         val ok = res["ok"] == true
         val code = res["code"] as? String

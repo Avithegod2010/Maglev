@@ -101,6 +101,9 @@ pub struct TorrentMeta {
     /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
     #[serde(default)]
     pub sort_fallback: bool,
+    /// The Stats tag the app gave with the add. Absent for torrents added before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<crate::types::StatsTag>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -307,8 +310,13 @@ mod tests {
         t.bytes_mobile = 10;
         s.insert("abc", TorrentMeta { timing: t.clone(), ..Default::default() });
         s.insert("old", TorrentMeta { added_at: 1, ..Default::default() });
+        let tag = crate::types::StatsTag { via: Some("share".into()), ..Default::default() };
+        s.update("abc", |m| m.stats = Some(tag.clone()));
         s.save().unwrap();
         let s2 = MetaStore::load(&dir);
+        // The Stats tag is kept with the torrent; a record from before it has none.
+        assert_eq!(s2.get("abc").unwrap().stats, Some(tag));
+        assert_eq!(s2.get("old").unwrap().stats, None);
         assert_eq!(s2.get("abc").unwrap().timing, t);
         assert_eq!(s2.get("old").unwrap().timing, Timing::default());
         let _ = std::fs::remove_dir_all(&dir);
