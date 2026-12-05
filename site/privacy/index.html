@@ -48,7 +48,7 @@
       "about": {
         "@id": "https://harshdayal.dev/maglev#app"
       },
-      "dateModified": "2026-12-02",
+      "dateModified": "2026-12-05",
       "author": {
         "@id": "https://harshdayal.dev/#person"
       },
@@ -102,7 +102,7 @@
     <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/maglev">Maglev</a></li><li aria-current="page">Privacy policy</li></ol></nav>
     <h1 id="page-title">Privacy policy</h1>
     <p class="lede">Maglev has no account, no ads, no analytics and no server of its own. This page lists every time the app talks to the internet, and what it sends.</p>
-    <p class="meta">Updated 2 December 2026</p>
+    <p class="meta">Updated 5 December 2026</p>
   </div>
 </section>
 <section class="prose-sec" aria-label="Privacy policy">
@@ -118,11 +118,13 @@
     <p>Debrid services are off until you turn one on in Settings → Debrid services. Then a torrent you send to your TorBox, AllDebrid, Real-Debrid or Offcloud account goes to that service, which downloads it and sees the torrent and your account. Maglev then saves the files from the service, so the peers see the service's address, not yours.</p>
     <h2 class="h2">Search, feeds, links and the browser</h2>
     <p>A search sends your search words to the sources you have turned on in Settings → Search sources. Feeds fetch the addresses you added. A link downloads from its own server, and the browser loads pages like any other browser. Each of those sites sees your IP address and follows its own privacy policy.</p>
-    <p>Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Two of them, Subtis and Napisy24, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.</p>
+    <p>Find subtitles sends the video's file name to the subtitle sources you have turned on in Settings → Finding things → Subtitle sources. Three of them, Subtis, Napisy24 and OpenSubtitles, also get a fingerprint of the file: its size and a hash of its first and last 64 KB. Nothing is sent until you tap Find subtitles or enable Get subtitles for new videos. Each source sees your IP address and follows its own privacy policy.</p>
     <p>A video link (YouTube, X, Instagram, TikTok and many more sites) is read on the phone by yt-dlp, which asks that site for the video the way a browser would. The site sees your IP address and follows its own privacy policy. To keep that working, Maglev checks GitHub once a day for a newer yt-dlp and downloads it on Wi-Fi unless you allow mobile data (Settings → Video sites, where you can turn it off). GitHub sees your IP address.</p>
-    <p>Ad blocking downloads a public blocklist from GitHub (raw.githubusercontent.com). GitHub sees an ordinary download request. If that download fails, Maglev tries once more through jsDelivr (cdn.jsdelivr.net), a public CDN that serves the same GitHub file. jsDelivr sees the same kind of request.</p>
+    <p>Ad blocking downloads filter lists to your phone from the sites of the people who maintain them (easylist.to, ublockorigin.github.io, filters.adtidy.org, malware-filter.gitlab.io, GitHub and a few others), and the list of uBlock Origin's lists once a day from cdn.jsdelivr.net, a public CDN. Each of those sites sees an ordinary download request. Blocking itself happens on the phone, and the lists for your language or country are picked on the phone, with nothing sent. The browser also sends the Global Privacy Control signal on page loads and removes tracking parameters from links and addresses.</p>
+    <p>OpenSubtitles.com is used only if you add your own API key in Settings → Subtitles. Searching then sends it the file name and a 64 KB fingerprint of a finished video (a name you type never sends a fingerprint), with your key. If you sign in, it also gets your username, and your password is exchanged once for a 24-hour token and never saved. The key and token stay in Android's secure storage.</p>
+    <p>If you add your own search engine in Settings → Browser → General, the search words you type in the address bar go to that engine, which follows its own privacy policy.</p>
     <h2 class="h2">Lists that update themselves</h2>
-    <p>Once a day, and when you tap Check now in Settings → Updates, Maglev fetches harshdayal.dev/maglev/lists/sources.json and the ad block list addresses (raw.githubusercontent.com by default). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.</p>
+    <p>Once a day, and when you tap Check now in Settings → Updates, Maglev fetches harshdayal.dev/maglev/lists/sources.json, the filter lists you have on (from their authors' sites) and the list of uBlock Origin's lists (cdn.jsdelivr.net). The first holds search and subtitle source addresses, any source Maglev turned off, and the default trackers. Maglev checks its signature before it uses it.</p>
     <p>These requests carry no cookies and no identifiers. The sites see your IP address, like any download. Turning off Update lists automatically in Settings → Updates stops the daily requests.</p>
     <h2 class="h2">The assistant</h2>
     <p>The assistant is off until you set it up. If you turn it on, your messages go to the AI provider you pick: OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or an address you enter. So do the results of actions it runs for you, such as search results or the names and sizes of your transfers.</p>
@@ -151,7 +153,7 @@
       <li><a href="/maglev/brand">Brand</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 licence</a></li>
     </ul>
-    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.4, page updated 4 December 2026.</p>
+    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.4, page updated 5 December 2026.</p>
   </div>
 </footer>
 </body>
