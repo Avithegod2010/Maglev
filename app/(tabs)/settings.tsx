@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Linking, NativeScrollEvent, NativeSyntheticEvent, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { maglevEngine } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
@@ -26,6 +26,9 @@ import { tipsCopy } from '../../constants/tipsCopy';
 import { debridSettingsCopy } from '../../constants/debridSettingsCopy';
 import { hubValue, useDebridAccounts } from '../../utils/debridAccounts';
 import { debridOn } from '../../utils/debridAdd';
+import { SettingsFocusProvider } from '../../components/settings/settingsFocus';
+import { SETTINGS_INDEX } from '../../utils/settingsIndex';
+import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
 const ACCENT_LABEL = {
@@ -176,6 +179,26 @@ export default function SettingsIndex() {
   const [linkPrefs] = useLinkDownloadPrefs();
   const [subtitles] = useSubtitleSettings();
   const [query, setQuery] = useState('');
+  const [stopOpen, setStopOpen] = useState(false);
+  const router = useRouter();
+  // A search result that points at a row on this tab (Stop Maglev) arrives as a focus param.
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  const focusTarget = useMemo(() => {
+    const entry = focus ? SETTINGS_INDEX.find((e) => e.id === focus) : null;
+    return entry ? { title: entry.title, section: entry.section } : null;
+  }, [focus]);
+  const contentRef = useRef<React.ComponentRef<typeof View>>(null);
+  const clearFocus = useCallback(() => {
+    try {
+      router.setParams({ focus: undefined } as never);
+    } catch {
+      // The navigator is not mounted yet; the param only stops a second scroll on return.
+    }
+  }, [router]);
+  // The result sits under the search box, and the rows are not shown while a query is typed, so leave search first.
+  useEffect(() => {
+    if (focus) setQuery('');
+  }, [focus]);
   // Coming back from a result: empty field, no keyboard, so one Back press leaves as expected.
   useFocusEffect(
     useCallback(() => {
@@ -266,6 +289,7 @@ export default function SettingsIndex() {
     },
     [refresh],
   );
+  const scrollToY = useCallback((y: number, animated: boolean) => scrollRef.current?.scrollTo({ y, animated }), []);
   const scrollDown = useCallback(() => {
     const m = metrics.current;
     dismissHint();
@@ -277,7 +301,6 @@ export default function SettingsIndex() {
       <ScrollView
         ref={scrollRef}
         style={styles.body}
-        contentContainerStyle={styles.content}
         onScroll={onScroll}
         scrollEventThrottle={32}
         keyboardShouldPersistTaps="handled"
@@ -290,6 +313,8 @@ export default function SettingsIndex() {
           refresh();
         }}
       >
+        <View ref={contentRef} collapsable={false} style={styles.content}>
+        <SettingsFocusProvider target={focusTarget} contentRef={contentRef} scrollTo={scrollToY} onDone={clearFocus}>
         <SettingsSearchField query={query} onChangeQuery={setQuery} />
         {searching ? (
           <SettingsSearchResults query={query} />
@@ -342,9 +367,17 @@ export default function SettingsIndex() {
                 ))}
               </Card>
             </View>
+            <View style={styles.section}>
+              <Card>
+                <StopMaglevRow onPress={() => setStopOpen(true)} />
+              </Card>
+            </View>
           </>
         )}
+        </SettingsFocusProvider>
+        </View>
       </ScrollView>
+      <StopMaglevDialog visible={stopOpen} onClose={() => setStopOpen(false)} />
       <BottomFade hidden={atEnd} />
       {!hintSeen && !atEnd ? <MoreBelowPill onPress={scrollDown} /> : null}
     </Screen>

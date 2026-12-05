@@ -102,6 +102,57 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShutdown(
     reply(&mut env, &out)
 }
 
+/// Boost: the mobile network handle Kotlin holds (0 for none). Turning it off cancels every mobile connection,
+/// those still connecting too, before this returns. Process-wide; needs no engine.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetBoostNetwork(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jni::sys::jlong,
+) -> jstring {
+    let out = guarded(|| {
+        crate::boost::set_network(handle as u64);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+/// Boost's setting and mobile data limit: `{"enabled", "limit_bytes", "period": "day"|"month", "month_start_day"}`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetBoostLimit(
+    mut env: JNIEnv,
+    _class: JClass,
+    json: JString,
+) -> jstring {
+    let out = guarded(|| {
+        let Some(raw) = read_str(&mut env, &json) else { return bad_argument() };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return bad_argument() };
+        let limit = v["limit_bytes"].as_u64().unwrap_or(1_000_000_000);
+        let period = if v["period"] == "month" { crate::boost::Period::Month } else { crate::boost::Period::Day };
+        let start = v["month_start_day"].as_u64().unwrap_or(1) as u32;
+        crate::boost::set_enabled(v["enabled"].as_bool().unwrap_or(false));
+        crate::boost::set_limit(limit, period, start);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResetBoostCount(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| {
+        crate::boost::reset_count();
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+/// What Kotlin's Boost controller polls: handle, whether a download wants Boost, the limit, the count, the speed.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeBoostStatus(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| crate::error::ok_envelope(&crate::boost::status_json()));
+    reply(&mut env, &out)
+}
+
 /// Kotlin hands a saved debrid key to Rust at every start (and an empty string to forget it). The registry is
 /// process-wide, so this works before the engine is started and survives an engine restart. The key is read, stored in
 /// memory and never echoed back or logged.
@@ -783,6 +834,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownload(
         Some(id) => guarded(|| {
             with_engine(|e| result_envelope(e.remove_download(&id, delete_files != 0)))
         }),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.cancel_download(&id)))),
         None => bad_argument(),
     };
     reply(&mut env, &out)

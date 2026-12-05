@@ -5,6 +5,7 @@ import {
   SpeedPreset,
   ThemeMode,
   maglevEngine,
+  setOpenLinks,
   settingsStore,
 } from 'maglev-engine';
 import { kvGet, kvSet } from '../utils/prefs/kv';
@@ -58,7 +59,23 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         audioQuality: p.audioQuality,
         audioFormat: p.audioFormat,
         mp3Bitrate: p.mp3Bitrate,
+        shareAction: p.shareAction,
       });
+    };
+    push();
+    return subscribeBrowserPrefs(push);
+  }, []);
+
+  useEffect(() => {
+    // "Open links from other apps" is a manifest alias that Android keeps, so it must be put in line with the pref at start
+    // and whenever the pref changes, whoever changed it: the switch, or a backup restored in this session (or after a
+    // reinstall, which brings the alias back on). The native side skips a call that would change nothing.
+    let sent: boolean | null = null;
+    const push = () => {
+      const on = getBrowserPrefs().openLinksFromApps;
+      if (on === sent) return;
+      sent = on;
+      if (!setOpenLinks(on)) sent = null; // try again on the next change
     };
     push();
     return subscribeBrowserPrefs(push);

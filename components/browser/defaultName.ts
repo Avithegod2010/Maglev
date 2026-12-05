@@ -20,7 +20,29 @@ const MIME_EXTS: Record<string, string> = {
   'video/mp4': '.mp4', 'video/webm': '.webm', 'video/x-matroska': '.mkv', 'audio/mpeg': '.mp3',
   'audio/mp4': '.m4a', 'audio/ogg': '.ogg', 'image/jpeg': '.jpg', 'image/png': '.png',
   'image/webp': '.webp', 'image/gif': '.gif', 'text/plain': '.txt', 'text/csv': '.csv',
+  'video/mp2t': '.ts', 'video/quicktime': '.mov', 'video/x-flv': '.flv', 'video/3gpp': '.3gp',
+  'audio/x-m4a': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/wave': '.wav',
+  'audio/flac': '.flac', 'audio/x-flac': '.flac', 'audio/opus': '.opus', 'image/avif': '.avif',
 };
+
+/** The extension (with its dot) for a `Content-Type`, or '' when it is unknown or generic. */
+function mimeExt(mime?: string | null): string {
+  return MIME_EXTS[(mime ?? '').split(';')[0].trim().toLowerCase()] ?? '';
+}
+
+/**
+ * Whether a download is a video playlist rather than a file: by the type the server sent, or by `.m3u8` / `.mpd` at the
+ * end of the link's path. A playlist is saved through the stream sheet, since saved as a file it is only text.
+ */
+export function playlistKind(mime?: string | null, url?: string | null): 'hls' | 'dash' | null {
+  const m = (mime ?? '').split(';')[0].trim().toLowerCase();
+  if (m === 'application/dash+xml') return 'dash';
+  if (m === 'application/vnd.apple.mpegurl' || m === 'application/x-mpegurl' || m === 'audio/mpegurl' || m === 'audio/x-mpegurl') return 'hls';
+  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
+  if (path.endsWith('.m3u8')) return 'hls';
+  if (path.endsWith('.mpd')) return 'dash';
+  return null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -119,6 +141,16 @@ export function preferredStreamName(args: {
 }
 
 /**
+ * The tray name for a found stream. A playlist's own name (`master.m3u8`) is kept. One found by its type has an
+ * address that names nothing (`deeznuts.txt`, `v1.<token>`), so it is named after the page it plays on, or the
+ * page's site when the title is unusable.
+ */
+export function foundStreamItemName(item: { stream?: string | null; name: string; pageTitle?: string | null; pageUrl?: string | null }): string {
+  if (!item.stream || /\.(?:m3u8|mpd)$/i.test(item.name)) return item.name;
+  return usablePageTitle(item.pageTitle, item.pageUrl) || hostOf(item.pageUrl) || item.name;
+}
+
+/**
  * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
  * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
  * file's extension, or one from `mime` when the name has none. Script extensions (`.php`) and numeric ones (`.5`)
@@ -132,13 +164,22 @@ export function preferredFoundFileName(args: {
   mime?: string | null;
 }): string {
   const rawName = (args.probeName || args.itemName || '').trim();
-  if (rawName && !isPlaceholderFileName(rawName)) return rawName;
+  if (rawName && !isPlaceholderFileName(rawName)) {
+    if (splitExtension(rawName).ext) return rawName;
+    // A bare name (a signed link has none of its own): the page's own name for it, else the type's extension.
+    const item = (args.itemName ?? '').trim();
+    if (item && item !== rawName && splitExtension(item).ext && !isPlaceholderFileName(item)) return item;
+    // Servers send text/plain for files they don't know; a bare name keeps no extension then, so the engine reads the
+    // finished file's first bytes for the real type instead.
+    if (/^\s*text\//i.test(args.mime ?? '')) return rawName;
+    return `${rawName}${mimeExt(args.mime)}`;
+  }
   let title = usablePageTitle(args.pageTitle, args.pageUrl);
   if (!title) return rawName;
   let ext = splitExtension(rawName).ext;
   if (/^\.\d+$/.test(ext)) ext = '';
   if (SCRIPT_EXTS.has(ext.slice(1).toLowerCase())) ext = '';
-  if (!ext) ext = MIME_EXTS[(args.mime ?? '').split(';')[0].trim().toLowerCase()] ?? '';
+  if (!ext) ext = mimeExt(args.mime);
   if (ext && title.toLowerCase().endsWith(ext.toLowerCase())) title = title.slice(0, -ext.length).trim();
   return title ? `${title}${ext}` : rawName;
 }

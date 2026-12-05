@@ -5,6 +5,7 @@
 process.removeAllListeners('warning');
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -100,8 +101,13 @@ const row = (o = {}) => ({
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
   check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  const ra = kt.slice(kt.indexOf('fun resumeAll()'), kt.indexOf('fun resumeAll()') + 1200);
+  const ra = kt.slice(kt.indexOf('fun resumeAll('), kt.indexOf('fun resumeAll(') + 4000);
   check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /!heldByFiles/.test(ra));
+  // Resume all on the notification starts only what Pause all stopped: a download paused by hand stays paused.
+  const pa = kt.slice(kt.indexOf('fun pauseAll()'), kt.indexOf('fun pauseAll()') + 2400);
+  const rn = kt.slice(kt.indexOf('fun resumeAllFromNotification()'), kt.indexOf('fun resumeAllFromNotification()') + 500);
+  check('Pause all saves what it stopped; the notification\'s Resume all starts only that', /savePausedByAll\(pausedByAll\(\) \+ stopped\)/.test(pa) && /resumeAll\(onlyPausedByAll = true\)/.test(rn) && /!in only\)+ continue/.test(ra) && /savePausedByAll\(emptySet\(\)\)/.test(ra));
+  check('a resume by hand takes the download out of Pause all\'s set, but only when the resume worked', /fun resumeTorrent\(id: String\)[\s\S]{0,200}if \(isOk\(it\)\) forgetPausedByAll/.test(kt) && /fun resumeDownload\(id: String\)[\s\S]{0,260}if \(isOk\(it\)\) forgetPausedByAll/.test(kt) && /fun resumeExempt\(key: String[\s\S]{0,200}if \(isOk\(res\)\) \{\s*forgetPausedByAll\(key\)/.test(kt));
   // Files deleted while Maglev stays on screen (split screen, a file manager on top) show up within a minute.
   const fg = kt.slice(kt.indexOf('fun onForeground()'), kt.indexOf('fun onForeground()') + 900);
   const bg = kt.slice(kt.indexOf('fun onBackground()'), kt.indexOf('fun onBackground()') + 200);
@@ -113,11 +119,11 @@ const row = (o = {}) => ({
   check('the on-screen scans run on the IO pool, not the control thread', /foregroundScanJob = ioScope\.launch/.test(loop) && /ioScope\.launch \{ scanFileHealth\(\) \}/.test(kt));
   const heldRule = kt.slice(kt.indexOf('private fun heldByRule('), kt.indexOf('private fun heldByRule(') + 400);
   check('Pause all leaves a torrent held for a folder choice alone', /files_foreign/.test(heldRule));
-  check('Rust pause keeps a held torrent\'s files_foreign tag', /let held = m\.health\.as_deref\(\) == Some\(HEALTH_FILES_FOREIGN\) && m\.pending\.is_some\(\);\s*if !held \{\s*m\.paused_by = Some\(PAUSED_BY_USER/.test(read('native/maglev-core/src/engine.rs')));
+  check('Rust pause keeps a held torrent\'s files_foreign tag', /let held = m\.health\.as_deref\(\) == Some\(HEALTH_FILES_FOREIGN\) && m\.pending\.is_some\(\);\s*if !held \{\s*m\.paused_by = Some\(PAUSED_BY_USER/.test(readRustModule('native/maglev-core/src/engine.rs')));
 
   console.log('[Rust source]');
   const fh = read('native/maglev-core/src/file_health.rs');
-  const eng = read('native/maglev-core/src/engine.rs');
+  const eng = readRustModule('native/maglev-core/src/engine.rs');
   check('classify_file compares size only', /Some\(s\) if finished && s\.size != now\.size => FileState::Changed/.test(fh));
   check('judge_files refreshes the snapshot mtimes', /refresh_mtimes\(&probes, stats\.finished, snap\)/.test(eng));
   check('recheck_async settles before the planner: waits for the check, snapshots, clears', /settle_after_check\(id, hash\)/.test(eng) && /wait_until_initialized/.test(eng) && /settle_recheck\(m, finished\)/.test(eng));

@@ -6,7 +6,12 @@ import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSetti
 import type { StatsSection } from '../stats/store.ts';
 
 export const BACKUP_FORMAT = 'maglev-backup';
-export const BACKUP_VERSION = 1;
+/**
+ * 2 adds video-site downloads (page link plus choices), the debrid services that were connected, and the update,
+ * ad list, link download, stats, clipboard, Transfers, OpenSubtitles and Watch prefs. A version 1 file still restores:
+ * every new field is optional.
+ */
+export const BACKUP_VERSION = 2;
 export const BACKUP_EXTENSION = '.maglev-backup.json';
 
 /** The kv keys a backup carries, and which restore part each belongs to. */
@@ -20,6 +25,17 @@ export const PREF_KEYS = {
   // Bookmarks are the user's own choices, so they travel. Browsing history is never in a backup.
   bookmarks: 'maglev.browser.bookmarks.v1',
   assistant: 'maglev.assistant.prefs.v1',
+  // Only the choices inside these travel (export.ts picks them); progress, caches and update files stay on the phone.
+  update: 'maglev.update.prefs.v1',
+  lists: 'maglev.lists.prefs.v1',
+  linkDownloads: 'maglev.linkDownloads.prefs.v1',
+  statsPrefs: 'maglev.stats.prefs.v1',
+  openSubtitles: 'opensubtitles.prefs',
+  clipboard: 'maglev.clipboard.catch.v1',
+  transfersSort: 'maglev.transfers.sort',
+  transfersNameLines: 'maglev.transfers.nameLines.v1',
+  // The Watch for a title list. The check record is left out so a restored watch checks afresh without re-alerting.
+  watch: 'maglev.watch.v1',
 } as const;
 export type PrefKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
 export const PREF_KEY_LIST: readonly PrefKey[] = Object.values(PREF_KEYS);
@@ -31,9 +47,21 @@ export const BACKUP_PARTS: readonly BackupPart[] = ['settings', 'search', 'feeds
 
 /** Which prefs belong to which part. `settings` also covers tab prefs, browser prefs and bookmarks. */
 export const PART_PREFS: Record<Exclude<BackupPart, 'torrents' | 'downloads'>, readonly PrefKey[]> = {
-  settings: [PREF_KEYS.tabs, PREF_KEYS.browser, PREF_KEYS.bookmarks],
+  settings: [
+    PREF_KEYS.tabs,
+    PREF_KEYS.browser,
+    PREF_KEYS.bookmarks,
+    PREF_KEYS.update,
+    PREF_KEYS.lists,
+    PREF_KEYS.linkDownloads,
+    PREF_KEYS.statsPrefs,
+    PREF_KEYS.openSubtitles,
+    PREF_KEYS.clipboard,
+    PREF_KEYS.transfersSort,
+    PREF_KEYS.transfersNameLines,
+  ],
   search: [PREF_KEYS.search],
-  feeds: [PREF_KEYS.feeds, PREF_KEYS.feedAutomation],
+  feeds: [PREF_KEYS.feeds, PREF_KEYS.feedAutomation, PREF_KEYS.watch],
   schedule: [PREF_KEYS.schedule],
   assistant: [PREF_KEYS.assistant],
 };
@@ -52,8 +80,20 @@ export interface BackupTorrent {
   addedAt: number;
 }
 
+/** What a video-site download needs to be read again. The signed file address is useless after a day, so the page link is kept. */
+export interface BackupVideo {
+  /** The video-site page the download was read from, or null for an older item that never kept it. */
+  page: string | null;
+  /** `audio` when the download saves the sound only. */
+  kind: 'video' | 'audio';
+  /** Audio only: the format the user picked, and the MP3 bitrate (0 or absent is variable). */
+  audio?: { format: 'm4a' | 'mp3' | 'opus'; mp3Bitrate?: number };
+}
+
 export interface BackupDownload {
   url: string;
+  /** Set for a download that came from a video site or a saved stream. Absent for a plain file link. */
+  video?: BackupVideo;
   name: string;
   folder: string | null;
   paused: boolean;
@@ -70,6 +110,8 @@ export interface Backup {
   prefs: Partial<Record<PrefKey, unknown>>;
   torrents: BackupTorrent[];
   downloads: BackupDownload[];
+  /** Debrid services that were connected, by id. Names only: a key never travels, so restore asks to sign in again. */
+  debridServices?: string[];
   /** Local stats. Present only when the user ticked it at backup time. */
   stats?: StatsSection;
   /** Runtime parse note when custom type-folder names failed validation and reverted to defaults. Never exported. */
@@ -85,7 +127,7 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 /** A field with a name like this is dropped at any depth. */
 const SECRET_NAME = /(api[-_]?key|apikey|token|secret|passw(or)?d|authorization|cookie|credential|keyref)/i;
 /** Query parameters with a name like this are removed from a URL. */
-const SECRET_PARAM = /^(api[-_]?key|apikey|key|token|access[-_]?token|auth|secret|passw(or)?d|pass|sig|signature|passkey|pid)$/i;
+const SECRET_PARAM = /^(auth|sig|pid|pass|key)$|(key|token|secret|passw(or)?d|passkey|torrent[-_]?pass|signature)$/i;
 
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name);
@@ -124,7 +166,10 @@ function decodeSafe(s: string): string {
   }
 }
 
-/** Deep copy without any field named like a secret. Strings that are URLs under a `url` key are scrubbed too. */
+/** A whole string that is one web address: feeds, sources and lists keep theirs under many field names. */
+const LOOKS_LIKE_URL = /^https?:\/\/[^\s/?#]/i;
+
+/** Deep copy without any field named like a secret. Any string that is a web address is scrubbed, whatever its field is called. */
 export function scrubSecrets<T>(value: T, key = ''): T {
   if (Array.isArray(value)) return value.map((v) => scrubSecrets(v, key)) as unknown as T;
   if (isPlainObject(value)) {
@@ -135,7 +180,7 @@ export function scrubSecrets<T>(value: T, key = ''): T {
     }
     return out as T;
   }
-  if (typeof value === 'string' && /^url$/i.test(key)) return scrubUrl(value) as unknown as T;
+  if (typeof value === 'string' && (/^url$/i.test(key) || (LOOKS_LIKE_URL.test(value.trim()) && !/\s/.test(value.trim())))) return scrubUrl(value) as unknown as T;
   return value;
 }
 
@@ -259,3 +304,46 @@ export function previewSentence(p: BackupPreview): string {
   const last = parts.pop() as string;
   return `This backup has ${parts.length ? `${parts.join(', ')} and ${last}` : last}.`;
 }
+
+
+// ---- Storage keys ---------------------------------------------------------------------------
+
+/** The engine settings store: its whole content is the backup's `settings`. */
+export const SETTINGS_STORE_KEY = 'maglev_settings';
+
+/**
+ * Stored keys a backup deliberately leaves out, and why. scripts/test-backup.js fails when a key in the code is in
+ * neither this list nor PREF_KEYS, so a new setting cannot be forgotten.
+ */
+export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
+  'assistant.chat.v1': 'past chats',
+  'maglev.assistant.models.v1': 'cache',
+  'maglev.backup.includeStats.v1': 'the Backup screen own tick',
+  'maglev.backup.lastAt.v1': 'when this phone last saved a backup',
+  'maglev.boost.introSeen.v1': 'one-time sheet flag',
+  'maglev.browser.popupLog.v1': 'log of blocked popups',
+  'maglev.browser.privateHosts.v1': 'private browsing',
+  'maglev.browser.privateSiteChoices.v1': 'private browsing, one session',
+  'maglev.clipboard.dismissed.v1': 'last copied text',
+  'maglev.crashLog.v1': 'crash log',
+  'maglev.defaults.wifiOnly.v1': 'one-time migration flag',
+  'maglev.feeds.lastids.v1': 'feed check state',
+  'maglev.feeds.seen.v1': 'feed check state',
+  'maglev.filters.ubo.v1': 'downloaded list catalog cache',
+  'maglev.search.recents.v1': 'past searches',
+  'maglev.settings.moreHintSeen.v2': 'one-time hint flag',
+  'maglev.star.prefs.v1': 'prompt state',
+  'maglev.stats.baseline.v1': 'counter baseline for this phone',
+  'maglev.stats.origins.v1': 'cache',
+  'maglev.tabs.browserShown.v1': 'one-time migration flag',
+  'maglev.tips.last.v1': 'tip state',
+  'maglev.transfers.cache.v1': 'cache of the Transfers list',
+  'highlights.lastSeenVersion': 'what this phone has shown',
+  'subtitles.targets': 'tied to files on this phone',
+  'subtitles.requests': 'tied to files on this phone',
+  'subtitles.autoBaseline': 'tied to this phone',
+  'subtitles.state': 'tied to files on this phone',
+  'assistant.openrouter.pkce': 'sign-in secret',
+  'opensubtitles.apiKey': 'secret',
+  'opensubtitles.token': 'secret',
+};

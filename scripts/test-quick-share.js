@@ -233,6 +233,40 @@ async function main() {
   check('plugin is idempotent', twice.manifest.application[0].activity.filter((a) => a.$['android:name'] === ACT).length === 1 && flat(twice.manifest.application[0].activity.find((a) => a.$['android:name'] === ACT)).length === qf.length);
   assert.throws(() => run({ manifest: { application: [{ activity: [] }] } }), /MainActivity/);
 
+  // Open with Maglev for web links: one alias that Android counts as a browser (VIEW + BROWSABLE + http and https, no host,
+  // path or type) and that can be switched off on its own. Any extra rule on it would stop Android listing Maglev.
+  const aliases = out.manifest.application[0]['activity-alias'] || [];
+  const alias = aliases.find((a) => a.$['android:name'] === 'com.maglev.OpenWebLink');
+  check('browser alias: declared once, exported, enabled in the manifest, aimed at the card', !!alias && aliases.filter((a) => a.$['android:name'] === 'com.maglev.OpenWebLink').length === 1 && alias.$['android:exported'] === 'true' && alias.$['android:enabled'] === 'true' && alias.$['android:targetActivity'] === ACT);
+  const af = alias ? flat(alias) : [];
+  check('browser alias: exactly one filter, VIEW with DEFAULT and BROWSABLE', af.length === 1 && af[0].actions.join() === 'VIEW' && [...af[0].cats].sort().join() === 'BROWSABLE,DEFAULT');
+  check('browser alias: http and https only, no host, path or type', af.length === 1 && af[0].data.length === 2 && af[0].data.every((d) => Object.keys(d).length === 1 && (d['android:scheme'] === 'http' || d['android:scheme'] === 'https')) && af[0].data.some((d) => d['android:scheme'] === 'http') && af[0].data.some((d) => d['android:scheme'] === 'https'));
+  check('browser alias: the card keeps its own filters', flat(quick).length === qf.length && !(alias && quick['intent-filter'].includes(alias['intent-filter'][0])));
+  check('browser alias: replaces only its own, keeps the app icon aliases', (() => {
+    const mf = manifest();
+    mf.manifest.application[0]['activity-alias'] = [{ $: { 'android:name': 'com.maglev.MaglevIcon_lime' } }];
+    const both = run(run(mf)).manifest.application[0]['activity-alias'].map((a) => a.$['android:name']);
+    return both.length === 2 && both.includes('com.maglev.MaglevIcon_lime') && both.includes('com.maglev.OpenWebLink');
+  })());
+  check('browser alias: a plain link tap is a browser link, a typed or host-bound filter would not be', af.length === 1 && matches({ ...af[0], actions: af[0].actions }, { url: 'https://example.com/news/article', type: null, cats: ['BROWSABLE', 'DEFAULT'] }));
+  {
+    const qa = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+    const ol = read(ENGINE_KT + 'share/OpenLinks.kt');
+    const mod = read(ENGINE_KT + 'share/MaglevQuickShareModule.kt');
+    check('alias routing: the alias name is the same in the plugin and Kotlin', plugin.OPEN_WEB_LINK === 'com.maglev.OpenWebLink' && qa.includes('"com.maglev.OpenWebLink"') && ol.includes('"com.maglev.OpenWebLink"'));
+    check('alias routing: an alias link counts as from a browser (never trusted, never added unasked)', /val fromBrowser = viaAlias \|\|/.test(qa));
+    check('alias routing: an alias link is judged by its path, not by text in it', /ShareClassify\.classifyWebLink\(aliasLink/.test(qa) && /fun classifyWebLink/.test(read(ENGINE_KT + 'share/ShareClassify.kt')));
+    check('alias routing: a page goes straight to the browser, with no card and no request', /aliasLink != null && cls\.kind == ShareKind\.WEB_PAGE\) \{\s*launchApp\("maglev:\/\/browser\?url=" \+ Uri\.encode\(aliasLink\)\)/.test(qa));
+    check('alias routing: a video page gets the browser line on its card', /viaAlias = aliasLink != null/.test(qa) && /openInBrowserLine\) listOf\(VButton\(CardAction\.OPEN_BROWSER/.test(read(ENGINE_KT + 'share/QuickVideoFlow.kt')));
+    check('switch: Kotlin turns the alias off with DONT_KILL_APP and skips an unchanged state', /COMPONENT_ENABLED_STATE_DISABLED/.test(ol) && /DONT_KILL_APP/.test(ol) && /if \(state != want\)/.test(ol) && !/SYNCHRONOUS/.test(ol));
+    check('switch: the module exposes setOpenLinks and openLinksState', /Function\("setOpenLinks"\)/.test(mod) && /Function\("openLinksState"\)/.test(mod));
+    const { normalizeBrowserPrefs, defaultBrowserPrefs } = await import('../utils/prefs/browser.ts');
+    check('switch: on by default', defaultBrowserPrefs().openLinksFromApps === true);
+    check('switch: a missing or non-boolean value reads as on, only false is off', normalizeBrowserPrefs({}).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: 'no' }).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: false }).openLinksFromApps === false);
+    const sc = read('context/SettingsContext.tsx');
+    check('switch: the alias follows the pref at start and on every change', /setOpenLinks\(on\)/.test(sc) && /subscribeBrowserPrefs\(push\)/.test(sc));
+  }
+
   console.log('native wiring');
   {
     const qa = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
@@ -258,6 +292,32 @@ async function main() {
   check('#162 the first candidate with a link wins (a shared file no longer hides the URL text)', /ShareClassify\.classifyFirst\(/.test(act));
   check('#162 the No-link card offers Copy details with the hand-off shape, never values',
     /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
+  // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
+  {
+    const gate = /if \(!fromBrowser && !VideoHosts\.isYouTubePlaylist\(link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
+    check('a share starts at once only with the setting on, never from a web page or for a playlist', gate.test(act));
+    const direct = act.slice(act.indexOf('private fun shareDirect('), act.indexOf('private fun showBar('));
+    const askAt = direct.indexOf('quality == "ask"');
+    const notifAt = direct.indexOf('VideoNotices.canPost(app)');
+    const writeAt = direct.indexOf('VideoJobs.createDirect(');
+    check('Ask each time for video and notifications off open the card before any job is written',
+      askAt > 0 && notifAt > askAt && writeAt > notifAt && /!audio && quality == "ask"/.test(direct) && /askHint = true/.test(direct) && /shareNote = QuickShareText\.NEEDS_NOTIFICATIONS/.test(direct));
+    check('the bar shows only after the job is on disk; a failed write opens the card saying so, and a live job of the link gets Already',
+      /is VideoJobs\.Direct\.Added -> showBar\(/.test(direct) && /VideoJobs\.Direct\.Already -> showBar\(QuickShareText\.BAR_ALREADY, site, null\)/.test(direct) &&
+        /VideoJobs\.Direct\.Failed -> \{\s*startVideo\(url[^)]*\)\s*video\?\.writeFailed\(\)/.test(direct) && /BAR_STARTS_LATER/.test(direct));
+    const show = act.slice(act.indexOf('private fun showBar('), act.indexOf('/** The title the sending app put'));
+    check('the bar window wraps the bar, lets outside taps through and closes on them; Undo cancels the job, then says Cancelled',
+      /setLayout\(ViewGroup\.LayoutParams\.MATCH_PARENT, ViewGroup\.LayoutParams\.WRAP_CONTENT\)/.test(show) && /FLAG_NOT_TOUCH_MODAL or WindowManager\.LayoutParams\.FLAG_WATCH_OUTSIDE_TOUCH/.test(show) &&
+        /MotionEvent\.ACTION_OUTSIDE\) \{\s*finish\(\)/.test(act) && /VideoJobs\.cancel\(app, id\)/.test(show) && /BAR_CANCELLED/.test(show) && /launchApp\("maglev:\/\/from\/notification"\)/.test(show));
+    const barKt = read(ENGINE_KT + 'share/QuickShareBar.kt');
+    check('the bar: a Pixelarticons tile, 44 dp buttons, no progress, announced, stays at most as long as Undo can take back an add',
+      /IconView\(context, Icon\.VIDEO/.test(barKt) && /minHeight = dp\(44\)/.test(barKt) && /minWidth = dp\(44\)/.test(barKt) && !/ProgressBar|animate\(\)/.test(barKt) &&
+        /getRecommendedTimeoutMillis\(/.test(barKt) && /RECENT_ADD_MS - /.test(barKt) && /ACCESSIBILITY_LIVE_REGION_POLITE/.test(barKt));
+    const notices = read(ENGINE_KT + 'videosites/VideoNotices.kt');
+    check('the notifications check covers the app switch and a blocked Problems channel', /fun canPost\(/.test(notices) && /areNotificationsEnabled\(\)/.test(notices) && /IMPORTANCE_NONE/.test(notices));
+    const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
+    check('the card shows the Ask each time hint with Change only when the share opened it', /askHint && asks/.test(flow) && /CardAction\.CHANGE_SETTINGS, QuickShareText\.CHANGE/.test(flow) && /settings\/video-sites\?focus=video-sites-quality/.test(flow));
+  }
   // Issue #309: Soul Browser sends no action, the link as data and a mime type. 1.1 closed the card on it with nothing shown.
   check('#309 only a maglev:// route closes the card silently',
     /action == null && original\.data\?\.scheme\.equals\("maglev", ignoreCase = true\)\)\s*\{\s*rejectRoute\(\)/.test(act)
@@ -273,6 +333,17 @@ async function main() {
   check('video card: a read with no picture row switches to audio, one with no audio row to video',
     /if \(!hasVideo\(\)\) audio = true else if \(!hasAudio\(\)\) audio = false/.test(flow));
   check('video card: the Video | Audio switch shows only when both kinds exist', /if \(hasSwitch\(\)\) segment\(\)/.test(flow) && !/if \(hasAudio\(\)\) segment\(\)/.test(flow));
+  // The choices match the post: a video is Video | Audio (never Photo, its cover is not a photo), photos only are Photo
+  // with no switch, photos and videos are All | Video | Audio | Photo opening on All, a sound only is Audio.
+  const kindsFn = /private fun kinds\(\): List<Kind> = listOfNotNull\(([\s\S]*?)\n    \)/.exec(flow);
+  check('video card: the switch lists All, Video, Audio, Photo in that order, each only when the read has it',
+    !!kindsFn && /Kind\.ALL\.takeIf \{ isMixed\(\) \}, Kind\.VIDEO\.takeIf \{ hasVideo\(\) \}, Kind\.AUDIO\.takeIf \{ hasAudio\(\) \}, Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(kindsFn[1]));
+  check('video card: Photo needs photos in the read (a video\'s thumbnail never counts), All needs photos and videos',
+    /private fun hasPhoto\(\): Boolean = video\?\.info\?\.photos\?\.isNotEmpty\(\) == true/.test(flow) && /private fun isMixed\(\): Boolean = video\?\.info\?\.mixed == true && hasVideo\(\)/.test(flow)
+      && /val mixed: Boolean get\(\) = photos\.isNotEmpty\(\) && videoItems\.isNotEmpty\(\)/.test(read(ENGINE_KT + 'videosites/VideoSiteInfo.kt')));
+  check('video card: photos only open on Photo, photos and videos on All, a video or a sound as before',
+    /!hasVideo\(\) && !hasAudio\(\) && hasPhoto\(\) -> setKind\(Kind\.PHOTO\)\s*isMixed\(\) -> setKind\(Kind\.ALL\)/.test(flow));
+  check('video card: Photo and All are never "Ask each time"', /private val asks get\(\) = quality == "ask" && !audio && !photo && !all/.test(flow));
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)

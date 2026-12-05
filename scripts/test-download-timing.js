@@ -2,12 +2,13 @@
 // The TS types carry active_secs, finished_at, session_bytes, bytes_wifi and
 // bytes_mobile for torrents and link downloads, the bridge passes them through, and the dev simulator counts time and
 // bytes only while an item downloads, stamps finished_at once, and resets on FILE_CHANGED. The Rust accounting is
-// covered by `cargo test` (timing.rs, meta.rs, http_dl/driver.rs `timing_tests`); this also checks the wiring by source.
+// covered by `cargo test` (timing.rs, meta.rs, http_dl/driver/timing_tests.rs); this also checks the wiring by source.
 // Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
 
 process.removeAllListeners('warning');
 
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -54,11 +55,11 @@ async function main() {
   console.log('native wiring');
   const types_rs = read('native/maglev-core/src/types.rs');
   for (const k of SNAKE) check(`Rust torrent Snapshot has ${k}`, new RegExp(`pub ${k}: `).test(types_rs));
-  const drv = read('native/maglev-core/src/http_dl/driver.rs');
+  const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   for (const k of SNAKE) check(`Rust download snapshot writes ${k}`, new RegExp(`"${k}": r\\.timing`).test(drv));
   check('Rust: link FILE_CHANGED retry resets the timing', /FileChanged[\s\S]{0,400}timing\.reset\(\)/.test(drv));
   check('Rust: link timing is saved while it runs', /TIMING_SAVE_EVERY/.test(drv));
-  check('Rust: engine tick feeds both torrents and links', /downloads\.account\(elapsed, metered\)/.test(read('native/maglev-core/src/engine.rs')) && /m\.timing\.tick\(elapsed, downloading\)/.test(read('native/maglev-core/src/engine.rs')));
+  check('Rust: engine tick feeds both torrents and links', /downloads\.account\(elapsed, metered\)/.test(readRustModule('native/maglev-core/src/engine.rs')) && /m\.timing\.tick\(elapsed, downloading\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
   check('Rust: torrent timing persists in the meta file', /pub timing: Timing/.test(read('native/maglev-core/src/meta.rs')));
   check('Rust: JNI exports nativeSetNetworkMetered', /Java_com_maglev_engine_NativeCore_nativeSetNetworkMetered/.test(read('native/maglev-core/src/jni.rs')));
   check('Kotlin declares nativeSetNetworkMetered', /external fun nativeSetNetworkMetered\(metered: Boolean\): String/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt')));
@@ -172,6 +173,29 @@ async function main() {
   m.retry(c.id);
   const cd = cget();
   check('FILE_CHANGED retry resets active time, finish and bytes', FIELDS.every((f) => cd[f] === 0), JSON.stringify(cd));
+
+  // Boost on with a download saved: the boosting check must not build snapshots (which ask it again).
+  console.log('simulator boost');
+  e.updateNetworkState({ networkType: 'WIFI' });
+  e.settings.network.boost.enabled = true;
+  const bd = await e.addDownload('https://x.test/files/boost.bin', {});
+  check('boost: download added', bd.ok === true, JSON.stringify(bd));
+  e.stepDownloads(1);
+  e.stepDownloads(1);
+  let listed = null;
+  let status = null;
+  try {
+    listed = (await e.listTorrents()).downloads.find((x) => x.id === bd.id);
+    status = await e.getBoostStatus();
+  } catch (err) {
+    check('boost: snapshots and status build without recursion', false, String(err));
+  }
+  check('boost: a running download gets mobile parts', listed?.state === 'downloading' && listed.segmentsMobile > 0, JSON.stringify(listed));
+  check('boost: status says boosting', status?.state === 'boosting' && status.mobileConnections > 0, JSON.stringify(status));
+  await e.pauseDownload?.(bd.id);
+  listed = (await e.listTorrents()).downloads.find((x) => x.id === bd.id);
+  check('boost: a paused download has no mobile parts', listed.state === 'paused' && listed.segmentsMobile === undefined, JSON.stringify(listed?.state));
+  check('boost: nothing running reads idle', (await e.getBoostStatus()).state === 'idle');
 
   m.clear();
   e.shutdown?.();

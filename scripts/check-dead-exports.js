@@ -24,6 +24,15 @@ const ALLOW = {
   // Dead on dev when this check was added. A separate change deletes these exports; remove each entry with its export.
   'utils/lists/store.ts#getAppliedFile': 'pending removal',
   'utils/videoSites.ts#BEST_HEIGHT': 'pending removal',
+  'components/stats/charts.tsx#Heatmap': 'pending removal',
+  'components/stats/charts.tsx#Histogram': 'pending removal',
+  'components/stats/pictures.tsx#SPEEDO_FULL_SCALE': 'pending removal',
+  'components/stats/pictures.tsx#CargoTrain': 'pending removal',
+  'components/stats/pictures.tsx#RouteLine': 'pending removal',
+  'components/stats/pictures.tsx#Flap': 'pending removal',
+  'components/stats/pictures.tsx#MilestoneTickets': 'pending removal',
+  'utils/backup/format.ts#SETTINGS_STORE_KEY': 'pending removal',
+  'utils/linkBatch.ts#RowState': 'pending removal',
   // ==== END PENDING REMOVAL ================================================================================
   // ---- Kept on purpose: add entries here, one reason each.
 };

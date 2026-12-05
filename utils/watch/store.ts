@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import Storage from 'expo-sqlite/kv-store';
 import { createWatchStore } from './storeCore';
 import { cancelWatchNotification } from './native';
-import { sameWatch, type AddResult, type Watch, type WatchInput } from './logic';
+import { MAX_WATCHES, normalizeWatches, sameWatch, type AddResult, type Watch, type WatchInput } from './logic';
 
 const core = createWatchStore(Storage);
 
@@ -51,6 +51,18 @@ export function updateWatchInStore(id: string, patch: Partial<Watch>): void {
 export function removeWatchFromStore(id: string): void {
   cancelWatchNotification(id);
   commit(core.remove(id));
+}
+
+/** Backup restore: adds the saved watches this phone does not have yet (same id or same search), up to the limit. */
+export function importWatches(raw: unknown): void {
+  const next = [...core.list()];
+  for (const w of normalizeWatches(raw)) {
+    if (next.length >= MAX_WATCHES) break;
+    if (next.some((x) => x.id === w.id || sameWatch(x, w))) continue;
+    next.push(w);
+  }
+  core.save(next);
+  commit(next);
 }
 
 /** What the Assistant's runner needs (ToolRunnerDeps.watch). */

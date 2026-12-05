@@ -1,0 +1,892 @@
+//! The probe and one download's transfer task: request, body loop, stall rule and finish.
+
+use super::*;
+
+impl Downloads {
+    // ---- tasks --------------------------------------------------------------------------------------------------------
+
+    /// Probe task for `Add` and `UserRetry`. Feeds the machine the probe events.
+    pub(super) async fn run_probe(self: Arc<Self>, id: String) {
+        let outcome = self.do_probe(&id).await;
+        match outcome {
+            Ok(()) => {
+                // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
+                // the pause and be lost (`resume` takes the same lock).
+                let _start = self.start_lock.lock();
+                let (start_paused, space_ok) = self
+                    .update(&id, |r, _| (r.start_paused, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
+                    .unwrap_or((false, true));
+                // The slot is checked and taken under one lock, so two starts can't both pass the cap.
+                let (state, _) = {
+                    let slot_free = self.has_free_slot(&self.inner.lock());
+                    let gov_allows = self.gov_allows_for(&id);
+                    let ev = if start_paused {
+                        Event::ProbeOk { slot_free: false, gov_allows: true, space_ok }
+                    } else {
+                        Event::ProbeOk { slot_free, gov_allows, space_ok }
+                    };
+                    self.dispatch(&id, ev)
+                };
+                if start_paused && state == State::Queued {
+                    self.update(&id, |r, _| r.start_paused = false);
+                    self.dispatch(&id, Event::UserPause);
+                }
+            }
+            Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
+                self.update(&id, |r, _| r.status = Some(s));
+                self.dispatch(&id, Event::ProbeAuth);
+            }
+            Err(ProbeFail::Status(s, _)) => {
+                self.update(&id, |r, _| r.status = Some(s));
+                self.dispatch(&id, Event::ProbeStatus);
+            }
+            Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
+                self.dispatch(&id, Event::ProbeHtml { url_looks_like_file: true });
+            }
+            Err(ProbeFail::LocalRedirect) => {
+                self.dispatch(&id, Event::LocalRedirect);
+            }
+            Err(ProbeFail::LanAddress) => {
+                self.dispatch(&id, Event::LanAddress);
+            }
+            Err(ProbeFail::Enospc) => {
+                self.dispatch(&id, Event::Enospc);
+            }
+            Err(ProbeFail::Stream(e)) => {
+                self.dispatch(&id, Event::StreamRefused(stream_run::stream_dl_error(e)));
+            }
+            Err(ProbeFail::Net) => {
+                if self.is_offline() {
+                    // No network: wait for it instead of failing.
+                    self.dispatch_tagged(&id, Event::GovBlock(PauseReason::Offline), Some(OFFLINE_TAG));
+                } else {
+                    self.dispatch(&id, Event::NetErr);
+                }
+            }
+        }
+    }
+
+    /// Probes the record's link and fills in name, size, validator and resume support.
+    async fn do_probe(&self, id: &str) -> Result<(), ProbeFail> {
+        if self.update(id, |r, _| r.stream.is_some()).unwrap_or(false) {
+            return self.do_probe_stream(id).await;
+        }
+        let (url, auth, hdrs) = self
+            .update(id, |r, l| (r.url.clone(), l.auth.clone(), LinkHeaders::from_live(l)))
+            .ok_or(ProbeFail::Net)?;
+        // An allowed host is pinned once, before its first request.
+        if self.pin_lan_host(id).await.is_err() {
+            return Err(ProbeFail::Net);
+        }
+        let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
+        let reply = probe_request(&client, &url, auth.as_ref(), &hdrs).await?;
+        self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
+        // Pick a free name once, on the first probe. A resumed download keeps the name its part file has. The names
+        // of the other downloads are read under the same lock that stores this one, so two downloads of the same
+        // name can't both take it.
+        let mut guard = self.inner.lock();
+        let inner = &mut *guard;
+        let taken_by_others: Vec<String> = inner
+            .records
+            .values()
+            .filter(|r| r.id != id && !r.name.is_empty())
+            .map(|r| format!("{}\u{0}{}", r.folder, r.name))
+            .collect();
+        if let Some(rec) = inner.records.get_mut(id) {
+            rec.size = reply.info.size;
+            rec.validator = reply.info.validator.clone();
+            rec.resumable = reply.info.resumable;
+            rec.parts_ok = reply.ranges_ok;
+            rec.final_url = Some(reply.final_url.clone());
+            if rec.name.is_empty() {
+                let mut wanted = rec.requested_name.clone().unwrap_or_else(|| reply.name.clone());
+                if let Some(c) = rec.audio_convert.as_ref() {
+                    wanted = with_extension(&wanted, convert_ext(Some(c.format.as_str())).unwrap_or("mp3"));
+                }
+                let folder = PathBuf::from(&rec.folder);
+                let key = rec.folder.clone();
+                rec.name = unique_name(&wanted, |n| {
+                    final_path(&folder, n).exists()
+                        || part_path(&folder, n).exists()
+                        || taken_by_others.contains(&format!("{key}\u{0}{n}"))
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
+    pub(super) async fn transfer(self: Arc<Self>, id: String) {
+        if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
+            return self.transfer_stream(id).await;
+        }
+        // A download restored before its probe ran has no name yet.
+        let probed = self.update(&id, |r, _| !r.name.is_empty()).unwrap_or(false);
+        if !probed {
+            match self.do_probe(&id).await {
+                Ok(()) => {}
+                Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
+                    self.update(&id, |r, _| r.status = Some(s));
+                    self.dispatch(&id, Event::Auth);
+                    return;
+                }
+                Err(ProbeFail::Status(s, _)) => {
+                    self.update(&id, |r, _| r.status = Some(s));
+                    self.dispatch(&id, Event::HttpFatal);
+                    return;
+                }
+                Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
+                    self.dispatch(&id, Event::NotAFile);
+                    return;
+                }
+                Err(ProbeFail::LocalRedirect) => {
+                    self.dispatch(&id, Event::LocalRedirect);
+                    return;
+                }
+                Err(ProbeFail::LanAddress) => {
+                    self.dispatch(&id, Event::LanAddress);
+                    return;
+                }
+                Err(ProbeFail::Enospc) => {
+                    self.dispatch(&id, Event::Enospc);
+                    return;
+                }
+                Err(ProbeFail::Stream(_)) => return,
+                Err(ProbeFail::Net) => {
+                    if !self.transient(&id, None).await {
+                        return;
+                    }
+                }
+            }
+        }
+        // An allowed host is pinned before the first request (a restored download may not be yet).
+        if self.pin_lan_host(&id).await.is_err() && !self.transient(&id, None).await {
+            return;
+        }
+        let client = match self.client_for_id(&id) {
+            Ok(c) => c,
+            Err(_) => {
+                self.dispatch(&id, Event::Transient { attempts: MAX_ATTEMPTS });
+                return;
+            }
+        };
+        // Several connections when the file allows it (and the download has not fallen back). A fallback comes back
+        // here with the sidecar already cut down to the contiguous prefix, so the single connection resumes from it.
+        if let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) {
+            let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
+            match self.run_parts(&id, &client, segs, fresh, &host).await {
+                PartsEnd::Done | PartsEnd::Stop => return,
+                PartsEnd::Fallback => {}
+            }
+        }
+        let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
+            Ok(x) => x,
+            Err(ev) => {
+                self.dispatch(&id, ev);
+                return;
+            }
+        };
+
+        let (folder, typed_host) = self
+            .update(&id, |r, _| (PathBuf::from(&r.folder), host_of(&r.url)))
+            .unwrap_or_default();
+        // One stall window for the whole transfer, across reconnects.
+        let mut clock = StallClock::new(Instant::now());
+        // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
+        let mut skip_recheck = false;
+        loop {
+            if self.state_of(&id) != Some(State::Downloading) {
+                return;
+            }
+            // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
+            let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
+            if bare && held > 0 && !skip_recheck {
+                match self.recheck_bare(&id, &client, &[(0, held)]).await {
+                    Recheck::Same => {}
+                    Recheck::Differs => {
+                        // The part file stays as it is (KeepPart); nothing of this link is written after it.
+                        self.dispatch(&id, Event::ValidatorChanged);
+                        return;
+                    }
+                    Recheck::Unreachable => {
+                        if !self.transient(&id, None).await {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            skip_recheck = false;
+            let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
+                return;
+            };
+            let resp = match send_following(&client, builder, &picker).await {
+                Ok(r) => r,
+                Err(e) => {
+                    if let Some(r) = refusal(&e, &typed_host) {
+                        self.dispatch(&id, refusal_event(r));
+                        return;
+                    }
+                    if !self.transient(&id, None).await {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            let status = resp.status().as_u16();
+            let mut headers = read_headers(resp.headers());
+            if chunked && status == 206 {
+                // `Content-Length` is the length of this range, not of the file the probe measured.
+                headers.content_length = None;
+            }
+            // A server that answers a chunk request with the whole file (200) is read like an unranged request.
+            let judged_ranged = ranged && !(chunked && status == 200);
+            // Resumed with a plain Range (no validator): the total in the 206 is the only proof of the same file.
+            let bare_changed = bare && judged_ranged && held > 0 && status == 206 && !bare_resume_holds(&headers, total);
+            let reply = if bare_changed {
+                Reply::Event(Event::ValidatorChanged)
+            } else {
+                judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
+            };
+            match reply {
+                Reply::Body { offset, total: learned } => {
+                    if offset == 0 {
+                        held = 0;
+                    }
+                    self.update(&id, |rec, _| {
+                        if learned.is_some() && rec.size != learned {
+                            rec.size = learned;
+                        }
+                    });
+                    let size = learned.or(total);
+                    if let Some(sz) = size {
+                        // The size is known now: stop before allocating more than the storage can hold.
+                        let free = tokio::task::block_in_place(|| free_space(&folder));
+                        if !fits(Some(sz), offset, free) {
+                            self.dispatch(&id, Event::Enospc);
+                            return;
+                        }
+                        // Pre-allocate once for a fresh file.
+                        let alloc = tokio::task::block_in_place(|| {
+                            if file.metadata().map(|m| m.len()).unwrap_or(0) != sz && offset == 0 {
+                                file.set_len(sz)
+                            } else {
+                                Ok(())
+                            }
+                        });
+                        if let Err(e) = alloc {
+                            let ev = io_event(&e, 0);
+                            if !matches!(ev, Event::Transient { .. }) {
+                                self.dispatch(&id, ev);
+                                return;
+                            }
+                        }
+                    }
+                    match self.stream_body(&id, resp, &file, offset, size, &mut clock).await {
+                        Streamed::Stopped => return,
+                        Streamed::Done(pos) => {
+                            let complete = size.map(|s| pos >= s).unwrap_or(true);
+                            if complete {
+                                self.update(&id, |rec, _| {
+                                    rec.size = Some(size.unwrap_or(pos));
+                                    rec.held = pos;
+                                });
+                                self.finish_checked(&id, &client, &file).await;
+                                return;
+                            }
+                            if chunked && pos > offset {
+                                // One range arrived whole: ask for the next one on a fresh request.
+                                held = pos;
+                                self.update(&id, |rec, _| rec.held = pos);
+                                skip_recheck = true;
+                                continue;
+                            }
+                            // The server closed early: treat it as a broken connection.
+                            held = self.resume_point(&id, pos);
+                            if !self.after_break(&id, &mut clock).await {
+                                return;
+                            }
+                        }
+                        Streamed::Broken(pos) => {
+                            held = self.resume_point(&id, pos);
+                            if !self.after_break(&id, &mut clock).await {
+                                return;
+                            }
+                        }
+                        Streamed::Stalled(pos) => {
+                            held = self.resume_point(&id, pos);
+                            if !self.stall_retry(&id, Some(&mut clock)).await {
+                                return;
+                            }
+                        }
+                    }
+                }
+                Reply::Event(ev) => {
+                    let (state, effects) = self.dispatch(&id, ev);
+                    if ev == Event::NotAFile {
+                        // A page is never saved: drop the part file.
+                        self.update(&id, |rec, _| delete_partial(rec));
+                    }
+                    if effects.contains(&Effect::TruncatePart) {
+                        // The server sent the whole file again: write it from the start.
+                        held = 0;
+                        let size = self.update(&id, |rec, _| {
+                            rec.held = 0;
+                            rec.size
+                        });
+                        let _ = tokio::task::block_in_place(|| {
+                            file.set_len(0)?;
+                            if let Some(Some(sz)) = size {
+                                file.set_len(sz)?;
+                            }
+                            Ok::<(), io::Error>(())
+                        });
+                        continue;
+                    }
+                    if state == State::Verifying {
+                        self.finish(&id, &file);
+                    }
+                    return;
+                }
+                Reply::Retry { retry_after } => {
+                    if !self.transient(&id, retry_after).await {
+                        return;
+                    }
+                }
+                Reply::Denied { status } => {
+                    let n = self.update(&id, |r, l| {
+                        r.status = Some(status);
+                        l.denied += 1;
+                        l.denied
+                    });
+                    if status == 401 || n.unwrap_or(3) >= 3 {
+                        self.dispatch(&id, Event::Auth);
+                        return;
+                    }
+                    if !self.transient(&id, None).await {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// One failed attempt: ask the machine, wait the backoff, and say whether to go on.
+    pub(super) async fn transient(self: &Arc<Self>, id: &str, retry_after: Option<Duration>) -> bool {
+        // Nothing moves until the next request answers: no speed on the card.
+        self.update(id, |_, l| l.bps = 0);
+        // While the phone is offline a failed request is expected: wait, and do not use up the retries.
+        // The governance pass pauses the download with the reason `offline` and stops this task.
+        if self.is_offline() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            return self.state_of(id) == Some(State::Downloading);
+        }
+        let n = self
+            .update(id, |_, l| {
+                let n = l.attempts;
+                l.attempts += 1;
+                n
+            })
+            .unwrap_or(MAX_ATTEMPTS);
+        let (state, effects) = self.dispatch(id, Event::Transient { attempts: n });
+        if state != State::Downloading {
+            return false;
+        }
+        if effects.contains(&Effect::Backoff) {
+            // "Waiting for the server" until the next byte clears it.
+            self.update(id, |_, l| l.stalled = true);
+            tokio::time::sleep(backoff_delay(n, retry_after, jitter())).await;
+        }
+        self.state_of(id) == Some(State::Downloading)
+    }
+
+    /// Where to ask the server to continue after a broken connection.
+    fn resume_point(&self, id: &str, pos: u64) -> u64 {
+        self.update(id, |rec, _| {
+            let at = if can_resume(rec.resumable, rec.validator.as_deref(), rec.size) { pos } else { 0 };
+            rec.held = at;
+            at
+        })
+        .unwrap_or(0)
+    }
+
+    /// Creates the folder, decides whether the part file can be continued and opens it.
+    /// `Err` carries the event to feed the machine.
+    fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
+        let (folder, name, total, validator, resumable, url) = self
+            .update(id, |r, _| {
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r))
+            })
+            .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
+        std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
+        let part = part_path(&folder, &name);
+        let side_path = sidecar_path(&folder, &name);
+        let side = Sidecar::load(&side_path);
+        let part_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        let side_held = side.as_ref().map(|s| s.resume_offset()).unwrap_or(0);
+        let usable = can_resume(resumable, validator.as_deref(), total)
+            && side_held > 0
+            && part_len >= side_held
+            && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
+        let had_data = part_len > 0 || side_held > 0;
+        let held = if usable { side_held } else { 0 };
+        if !usable && had_data && !resumable {
+            self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&part)
+            .map_err(|e| io_event(&e, 0))?;
+        if held == 0 {
+            file.set_len(0).map_err(|e| io_event(&e, 0))?;
+            if let Some(t) = total {
+                // Never allocate more than the storage can hold, with the reserve left over.
+                if !fits(Some(t), 0, free_space(&folder)) {
+                    return Err(Event::Enospc);
+                }
+                file.set_len(t).map_err(|e| io_event(&e, 0))?;
+            }
+        }
+        if can_resume(resumable, validator.as_deref(), total) {
+            let mut sc = Sidecar::new(&url, &name, total, validator);
+            sc.set_single_pos(held);
+            // Skipped when the download was removed meanwhile (see `flush_side`).
+            let guard = self.inner.lock();
+            if guard.records.contains_key(id) {
+                let _ = sc.save(&side_path);
+            }
+            drop(guard);
+        }
+        self.update(id, |r, _| r.held = held);
+        Ok((file, held))
+    }
+
+    /// The GET for the next attempt, with Range and If-Range when bytes are held.
+    fn build_get(
+        &self,
+        id: &str,
+        client: &Client,
+        held: u64,
+    ) -> Option<(reqwest::RequestBuilder, CookiePicker, bool, Option<u64>, Option<String>, bool)> {
+        self.update(id, |rec, live| {
+            let hdrs = LinkHeaders::from_live(live);
+            let mut b = hdrs.apply(client.get(rec.url.as_str()).header(ACCEPT_ENCODING, "identity"), rec.url.as_str());
+            if let Some((u, p)) = &live.auth {
+                b = b.basic_auth(u, Some(p));
+            }
+            let mut ranged = false;
+            let mut chunked = false;
+            let validator = rec.validator.as_deref().and_then(|v| HeaderValue::from_str(v).ok());
+            match (chunk_span(rec.url.as_str()), rec.size) {
+                // Always a bounded range, even from byte 0, so the server never sees one long request.
+                (Some(span), Some(total)) if held < total => {
+                    let end = held.saturating_add(span).min(total) - 1;
+                    b = b.header(RANGE, format!("bytes={held}-{end}"));
+                    if let (true, Some(v)) = (held > 0, validator) {
+                        b = b.header(IF_RANGE, v);
+                    }
+                    ranged = true;
+                    chunked = true;
+                }
+                _ if held > 0 => {
+                    if let Some(v) = validator {
+                        b = b.header(RANGE, format!("bytes={held}-")).header(IF_RANGE, v);
+                        ranged = true;
+                    } else if can_resume(rec.resumable, None, rec.size) {
+                        // No validator to put in If-Range: a plain Range, whose 206 `bare_resume_holds` then checks.
+                        b = b.header(RANGE, format!("bytes={held}-"));
+                        ranged = true;
+                    }
+                }
+                _ => {}
+            }
+            (b, hdrs.picker(rec.url.as_str()), ranged, rec.size, rec.validator.clone(), chunked)
+        })
+    }
+
+    /// Writes the body at `offset`. Reports progress every 250 ms, flushes the sidecar every 2 s, honours the
+    /// global and per-download limits. Errors are fed to the machine here.
+    async fn stream_body(
+        self: &Arc<Self>,
+        id: &str,
+        resp: reqwest::Response,
+        file: &File,
+        offset: u64,
+        total: Option<u64>,
+        clock: &mut StallClock,
+    ) -> Streamed {
+        self.stream_body_with_base(id, resp, file, offset, total, clock, 0).await
+    }
+
+    pub(super) async fn stream_body_with_base(
+        self: &Arc<Self>,
+        id: &str,
+        mut resp: reqwest::Response,
+        file: &File,
+        offset: u64,
+        total: Option<u64>,
+        clock: &mut StallClock,
+        base_held: u64,
+    ) -> Streamed {
+        // `wb.received()` is what came off the wire (speed, limits, overrun). `wb.written()` is what is on disk, and
+        // it is the only position that is ever persisted or returned: the sidecar, `rec.held` and every `Streamed`
+        // value use it, so a resume point can never be ahead of the part file.
+        let mut wb = WriteBuf::new(offset);
+        let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| write_all_at(file, b, off));
+        let started = Instant::now();
+        let mut last_report = Instant::now();
+        let mut last_flush = Instant::now();
+        let mut report_pos = wb.received();
+        let mut bps_smooth: f64 = 0.0;
+        let mut limit = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
+        let (name, folder, url, validator, resumable) = match self.update(id, |r, _| {
+            (r.name.clone(), PathBuf::from(&r.folder), sidecar_url(r), r.validator.clone(), r.resumable)
+        }) {
+            Some(x) => x,
+            None => return Streamed::Stopped,
+        };
+        let mut side = Sidecar::new(&url, &name, total, validator);
+        let side_path = sidecar_path(&folder, &name);
+        let mut last_space = Instant::now();
+        // The stall rule: the client's read timeout alone lets a server that sends one byte
+        // every 40 s hold a slot forever, so the clock is read here too. `clock` lives across reconnects.
+        loop {
+            // SPEED_QUIET, not STALL_TICK: a body that goes quiet must stop showing its last speed.
+            let chunk = match tokio::time::timeout(SPEED_QUIET, resp.chunk()).await {
+                Ok(Ok(Some(c))) => {
+                    clock.on_bytes(Instant::now(), c.len() as u64);
+                    c
+                }
+                Ok(Ok(None)) => {
+                    // The end of the body: everything held is written before the caller verifies or renames.
+                    return match wb.flush(&mut write) {
+                        Ok(()) => Streamed::Done(wb.written()),
+                        Err(e) => self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable),
+                    };
+                }
+                Ok(Err(_)) => {
+                    // Broken: keep what already arrived if the disk takes it; a failure here only costs a re-download.
+                    let _ = wb.flush(&mut write);
+                    let pos = wb.written();
+                    self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                    return Streamed::Broken(pos);
+                }
+                Err(_) => {
+                    // Nothing arrived for a few seconds: no speed to show, and the average starts over. Held bytes
+                    // are written now so a quiet link does not sit on them (and pause/cancel see them on disk).
+                    if let Err(e) = wb.flush(&mut write) {
+                        return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+                    }
+                    let pos = wb.written();
+                    bps_smooth = 0.0;
+                    self.update(id, |_, l| l.bps = 0);
+                    if self.stall_step(id, limit, clock) {
+                        self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                        self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
+                        return Streamed::Stalled(pos);
+                    }
+                    if self.state_of(id) != Some(State::Downloading) {
+                        return Streamed::Stopped;
+                    }
+                    continue;
+                }
+            };
+            // The global limit is the session's limiter, shared with torrents. A limit below one chunk
+            // is served in pieces no larger than the limit itself (the burst can't be below the request).
+            if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
+                let step_max = bps.get().min(16 * 1024) as usize;
+                let waiting_since = Instant::now();
+                let mut left = chunk.len();
+                while left > 0 {
+                    let n = left.min(step_max.max(1));
+                    if let Some(nz) = NonZeroU32::new(n as u32) {
+                        let _ = session.ratelimits.prepare_for_download(nz).await;
+                    }
+                    left -= n;
+                }
+                // Our own limiter's queue is not the server's stall.
+                clock.excuse(waiting_since.elapsed(), Instant::now());
+            }
+            // More bytes than the probe promised: the file changed. Nothing is finished from this.
+            if overruns(wb.received(), chunk.len() as u64, total) {
+                // The held bytes are from the file that changed: they are dropped, not written.
+                self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
+                self.dispatch(id, Event::ValidatorChanged);
+                return Streamed::Stopped;
+            }
+            if let Err(e) = wb.push(&chunk, Instant::now(), &mut write) {
+                return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+            }
+            if self.stall_step(id, limit, clock) {
+                if let Err(e) = wb.flush(&mut write) {
+                    return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+                }
+                let pos = wb.written();
+                self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
+                return Streamed::Stalled(pos);
+            }
+
+            // Unknown size: stop with Storage full when the free space drops below the reserve.
+            if total.is_none() && last_space.elapsed() >= SIDECAR_FLUSH {
+                last_space = Instant::now();
+                let free = tokio::task::block_in_place(|| free_space(&folder));
+                if !fits(None, 0, free) {
+                    // Storage is full: try to keep the held bytes, but a failed write only loses them.
+                    let _ = wb.flush(&mut write);
+                    let pos = wb.written();
+                    self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                    self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
+                    self.dispatch(id, Event::Enospc);
+                    return Streamed::Stopped;
+                }
+            }
+
+            if last_report.elapsed() >= REPORT_EVERY {
+                // Written before the count is published, so `rec.held` (which the store may save) is never ahead
+                // of the file. A report tick is 250 ms, so this is also the age bound for a slow link's buffer.
+                if let Err(e) = wb.flush(&mut write) {
+                    return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+                }
+                let pos = wb.written();
+                let dt = last_report.elapsed().as_secs_f64().max(0.001);
+                let inst = (pos - report_pos) as f64 / dt;
+                bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.6 + inst * 0.4 };
+                report_pos = pos;
+                last_report = Instant::now();
+                let alive = self.update(id, |rec, live| {
+                    rec.held = base_held.saturating_add(pos);
+                    live.bps = bps_smooth as u64;
+                    live.stalled = false;
+                    live.attempts = 0;
+                    live.denied = 0;
+                    limit = rec.down_limit_bps;
+                    rec.state == State::Downloading
+                });
+                if alive != Some(true) {
+                    return Streamed::Stopped;
+                }
+            }
+            if last_flush.elapsed() >= SIDECAR_FLUSH {
+                last_flush = Instant::now();
+                if let Err(e) = wb.flush(&mut write) {
+                    return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+                }
+                self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
+            }
+            if limit > 0 {
+                let wait = pace_delay(wb.received() - offset, started.elapsed(), limit);
+                if !wait.is_zero() {
+                    let slept = wait.min(Duration::from_secs(2));
+                    tokio::time::sleep(slept).await;
+                    clock.excuse(slept, Instant::now());
+                }
+            }
+        }
+    }
+
+    /// A write to the part file failed. The sidecar is saved at `written` (never past what is on disk), then the
+    /// error goes to the machine: a transient one retries from there, anything else stops the download.
+    #[allow(clippy::too_many_arguments)]
+    fn write_failed(
+        self: &Arc<Self>,
+        id: &str,
+        e: &io::Error,
+        side: &mut Sidecar,
+        side_path: &Path,
+        file: &File,
+        written: u64,
+        resumable: bool,
+    ) -> Streamed {
+        let n = self.update(id, |_, l| l.attempts).unwrap_or(0);
+        self.flush_side(id, side, side_path, file, written, resumable);
+        let ev = io_event(e, n);
+        let (state, _) = self.dispatch(id, ev);
+        if matches!(ev, Event::Transient { .. }) && state == State::Downloading {
+            Streamed::Broken(written)
+        } else {
+            Streamed::Stopped
+        }
+    }
+
+    /// The slowest speed that still counts as moving for this download (a tiny speed limit lowers it).
+    fn stall_floor_for(&self, id: &str) -> u64 {
+        let per = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
+        self.floor_for_limit(per)
+    }
+
+    fn floor_for_limit(&self, per_download_limit: u64) -> u64 {
+        let global = self.global_down_bps().map(|n| n.get() as u64).unwrap_or(0);
+        let limit = match (per_download_limit, global) {
+            (0, g) => g,
+            (l, 0) => l,
+            (l, g) => l.min(g),
+        };
+        stall_floor(limit)
+    }
+
+    /// Applies the stall rule once. Keeps the "waiting for the server" flag up to date, starts a new window after a
+    /// healthy one (and forgives earlier stalls), and says whether the transfer must be cut.
+    pub(super) fn stall_step(&self, id: &str, per_download_limit: u64, clock: &mut StallClock) -> bool {
+        let now = Instant::now();
+        match clock.check(now, self.floor_for_limit(per_download_limit)) {
+            StallCheck::Stalled => true,
+            StallCheck::Healthy => {
+                self.update(id, |_, l| l.stalls = 0);
+                false
+            }
+            StallCheck::Fine => {
+                if waiting_for_server(clock.quiet(now)) {
+                    self.update(id, |_, l| l.stalled = true);
+                }
+                false
+            }
+        }
+    }
+
+    /// A connection broke or ended early. When the window average is still poor it counts as a stall (budget 5);
+    /// otherwise it is an ordinary retry.
+    pub(super) async fn after_break(self: &Arc<Self>, id: &str, clock: &mut StallClock) -> bool {
+        if clock.broken_is_stall(Instant::now(), self.stall_floor_for(id)) {
+            self.stall_retry(id, None).await
+        } else {
+            self.transient(id, None).await
+        }
+    }
+
+    /// One stall: wait the backoff and say whether to go on. Has its own, smaller budget than `transient`.
+    /// `restart` is the clock to start afresh after a real stall verdict (a break keeps the window going).
+    pub(super) async fn stall_retry(self: &Arc<Self>, id: &str, restart: Option<&mut StallClock>) -> bool {
+        if let Some(c) = restart {
+            c.restart(Instant::now());
+        }
+        self.update(id, |_, l| l.bps = 0);
+        // Offline is not the server's fault: wait without using the budget.
+        if self.is_offline() {
+            return self.transient(id, None).await;
+        }
+        let n = self
+            .update(id, |_, l| {
+                let n = l.stalls;
+                l.stalls += 1;
+                n
+            })
+            .unwrap_or(MAX_STALL_ATTEMPTS);
+        let (state, effects) = self.dispatch(id, Event::Stalled { attempts: n });
+        if state != State::Downloading {
+            return false;
+        }
+        if effects.contains(&Effect::Backoff) {
+            self.update(id, |_, l| l.stalled = true);
+            tokio::time::sleep(backoff_delay(n, None, jitter())).await;
+        }
+        self.state_of(id) == Some(State::Downloading)
+    }
+
+    pub(super) fn flush_side(&self, id: &str, side: &mut Sidecar, path: &Path, file: &File, pos: u64, resumable: bool) {
+        if !resumable {
+            return;
+        }
+        tokio::task::block_in_place(|| {
+            let _ = file.sync_data();
+            side.set_single_pos(pos);
+            let guard = self.inner.lock();
+            if guard.records.contains_key(id) {
+                let _ = side.save(path);
+            }
+        });
+    }
+
+    /// `finish` after the last look at a link with no ETag or date. Resuming such a link was only ever vouched for by
+    /// slices of it, so once every byte is in the same spread of slices is read again and compared with the whole
+    /// file: a difference means the server's file changed while it downloaded, and the part is kept and reported as
+    /// such instead of being renamed to a finished file. A link that is unreachable is retried like any other request.
+    pub(super) async fn finish_checked(self: &Arc<Self>, id: &str, client: &Client, file: &File) {
+        loop {
+            if self.state_of(id) != Some(State::Downloading) {
+                return;
+            }
+            let bare = self
+                .update(id, |r, _| (r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
+                .flatten();
+            let Some(total) = bare else { break };
+            let _ = tokio::task::block_in_place(|| file.sync_all());
+            match self.check_finished_bare(id, client, total).await {
+                Recheck::Same => break,
+                Recheck::Differs => {
+                    self.dispatch(id, Event::ChangedAtEnd);
+                    return;
+                }
+                Recheck::Unreachable => {
+                    if !self.transient(id, None).await {
+                        return;
+                    }
+                }
+            }
+        }
+        self.finish(id, file);
+    }
+
+    /// A finished file whose name has no extension gets one from its first bytes, before the machine renames it. The
+    /// new name is stored while the part file exists under both names (hard links), so a stop at any point leaves a
+    /// record that points at a part file that is there. Without links the name stays, and the finish rename picks
+    /// the extension in the same step that already moves the file.
+    fn name_from_content(&self, id: &str) {
+        let Some((folder, name)) = self.update(id, |r, _| {
+            (r.stream.is_none() && !r.extract_audio && !r.mux_needed && !r.name.is_empty() && !has_extension(&r.name))
+                .then(|| (PathBuf::from(&r.folder), r.name.clone()))
+        }).flatten() else {
+            return;
+        };
+        let Some(ext) = sniff_part(&folder, &name) else { return };
+        let leftovers: Vec<PathBuf>;
+        {
+            let mut guard = self.inner.lock();
+            let inner = &mut *guard;
+            let taken_by_others: Vec<String> = inner
+                .records
+                .values()
+                .filter(|r| r.id != id && !r.name.is_empty())
+                .map(|r| format!("{}\u{0}{}", r.folder, r.name))
+                .collect();
+            let Some(rec) = inner.records.get_mut(id) else { return };
+            if rec.name != name {
+                return;
+            }
+            let key = rec.folder.clone();
+            let new = unique_name(&format!("{name}.{ext}"), |n| {
+                final_path(&folder, n).exists()
+                    || part_path(&folder, n).exists()
+                    || taken_by_others.contains(&format!("{key}\u{0}{n}"))
+            });
+            let Some(l) = stage_name(&folder, &name, &new) else { return };
+            leftovers = l;
+            rec.name = new;
+        }
+        // The old names go only once the list on disk holds the new one; if the save failed, a later save writes it and
+        // the extra links cost no space.
+        if self.save() {
+            for f in leftovers {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
+
+    /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
+    /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
+    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
+    fn finish(self: &Arc<Self>, id: &str, file: &File) {
+        let _ = tokio::task::block_in_place(|| file.sync_all());
+        if self.state_of(id) == Some(State::Downloading) {
+            self.dispatch(id, Event::AllBytes);
+        }
+        let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
+        if !extract && self.state_of(id) == Some(State::Verifying) {
+            self.name_from_content(id);
+            self.dispatch(id, Event::HashOk);
+        }
+    }
+}

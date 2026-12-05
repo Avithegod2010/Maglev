@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
+import { redirectSiteKey } from '../browser/siteRules.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 import {
   AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
@@ -58,6 +59,8 @@ export interface BrowserPrefs {
    * policy (utils/browser/popups.ts `decideNewWindow`). Set by the card's Block button and Settings › Blocked pop-ups.
    */
   popupBlockHosts: string[];
+  /** Sites blocked from sending automatic redirects to other sites, matched by site key. */
+  redirectBlockHosts: string[];
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
@@ -91,10 +94,21 @@ export interface BrowserPrefs {
   audioFormat: AudioFormatPref;
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
+  /**
+   * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
+   * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
+   */
+  shareAction: ShareAction;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
   httpsFirst: boolean;
+  /**
+   * List Maglev under "Open with" for web links, and so under Settings › Default apps › Browser. Its own switch, not tied
+   * to the Browser tab. On by default, and a missing or non-boolean value reads as on. The manifest alias is switched to
+   * match at start-up and on every change (SettingsContext), so a restored backup applies too.
+   */
+  openLinksFromApps: boolean;
   /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
   globalPrivacyControl: boolean;
 }
@@ -105,6 +119,8 @@ export const STREAM_QUALITIES: readonly StreamQuality[] = ['2160', '1440', '1080
 
 export type VideoType = 'video' | 'audio';
 export const VIDEO_TYPES: readonly VideoType[] = ['video', 'audio'];
+export type ShareAction = 'card' | 'download';
+export const SHARE_ACTIONS: readonly ShareAction[] = ['card', 'download'];
 
 export type SoundLanguage = 'original' | 'phone';
 export const SOUND_LANGUAGES: readonly SoundLanguage[] = ['original', 'phone'];
@@ -135,7 +151,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     adBlock: true,
     allowAdsHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
-    builtInApplied: [...DEFAULT_FILTER_LISTS],
+    builtInApplied: DEFAULT_FILTER_LISTS.map(appliedKey),
     customLists: [],
     filterAutoApplied: [],
     desktopMode: false,
@@ -148,6 +164,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupPolicy: 'ask',
     popupAllowHosts: [],
     popupBlockHosts: [],
+    redirectBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
     keepPrivateSiteChoices: false,
@@ -160,9 +177,11 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    shareAction: 'card',
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
+    openLinksFromApps: true,
   };
 }
 
@@ -181,6 +200,16 @@ function normalizeSiteList(v: unknown): string[] {
  */
 const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes'];
 
+/**
+ * The mark `builtInApplied` keeps for a default list. Maglev fixes has its own: builds before it loaded from the APK
+ * tried to download it, failed (the address did not exist yet) and switched it off, so every install that never held
+ * this mark gets it switched on once more. A later "off" is kept as for any default.
+ */
+const APPLIED_KEYS: Readonly<Record<string, string>> = { 'maglev-fixes': 'maglev-fixes:apk' };
+function appliedKey(id: string): string {
+  return APPLIED_KEYS[id] ?? id;
+}
+
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
@@ -194,11 +223,11 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   let builtInApplied = Array.isArray(o.builtInApplied)
     ? strings(o.builtInApplied)
     : Array.isArray(o.filterLists)
-      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id))
-      : [...DEFAULT_FILTER_LISTS];
+      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id)).map(appliedKey)
+      : DEFAULT_FILTER_LISTS.map(appliedKey);
   for (const id of DEFAULT_FILTER_LISTS) {
-    if (builtInApplied.includes(id)) continue;
-    builtInApplied = [...builtInApplied, id];
+    if (builtInApplied.includes(appliedKey(id))) continue;
+    builtInApplied = [...builtInApplied, appliedKey(id)];
     if (!lists.filterLists.includes(id)) lists.filterLists = [...lists.filterLists, id];
   }
   // Saved by 1.3 or older: a plain preset id with no list. That value stays valid as it is.
@@ -222,6 +251,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
+    redirectBlockHosts: [...new Set(strings(o.redirectBlockHosts).map(redirectSiteKey).filter(Boolean))],
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
     keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,
@@ -235,9 +265,11 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,
+    openLinksFromApps: o.openLinksFromApps !== false,
   };
 }
 

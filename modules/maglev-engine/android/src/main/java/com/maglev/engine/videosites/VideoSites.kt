@@ -358,6 +358,8 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        /** Breaks the photo lookup of this read (a Stop must not wait for it). */
+        val photoStop = PhotoReader.Stop()
         /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
         @Volatile var target: String? = null
     }
@@ -550,8 +552,8 @@ object VideoSites {
             if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
             read.answer = withPolicy(
                 context, read,
-                plain = { videoOnce(context, read, null) },
-                account = { site, need -> viaAccount(context, read, site, need) { acct -> videoOnce(context, read, acct) } },
+                plain = { photosOr(context, read) { videoOnce(context, read, null) } },
+                account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
             )
         } catch (e: VideoSitesException) {
             read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e
@@ -788,12 +790,57 @@ object VideoSites {
         return finish(resp, acct)
     }
 
+    /** Sites whose yt-dlp read gives a photo post's own sizes (Instagram, Pinterest): read with no video allowed. */
+    private fun keepsPhotos(url: String): Boolean = VideoHosts.isInstagram(url) || VideoHosts.isPinterest(url)
+
+    /** The read's errors that can mean "a post of photos" on a site [PhotoReader] reads. */
+    private val PHOTO_FALLBACK = setOf(NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, "SITE_NO_FORMAT")
+
+    /**
+     * The read on a site with photo posts: yt-dlp first (it reads the videos); when it finds no video, the site's own
+     * photo reader. Only then, so a video's cover is never a photo. A tweet with photos and videos gets its photos added
+     * to the video read, so All is offered. The photo answer is cached like any read.
+     */
+    private fun photosOr(context: Context, read: Read, ytdlp: () -> Answer): Answer {
+        if (PhotoReader.siteOf(read.url) == null) return ytdlp()
+        val answer = try {
+            ytdlp()
+        } catch (e: VideoSitesException) {
+            if (e.code !in PHOTO_FALLBACK || read.killing) throw e
+            val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
+            // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (photos == null) throw e
+            val text = photos.toString()
+            store(context, read.url, text)
+            return Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
+        }
+        // A video picked by its place is that video alone.
+        if (!PhotoReader.mixes(read.url) || VideoHosts.photoPosition(read.url) != null) return answer
+        val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
+        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        if (photos == null) {
+            // The video-only answer was held back from the cache until the photos were looked for.
+            if (!answer.signIn.used) store(context, read.url, answer.json)
+            return answer
+        }
+        val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
+        if (!answer.signIn.used) store(context, read.url, text)
+        return Answer(text, answer.signIn)
+    }
+
+    /** True when [photosOr] adds photos to this link's video read, so it caches the answer itself. */
+    private fun holdsForPhotos(url: String): Boolean =
+        PhotoReader.mixes(url) && VideoHosts.photoPosition(url) == null
+
     /** One video read, without your account ([acct] null) or with it. */
     private fun videoOnce(context: Context, read: Read, acct: Account?): Answer = runRequest(
         context, read, acct,
         build = {
             it.addOption("--dump-single-json")
             it.addOption("--no-playlist")
+            // A photo post has no video: without this yt-dlp stops on "There is no video in this post" and its photos are lost.
+            if (keepsPhotos(read.url)) it.addOption("--ignore-no-formats-error")
         },
         finish = { resp, a -> finishVideo(context, read, resp, a) },
     )
@@ -805,10 +852,20 @@ object VideoSites {
             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         }
         val use = useOf(context, read.url, acct, resp)
-        val trimmed = trim(raw)
+        // An Instagram link with `img_index` (a carousel item Maglev saved by its place) reads the video at that place.
+        val position = if (VideoHosts.isInstagram(read.url)) VideoHosts.photoPosition(read.url) else null
+        // A queue entry asked for one video; if that one is gone on this read, saving the first video under its name is wrong.
+        // Only a queue read is that strict: a link someone pasted with a place that holds a photo still opens the post's choices.
+        if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
+        val trimmed = trim(raw, position)
+        // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
+        if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
+            throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
+        }
         checkReadable(trimmed)?.let { throw it }
         val text = trimmed.toString()
-        if (acct == null) store(context, read.url, text)
+        // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
+        if (acct == null && !holdsForPhotos(read.url)) store(context, read.url, text)
         return Answer(text, use)
     }
 
@@ -848,6 +905,7 @@ object VideoSites {
             if (reserved.remove(holder)) cancelledEarly += holder
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
+            read.photoStop.stop()
             if (readsByKey[read.key] === read) readsByKey.remove(read.key)
         }
         Thread({
@@ -1087,6 +1145,8 @@ object VideoSites {
      */
     private val NO_VIDEO_HINTS = listOf(
         "no video could be found", "no video in this", "no video formats found", "no media found", "there is no video",
+        // X on a photo picked by its place ("Media #1 is not a video"), Imgur and Flickr on a photo.
+        "is not a video",
     )
 
     private val DRM_HINTS = listOf("drm protected", "widevine", "is drm", "drm-protected")
@@ -1158,16 +1218,28 @@ object VideoSites {
         "has_drm", "dynamic_range", "manifest_url",
     )
 
+    /** True when [position] names an entry without formats while the post has other videos, so [trim] would fall back to another one. */
+    fun requestedVideoMissing(raw: JSONObject, position: Int?): Boolean {
+        if (position == null || raw.has("formats")) return false
+        val entries = raw.optJSONArray("entries") ?: return false
+        fun hasVideo(i: Int) = (entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0
+        if (position < 1 || position > entries.length() || hasVideo(position - 1)) return false
+        return (0 until entries.length()).any { hasVideo(it) }
+    }
+
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
-     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`.
+     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
+     * with [position] (1-based) it gives the video at that place when there is one there.
      */
-    fun trim(raw: JSONObject): JSONObject {
+    fun trim(raw: JSONObject, position: Int? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
-            var found: JSONObject? = null
+            var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
+                ?.takeIf { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
             for (i in 0 until entries.length()) {
+                if (found != null) break
                 val entry = entries.optJSONObject(i) ?: continue
                 val fmts = entry.optJSONArray("formats")
                 if (fmts != null && fmts.length() > 0) {
@@ -1184,7 +1256,36 @@ object VideoSites {
         for (k in TOP_KEYS) {
             if (src.has(k) && !src.isNull(k)) out.put(k, src.get(k))
         }
-        if (picked != null && entries != null) out.put("playlist_count", entries.length())
+        val images = imagesOf(raw, if (picked != null) entries else null)
+        if (picked != null && entries != null) {
+            // With photos in the post, the count is of its videos: the photos are their own choice, not "the first".
+            var videos = 0
+            for (i in 0 until entries.length()) if ((entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0) videos++
+            out.put("playlist_count", if (images != null) videos else entries.length())
+        }
+        if (images != null) {
+            out.put("images", images)
+            // A post of photos and videos: where each video is, so "All" can save every item in its place.
+            if (picked != null && entries != null) {
+                val videos = JSONArray()
+                for (i in 0 until entries.length()) {
+                    val entry = entries.optJSONObject(i) ?: continue
+                    if ((entry.optJSONArray("formats")?.length() ?: 0) == 0) continue
+                    val v = JSONObject().put("position", i + 1)
+                    val thumb = if (entry.isNull("thumbnail")) "" else entry.optString("thumbnail", "")
+                    if (thumb.startsWith("https://", ignoreCase = true)) v.put("thumbnail", thumb)
+                    val d = entry.optDouble("duration", 0.0)
+                    if (d > 0) v.put("duration", d)
+                    videos.put(v)
+                }
+                if (videos.length() > 0) out.put("video_items", videos)
+            }
+            // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
+            if ((src.optJSONArray("formats")?.length() ?: 0) == 0) {
+                if (raw.has("title") && !raw.isNull("title")) out.put("title", raw.get("title"))
+                if (out.optString("_type") == "playlist") out.remove("_type")
+            }
+        }
         val formats = JSONArray()
         val list = src.optJSONArray("formats")
         if (list != null) {
@@ -1202,6 +1303,50 @@ object VideoSites {
         trimSubtitles(src.optJSONObject("subtitles"))?.let { out.put("subtitles", it) }
         trimSubtitles(src.optJSONObject("automatic_captions"))?.let { out.put("automatic_captions", it) }
         return out
+    }
+
+    private const val MAX_IMAGES = 20
+    private const val MAX_IMAGE_SIZES = 12
+
+    /**
+     * The photos of an Instagram post, each with its place in the post (1-based) and its picture links with their
+     * sizes (`{position, candidates: [{url, width, height}]}`); the info builders pick the largest. A photo is an item
+     * with no formats and some pictures: the single post itself, or each such item of a carousel ([entries]). Only
+     * https links are kept. Null when there are none, and for every other site (a video there with no formats is not
+     * a photo of its own thumbnail).
+     */
+    internal fun imagesOf(raw: JSONObject, entries: JSONArray?): JSONArray? {
+        val key = raw.optString("extractor_key", "")
+        if (!key.startsWith("Instagram", ignoreCase = true) && !key.startsWith("Pinterest", ignoreCase = true)) return null
+        val out = JSONArray()
+        fun add(item: JSONObject, position: Int) {
+            if (out.length() >= MAX_IMAGES) return
+            if ((item.optJSONArray("formats")?.length() ?: 0) > 0) return
+            // A video whose formats didn't come (a refused or partial read) still has a length: its cover is not a photo.
+            if (item.optDouble("duration", 0.0) > 0) return
+            val list = item.optJSONArray("thumbnails") ?: return
+            val sizes = ArrayList<JSONObject>()
+            for (i in 0 until list.length()) {
+                val t = list.optJSONObject(i) ?: continue
+                val u = if (t.isNull("url")) "" else t.optString("url", "").trim()
+                if (!u.startsWith("https://", ignoreCase = true)) continue
+                val c = JSONObject().put("url", u)
+                val w = t.optInt("width", 0)
+                val h = t.optInt("height", 0)
+                if (w > 0) c.put("width", w)
+                if (h > 0) c.put("height", h)
+                sizes += c
+            }
+            if (sizes.isEmpty()) return
+            // yt-dlp lists the best last: keep the end of a long list.
+            out.put(JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES))))
+        }
+        if (entries != null) {
+            for (i in 0 until entries.length()) entries.optJSONObject(i)?.let { add(it, i + 1) }
+        } else {
+            add(raw, 1)
+        }
+        return if (out.length() > 0) out else null
     }
 
     /**

@@ -94,7 +94,19 @@ async function main() {
   const archRows = arch.parse(fx('archive.json'), ctx());
   check('archive: item without btih skipped', !archRows.some((r) => r.name === 'No btih here'));
   check('archive: seeders undefined', archRows.every((r) => r.seeders === undefined));
+  check('archive: torrentUrl is the item\'s _archive.torrent and the magnet carries the https web seed', archRows.every((r) => /^https:\/\/archive\.org\/download\/([^/]+)\/\1_archive\.torrent$/.test(r.torrentUrl) && r.magnet.includes('&ws=' + encodeURIComponent('https://archive.org/download/'))), JSON.stringify(archRows[0]));
+  const archAdded = await agg.resolveResult(archRows[0], new AbortController().signal);
+  check('torrentUrl rides in the magnet as xs when a result is added, and only once', archAdded.magnet.includes('&xs=' + encodeURIComponent(archRows[0].torrentUrl)) && magnet.withTorrentSource(archAdded.magnet, 'https://other.test/a.torrent') === archAdded.magnet);
+  check('withTorrentSource ignores http links and rows without one', magnet.withTorrentSource(archRows[0].magnet, 'http://x.test/a.torrent') === archRows[0].magnet && magnet.withTorrentSource(archRows[0].magnet, undefined) === archRows[0].magnet);
+  check('mergeInto keeps a torrentUrl the better row lacks', agg.mergeInto([{ ...archRows[0], torrentUrl: undefined, seeders: 9, sources: ['tpb'] }], [{ ...archRows[0], seeders: 1 }], ['tpb', 'archive'])[0].torrentUrl === archRows[0].torrentUrl);
   const nyRows = nyaa.parse(fx('nyaa.xml'), ctx());
+  check('nyaa/sukebei: torrentUrl is the item download link', nyRows[0].torrentUrl === 'https://nyaa.si/download/96659.torrent' && suke.parse(fx('sukebei.xml'), ctx({ hideAdult: false }))[0].torrentUrl === 'https://sukebei.nyaa.si/download/96659.torrent', String(nyRows[0].torrentUrl));
+  const atDl = at.parse(fx('animetosho.html'), ctx());
+  check('animetosho: torrentUrl is the nyaa download link', atDl.some((r) => /^https:\/\/nyaa\.si\/download\/\d+\.torrent$/.test(r.torrentUrl || '')), JSON.stringify(atDl.map((r) => r.torrentUrl)));
+  const ytsT = yts.parse(JSON.stringify({ status: 'ok', data: { movies: [{ title: 'M', url: 'https://yts.test/m', torrents: [{ hash: 'A'.repeat(40), quality: '720p', url: 'https://yts.test/torrent/download/' + 'A'.repeat(40) }, { hash: 'B'.repeat(40), quality: '1080p', url: 'http://yts.test/plain' }] }] } }), ctx());
+  check('yts: https torrent link kept, http link dropped', ytsT[0].torrentUrl === 'https://yts.test/torrent/download/' + 'A'.repeat(40) && ytsT[1].torrentUrl === undefined);
+  const ezT = ez.parse(JSON.stringify({ torrents: [{ hash: 'C'.repeat(40), title: 'Show S01E01 EZTV', torrent_url: 'https://ez.test/torrent/1.torrent', seeds: 1 }, { hash: 'D'.repeat(40), title: 'Show S01E02 EZTV' }] }), ctx());
+  check('eztv: torrent_url kept only when the API gives one', ezT[0].torrentUrl === 'https://ez.test/torrent/1.torrent' && ezT[1].torrentUrl === undefined);
   check('nyaa: size 624 MiB parsed', nyRows[0].sizeBytes === 624 * 1024 * 1024, String(nyRows[0].sizeBytes));
   check('nyaa: pubDate parsed', nyRows[0].publishedAt === Date.parse('Tue, 03 Nov 2009 07:03:00 -0000'));
   const ytsRows = yts.parse(fx('yts.json'), ctx());
@@ -193,6 +205,8 @@ async function main() {
   merged = agg.mergeResults([mk('tpb', 10), mk('knaben', 10)], ['knaben', 'tpb']);
   check('tie goes to higher priority source', merged[0].providerId === 'knaben');
   merged = agg.mergeResults([mk('archive', undefined), mk('tpb', 3)], ['archive', 'tpb']);
+  const keepT = agg.mergeResults([mk('tpb', 9), mk('knaben', 2, { torrentUrl: 'https://k.test/a.torrent' })], ['tpb', 'knaben']);
+  check('mergeResults keeps a torrentUrl the winning row lacks', keepT[0].providerId === 'tpb' && keepT[0].torrentUrl === 'https://k.test/a.torrent');
   check('undefined seeders do not beat a count', merged[0].providerId === 'tpb' && merged[0].seeders === 3);
   merged = agg.mergeResults([mk('archive', 3, { name: 'Handbook by Rapha&euml;l Hertzog &ndash; 2nd &amp; final' })], ['archive']);
   check('names are entity-decoded (JSON providers too)', merged[0].name === 'Handbook by Raphaël Hertzog – 2nd & final', merged[0].name);

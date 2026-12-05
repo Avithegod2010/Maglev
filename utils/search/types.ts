@@ -16,6 +16,12 @@ export interface SearchResult {
   category?: Category;
   detailUrl?: string;
   /**
+   * An https link to the result's `.torrent` file, set only where the source really gives one. Adding then reads the
+   * file first (see withTorrentSource) and falls back to the magnet, because a magnet needs a peer to hand over the
+   * file list and some sources have no peers at all.
+   */
+  torrentUrl?: string;
+  /**
    * A plain https file instead of a torrent. A result has a magnet or a `directUrl`, never neither. Then `magnet` is ''
    * and `infoHash` is a `<providerId>:<id>` stand-in.
    */

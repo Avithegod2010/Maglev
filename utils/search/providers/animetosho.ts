@@ -41,6 +41,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
       publishedAt: parseSubmitted(/Date\/time submitted: ([^"]+)"/.exec(e)?.[1]),
       category: 'anime',
       detailUrl: title[1].startsWith('http') ? title[1] : undefined,
+      torrentUrl: /href="(https:\/\/nyaa\.si\/download\/\d+\.torrent)"/.exec(e)?.[1],
     });
     if (out.length >= ctx.limit) break;
   }

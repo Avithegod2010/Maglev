@@ -123,6 +123,63 @@ object VideoHosts {
         return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
     }
 
+    /** True for instagram.com and its subdomains. */
+    fun isInstagram(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "instagram.com" || h.endsWith(".instagram.com")
+    }
+
+    /** True for pinterest.com and its subdomains (in.pinterest.com and so on), and its pin.it short links, which yt-dlp follows. */
+    fun isPinterest(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "pinterest.com" || h.endsWith(".pinterest.com") || h == "pin.it"
+    }
+
+    private fun isX(url: String): Boolean {
+        val h = hostOf(url) ?: return false
+        return h == "x.com" || h.endsWith(".x.com") || h == "twitter.com" || h.endsWith(".twitter.com")
+    }
+
+    private val IMG_INDEX = Regex("([?&])img_index=([^&#]*)&?")
+    /** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`), N counting photos and videos alike. */
+    private val X_ITEM = Regex("(/status(?:es)?/\\d+)/(?:photo|video)/(\\d+)/?(?=$|[?#])")
+
+    /**
+     * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when the link has none.
+     * Each photo of a carousel is saved with the post link plus its place, so it can be read again by place, never by size.
+     * Mirrors `photoPosition` in utils/videoSites.ts.
+     */
+    fun photoPosition(url: String?): Int? {
+        val u = url ?: return null
+        val v = (if (isX(u)) X_ITEM.find(u.substringBefore('#').substringBefore('?'))?.groupValues?.get(2) else null)
+            ?: IMG_INDEX.find(u.substringBefore('#'))?.groupValues?.get(2) ?: return null
+        return v.toIntOrNull()?.takeIf { it in 1..99 }
+    }
+
+    /** The post link without its `img_index`: what a photo's read is (the read cache then answers every photo of one post). */
+    fun postLink(url: String): String {
+        val hash = url.indexOf('#')
+        val body = if (hash >= 0) url.substring(0, hash) else url
+        val tail = if (hash >= 0) url.substring(hash) else ""
+        val cut0 = IMG_INDEX.replace(body) { m -> if (m.value.endsWith("&")) m.groupValues[1] else "" }
+        val cut = if (isX(url)) X_ITEM.replace(cut0) { m -> m.groupValues[1] } else cut0
+        return cut.removeSuffix("?").removeSuffix("&") + tail
+    }
+
+    /** The post link of the photo at [position]: `?img_index=N` (or `&img_index=N`). Mirrors `photoLink`. */
+    fun photoLink(url: String, position: Int): String {
+        val post = postLink(url)
+        val hash = post.indexOf('#')
+        val body = if (hash >= 0) post.substring(0, hash) else post
+        // On X the place is in the path, where yt-dlp reads it too (a video picked this way is read alone).
+        if (isX(url)) {
+            val q = body.indexOf('?')
+            val path = (if (q >= 0) body.substring(0, q) else body).trimEnd('/')
+            return "$path/photo/$position" + (if (q >= 0) body.substring(q) else "")
+        }
+        return body + (if (body.contains('?')) "&" else "?") + "img_index=$position"
+    }
+
     private val SAAVN_HOST = Regex("^(?:www\\.)?(?:jio)?saavn\\.com$")
     private val SAAVN_LIST = Regex("^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+", RegexOption.IGNORE_CASE)
 

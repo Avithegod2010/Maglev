@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add Multiple Links</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--success:#3DDC84;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.85);--page:#0a0d12;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+    --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+    --download:#0369A1;--success:#15803D;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.55);--page:#e9e9e2;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+  --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+  --download:#0369A1;--success:#15803D;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.55);--page:#e9e9e2;
+}
+:root[data-theme="dark"]{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--success:#3DDC84;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.85);--page:#0a0d12;
+}
+*{box-sizing:border-box}
+html,body{overflow-x:hidden}
+body{margin:0;background:var(--page);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;padding:24px 16px 48px}
+h1{font:700 22px Inter;margin:0 0 4px}
+.lead{color:var(--muted);max-width:760px;margin:0 0 12px}
+.themes{display:flex;gap:8px;margin:0 0 24px;flex-wrap:wrap}
+.themes button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--borderStrong);background:var(--surface);color:var(--text);font:600 14px Inter;cursor:pointer}
+.themes button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+h2{font:700 15px Inter;margin:32px 0 12px;color:var(--muted)}
+.grid{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+figure{margin:0;width:360px;max-width:100%}
+figcaption{color:var(--muted);font-size:13px;margin:10px 2px 0}
+figcaption b{color:var(--text);font-weight:600}
+.phone{position:relative;width:100%;height:720px;background:var(--bg);border:1px solid var(--border);border-radius:28px;overflow:hidden;display:flex;flex-direction:column}
+.bar{height:56px;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid var(--border);flex:none}
+.bar .t{font:700 17px Inter;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
+.ib{width:44px;height:44px;display:grid;place-items:center;border:0;background:none;color:var(--text);border-radius:10px;cursor:pointer;flex:none}
+.ib:focus-visible,button:focus-visible,label:focus-within{outline:2px solid var(--download);outline-offset:2px}
+svg.i{width:24px;height:24px;fill:currentColor;flex:none;shape-rendering:crispEdges}
+svg.s{width:20px;height:20px}
+.content{padding:16px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;flex:1;min-height:0}
+.lbl{font:600 13px Inter;color:var(--muted)}
+textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);color:var(--text);border:1px solid var(--borderStrong);border-radius:10px;padding:12px;font:13px/1.5 'Space Mono',monospace}
+.recog{font-size:13px;color:var(--muted);min-height:20px}
+.recog b{color:var(--accentText);font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--borderStrong);background:var(--surface);color:var(--text);font:600 14px Inter;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--onAccent);border-color:var(--accent);height:52px;font-size:15px}
+.btn.ghost{border-color:transparent;background:none}
+.btn.full{width:100%}
+.btn[disabled]{opacity:.45;cursor:default}
+.mono{font-family:'Space Mono',monospace}
+.meta{font:12px 'Space Mono',monospace;color:var(--muted)}
+.note{font-size:13px;color:var(--muted)}
+.banner{border:1px solid color-mix(in srgb,var(--download) 40%,transparent);background:color-mix(in srgb,var(--download) 10%,transparent);border-radius:10px;padding:10px 12px;font-size:13px}
+.banner.warn{border-color:color-mix(in srgb,var(--warning) 40%,transparent);background:color-mix(in srgb,var(--warning) 10%,transparent)}
+.banner b{display:block;font-weight:600}
+/* review */
+.sumline{padding:10px 16px 6px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--border);flex:none}
+.sumline .counts{font-size:13px;color:var(--muted)}
+.sumline .counts b{color:var(--text);font-weight:600}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.chip{min-height:44px;padding:0 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:500 13px Inter;white-space:nowrap;cursor:pointer;position:relative}
+.chip[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
+.list{flex:1;min-height:0;overflow-y:auto;position:relative}
+.item{display:flex;align-items:center;gap:4px;min-height:64px;padding:4px 12px 4px 4px;border-bottom:1px solid var(--border);cursor:pointer;background:var(--bg)}
+.item .tick{width:44px;height:44px;display:grid;place-items:center;color:var(--accentText);flex:none}
+.item .tick.off{color:var(--borderStrong)}
+.item .ty{width:28px;display:grid;place-items:center;color:var(--muted);flex:none}
+.item .tx{flex:1;min-width:0;padding-left:4px}
+.item .nm{font:13px/1.35 'Space Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sb{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sb .flag{color:var(--warning)}
+.item.dim .nm,.item.dim .ty{color:var(--faint)}
+.item.dim{cursor:default}
+.tag{display:inline-block;font:600 11px Inter;padding:1px 6px;border-radius:6px;background:var(--raised);color:var(--muted);margin-left:4px}
+.foot{border-top:1px solid var(--border);padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px;flex:none;background:var(--bg)}
+.optrow{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);cursor:pointer;color:var(--text);font:inherit;text-align:left;width:100%}
+.optrow .tx{flex:1;min-width:0}
+.optrow .a{font-weight:600}
+.optrow .b{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sechead{font:600 12px Inter;color:var(--muted);padding:12px 16px 4px;background:var(--bg);position:sticky;top:0;z-index:1;border-bottom:1px solid var(--border)}
+/* sheet */
+.scrim{position:absolute;inset:0;background:var(--overlay);display:none;z-index:5}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--border);border-radius:20px 20px 0 0;padding:8px 16px 16px;display:none;z-index:6;max-height:92%;overflow-y:auto}
+.phone.sheet-open .scrim,.phone.sheet-open .sheet{display:block}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--borderStrong);margin:4px auto 12px}
+.sheet h3{font:700 17px Inter;margin:0 0 12px;color:var(--text)}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:500 14px Inter;cursor:pointer}
+.seg button[aria-pressed="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--bg));font-weight:600}
+.dest{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:8px 8px 8px 12px;background:var(--bg);min-height:52px}
+.dest .p{flex:1;min-width:0;font:13px 'Space Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* transfers */
+.tcard{border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:6px}
+.tcard .n{font:13px 'Space Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog{height:6px;border-radius:3px;background:var(--raised);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--download)}
+.toast{position:absolute;left:16px;right:16px;bottom:72px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:6px 6px 6px 14px;display:flex;align-items:center;gap:8px;z-index:4}
+.toast .m{flex:1;font-size:14px}
+.toast .btn{min-height:44px;border:0;color:var(--accentText);background:none}
+.tabbar{height:56px;border-top:1px solid var(--border);display:flex;flex:none}
+.tabbar span{flex:1;display:grid;place-items:center;color:var(--muted);font-size:11px}
+.tabbar span.on{color:var(--accentText)}
+/* picker */
+.sys{background:#202124;color:#e8eaed;font-family:Roboto,Inter,sans-serif}
+.sys .bar{border-color:#3c4043}
+.sys .fileitem{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 16px;border-bottom:1px solid #3c4043;cursor:pointer}
+.sys .fileitem small{display:block;color:#9aa0a6;font-size:12px}
+.sys .fileitem.no{opacity:.4;cursor:default}
+.pickerwrap{position:absolute;inset:0;display:none;flex-direction:column;z-index:8}
+.phone.picker-open .pickerwrap{display:flex}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);margin-top:8px}
+.fab{position:absolute;right:16px;bottom:72px;width:56px;height:56px;border-radius:12px;background:var(--accent);color:var(--onAccent);display:grid;place-items:center}
+.lrow{min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 16px;border-radius:10px;color:var(--text);cursor:pointer;background:none;border:0;width:100%;text-align:left;font:inherit}
+.lrow:hover{background:var(--raised)}
+.lrow.off{opacity:.4;cursor:default}
+.lrow .tile{width:32px;height:32px;border-radius:10px;background:var(--raised);display:grid;place-items:center;color:var(--muted);flex:none}
+.lrow .tile svg{width:16px;height:16px}
+.lrow .tx{flex:1;min-width:0}
+.lrow .a{font-size:16px}
+.lrow .b{font-size:12px;color:var(--muted)}
+.lrow .chev{color:var(--faint);flex:none}
+.lrow .chev svg{width:16px;height:16px}
+.lrow.new .a{font-weight:600}
+@media (max-width:420px){ body{padding:16px} .grid{gap:24px} }
+</style>
+</head>
+<body>
+<h1>Add multiple links at once</h1>
+<p class="lead">Mockup for #552. Paste text with links in it, import a .txt file, or share a block of text from another app. Maglev lists every link it found, you untick what you don't want, and one tap adds the rest with the same folder and options. Everything here is clickable.</p>
+<div class="themes" role="group" aria-label="Theme">
+  <button type="button" data-t="dark" aria-pressed="true">Dark</button>
+  <button type="button" data-t="light" aria-pressed="false">Light</button>
+</div>
+
+<h2>1. The + menu on Transfers</h2>
+<div class="grid">
+<figure>
+  <div class="phone sheet-open" id="pM">
+    <div class="bar"><div class="t" style="padding-left:12px">Transfers</div><button class="ib" aria-label="More"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg></button></div>
+    <div class="content">
+      <div class="tcard"><div class="n">ubuntu-24.04.1-desktop-amd64.iso</div><div class="prog"><i style="width:62%"></i></div><div class="meta">62% · 3.1 MB/s</div></div>
+      <div class="tcard"><div class="n">big-buck-bunny-1080p.mp4</div><div class="prog"><i style="width:18%"></i></div><div class="meta">18% · 1.4 MB/s</div></div>
+    </div>
+    <div class="fab" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M13 11h7v2h-7v7h-2v-7H4v-2h7V4h2v7Z"/></svg></div>
+    <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
+    <div class="scrim"></div>
+    <div class="sheet" role="dialog" aria-label="Add">
+      <div class="grab"></div>
+      <h3>Add</h3>
+      <div id="menuRows"></div>
+    </div>
+  </div>
+  <figcaption><b>The + button.</b> One new row, <b>Add multiple links</b>, sits right after Type a link. It opens the same paste box as the rest of this page, with Import a .txt file inside it, so there is no second screen to learn. Tap it to jump to the paste box.</figcaption>
+</figure>
+</div>
+
+<h2>2. Paste box and the .txt entry point</h2>
+<div class="grid">
+<figure>
+  <div class="phone" id="pA">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t">Add a link</div></div>
+    <div class="content">
+      <label class="lbl" for="paste">Links</label>
+      <textarea id="paste" spellcheck="false"></textarea>
+      <div class="recog" id="recog" aria-live="polite"></div>
+      <div class="row">
+        <button class="btn" id="btnPaste" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h2v14H4zm2 14h12v2H6zM18 6h2v14h-2zM6 4h2v2H6zm10 0h2v2h-2zm-6-2h4v2h-4zm0 4h4v2h-4zM8 2h2v6H8zm6 0h2v6h-2z"/></svg> Paste</button>
+        <button class="btn" id="btnImport" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6zm-4 8h8v2H8zm0-4h8v2H8zm0-4h2v2H8z"/></svg> Import a .txt file</button>
+      </div>
+      <button class="btn primary full" id="btnGo" type="button">Review links</button>
+      <p class="note">One link works as before: Get info reads it. Two or more open the review list.</p>
+    </div>
+    <div class="pickerwrap sys" id="picker">
+      <div class="bar"><button class="ib" aria-label="Cancel" id="pickClose" style="color:#e8eaed"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg></button><div class="t">Downloads</div></div>
+      <div style="flex:1;overflow:auto">
+        <div class="fileitem" data-file="small"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6zm-4 8h8v2H8zm0-4h8v2H8zm0-4h2v2H8z"/></svg><div>links-for-tonight.txt<small>2 KB · 11:40</small></div></div>
+        <div class="fileitem" data-file="big"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6zm-4 8h8v2H8zm0-4h8v2H8zm0-4h2v2H8z"/></svg><div>archive-mirror-list.txt<small>61 KB · Yesterday</small></div></div>
+        <div class="fileitem no"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6z"/></svg><div>photo.jpg<small>1.2 MB · Yesterday</small></div></div>
+      </div>
+    </div>
+  </div>
+  <figcaption><b>Paste box.</b> The field takes any text. The line under it counts what it found as you type, from the text alone (no network). The Paste button keeps every link in the clipboard, not only the first. <b>Import a .txt file</b> opens Android's file picker for text files.</figcaption>
+</figure>
+
+<figure>
+  <div class="phone">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t">Add a link</div></div>
+    <div class="content">
+      <label class="lbl">Links</label>
+      <textarea readonly class="mono">https://www.youtube.com/watch?v=dQw4w9WgXcQ</textarea>
+      <div class="recog">Recognised: <b>YouTube video</b></div>
+      <div class="row">
+        <button class="btn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h2v14H4zm2 14h12v2H6zM18 6h2v14h-2zM6 4h2v2H6zm10 0h2v2h-2zm-6-2h4v2h-4zm0 4h4v2h-4zM8 2h2v6H8zm6 0h2v6h-2z"/></svg> Paste</button>
+        <button class="btn" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6zm-4 8h8v2H8zm0-4h8v2H8zm0-4h2v2H8z"/></svg> Import a .txt file</button>
+      </div>
+      <button class="btn primary full" type="button">Get info</button>
+    </div>
+  </div>
+  <figcaption><b>One link is unchanged.</b> The small-touches line ("Recognised: YouTube video") and Get info stay as they are. The label becomes "Links" and the button only changes to "Review N links" when two or more are found.</figcaption>
+</figure>
+</div>
+
+<h2>3. Review list, 4. options sheet</h2>
+<div class="grid">
+<figure>
+  <div class="phone" id="pB">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t" id="revTitle">Review links</div></div>
+    <div class="sumline">
+      <div class="counts" id="counts" aria-live="polite"></div>
+      <div class="chips" role="group" aria-label="Show">
+        <button class="chip" data-f="all" aria-pressed="true">All</button>
+        <button class="chip" data-f="ticked" aria-pressed="false">Ticked</button>
+        <button class="chip" data-f="flagged" aria-pressed="false">Not ticked</button>
+        <button class="chip" id="selAll">Select all</button>
+        <button class="chip" id="clrAll">Clear</button>
+      </div>
+    </div>
+    <div class="list" id="revList" role="list"></div>
+    <div class="foot">
+      <button class="optrow" id="openOpts" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"/></svg><div class="tx"><div class="a">Options</div><div class="b" id="optSum"></div></div><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></button>
+      <div class="banner warn" id="mobileLine" hidden></div>
+      <button class="btn primary full" id="btnAdd" type="button">Add</button>
+    </div>
+    <div class="scrim" id="scrim"></div>
+    <div class="sheet" role="dialog" aria-label="Options for these links">
+      <div class="grab"></div>
+      <h3>Options for these links</h3>
+      <div class="field"><div class="lbl">Save to</div>
+        <div class="dest"><div class="p" id="destP">Download/Maglev, sorted by type</div><button class="btn" type="button" id="chgFolder">Change</button></div>
+      </div>
+      <div class="field" id="qField"><div class="lbl">Video pages</div>
+        <div class="seg" id="qSeg" role="group" aria-label="Video pages">
+          <button data-q="best" aria-pressed="false">Best</button><button data-q="720p" aria-pressed="true">720p</button><button data-q="480p" aria-pressed="false">480p</button><button data-q="audio" aria-pressed="false">Audio only</button>
+        </div>
+        <div class="note" id="qNote">Each video gets the tallest picture up to 720p. Sound follows your Audio settings.</div>
+      </div>
+      <div class="field"><div class="lbl">When added</div>
+        <div class="seg" id="sSeg" role="group" aria-label="When added">
+          <button data-s="now" aria-pressed="true">Start now</button><button data-s="paused" aria-pressed="false">Add paused</button>
+        </div>
+      </div>
+      <div class="field" id="netField"><div class="lbl">On mobile data</div>
+        <div class="seg" id="nSeg" role="group" aria-label="On mobile data">
+          <button data-n="wifi" aria-pressed="true">Wait for Wi-Fi</button><button data-n="now" aria-pressed="false">Use mobile data</button>
+        </div>
+        <div class="note">Sizes are known only once each link is checked.</div>
+      </div>
+      <button class="btn primary full" id="sheetDone" type="button">Done</button>
+    </div>
+  </div>
+  <figcaption><b>Review list.</b> Tap a row to tick or untick it. Already in Transfers and bare info hashes start unticked (you can tick them). Playlists, links on your own network and links Maglev can't add can't be ticked, and say why. A link pasted twice shows once with "2×". Options opens the sheet. Try the <b>mobile data</b> switch below.</figcaption>
+  <div class="row" style="margin-top:8px"><button class="btn" id="toggleMobile" type="button" aria-pressed="false">Phone is on mobile data: off</button></div>
+</figure>
+
+<figure>
+  <div class="phone" id="pC">
+    <div class="bar"><div class="t" style="padding-left:12px">Transfers</div><button class="ib" aria-label="More"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg></button></div>
+    <div class="content" style="padding-bottom:140px">
+      <div class="banner" id="batchBanner"><b id="bbTitle">Adding links: 3 of 9</b><span id="bbBody">2 video pages are read one at a time.</span>
+        <div class="row" style="margin-top:8px"><button class="btn" id="bbUndo" type="button">Undo</button><button class="btn" id="bbStop" type="button">Stop adding</button><button class="btn ghost" type="button" id="bbDetails">Show details</button></div>
+      </div>
+      <div id="newRows" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+    <div class="toast" id="toast" role="status"><div class="m" id="toastMsg">Adding 9 links.</div><button class="btn" id="undo" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 20h-6v-2h6v2Zm2-2h-2v-8h2v8Zm-10-4H8v-2H6v-2H4V8h2V6h2V4h2v4h8v2h-8v4Z"/></svg> Undo</button></div>
+    <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
+  </div>
+  <figcaption><b>After Add.</b> Back on Transfers, one toast with Undo that stays about 8 seconds (Remove's stays about 4). The line keeps its own Undo for that time too, in case another notice replaces the toast. Torrents and file links show up at once; video pages appear as each one is read. The line at the top counts the batch and offers Stop adding. Tap <b>Undo</b>, or <b>Replay</b> below.</figcaption>
+  <div class="row" style="margin-top:8px"><button class="btn" id="replay" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg> Replay</button><button class="btn" id="finish" type="button">Show the end</button></div>
+</figure>
+</div>
+
+<h2>5. Large list (534 links from a .txt file)</h2>
+<div class="grid">
+<figure>
+  <div class="phone" id="pD">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t">Review links</div></div>
+    <div class="sumline">
+      <div class="counts">534 found · <b>500 ticked</b> · 23 already in Transfers · 11 can't be added</div>
+      <div class="banner warn" style="margin-bottom:4px"><b>Only the first 500 are added</b>The list has 534 links. Add the rest afterwards.</div>
+    </div>
+    <div class="list" id="bigList" role="list" aria-label="534 links"><div id="bigSpacer" style="position:relative"></div></div>
+    <div class="foot">
+      <div class="meta" id="bigStat"></div>
+      <button class="btn primary full" type="button">Add 500 links</button>
+    </div>
+  </div>
+  <figcaption><b>Large list.</b> 534 rows, but only the ones on screen are drawn (the counter shows how many). The file is read and split off the screen's thread, so the list opens at once and scrolls smoothly. Rows past the 500 cap show "Over the limit for one add". Rows grow with the font size.</figcaption>
+</figure>
+
+<figure>
+  <div class="phone">
+    <div class="bar"><div class="t" style="padding-left:12px">Transfers</div><button class="ib" aria-label="More"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg></button></div>
+    <div class="content">
+      <div class="banner"><b>Added 7 of 9</b>2 couldn't be added.
+        <div class="row" style="margin-top:8px"><button class="btn" type="button">Show details</button><button class="btn ghost" type="button">Dismiss</button></div>
+      </div>
+      <div class="lbl" style="margin-top:8px">Details</div>
+      <div class="tcard"><div class="n">vimeo.com/1234567</div><div class="meta" style="color:var(--danger)">Couldn't read this video. The site asked to sign in.</div></div>
+      <div class="tcard"><div class="n">files.example.org/report</div><div class="meta" style="color:var(--danger)">Not a file, and no video on the page.</div></div>
+      <div class="tcard"><div class="n">ubuntu-24.04.1-desktop-amd64.iso</div><div class="meta">Added</div></div>
+    </div>
+    <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
+  </div>
+  <figcaption><b>Partial failure.</b> When the batch ends, the line says how many went in and opens a per-link result list. Nothing fails silently, and what was added stays added.</figcaption>
+</figure>
+</div>
+
+<h2>6. Sharing 2 or more links</h2>
+<div class="grid">
+<figure>
+  <div class="phone" id="pS">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t">Review links</div></div>
+    <div class="sumline"><div class="counts">5 found · <b>5 ticked</b></div></div>
+    <div class="list" id="shareList" role="list"></div>
+    <div class="foot">
+      <button class="optrow" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"/></svg><div class="tx"><div class="a">Options</div><div class="b">Download/Maglev · Videos 720p · Start now</div></div></button>
+      <button class="btn primary full" type="button">Add 5 links</button>
+    </div>
+  </div>
+  <figcaption><b>Shared from another app.</b> Share a message with 2 or more links and Maglev opens in the app on this list, not on the small Quick card. One link still uses the Quick card as today. Nothing is fetched until you tap Add.</figcaption>
+</figure>
+</div>
+
+<script>
+const ICON = {"back": "M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z", "close": "M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z", "link": "M4 6h7v2H4zm0 10h7v2H4zM2 8h2v8H2zm18-2h-7v2h7zm0 10h-7v2h7zm2-8h-2v8h2zM7 11h10v2H7z", "clipboard": "M4 6h2v14H4zm2 14h12v2H6zM18 6h2v14h-2zM6 4h2v2H6zm10 0h2v2h-2zm-6-2h4v2h-4zm0 4h4v2h-4zM8 2h2v6H8zm6 0h2v6h-2z", "file": "M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6z", "file-video": "M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z", "file-audio": "M4 12h4v2H4zm-2 2h2v4H2zm2 4h4v2H4zM8 6h2v12H8zm10 0h2v12h-2zm-6 8h2v4h-2zm2-2h4v2h-4zm0 6h4v2h-4zM10 4h8v2h-8z", "magnet": "M4 6h7v2H4zm0 10h7v2H4zM2 8h2v8H2zm18-2h-7v2h7zm0 10h-7v2h7zm2-8h-2v8h2zM7 11h10v2H7z", "stream": "M4 3h16v2H4zM2 5h2v12H2zm18 0h2v12h-2zM4 17h2v2H4zm14 0h2v2h-2zm-7-2h2v2h-2zm-2 2h4v2H9zm4 0h2v2h-2zm2 2h2v2h-2zm-8 0h8v2H7z", "folder": "M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z", "check": "M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z", "checkbox-empty": "M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2z", "warning": "M2 10h2v2H2zm0 4h2v-2H2zm20-4h-2v2h2zm0 4h-2v-2h2zM4 8h2v2H4zm0 8h2v-2H4zm16-8h-2v2h2zm0 8h-2v-2h2zM6 6h2v2H6zm0 12h2v-2H6zM18 6h-2v2h2zm0 12h-2v-2h2zM8 4h2v2H8zm0 16h2v-2H8zm8-16h-2v2h2zm0 16h-2v-2h2zM10 2h2v2h-2zm0 20h2v-2h-2zm4-20h-2v2h2zm0 20h-2v-2h2zm-3-5h2v-2h-2zm0-4h2V7h-2z", "undo": "M18 20h-6v-2h6v2Zm2-2h-2v-8h2v8Zm-10-4H8v-2H6v-2H4V8h2V6h2V4h2v4h8v2h-8v4Z", "wifi": "M11 19h2v2h-2zm-4-3h2v2H7zm8 0h2v2h-2zm-6-2h6v2H9zm-5-1h2v2H4zm2-2h2v2H6zm2-2h8v2H8zm-7 1h2v2H1zm20 0h2v2h-2zM3 8h2v2H3zm2-2h2v2H5zm2-2h10v2H7zm12 4h2v2h-2zm-2-2h2v2h-2zm1 7h2v2h-2zm-2-2h2v2h-2z", "more": "M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z", "chevron-down": "M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z", "chevron-right": "M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z", "download": "M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z", "pause": "M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z", "play": "M15 11h-2V9h2zm0 4h-2v-2h2zm-2 2h-2v-2h2zm0-8h-2V7h2zm-2-2H9V5h2zM9 21H7V3h2zm6-8h2v-2h-2zm-6 4h2v2H9z", "copy": "M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z", "sun": "M13 22h-2v-3h2v3Zm-6-3H5v-2h2v2Zm12 0h-2v-2h2v2Zm-4-2H9v-2h6v2Zm-6-2H7V9h2v6Zm8 0h-2V9h2v6ZM5 13H2v-2h3v2Zm17 0h-3v-2h3v2Zm-7-4H9V7h6v2ZM7 7H5V5h2v2Zm12 0h-2V5h2v2Zm-6-2h-2V2h2v3Z", "moon": "M18 22H8v-2h10v2ZM8 20H6v-2h2v2Zm12 0h-2v-2h2v2ZM6 18H4v-2h2v2Zm16 0h-2v-4h-2v-2h2v-2h2v8ZM4 16H2V6h2v10Zm14 0h-6v-2h6v2Zm-6-2h-2v-2h2v2Zm-2-2H8V6h2v6ZM6 6H4V4h2v2Zm8-2h-2v2h-2V4H6V2h8v2Z", "filter": "M11 20H13V22H9V12H11V20ZM15 20H13V12H15V20ZM9 12H7V10H9V12ZM17 12H15V10H17V12ZM7 10H5V8H7V10ZM19 10H17V8H19V10ZM21 8H19V4H5V8H3V2H21V8Z", "select": "M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zM7 12h2v2H7zm2 2h2v2H9zm2-2h2v2h-2zm2-2h2v2h-2zm2-2h2v2h-2z", "trash": "M18 22H6V20H18V22ZM9 6H15V4H17V6H22V8H20V20H18V8H6V20H4V8H2V6H7V4H9V6ZM15 4H9V2H15V4Z", "queue": "M10 5h12v2H10zm0 4h8v2h-8zm0 4h12v2H10zm0 4h8v2h-8zm-4-6H4V9h2v2ZM4 9H2V7h2v2Zm4 0H6V7h2v2ZM6 7H4V5h2v2Zm-2 6h2v2H4zm0 4h2v2H4zm-2 0v-2h2v2zm4 0v-2h2v2z", "network": "M6 2h12v2H6zm0 18h12v2H6zM4 4h2v2H4zm5 0h2v2H9zm0 14h2v2H9zm4 0h2v2h-2zM7 6h2v12H7zm8 0h2v12h-2zm-2-2h2v2h-2zm7 0h-2v2h2zM2 6h2v12H2zm20 0h-2v12h2zM4 18h2v2H4zm16 0h-2v2h2zM3 11h18v2H3z", "file-doc": "M6 4H4v16h2zm10-2H6v2h10zm4 4h-2v14h2zm-2 14H6v2h12zM16 4h2v2h-2zm-4 0h2v6h-2zM12 8h6v2h-6zm-4 8h8v2H8zm0-4h8v2H8zm0-4h2v2H8z", "card-text": "M6 8h12v2H6zm0 4h8v2H6zM4 4h16v2H4zm0 14h16v2H4zM2 6h2v12H2zm18 0h2v12h-2z", "grid-3x2": "M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zM4 11h16v2H4zM8 4h2v16H8zm6 0h2v16h-2z", "transfers": "M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z", "search": "M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z", "settings": "M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z", "retry": "M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z", "reload": "M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"};
+function ic(n, cls){ const p = ICON[n]; return p ? `<svg class="i ${cls||''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>` : ''; }
+document.querySelectorAll('.themes button').forEach(b => b.onclick = () => {
+  document.documentElement.dataset.theme = b.dataset.t;
+  document.querySelectorAll('.themes button').forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+(function(){ const dark = !matchMedia('(prefers-color-scheme: light)').matches; const b = document.querySelector(`.themes [data-t="${dark?'dark':'light'}"]`); document.documentElement.dataset.theme = dark?'dark':'light'; document.querySelectorAll('.themes button').forEach(x => x.setAttribute('aria-pressed', x === b)); })();
+
+/* ---------- the parser the design describes (a sketch of utils/linkBatch.ts) ---------- */
+const CAP = 500;
+const VIDEO_HOSTS = { 'youtube.com':'YouTube','youtu.be':'YouTube','vimeo.com':'Vimeo','instagram.com':'Instagram','x.com':'X','twitter.com':'X','reddit.com':'Reddit','twitch.tv':'Twitch','dailymotion.com':'Dailymotion','soundcloud.com':'SoundCloud' };
+const POSTS = new Set(['Instagram','X','Reddit']);
+const IN_TRANSFERS = new Set(['magnet:2c6b6858d61da9543d4231a71db4b1c9264b0685', 'https://cdn.example.net/big-buck-bunny-1080p.mp4']);
+const TRACKING = /^(utm_[a-z]+|fbclid|gclid|si|feature|igsh|ref_src)$/i;
+function trimTail(u){
+  u = u.replace(/[.,;:!?'"»”’>]+$/, '');
+  while (u.endsWith(')') && (u.match(/\(/g)||[]).length < (u.match(/\)/g)||[]).length) u = u.slice(0,-1);
+  return u;
+}
+function hostOf(u){ const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(u); return m ? m[1].toLowerCase().replace(/^(?:www|m|music)\./,'') : ''; }
+function keyOf(u){
+  if (/^magnet:/i.test(u)) { const m = /xt=urn:btih:([a-z0-9]+)/i.exec(u); return m ? 'magnet:' + m[1].toLowerCase() : u.toLowerCase(); }
+  try { const x = new URL(u); x.hash=''; for (const k of [...x.searchParams.keys()]) if (TRACKING.test(k)) x.searchParams.delete(k);
+    x.hostname = x.hostname.toLowerCase(); return x.toString().replace(/\/$/,''); } catch { return u; }
+}
+function classify(u){
+  if (/^magnet:/i.test(u)) { const dn = /[?&]dn=([^&]+)/i.exec(u); let n = dn ? decodeURIComponent(dn[1].replace(/\+/g,' ')) : 'Magnet link';
+    return { kind:'torrent', icon:'magnet', name:n, sub:'Magnet link' }; }
+  if (/^[a-f0-9]{40}$/i.test(u)) return { kind:'torrent', icon:'magnet', name:u.slice(0,12)+'…', sub:'Info hash. Tick it to add it as a torrent.', hash:true };
+  const h = hostOf(u);
+  if (!/^https?:\/\//i.test(u)) return { kind:'no', icon:'warning', name:u, sub:"Not a web link. Maglev can't add it." };
+  if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return { kind:'no', icon:'network', name:h, sub:'On your own network. Add it on its own.' };
+  const path = u.replace(/^https?:\/\/[^/]+/,'').split(/[?#]/)[0];
+  const last = decodeURIComponent(path.split('/').filter(Boolean).pop()||'');
+  if (/\.torrent$/i.test(path)) return { kind:'torrent', icon:'magnet', name:last, sub:'Torrent file · '+h };
+  const site = VIDEO_HOSTS[h];
+  if (site && /[?&]list=|\/playlist|\/sets\//i.test(u) && !/[?&]v=/.test(u)) return { kind:'no', icon:'queue', name:site+' playlist', sub:'A playlist. Add it on its own to pick videos.' };
+  if (site) return { kind:'video', icon:'file-video', name: site + (POSTS.has(site)?' post':' video'), sub: h + path.slice(0,40) };
+  if (/\.(m3u8|mpd)$/i.test(path)) return { kind:'stream', icon:'stream', name:last||h, sub:'Stream · '+h };
+  if (/\.[a-z0-9]{2,5}$/i.test(last)) return { kind:'file', icon:'file', name:last, sub:'File · '+h };
+  return { kind:'page', icon:'link', name:h + (path.length>1?path:''), sub:'Link · checked when added' };
+}
+function parse(text){
+  const re = /magnet:\?[^\s<>"'`]+|https?:\/\/[^\s<>"'`]+|^\s*[a-f0-9]{40}\s*$|\b(?:ftp|file|content):\/\/[^\s<>"'`]+/gim;
+  const seen = new Map(); const out = [];
+  for (const m of text.matchAll(re)) {
+    const u = trimTail(m[0].trim()); const k = keyOf(u);
+    if (seen.has(k)) { seen.get(k).times++; continue; }
+    const c = classify(u);
+    const e = { url:u, key:k, times:1, ...c };
+    if (IN_TRANSFERS.has(k)) { e.state='have'; e.sub='Already in Transfers'; }
+    else if (c.kind==='no') e.state='no';
+    else e.state='ok';
+    e.ticked = e.state==='ok' && !c.hash;
+    seen.set(k, e); out.push(e);
+  }
+  let okCount = 0;
+  for (const e of out) if (e.ticked) { okCount++; if (okCount > CAP) { e.ticked=false; e.state='cap'; e.sub='Over the limit for one add'; } }
+  return out;
+}
+
+/* ---------- 1. paste box ---------- */
+const SAMPLE = `From the group chat, the stuff for tonight:
+0123456789abcdef0123456789abcdef01234567
+https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc123
+magnet:?xt=urn:btih:2c6b6858d61da9543d4231a71db4b1c9264b0685&dn=ubuntu-24.04.1-desktop-amd64.iso
+The trailer (https://vimeo.com/76979871).
+Mirror: https://cdn.example.net/big-buck-bunny-1080p.mp4
+https://www.youtube.com/watch?v=dQw4w9WgXcQ  <- same one again
+Slides: https://files.example.org/talk-slides.pdf, and the notes page https://files.example.org/report
+https://www.instagram.com/p/C1a2b3c4d5/
+https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs
+http://192.168.1.20/share/movie.mkv
+ftp://old.example.com/pub/readme.txt
+https://releases.example.com/debian-12.torrent
+https://stream.example.tv/live/master.m3u8`;
+const ta = document.getElementById('paste'); ta.value = SAMPLE;
+const recog = document.getElementById('recog'), go = document.getElementById('btnGo');
+let parsed = [];
+function onText(){
+  parsed = parse(ta.value);
+  const n = parsed.length;
+  if (n === 0) { recog.textContent = ''; go.textContent = 'Get info'; go.disabled = !ta.value.trim(); return; }
+  if (n === 1) { recog.innerHTML = 'Recognised: <b>' + parsed[0].name + '</b>'; go.textContent = 'Get info'; go.disabled = false; return; }
+  recog.innerHTML = 'Found <b>' + n + ' links</b>'; go.textContent = 'Review ' + n + ' links'; go.disabled = false;
+}
+ta.addEventListener('input', onText);
+document.getElementById('btnPaste').onclick = () => { ta.value = SAMPLE; onText(); };
+go.onclick = () => { if (parsed.length > 1) { items = parsed.map(x => ({...x})); renderReview(); document.getElementById('pB').scrollIntoView({behavior:'smooth', block:'center'}); } };
+const pA = document.getElementById('pA');
+document.getElementById('btnImport').onclick = () => pA.classList.add('picker-open');
+document.getElementById('pickClose').onclick = () => pA.classList.remove('picker-open');
+document.querySelectorAll('#picker .fileitem[data-file]').forEach(f => f.onclick = () => {
+  pA.classList.remove('picker-open');
+  if (f.dataset.file === 'big') { document.getElementById('pD').scrollIntoView({behavior:'smooth', block:'center'}); return; }
+  ta.value = SAMPLE; onText(); recog.innerHTML = 'links-for-tonight.txt: found <b>' + parsed.length + ' links</b>';
+});
+
+/* ---------- 2. review ---------- */
+let items = [], filter = 'all', mobile = false;
+const opts = { q:'720p', s:'now', n:'wifi', folder:'Download/Maglev, sorted by type' };
+const revList = document.getElementById('revList');
+function rowHtml(e, i){
+  const dim = e.state === 'no' || e.state === 'cap';
+  const tick = dim ? '' : (e.ticked ? ic('check') : ic('checkbox-empty'));
+  const times = e.times > 1 ? `<span class="tag">${e.times}×</span>` : '';
+  const flag = e.state === 'have' || e.state === 'cap' ? `<span class="flag">${e.sub}</span>` : e.sub;
+  return `<div class="item ${dim?'dim':''}" role="listitem" data-i="${i}" ${dim?'':`role="checkbox" aria-checked="${e.ticked}" tabindex="0"`}>
+    <div class="tick ${e.ticked?'':'off'}">${dim ? '' : (e.ticked ? `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h20v20H2z" fill="none" stroke="currentColor" stroke-width="2"/><path d="${ICON.check}"/></svg>` : `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z" fill="none" stroke="currentColor" stroke-width="2"/></svg>`)}</div>
+    <div class="ty">${ic(e.icon,'s')}</div>
+    <div class="tx"><div class="nm">${esc(e.name)}${times}</div><div class="sb">${flag}</div></div></div>`;
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function renderReview(){
+  const ticked = items.filter(e => e.ticked).length;
+  const have = items.filter(e => e.state==='have').length;
+  const no = items.filter(e => e.state==='no').length;
+  const parts = [`${items.length} found`, `<b>${ticked} ticked</b>`]; if (have) parts.push(`${have} already in Transfers`); if (no) parts.push(`${no} can't be added`);
+  document.getElementById('counts').innerHTML = parts.join(' · ');
+  document.getElementById('revTitle').textContent = 'Review links';
+  const shown = items.map((e,i)=>[e,i]).filter(([e]) => filter==='all' || (filter==='ticked' ? e.ticked : !e.ticked));
+  revList.innerHTML = shown.map(([e,i]) => rowHtml(e,i)).join('') || '<div class="note" style="padding:16px">Nothing here.</div>';
+  const add = document.getElementById('btnAdd');
+  add.textContent = ticked ? `Add ${ticked} ${ticked===1?'link':'links'}` : 'Tick at least one link'; add.disabled = !ticked;
+  const hasVideo = items.some(e => e.ticked && e.kind==='video');
+  document.getElementById('qField').style.display = hasVideo ? '' : 'none';
+  const qLabel = {best:'Best', '720p':'720p', '480p':'480p', audio:'Audio only'}[opts.q];
+  document.getElementById('optSum').textContent = [opts.folder.split(',')[0], hasVideo ? 'Videos ' + qLabel : null, opts.s==='now' ? 'Start now' : 'Add paused', mobile ? (opts.n==='wifi' ? 'Waits for Wi-Fi' : 'Uses mobile data') : null].filter(Boolean).join(' · ');
+  document.getElementById('netField').style.display = mobile ? '' : 'none';
+  const ml = document.getElementById('mobileLine');
+  ml.hidden = !mobile;
+  ml.innerHTML = opts.n==='wifi' ? `<b>You're on mobile data</b>These wait for Wi-Fi. Change it in Options.` : `<b>You're on mobile data</b>${ticked} links, sizes not known yet.`;
+}
+revList.addEventListener('click', ev => { const r = ev.target.closest('.item'); if (!r || r.classList.contains('dim')) return; const e = items[+r.dataset.i]; e.ticked = !e.ticked; renderReview(); });
+revList.addEventListener('keydown', ev => { if ((ev.key===' '||ev.key==='Enter') && ev.target.classList.contains('item')) { ev.preventDefault(); ev.target.click(); } });
+document.querySelectorAll('#pB .chip[data-f]').forEach(c => c.onclick = () => { filter = c.dataset.f; document.querySelectorAll('#pB .chip[data-f]').forEach(x => x.setAttribute('aria-pressed', x===c)); renderReview(); });
+document.getElementById('selAll').onclick = () => { items.forEach(e => { if (e.state==='ok' && !e.hash) e.ticked = true; }); renderReview(); };
+document.getElementById('clrAll').onclick = () => { items.forEach(e => e.ticked = false); renderReview(); };
+const pB = document.getElementById('pB');
+document.getElementById('openOpts').onclick = () => pB.classList.add('sheet-open');
+document.getElementById('scrim').onclick = document.getElementById('sheetDone').onclick = () => { pB.classList.remove('sheet-open'); renderReview(); };
+function seg(id, key, after){ document.querySelectorAll('#'+id+' button').forEach(b => b.onclick = () => { opts[key] = b.dataset[key]; document.querySelectorAll('#'+id+' button').forEach(x => x.setAttribute('aria-pressed', x===b)); after && after(); }); }
+seg('qSeg','q', () => { document.getElementById('qNote').textContent = opts.q==='audio' ? 'Each video is saved as sound only, in your Audio settings format.' : opts.q==='best' ? 'Each video gets its tallest picture. Sound follows your Audio settings.' : `Each video gets the tallest picture up to ${opts.q}. Sound follows your Audio settings.`; });
+seg('sSeg','s'); seg('nSeg','n');
+document.getElementById('chgFolder').onclick = () => { opts.folder = opts.folder.startsWith('Download/Maglev') ? 'Movies/Tonight' : 'Download/Maglev, sorted by type'; document.getElementById('destP').textContent = opts.folder; };
+const tm = document.getElementById('toggleMobile');
+tm.onclick = () => { mobile = !mobile; tm.setAttribute('aria-pressed', mobile); tm.textContent = 'Phone is on mobile data: ' + (mobile ? 'on' : 'off'); renderReview(); };
+document.getElementById('btnAdd').onclick = () => { playAdd(items.filter(e => e.ticked)); document.getElementById('pC').scrollIntoView({behavior:'smooth', block:'center'}); };
+items = parsed.length ? parsed : parse(SAMPLE);
+
+/* the + menu rows (real options from components/add/AddMenuSheet.tsx, plus the new one) */
+(function(){
+  const rows=[['clipboard','Paste link','Copy a link first',1,0],['link','Type a link','Enter any link, including a magnet link',0,0],['queue','Add multiple links','Paste a list or import a .txt file',0,1],['file','Open a .torrent file','Pick one from your phone',0,0],['search','Find on Search','Look in your sources',0,0],['network','Open the browser','Find a file or video on a web page',0,0]];
+  document.getElementById('menuRows').innerHTML=rows.map(r=>`<button type="button" class="lrow ${r[3]?'off':''} ${r[4]?'new':''}" data-n="${r[4]}"><span class="tile">${ic(r[0])}</span><span class="tx"><div class="a">${r[1]}</div><div class="b">${r[2]}</div></span><span class="chev">${ic('chevron-right')}</span></button>`).join('');
+  document.querySelector('#menuRows .new').onclick=()=>{document.getElementById('pA').scrollIntoView({behavior:'smooth',block:'center'});};
+  const sh=[['magnet','magnet:?xt=urn:btih:2c6b6858d61da9543d4231a71db4b1c9264b0685&dn=ubuntu-24.04.1-desktop-amd64.iso','Ubuntu 24.04.1 desktop','Torrent'],['file-video','https://cdn.example.net/big-buck-bunny-1080p.mp4','big-buck-bunny-1080p.mp4','File'],['file','https://files.example.org/talk-slides.pdf','talk-slides.pdf','File'],['stream','https://www.youtube.com/watch?v=dQw4w9WgXcQ','YouTube video','Video page'],['file','https://releases.example.com/debian-12.torrent','debian-12.torrent','Torrent file']];
+  document.getElementById('shareList').innerHTML=sh.map(e=>`<div class="item" role="listitem"><div class="tick"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h20v20H2z" fill="none" stroke="currentColor" stroke-width="2"/><path d="${ICON.check}"/></svg></div><div class="ty">${ic(e[0],'s')}</div><div class="tx"><div class="nm">${esc(e[2])}</div><div class="sb">${esc(e[3])}</div></div></div>`).join('');
+})();
+
+/* ---------- 3. after Add ---------- */
+let timers = [];
+function playAdd(list){
+  timers.forEach(clearTimeout); timers = [];
+  if (!list || !list.length) list = parse(SAMPLE).filter(e => e.ticked);
+  const n = list.length, videos = list.filter(e => e.kind==='video').length;
+  const rows = document.getElementById('newRows'); rows.innerHTML = '';
+  const toast = document.getElementById('toast'); toast.style.display = 'flex';
+  document.getElementById('toastMsg').textContent = `Adding ${n} ${n===1?'link':'links'}.`;
+  document.getElementById('undo').style.display = '';
+  const banner = document.getElementById('batchBanner'); banner.style.display = '';
+  let done = 0;
+  const title = () => document.getElementById('bbTitle').textContent = `Adding links: ${done} of ${n}`;
+  document.getElementById('bbBody').textContent = videos ? `${videos} video ${videos===1?'page is':'pages are'} read one at a time.` : 'Torrents and files go in first.';
+  document.getElementById('bbStop').style.display = '';
+  document.getElementById('bbUndo').style.display = '';
+  timers.push(setTimeout(() => { document.getElementById('bbUndo').style.display = 'none'; }, 8000));
+  title();
+  const quick = list.filter(e => e.kind!=='video'), slow = list.filter(e => e.kind==='video');
+  quick.concat(slow).forEach((e, i) => {
+    timers.push(setTimeout(() => {
+      done++; title();
+      const d = document.createElement('div'); d.className = 'tcard';
+      const pct = e.kind==='torrent' ? 0 : 4 + (i*7)%30;
+      d.innerHTML = `<div class="n">${esc(e.kind==='video' ? e.name.replace(/ (video|post)$/,'') + ' · ' + e.url.split('/').pop().slice(0,18) : e.name)}</div>
+        <div class="prog"><i style="width:${opts.s==='paused'?0:pct}%"></i></div>
+        <div class="meta">${opts.s==='paused' ? 'Paused' : mobile && opts.n==='wifi' ? 'Waiting for Wi-Fi' : e.kind==='torrent' ? 'Getting the file list' : 'Downloading'}</div>`;
+      rows.prepend(d);
+      if (done === n) { document.getElementById('bbTitle').textContent = `Added ${n} of ${n}.`; document.getElementById('bbBody').textContent = ''; document.getElementById('bbStop').style.display = 'none'; }
+    }, (e.kind==='video' ? 1400 + i*900 : 250 + i*180)));
+  });
+  timers.push(setTimeout(() => { toast.style.display = 'none'; }, 8000));
+}
+document.getElementById('bbUndo').onclick = () => document.getElementById('undo').click();
+document.getElementById('undo').onclick = () => {
+  timers.forEach(clearTimeout); timers = [];
+  document.getElementById('newRows').innerHTML = '';
+  document.getElementById('batchBanner').style.display = 'none';
+  document.getElementById('toastMsg').textContent = 'Removed the links you just added.';
+  document.getElementById('undo').style.display = 'none';
+  timers.push(setTimeout(() => { document.getElementById('toast').style.display = 'none'; }, 3000));
+};
+document.getElementById('bbStop').onclick = () => { timers.forEach(clearTimeout); timers = []; document.getElementById('bbTitle').textContent = 'Stopped. Added ' + document.getElementById('newRows').children.length + ' links.'; document.getElementById('bbBody').textContent = 'The rest were not added.'; document.getElementById('bbStop').style.display = 'none'; };
+document.getElementById('replay').onclick = () => playAdd(items.filter(e => e.ticked));
+document.getElementById('finish').onclick = () => { timers.forEach(clearTimeout); timers = []; const list = items.filter(e => e.ticked); document.getElementById('toast').style.display='none'; document.getElementById('bbTitle').textContent = `Added ${Math.max(0,list.length-2)} of ${list.length}.`; document.getElementById('bbBody').textContent = "2 couldn't be added."; document.getElementById('bbStop').style.display='none'; };
+
+/* ---------- 4. large list, windowed ---------- */
+const BIG = [];
+(function(){
+  const kinds = ['file','torrent','video','file','page'];
+  for (let i = 0; i < 534; i++) {
+    const k = kinds[i % kinds.length];
+    let e;
+    if (k==='file') e = { kind:'file', icon:'file', name:`mirror-part-${String(i+1).padStart(3,'0')}.zip`, sub:'File · archive.example.org' };
+    else if (k==='torrent') e = { kind:'torrent', icon:'magnet', name:`dataset-${i+1}.tar`, sub:'Magnet link' };
+    else if (k==='video') e = { kind:'video', icon:'file-video', name:'YouTube video', sub:'youtube.com/watch?v=' + (1e9+i*7919).toString(36) };
+    else e = { kind:'page', icon:'link', name:`archive.example.org/item/${i+1}`, sub:'Link · checked when added' };
+    e.state = 'ok'; e.ticked = true; e.times = 1;
+    if (i % 23 === 7) { e.state='have'; e.ticked=false; e.sub='Already in Transfers'; }
+    if (i % 49 === 11) { e.state='no'; e.ticked=false; e.icon='warning'; e.sub="Not a web link. Maglev can't add it."; e.name = 'ftp://old.example.com/' + i; }
+    BIG.push(e);
+  }
+  let ok = 0; for (const e of BIG) if (e.ticked && ++ok > CAP) { e.ticked=false; e.state='cap'; e.sub='Over the limit for one add'; }
+})();
+const ROW = 64, big = document.getElementById('bigList'), spacer = document.getElementById('bigSpacer');
+spacer.style.height = BIG.length * ROW + 'px';
+function drawBig(){
+  const top = big.scrollTop, h = big.clientHeight;
+  const a = Math.max(0, Math.floor(top/ROW) - 4), b = Math.min(BIG.length, Math.ceil((top+h)/ROW) + 4);
+  let html = '';
+  for (let i = a; i < b; i++) html += rowHtml(BIG[i], i).replace('class="item', `style="position:absolute;left:0;right:0;top:${i*ROW}px;height:${ROW}px" class="item`);
+  spacer.innerHTML = html;
+  document.getElementById('bigStat').textContent = `Rows ${a+1}–${b} of ${BIG.length} drawn (${b-a} on the page)`;
+}
+big.addEventListener('scroll', () => requestAnimationFrame(drawBig), {passive:true});
+spacer.addEventListener('click', ev => { const r = ev.target.closest('.item'); if (!r || r.classList.contains('dim')) return; const e = BIG[+r.dataset.i]; e.ticked = !e.ticked; drawBig(); });
+
+onText(); items = parsed.map(x => ({...x})); renderReview(); playAdd(items.filter(e => e.ticked)); drawBig();
+</script>
+</body>
+</html>

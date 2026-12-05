@@ -103,6 +103,7 @@
         "Many Instagram posts need your account. Sign in to Instagram in Maglev's browser, and Maglev uses it for those posts.",
         "A private account's videos download only if your Instagram account can see them.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
+        "Photos save at full size with the Photo choice. A post with photos and videos opens on All, which saves every photo and video; a Reel is only ever Video or Audio.",
         "Results vary by post. Public Reels and posts are the ones that can work."
       ],
       "faq": [
@@ -127,8 +128,8 @@
           "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them."
         ],
         [
-          "Does it also work for Instagram posts, not only Reels?",
-          "Yes, the same way: paste the link and pick a quality. If Instagram asks for an account, sign in in Maglev's browser and try again."
+          "Does it also work for Instagram posts and photos?",
+          "Yes. Paste the post link. A post with photos has a Photo choice that saves each picture at full size, and a carousel lets you tick the photos you want. A post with photos and videos opens on All. If Instagram asks for an account, sign in in Maglev's browser and try again."
         ]
       ]
     },
@@ -167,6 +168,7 @@
       "limits": [
         "A video that needs your account downloads after you sign in to X in Maglev's browser.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
+        "Photos save at full size with the Photo choice. A post with photos and videos opens on All; a post with only a video is Video or Audio. The post's public data can lack some posts, such as deleted or age-restricted ones.",
         "Results vary by post and by video."
       ],
       "faq": [
@@ -189,6 +191,10 @@
         [
           "Where are the videos saved?",
           "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them."
+        ],
+        [
+          "Can Maglev save photos from X?",
+          "Yes. Paste the post link and pick Photo to save each picture at full size, with no sign-in. A post with photos and videos opens on All, which saves every photo and video."
         ]
       ]
     }

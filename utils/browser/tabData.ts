@@ -7,6 +7,8 @@ import type { BrowserBlockedPageEvent, BrowserPageEvent, FoundItem } from 'magle
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
 
+import type { BlockedRedirect } from './blockedRedirects.ts';
+
 /** What the screen knows about one tab. */
 export type TabData = {
   page: BrowserPageEvent | null;
@@ -16,7 +18,10 @@ export type TabData = {
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;
+  // The missing-site notice of a load that failed while the tab was in the background, shown when the tab comes forward.
+  missing?: string;
   lastUrl: string;
+  blockedRedirects?: readonly BlockedRedirect[];
   notes: Set<string>;
   // The "Maglev found N files" hint: once per page load.
   hint: FoundHintState;

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // LINK_REFUSED: a 403 with no sign-in details is "the site refused this link", not a
 // sign-in. Checks the TS mapping, the copy, the action, the auto-retry exclusion and the Rust source shape. The Rust
-// behaviour itself runs under `cargo test` in CI (http_dl/driver.rs `link_refused_tests`).
+// behaviour itself runs under `cargo test` in CI (http_dl/driver/link_refused_tests.rs).
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -76,7 +77,7 @@ async function main() {
   check('error code serialises to LINK_REFUSED', /LinkRefused/.test(err) && /ErrorCode::LinkRefused => "LINK_REFUSED"/.test(err));
   const rules = read('native/maglev-core/src/http_dl/rules.rs');
   check('probe: 401 is Auth, 403 is Refused', /401 => ProbeVerdict::Auth/.test(rules) && /403 => ProbeVerdict::Refused/.test(rules));
-  const drv = read('native/maglev-core/src/http_dl/driver.rs');
+  const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   check('needs_link_info splits 401 / 403 by the login in the link', /fn needs_link_info\(status: Option<u16>, needs_login: bool, link_login: bool\)/.test(drv) && /"LINK_REFUSED"/.test(drv));
   check('browser cookies never set link_login', /rec\.link_login = auth\.is_some\(\);/.test(drv) && !/link_login = [^;]*cookie/.test(drv));
   check('probe error maps to LinkRefused', /ErrorCode::LinkRefused/.test(drv));

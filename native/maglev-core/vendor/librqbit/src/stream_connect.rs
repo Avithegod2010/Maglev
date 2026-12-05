@@ -20,6 +20,9 @@ pub enum ConnectionKind {
     Utp,
     #[serde(rename = "socks")]
     Socks,
+    /// MAGLEV PATCH: an extra peer reached over mobile data through the app's relay. Download only.
+    #[serde(rename = "mobile")]
+    Mobile,
 }
 
 impl std::fmt::Display for ConnectionKind {
@@ -28,6 +31,7 @@ impl std::fmt::Display for ConnectionKind {
             ConnectionKind::Tcp => f.write_str("tcp"),
             ConnectionKind::Utp => f.write_str("uTP"),
             ConnectionKind::Socks => f.write_str("socks"),
+            ConnectionKind::Mobile => f.write_str("mobile"),
         }
     }
 }
@@ -39,6 +43,9 @@ pub struct ConnectionOptions {
     // TCP outgoing connections are enabled by default
     pub enable_tcp: bool,
     pub peer_opts: Option<PeerConnectionOptions>,
+    /// MAGLEV PATCH: whether peer connections are encrypted. `Disable` (the default) is upstream's
+    /// plain behaviour, so nothing changes unless the caller asks.
+    pub maglev_encryption: crate::mse::Policy,
 }
 
 impl Default for ConnectionOptions {
@@ -47,6 +54,7 @@ impl Default for ConnectionOptions {
             enable_tcp: true,
             proxy_url: None,
             peer_opts: None,
+            maglev_encryption: crate::mse::Policy::Disable,
         }
     }
 }
@@ -65,6 +73,8 @@ pub(crate) struct StreamConnectorArgs {
     pub utp_socket: Option<Arc<UtpSocketUdp>>,
     pub bind_device: Option<BindDevice>,
     pub ipv4_only: bool,
+    /// MAGLEV PATCH: the session's encryption policy, address memory and incoming limiter.
+    pub maglev_mse: Arc<crate::mse::MseContext>,
 }
 
 impl SocksProxyConfig {
@@ -135,6 +145,10 @@ pub(crate) struct StreamConnector {
     utp_socket: Option<Arc<librqbit_utp::UtpSocketUdp>>,
     stats: ConnectStatsAtomic,
     ipv4_only: bool,
+    /// MAGLEV PATCH: shared by every peer connection of the session, outgoing and incoming.
+    maglev_mse: Arc<crate::mse::MseContext>,
+    /// MAGLEV PATCH: connections go through the app's mobile data relay (`proxy_config`) and are tagged `Mobile`.
+    maglev_mobile: bool,
 }
 
 impl StreamConnector {
@@ -160,14 +174,48 @@ impl StreamConnector {
             bind_device: config.bind_device,
             stats: Default::default(),
             ipv4_only: config.ipv4_only,
+            maglev_mse: config.maglev_mse,
+            maglev_mobile: false,
         })
+    }
+
+    /// MAGLEV PATCH: the session's encryption context.
+    pub(crate) fn maglev_mse(&self) -> &Arc<crate::mse::MseContext> {
+        &self.maglev_mse
+    }
+
+    /// MAGLEV PATCH: a connector for one extra peer over mobile data: TCP through the app's relay only (uTP would
+    /// need its own socket on mobile data), tagged `Mobile` so the peer is never uploaded to.
+    pub(crate) fn maglev_mobile(
+        proxy_url: &str,
+        ipv4_only: bool,
+        maglev_mse: Arc<crate::mse::MseContext>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            proxy_config: Some(SocksProxyConfig::parse(proxy_url)?),
+            enable_tcp: false,
+            bind_device: None,
+            utp_socket: None,
+            stats: Default::default(),
+            ipv4_only,
+            maglev_mobile: true,
+            // The session's context, so a mobile peer is encrypted under the same policy and
+            // memory as every other peer; a default one would connect plain under "Always".
+            maglev_mse,
+        })
+    }
+
+    /// MAGLEV PATCH: true when the session's own connections go through a user proxy. Mobile data would go around
+    /// it, so Boost leaves such a session alone.
+    pub(crate) fn maglev_has_proxy(&self) -> bool {
+        self.proxy_config.is_some()
     }
 
     fn get_stat(&self, kind: ConnectionKind, is_v6: bool) -> &SingleStatAtomic {
         let stat = match kind {
             ConnectionKind::Tcp => &self.stats.tcp,
             ConnectionKind::Utp => &self.stats.utp,
-            ConnectionKind::Socks => &self.stats.socks,
+            ConnectionKind::Socks | ConnectionKind::Mobile => &self.stats.socks,
         };
         if is_v6 { &stat.v6 } else { &stat.v4 }
     }
@@ -233,7 +281,11 @@ impl StreamConnector {
                 .await?;
             debug!(?addr, "connected through SOCKS5");
             return Ok((
-                ConnectionKind::Socks,
+                if self.maglev_mobile {
+                    ConnectionKind::Mobile
+                } else {
+                    ConnectionKind::Socks
+                },
                 Box::new(r.into_vectored_compat()),
                 Box::new(w),
             ));

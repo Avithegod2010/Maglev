@@ -64,8 +64,8 @@ object VideoStreams {
      * (a locked playlist comes back as `SITE_PROTECTED`, an unreadable one as `SITE_NO_FORMAT`, a live one as `STREAM_LIVE`).
      * [extra] goes into the options after them (an MP3's format, bitrate, title, artist and cover).
      */
-    fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap()): Map<String, Any?> =
-        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder) + extra, option.video.url, option.height, option.audioOnly)
+    fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap(), batch: String? = null, format: String? = null): Map<String, Any?> =
+        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format) + extra, option.video.url, option.height, option.audioOnly)
 
     /**
      * The same for a playlist at [streamUrl] with the finished [opts]: the Audio plan's stream source comes in here, since
@@ -116,10 +116,10 @@ internal object AudioAdd {
      * Adds the download for [choice]. [coverPath] is a picture in app storage (see [CoverFetch]) or null. The caller
      * deletes the picture afterwards, whatever this returns.
      */
-    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?): Map<String, Any?> {
+    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap()): Map<String, Any?> {
         val plan = choice.plan
         if (plan != null) {
-            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath)
+            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch) + extra
             val source = plan.source
             return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
             else EngineHost.addDownload(source.part.url, opts)
@@ -128,20 +128,20 @@ internal object AudioAdd {
         // No sound-only file to choose between: today's Audio only row. Only an MP3 setting changes it, into an MP3 that
         // carries the video's title, its channel and its picture.
         if (choice.prefs.format != "mp3") {
-            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder)
-            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder))
+            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, extra, batch = batch)
+            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch) + extra)
         }
-        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder))
+        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, "mp3"))
         // The converter implies the extraction, as the Download options screen sends it.
         base.remove("extractAudio")
         base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + ".mp3"
-        val extra = LinkedHashMap<String, Any?>()
-        extra["audioFormat"] = "mp3"
-        extra["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        extra["audioTitle"] = info.title
-        info.uploader?.takeIf { it.isNotEmpty() }?.let { extra["audioArtist"] = it }
-        coverPath?.let { extra["audioCoverPath"] = it }
-        return if (row.stream != null) VideoStreams.addStream(base + extra, row.video.url, row.height, true)
-        else EngineHost.addDownload(row.video.url, base + extra)
+        val mp3 = LinkedHashMap<String, Any?>(extra)
+        mp3["audioFormat"] = "mp3"
+        mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
+        mp3["audioTitle"] = info.title
+        info.uploader?.takeIf { it.isNotEmpty() }?.let { mp3["audioArtist"] = it }
+        coverPath?.let { mp3["audioCoverPath"] = it }
+        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
+        else EngineHost.addDownload(row.video.url, base + mp3)
     }
 }

@@ -45,6 +45,19 @@ export type PausedBy =
   | 'seed_metered'
   | HealthTag;
 
+/**
+ * The origin of an add. The engine keeps it as given and drops a text longer than 24 characters (`site`: 253) and a
+ * `durationSec` outside 1 to 172800. `noSite` asks the Stats screen to store no host.
+ */
+export interface StatsTag {
+  via?: string;
+  format?: string;
+  durationSec?: number;
+  batch?: string;
+  site?: string;
+  noSite?: boolean;
+}
+
 export interface TorrentTelemetry {
   id: string;
   finished?: boolean;
@@ -104,6 +117,8 @@ export interface TorrentTelemetry {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
 }
 
 export interface AggregatedTelemetry {
@@ -235,6 +250,8 @@ export type EngineErrorCode =
   /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
   | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
+  /** The link is an HLS or DASH playlist, to be saved through the stream sheet. */
+  | 'IS_STREAM'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
   | 'LAN_ADDRESS'
@@ -430,6 +447,8 @@ export interface Snapshot {
   peersSeen: number | null;
   /** Connected peers that have the whole torrent. Null or missing when the engine did not say. */
   seedsLive?: number | null;
+  /** Of `peersLive`, the extra peers reached over mobile data for Boost (download only). Absent means 0. */
+  peersMobile?: number;
   /** Web seeds configured for the torrent. 0 when none. */
   webSeeds: number;
   etaSecs: number; // -1 = unknown
@@ -447,6 +466,8 @@ export interface Snapshot {
   health: HealthTag | null;
   /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
   oldFolder?: string | null;
+  /** With `files_foreign`: `longer` when a file of the same name in its folder is bigger than the torrent's file, so adding it would cut that file. Null or absent for an earlier install's files. */
+  holdReason?: 'longer' | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -473,6 +494,8 @@ export interface Snapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -579,6 +602,8 @@ export interface AddTorrentOptions {
   sort?: boolean;
   /** Custom folder name override for the sorted subfolder when already previewed. */
   category?: string | null;
+  /** Where the add came from, for the Stats screen. Stored with the torrent and echoed on its snapshot. */
+  stats?: StatsTag;
 }
 
 export interface FreeSpace {
@@ -594,6 +619,23 @@ export interface NetworkState {
   /** True on any link that is not an unmetered Wi-Fi or Ethernet one (mobile data, or Wi-Fi marked metered). */
   metered: boolean;
   connected: boolean;
+}
+
+export type BoostState =
+  | 'off' | 'idle' | 'waiting' | 'unavailable' | 'boosting' | 'limit' | 'vpn' | 'roaming' | 'batterySaver'
+  | 'hot' | 'dataSaver' | 'proxy' | 'wifiOnly' | 'vpnOnly' | 'charging' | 'stopped';
+
+/** What Boost is doing now. `downloading`: something Boost may help is running on Wi-Fi or Ethernet. */
+export interface BoostStatus {
+  state: BoostState;
+  downloading: boolean;
+  /** Bytes per second coming over mobile data. */
+  mobileBps: number;
+  /** Mobile data Boost used in the current period. */
+  usedBytes: number;
+  limitBytes: number;
+  period: 'day' | 'month';
+  mobileConnections: number;
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
@@ -614,6 +656,16 @@ export interface GovernanceConfig {
   vpnOnly: boolean;
   /** Keep seeding on mobile data. Default false. */
   seedOnMobileData: boolean;
+  /** Boost (Wi-Fi and mobile data together). Kotlin saves it and pushes the limit to the engine. */
+  boost?: {
+    enabled: boolean;
+    limitMb: number;
+    period: 'day' | 'month';
+    monthStartDay: number;
+    chargingOnly: boolean;
+    /** The SOCKS5 proxy is on: Boost can't run. */
+    proxySet: boolean;
+  };
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
   /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
@@ -632,6 +684,8 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
+  shareAction?: 'card' | 'download';
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
@@ -691,6 +745,8 @@ export interface DownloadSnapshot {
   pageUrl?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
+  /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
+  sound?: boolean;
   /** Bytes, or null while the server has not said. */
   size: number | null;
   downloaded: number;
@@ -698,6 +754,10 @@ export interface DownloadSnapshot {
   /** Seconds left, -1 = unknown. */
   eta: number;
   segmentsActive: number;
+  /** Of `segmentsActive`, the parts running on mobile data now (Boost). Absent means 0. */
+  segmentsMobile?: number;
+  /** Boost did not use mobile data for this download (the site refused it, or it is skipped: debrid, signed-in, YouTube). Absent means false. */
+  boostOff?: boolean;
   /** This download's own speed limit in bytes per second. 0 = no limit. Saved, so it survives a restart. */
   downLimitBps: number;
   resumable: boolean;
@@ -740,6 +800,8 @@ export interface DownloadSnapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
   /** The file's key inside its debrid job (`debridJobId`). Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". It is the file path in the torrent. */
   fileKey?: string | null;
 }
@@ -942,6 +1004,10 @@ export interface DownloadOptions {
    * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
    */
   fromRead?: boolean;
+  /** The download saves sound only, so a later video of the same page isn't taken for a duplicate. */
+  sound?: boolean;
+  /** Where the add came from, for the Stats screen. Stored with the download and echoed on its snapshot. */
+  stats?: StatsTag;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**
@@ -986,6 +1052,8 @@ export interface UrlProbe {
   size: number | null;
   resumable: boolean;
   urlDisplay: string;
+  /** The server's Content-Type. Names a file whose link has no extension. */
+  contentType?: string | null;
 }
 export interface TorrentCompletedEvent {
   id: string;
@@ -1020,6 +1088,8 @@ export interface NativePermissionStatus {
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */
   /** Android 16+ Live Updates. 'n/a' below API 36. */
   liveUpdates?: 'granted' | 'denied' | 'n/a';
+  /** Whether a failed video download can reach you: notifications on and the "Problems" channel not blocked. */
+  videoAlerts?: 'granted' | 'denied';
   oemHint?: 'xiaomi' | 'samsung' | 'huawei' | 'oneplus' | 'oppo' | 'vivo' | null;
 }
 
@@ -1104,6 +1174,8 @@ export interface MaglevEngineApi {
   // Engine
   init(config: NativeConfig): Promise<EngineResult>;
   shutdown(): Promise<EngineResult>;
+  /** Same as the notification's old Shut down: stops the engine, remembers the stop, and closes the app. */
+  stopMaglev(): Promise<EngineResult>;
   resolveMetadata(source: string, timeoutMs: number): Promise<EngineResult<Metadata>>;
   /** Peers seen while a magnet resolves; NOT_FOUND when no resolve is running. */
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;
@@ -1113,7 +1185,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1166,8 +1238,8 @@ export interface MaglevEngineApi {
   shareExportedTorrent(path: string): Promise<EngineResult>;
   getFreeSpace(): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed'): Promise<void>;
+  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;
@@ -1286,6 +1358,10 @@ export interface MaglevEngineApi {
   setGovernance(config: GovernanceConfig): Promise<EngineResult>;
   /** Every rule holding transfers right now. Empty when nothing blocks. Never throws. */
   getActiveBlocks(): Promise<ActiveBlock[]>;
+  /** Gives a download (`t:<id>` torrent, `d:<id>` link download) its own notification, or takes it away. Never throws. */
+  setFollowed(key: string, on: boolean): Promise<void>;
+  /** The keys of unfinished downloads that have their own notification, the big-download rule included. Never throws. */
+  getFollowed(): Promise<string[]>;
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
@@ -1349,10 +1425,20 @@ export interface MaglevEngineApi {
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
   videoQueueStop(id: string): Promise<EngineResult<{}>>;
+  /**
+   * "Start all" for a queue that was started with `paused`: later adds are no longer held, and every download the queue
+   * already added is resumed. `started` counts the resumes that took. Harmless on a queue that wasn't held or is gone.
+   */
+  videoQueueStartAll(id: string): Promise<EngineResult<{ started: number }>>;
   /** Every playlist queue and background video job that still has something to show. */
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
+   * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
+   */
+  videoWorkCancel(id: string): Promise<EngineResult<{}>>;
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
@@ -1396,6 +1482,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
+  /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
+  getBoostStatus(): Promise<BoostStatus>;
+  /** Stops Boost for the downloads running now. The setting stays on; it comes back when downloads next start from idle. */
+  boostStop(): Promise<EngineResult>;
+  /** Sets the used count for this period to 0. */
+  resetBoostCount(): Promise<EngineResult>;
   /**
    * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
    * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
@@ -1549,7 +1641,8 @@ export interface ActiveBlock {
   sinceMs: number;
 }
 
-export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio';
+/** `photo`: each entry is one photo of a post (its link carries its place, `img_index`), saved full size. */
+export type VideoQueueQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'audio' | 'photo';
 
 export interface VideoQueueRequest {
   title: string;
@@ -1562,13 +1655,20 @@ export interface VideoQueueRequest {
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };
   folder?: string;
+  /** Every download the queue adds waits paused until `videoQueueStartAll`. Kept on disk with the queue. Restore sets it. */
+  paused?: boolean;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
   signIn?: 'auto' | 'off';
   /** The site the playlist read used your account for, or null. Required with `useAccount`. */
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
-  entries: { id: string; title: string; url: string }[];
+  /**
+   * In a queue of a post's photos and videos (All), `kind` says what an entry is: `'photo'` is saved as the photo
+   * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
+   * Without `kind` an entry follows `quality` and the site's own title.
+   */
+  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
 }
 
 export type VideoQueueEntryResult =
@@ -1580,6 +1680,8 @@ export interface VideoQueueEntry {
   id: string;
   title: string;
   url: string;
+  /** In a queue of a post's photos and videos (All): what the entry is. Absent in any other queue. */
+  kind?: 'photo' | 'video' | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
@@ -1625,7 +1727,7 @@ export interface VideoJob {
   /** The site that asked for an account, set with a sign-in code. */
   site?: string | null;
   source?: SignInSource | null;
-  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | string;
+  action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | 'open' | 'storage' | string;
 }
 
 // region sign-in for video sites

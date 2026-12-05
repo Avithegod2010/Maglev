@@ -101,6 +101,7 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
 | **Subtitle lookup** | Searches 21 free sources with no account, plus OpenSubtitles.com with your own free API key (22 in all), for downloaded videos (fingerprint matching on Subtis, Napisy24 and OpenSubtitles, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
 | **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 76 short tips. |
+| **Boost** | With Boost on (Settings › Network, off by default), link and video-site downloads on Wi-Fi also fetch some parts over mobile data at the same time, so the two speeds add up. It needs a file that downloads in parts; sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi. A mobile data limit is always on (250 MB to 5 GB, 1 GB a day by default, per day or per month). Boost turns off with a VPN, roaming, a proxy, Wi-Fi only, Data Saver, battery saver or a hot phone, and can be set to charging only. Torrents add a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi. Nothing is uploaded over mobile data. |
 | **Optional assistant** | Answers plain-language requests using your own key for OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, or a local Ollama or custom server, and asks before adding or changing any transfer. Turn it off and the tab disappears. |
 | **Themes and background service** | Runs in an Android foreground service with the screen off, supports custom SAF folders, and ships OLED, Dim, and Light themes with Clean, Retro, and Mono font styles. |
 
@@ -115,6 +116,10 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 1. **Share or paste** the link into Maglev (or long-press a video in Maglev's browser and tap **Download this video**).
 2. **Pick a quality** from up to 8 qualities.
 3. **Download** as video, or as audio only (best quality, the original sound, Opus, M4A or MP3, with a bitrate list that shows each size), with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
+
+**Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
+
+The same Photo choice works for photo posts on X, Bluesky, Pinterest, Flickr and Tumblr, with no sign-in or key. Videos are read first, so a video post still gives Video and Audio. Limits: Pinterest idea and carousel pins give only their cover; Flickr gives the largest public size, not the original; Tumblr gives its largest size and not every post can be read.
 
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
@@ -173,6 +178,13 @@ Yes. Like 1DM+, Maglev downloads links and torrents and has a browser that detec
 <summary><strong>Can Maglev download YouTube, Instagram Reels, and X (Twitter) videos?</strong></summary>
 
 Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and pick a quality. `yt-dlp` updates once a day on Wi-Fi (**Settings → Video sites → Keep video sites working**). Videos behind a sign-in may fail with a sign-in prompt, and live streams or DRM-protected videos cannot be saved.
+
+</details>
+
+<details>
+<summary><strong>Can Maglev save photos?</strong></summary>
+
+Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. Other sites that are not on this list are tried but may not give photos.
 
 </details>
 

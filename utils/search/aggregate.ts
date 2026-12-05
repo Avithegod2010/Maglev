@@ -5,6 +5,7 @@
 import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
+import { withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
 import { CATEGORY_ORDER } from './types.ts';
 import { decodeEntities } from './text.ts';
@@ -59,7 +60,8 @@ function lookup(id: string, extra?: SearchProvider[]): SearchProvider | undefine
  * Throws a ProviderError (for example 'challenge' when the site wants its check again).
  */
 export async function resolveResult<T extends SearchResult>(r: T, signal: AbortSignal, extra?: SearchProvider[]): Promise<T> {
-  if (r.magnet || r.directUrl) return r; // a direct file has nothing to resolve
+  if (r.directUrl && !r.magnet) return r; // a direct file has nothing to resolve
+  if (r.magnet) return r.torrentUrl ? { ...r, magnet: withTorrentSource(r.magnet, r.torrentUrl) } : r;
   const p = lookup(r.providerId, extra);
   if (!p?.resolveMagnet) throw new ProviderError('parse', 'No magnet link for this result');
   const { magnet, infoHash } = await p.resolveMagnet(r, signal);
@@ -140,6 +142,8 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
       leechers: leech.length ? Math.max(...leech) : undefined,
       publishedAt: dates.length ? Math.min(...dates) : undefined,
       sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
+      // The winning row may lack the .torrent link another source gave for the same hash.
+      torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
       sources,
     });
   }
@@ -168,6 +172,7 @@ export function mergeInto(existing: MergedResult[], rows: SearchResult[], priori
       leechers: pick(m.leechers, r.leechers),
       publishedAt: pick(m.publishedAt, r.publishedAt, Math.min),
       sizeBytes: m.sizeBytes ?? r.sizeBytes,
+      torrentUrl: m.torrentUrl ?? r.torrentUrl,
       sources,
     });
   }

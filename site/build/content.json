@@ -67,6 +67,7 @@
         "Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size",
         "Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones",
         "An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video",
+        "Save the photos of a post from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr at full size with the Photo choice, no sign-in needed except where Instagram asks. A post with photos and videos opens on All, and you can tick just the items you want",
         "A link from any site yt-dlp can read is tried, not only the big ones",
         "Pick the sound language when a video has dubs, in its original language or your phone's",
         "A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped",
@@ -190,6 +191,19 @@
         "Save to Download/Maglev or any SAF folder, Quick Settings tile, Settings search, SOCKS5 proxy, IP blocklist, and a privacy-scrubbed debug log in About",
         "No analytics or ads SDKs"
       ]
+    },
+    {
+      "id": "boost",
+      "title": "Boost: Wi-Fi and mobile data together",
+      "text": "With Boost on (Settings \u2192 Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.",
+      "specs": [
+        "Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster",
+        "Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi",
+        "A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)",
+        "Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot",
+        "Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish",
+        "Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi"
+      ]
     }
   ],
   "faq": [
@@ -248,6 +262,10 @@
     [
       "Can Maglev download subtitles?",
       "Yes. Tap Find subtitles on a finished download or any video in a torrent's Files tab, or turn on Get subtitles for new videos in Settings > Subtitles to look them up as you add videos. Maglev has 21 free sources with no account (Gestdown and Subf2m are on by default, and 19 regional ones are switches), plus OpenSubtitles.com if you add your own free API key (a free account raises its limit from 5 to 20 downloads a day). It streams results live, lets you edit the search query, and can save clear matches for a whole season in one tap. Three sources match by file fingerprint (Subtis for Spanish, Napisy24 for Polish, and OpenSubtitles); the rest match by name."
+    ],
+    [
+      "Can Maglev save photos?",
+      "Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
     ],
     [
       "Can Maglev download Instagram Reels?",
@@ -364,6 +382,10 @@
     [
       "How do I report a bug or ask for a feature?",
       "Open an issue on [GitHub](https://github.com/Kaos599/Maglev/issues), or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
+    ],
+    [
+      "Does Boost use my mobile data?",
+      "Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default."
     ]
   ],
   "howItWorks": [

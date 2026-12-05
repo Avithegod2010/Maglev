@@ -171,6 +171,13 @@ One file per version in `release-notes/`, named after `expo.version` (`1.1.md`, 
 
 Each section is a list of `- ` lines for people who use the app: what they can do now and where to find it, not how it was built. Don't claim anything the code doesn't do.
 
+**Keep them short.** Someone should read a whole release's notes in under a minute.
+- At most 8 lines per section, each one sentence about one thing people notice.
+- Start each line with a short bold name, then the outcome: `- **Boost:** link and video downloads use Wi-Fi and mobile data together.`
+- Put related changes on one line: every photo site together, every browser download fix together.
+- Leave out how it works: list names, part counts, engine or library names, every setting path. Name one place to find a feature at most.
+- Small things go on a last `- **Also:** …` line, or are left out. The full detail belongs in the README, the site and the handbook, not here.
+
 - `npm test` checks the notes through `scripts/test-release-notes.js`, which fails when the file for the current version is missing or uses another heading. `node scripts/release-notes.js check [version]` runs the same version check alone.
 - `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.
 

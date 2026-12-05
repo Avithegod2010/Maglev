@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -12,6 +12,8 @@ import { relativeTime } from '../../utils/feeds';
 import { applyBackup, exportBackup, getLastBackupAt, pickBackup } from '../../utils/backup/io';
 import { BACKUP_PARTS, previewCounts, previewSentence, type Backup, type BackupPart } from '../../utils/backup/format';
 import { exportOptions, getIncludeStats, hasStats, restoreParts, setIncludeStats } from '../../utils/backup/statsOption';
+import { DEBRID_NAMES } from '../../utils/debridCopy';
+import type { DebridService } from 'maglev-engine';
 import { startAdded, type RestoreResult } from '../../utils/backup/import';
 
 type Step =
@@ -30,7 +32,7 @@ function availableParts(b: Backup): BackupPart[] {
       case 'search':
         return p.searchSources > 0;
       case 'feeds':
-        return p.feeds > 0 || b.prefs['maglev.feeds.automation.v1'] !== undefined;
+        return p.feeds > 0 || b.prefs['maglev.feeds.automation.v1'] !== undefined || b.prefs['maglev.watch.v1'] !== undefined;
       case 'schedule':
         return p.hasSchedule;
       case 'assistant':
@@ -203,6 +205,7 @@ export default function BackupSettings() {
 function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; onStart: () => void; onClose: () => void }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
+  const router = useRouter();
   const r = st.result;
   const lines: string[] = [];
   if (r.torrentsAdded + r.torrentsSkipped + r.torrentsFailed > 0) {
@@ -211,11 +214,14 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
   if (r.downloadsAdded + r.downloadsSkipped + r.downloadsFailed > 0) {
     lines.push(`Downloads: ${copy.added(r.downloadsAdded)}${r.downloadsSkipped ? `, ${copy.skipped(r.downloadsSkipped)}` : ''}${r.downloadsFailed ? `, ${copy.failed(r.downloadsFailed)}` : ''}.`);
   }
+  if (r.downloadsQueued > 0) lines.push(`${copy.queued(r.downloadsQueued)}.`);
+  if (r.downloadsExpired > 0) lines.push(`${copy.expired(r.downloadsExpired)}.`);
+  for (const service of r.debridSignIn) lines.push(`${copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service)}.`);
   if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);
   if (r.resetSortFolders.length > 0) {
     lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));
   }
-  const addedAny = r.addedTorrentIds.length + r.addedDownloadIds.length > 0;
+  const addedAny = r.addedTorrentIds.length + r.addedDownloadIds.length + r.addedQueueIds.length > 0;
   return (
     <>
       <Banner tone="success" title={copy.doneTitle} />
@@ -224,6 +230,7 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
           {l}
         </Text>
       ))}
+      {r.debridSignIn.length > 0 ? <Button label={copy.openDebrid} variant="secondary" onPress={() => router.push('/settings/debrid')} /> : null}
       <Caption>{copy.restartNote}</Caption>
       {addedAny && st.started === null ? <Button label={copy.startAll} onPress={onStart} /> : null}
       {st.started !== null ? <Caption>{copy.started(st.started)}</Caption> : null}
