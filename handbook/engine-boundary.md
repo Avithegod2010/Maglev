@@ -64,7 +64,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck` | User actions. Resume clears a rule's `pausedBy`. |
 | `resumeAnyway(id)` | `nativeResumeAnyway` | Resumes and exempts this torrent from the rules a user may override until it finishes, is removed or is paused. |
-| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag and torrents that need your choice. |
+| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag and torrents that need your choice. Pause all saves the keys it stopped; Resume all on the notification or the tile starts only those, so a download you paused by hand stays paused. The in-app Resume all starts everything you paused. |
 | `delete(id, deleteFiles)` | `nativeDelete` | |
 | `setIncludedFiles(id, indices)` | `nativeSetIncludedFiles` | |
 | `setFilePriorities(id, entries)` | `nativeSetFilePriorities` | `FilePriority` is `first`, `normal` or `skip`. |
