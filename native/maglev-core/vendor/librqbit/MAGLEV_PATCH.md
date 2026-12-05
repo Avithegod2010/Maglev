@@ -294,3 +294,49 @@ IPv6 DHT), `ListenerMode::TcpAndUtp`, and the connect timeout (`ConnectionOption
       failure is `garbage`, nearly always an encrypted peer); new `pub fn maglev_incoming_diag(&self)`.
     Tests: `native/maglev-core/src/peer_diag.rs` (classifier, half-open limit, the log line). They live in maglev-core
     because this vendored crate's own tests do not run in CI.
+
+## Peer connection encryption (hunks E1-E11)
+
+Message Stream Encryption (the obfuscated BitTorrent handshake and RC4 stream that libtorrent, qBittorrent and
+Transmission speak). Released librqbit has none. The handshake code is ported from rqbit's open pull request
+"feat(mse): Message Stream Encryption (MSE) support" by lingdianshiren, head commit
+`9b7877cbd884f77c8923e81287b6ed4bf2b2c67f` (https://github.com/ikatson/rqbit/pull/633), Apache-2.0 like the rest of
+this crate. Each ported file keeps a header naming that source and listing what Maglev changed. If upstream releases
+MSE and Maglev moves to that release, delete `src/mse/` and re-point the hooks.
+
+New files (all of `src/mse/`):
+- `mse/dh768.rs`: ported unchanged (768-bit key exchange on `crypto-bigint`).
+- `mse/stream.rs`: the RC4 reader is ported; the writer is rewritten. Upstream's writer, when ciphertext was pending,
+  flushed it on the next call and reported the *new* buffer as written, so a caller that dropped a pending write and
+  wrote different bytes lost them. Maglev's writer keeps keystream ahead and only uses up what the socket accepted,
+  so it behaves like a plain socket under Pending, short writes and dropped writes. No flush is needed.
+- `mse/mod.rs`: ported handshake (`outgoing`, `incoming_encrypted`, key derivation). The pad, VC and req1 scans read
+  into a buffer instead of one byte per await; the responder's crypto_select must be exactly RC4 (header-only is
+  never used); the incoming modular powers run on a blocking thread behind the limiter; secrets and pads come from
+  `HandshakeParams` so tests can fix them.
+- `mse/policy.rs` (new; the redial idea is from upstream's `stream_connect.rs`): `Policy` (Prefer / Require /
+  Disable, default Disable so nothing changes until Maglev sets it), `MseContext` (per-address memory: 4,096
+  entries, 30 minutes; incoming limiter: 8 at once, 20 per second; `shed` counter; logs the median of the first 20
+  key exchanges once at info level), `connect_outgoing` (encrypted first, one plain redial under Prefer, a callback
+  right after each socket opens so the half-open slot is freed before the handshake), `accept_incoming` (plain or
+  encrypted by the first 20 bytes; under Disable it is the old `read_handshake`).
+- `mse/tests.rs`: upstream's tests (adapted) plus known answers and a full wire transcript computed independently in
+  Python, RFC 6229, pad and read-count bounds, the crypto field, the policy table, the tarpit, the half-open slot,
+  the incoming flood, and an ignored `cost` test that prints the key exchange median and RC4 speed.
+
+Hunks:
+
+E1. `src/lib.rs:66-67`: `pub mod mse;`.
+E2. `Cargo.toml:157-159` (`crypto-bigint` 0.7) and `:245-247` (`rc4` 0.2); both MIT OR Apache-2.0 (RustCrypto).
+    SHA-1 goes through the existing `sha1w` wrapper; `rand` was already a dependency.
+E3. `src/error.rs:44-50`: `Error::EncryptionRefused` (we require it, the peer did not do it) and
+    `Error::EncryptionBusy` (incoming shed before any key exchange). `maglev_diag::classify` still sorts them into its
+    catch-all until the diag hunk adds an outcome for them.
+
+E4-E11 (the connector, session, peer connection and live-torrent hooks that call `connect_outgoing` and
+`accept_incoming`, and the diag counters) are a separate change. Until then `MseContext` is not built by the session,
+so peer connections behave exactly as before.
+
+Running these tests: this crate is not a workspace member, so `cargo test -p librqbit` refuses to run. Add
+`[workspace] members = [".", "vendor/librqbit"]` to `native/maglev-core/Cargo.toml` locally, run
+`cargo test -p librqbit --lib mse`, then restore `Cargo.toml` and `Cargo.lock`. CI does not run them.

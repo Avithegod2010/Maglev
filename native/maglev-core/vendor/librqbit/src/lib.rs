@@ -63,6 +63,8 @@ mod listen;
 /// MAGLEV PATCH: per-torrent reachability counters.
 pub mod maglev_diag;
 mod merge_streams;
+/// MAGLEV PATCH: peer connection encryption (Message Stream Encryption).
+pub mod mse;
 mod peer_connection;
 mod peer_info_reader;
 mod piece_tracker;
