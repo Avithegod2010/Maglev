@@ -180,7 +180,7 @@ export function scrubSecrets<T>(value: T, key = ''): T {
     }
     return out as T;
   }
-  if (typeof value === 'string' && (/^url$/i.test(key) || LOOKS_LIKE_URL.test(value.trim())) && !/\s/.test(value.trim())) return scrubUrl(value) as unknown as T;
+  if (typeof value === 'string' && (/^url$/i.test(key) || (LOOKS_LIKE_URL.test(value.trim()) && !/\s/.test(value.trim())))) return scrubUrl(value) as unknown as T;
   return value;
 }
 

@@ -292,6 +292,7 @@ async function main() {
   const cText = JSON.stringify(cleaned);
   check('addresses are cleaned in any field, not only one called url', !/AAA|BBB|CCC|DDD/.test(cText) && cText.includes('uid=7') && cText.includes('cat=1'));
   check('text that only contains an address is left alone', cleaned.note === 'see https://x.example?token=EEE for details');
+  check('a field named url is cleaned even with a space in the address', !F.scrubSecrets({ url: 'https://example.com/api?token=PRIVATE&name=My Feed' }).url.includes('PRIVATE') && F.scrubSecrets({ url: 'https://example.com/api?token=PRIVATE&name=My Feed' }).url.includes('name=My Feed'));
   check('an ordinary query is kept', F.scrubUrl('https://v.example/watch?v=abc&list=PL1') === 'https://v.example/watch?v=abc&list=PL1');
   check('feed export never carries a passkey', !E.serializeBackup(await E.buildBackup({ ...deps, readPref: (k) => (k === 'maglev.feeds.list.v1' ? [{ id: 'f', name: 'F', feedLink: 'https://f.example/rss?passkey=ZZZ9&x=1' }] : undefined) })).includes('ZZZ9'));
 
