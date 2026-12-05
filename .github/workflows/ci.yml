@@ -140,6 +140,15 @@ jobs:
         continue-on-error: true
         run: cargo clippy --manifest-path native/maglev-core/Cargo.toml --no-default-features -- -D warnings
 
+      # A warning annotation, never a failure: a file this long is hard to review and every PR that touches it
+      # conflicts with the others. Split it by concern into a module folder.
+      - name: Warn about Rust files over 2,000 lines
+        run: |
+          find native/maglev-core/src -name '*.rs' -print0 | xargs -0 wc -l | awk '
+            $2 != "total" && $1 > 2000 {
+              printf "::warning file=%s,title=Large Rust file::%s has %d lines (over 2,000). Split it by concern into a module folder.\n", $2, $2, $1
+            }'
+
   js:
     name: JS checks (typecheck, tests, assistant eval)
     runs-on: ubuntu-latest

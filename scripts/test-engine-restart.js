@@ -181,7 +181,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   for (const fn of ['pauseAllFromNotification', 'resumeAllFromNotification']) {
     const b = body(fn);
     const guard = b.indexOf('engineReadyForAction(');
-    const work = b.search(/pauseAll\(\)|resumeAll\(\)/);
+    const work = b.search(/pauseAll\(\)|resumeAll\((onlyPausedByAll = true)?\)/);
     if (!(guard >= 0 && work > guard)) { console.error(`  FAIL ${fn} starts the engine before acting`); process.exitCode = 1; }
     else console.log(`  ok   ${fn} starts the engine before acting`);
   }
@@ -234,15 +234,17 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   // Notification actions follow the service (contract 8.2).
   const notif = fs.readFileSync(path.join(dir, 'service/Notifications.kt'), 'utf8');
   const ongoing = fnBody(notif, 'fun ongoing(');
-  ok('ongoing(): Shut down is added with no condition around it', /\n        b\.addAction\(0, "Shut down"/.test(ongoing));
-  ok('ongoing(): Pause all only when something runs', /fun showPauseAll\(s: TransferSummary\): Boolean = s\.busy > 0/.test(notif) && /if \(showPauseAll\(s\)\)\s*\{\s*b\.addAction\(0, "Pause all"/.test(ongoing));
-  ok('ongoing(): Resume all only when the user paused something', /fun showResumeAll\(s: TransferSummary\): Boolean = s\.pausedByUser > 0/.test(notif) && /if \(showResumeAll\(s\)\)\s*\{\s*b\.addAction\(0, "Resume all"/.test(ongoing));
-  const completed = fnBody(notif, 'fun notifyCompleted(');
-  ok('"Downloaded" notice is a CH_COMPLETED notice: no Pause/Resume/Shut down', completed.includes('CH_COMPLETED') && !/Pause all|Resume all|Shut down/.test(completed));
+  const model = fs.readFileSync(path.join(dir, 'service/DownloadNoticeModel.kt'), 'utf8');
+  const poster = fs.readFileSync(path.join(dir, 'service/NoticePoster.kt'), 'utf8');
+  ok('ongoing(): there is no Shut down on the notification', !/Shut down|ACTION_SHUTDOWN/.test(ongoing));
+  ok('ongoing(): Pause all only when something runs', /val pauseAll = s\.busy > 0/.test(model) && /if \(n\.pauseAll\) b\.addAction\(0, DownloadNoticeText\.PAUSE_ALL/.test(ongoing));
+  ok('ongoing(): Resume all only when Pause all stopped something', /val resumeAll = s\.pausedByAll > 0/.test(model) && /if \(n\.resumeAll\) b\.addAction\(0, DownloadNoticeText\.RESUME_ALL/.test(ongoing));
+  const batch = fnBody(notif, 'fun batchDone(');
+  ok('the batch-done notice is a CH_COMPLETED notice: no Pause/Resume/Shut down', batch.includes('CH_COMPLETED') && !/Pause all|Resume all|Shut down/.test(batch));
   ok('the foreground service always starts with the actionful ongoing() notification',
-    fs.readFileSync(path.join(dir, 'service/MaglevTorrentService.kt'), 'utf8').includes('Notifications.ongoing(this, summary)'));
-  ok('service refreshes the notification when the paused-by-user state flips (buttons change)',
-    /s\.busy > 0, s\.pausedByUser > 0/.test(fs.readFileSync(path.join(dir, 'service/MaglevTorrentService.kt'), 'utf8')));
+    fs.readFileSync(path.join(dir, 'service/MaglevTorrentService.kt'), 'utf8').includes('Notifications.ongoing(this, EngineHost.foregroundNotice())'));
+  ok('the poster skips a post only when the whole content key is the same, so the buttons change with the state',
+    /val pauseAll: Boolean,\s*val resumeAll: Boolean/.test(model) && /val contentKey: String get\(\) = toString\(\)/.test(model) && /Request\(notice\.contentKey\)/.test(poster));
 }
 
 // Tile and plain notification taps open maglev://from/... so the launch is not "plain" (no new-feature dialog).

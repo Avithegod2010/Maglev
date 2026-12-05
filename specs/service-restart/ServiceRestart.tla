@@ -17,7 +17,7 @@
 
 CONSTANTS
   DESIGN  \* "fixed", "holdClearsPaused", "skipRulePaused", "skipParked", "noMountRecheck",
-          \* "noEpochGuard", or "noIntentFlags"
+          \* "noEpochGuard", "noIntentFlags", or "resumeHandPaused"
 
 VARIABLES
   process,         \* "alive" or "dead"
@@ -26,7 +26,9 @@ VARIABLES
   service,         \* "stopped" or "foreground" (MaglevTorrentService)
   hasActive,       \* persisted: any downloading / seeding / queued / resolving transfer
   hasRulePaused,   \* persisted: any transfer paused by a governance rule (Wi-Fi, VPN, battery, offline, ...)
-  hasUserPaused,   \* persisted: any transfer paused by the user
+  hasUserPaused,   \* persisted: any transfer Pause all stopped (its key is in paused_by_all)
+  hasHandPaused,   \* persisted: any transfer you paused yourself, one at a time (not in paused_by_all)
+  handRunByAll,    \* ghost: Resume all started a transfer you had paused by hand
   hasSchedPaused,  \* persisted: any transfer paused by the schedule
   wanted,          \* persisted KEY_WANTED (service_wanted)
   userShutdown,    \* persisted KEY_USER_SHUTDOWN (user_shutdown)
@@ -44,7 +46,7 @@ VARIABLES
 vars == <<process, app, engine, service, hasActive, hasRulePaused,
           hasUserPaused, hasSchedPaused, wanted, userShutdown,
           userPausedAll, scheduleHeld, holdForPaused, queuedHeadless,
-          pausedAllIntent, card, sd, polledStale, hasParked>>
+          pausedAllIntent, card, sd, polledStale, hasParked, hasHandPaused, handRunByAll>>
 
 TypeOK ==
   /\ process \in {"alive", "dead"}
@@ -54,6 +56,8 @@ TypeOK ==
   /\ hasActive \in BOOLEAN
   /\ hasRulePaused \in BOOLEAN
   /\ hasUserPaused \in BOOLEAN
+  /\ hasHandPaused \in BOOLEAN
+  /\ handRunByAll \in BOOLEAN
   /\ hasSchedPaused \in BOOLEAN
   /\ wanted \in BOOLEAN
   /\ userShutdown \in BOOLEAN
@@ -72,6 +76,9 @@ SdWork == sd \in {"active", "gone"}
 
 RealWork == hasActive \/ hasRulePaused \/ SdWork
 
+\* summarize's pausedByUser: paused by you, by Pause all or by hand.
+AnyUserPaused == hasUserPaused \/ hasHandPaused
+
 \* StorageHealthDriver's media receiver is registered only while MaglevTorrentService exists.
 ReceiverLive == process = "alive" /\ service = "foreground"
 
@@ -83,6 +90,8 @@ Init ==
   /\ hasActive = FALSE
   /\ hasRulePaused = FALSE
   /\ hasUserPaused = FALSE
+  /\ hasHandPaused = FALSE
+  /\ handRunByAll = FALSE
   /\ hasSchedPaused = FALSE
   /\ wanted = FALSE
   /\ userShutdown = FALSE
@@ -98,6 +107,7 @@ Init ==
 
 \* The user adds a transfer or resumes one in the app (setWanted(true) clears stop flags).
 YouAddWork ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ app = "front"
   /\ ~hasActive
@@ -115,6 +125,7 @@ YouAddWork ==
 
 \* The user adds a transfer that downloads to the SD card.
 YouAddSdWork ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ app = "front"
   /\ card = "in"
@@ -134,6 +145,7 @@ YouAddSdWork ==
 \* The SD card is removed. With the service up, its media receiver tags the SD transfer
 \* storage_unavailable (StorageHealth.unmountTargets: any torrent on the volume with no health tag).
 CardRemoved ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ card = "in"
   /\ card' = "out"
   /\ sd' = IF ~ReceiverLive THEN sd
@@ -147,6 +159,7 @@ CardRemoved ==
 \* The SD card comes back. Only a live receiver hears MEDIA_MOUNTED and clears the tag
 \* (StorageHealth.mountTargets); a broadcast that reaches no receiver is lost.
 CardReturns ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ card = "out"
   /\ card' = "in"
   /\ sd' = IF ~ReceiverLive THEN sd
@@ -160,6 +173,7 @@ CardReturns ==
 \* A transfer finishes while every seed slot is taken: the planner parks it (COMPLETED, no tag).
 \* COMPLETED is not counted by summarize, so it is not work that keeps the service up.
 SeedGetsParked ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ engine = "running"
   /\ hasActive
@@ -172,6 +186,7 @@ SeedGetsParked ==
 \* A seed slot frees up (a seeder stopped) and the planner's queue loop resumes the parked torrent.
 \* While the schedule pauses transfers its gate pauses the parked torrent instead of starting it.
 ParkedTakesSlot ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ engine = "running"
   /\ hasParked
@@ -185,11 +200,12 @@ ParkedTakesSlot ==
 
 \* All active transfers finish while the engine is running.
 WorkFinishes ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ engine = "running"
   /\ hasActive
   /\ LET nextReal == hasRulePaused \/ SdWork
-         nextHold == holdForPaused /\ hasUserPaused
+         nextHold == holdForPaused /\ AnyUserPaused
          nextWanted == IF DESIGN = "holdClearsPaused"
                        THEN nextReal \/ nextHold \/ hasSchedPaused
                        ELSE nextReal \/ hasSchedPaused
@@ -206,6 +222,7 @@ WorkFinishes ==
 \* A governance rule (Wi-Fi only, VPN, battery, offline) pauses active work.
 \* Rule-paused transfers still count as real work so the service stays up to auto-resume.
 RulePausesWork ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ engine = "running"
@@ -219,6 +236,7 @@ RulePausesWork ==
 
 \* The blocking governance rule clears and rule-paused work resumes.
 RuleClearsWork ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ engine = "running"
@@ -229,8 +247,41 @@ RuleClearsWork ==
                  wanted, userShutdown, userPausedAll, scheduleHeld, holdForPaused,
                  queuedHeadless, pausedAllIntent>>
 
+\* You pause one running transfer by hand in the app. It is not Pause all's, so Resume all leaves it.
+YouPauseOne ==
+  /\ UNCHANGED <<card, sd, polledStale, hasParked, handRunByAll>>
+  /\ process = "alive"
+  /\ app = "front"
+  /\ engine = "running"
+  /\ hasActive
+  /\ ~hasHandPaused
+  /\ hasActive' = FALSE
+  /\ hasHandPaused' = TRUE
+  /\ UNCHANGED <<process, app, engine, service, hasRulePaused, hasUserPaused, hasSchedPaused,
+                 wanted, userShutdown, userPausedAll, scheduleHeld, holdForPaused,
+                 queuedHeadless, pausedAllIntent>>
+
+\* You resume it by hand: new work, like adding a transfer (the poll's setWanted(true) clears the stop flags).
+YouResumeOne ==
+  /\ UNCHANGED <<card, sd, polledStale, hasParked, handRunByAll>>
+  /\ process = "alive"
+  /\ app = "front"
+  /\ hasHandPaused
+  /\ engine' = "running"
+  /\ hasHandPaused' = FALSE
+  /\ hasActive' = TRUE
+  /\ service' = "foreground"
+  /\ wanted' = TRUE
+  /\ userShutdown' = FALSE
+  /\ userPausedAll' = FALSE
+  /\ scheduleHeld' = FALSE
+  /\ holdForPaused' = FALSE
+  /\ pausedAllIntent' = FALSE
+  /\ UNCHANGED <<process, app, hasRulePaused, hasUserPaused, hasSchedPaused, queuedHeadless>>
+
 \* The user leaves Maglev for the home screen or another app.
 YouGoHome ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ app = "front"
@@ -242,6 +293,7 @@ YouGoHome ==
 \* The user opens Maglev: EngineHost.init starts the engine and onForeground drops holdForPaused.
 \* Opening the app does NOT clear user_shutdown (only setWanted(true) when real work exists does).
 YouOpenApp ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ app \in {"back", "closed"}
   /\ process' = "alive"
@@ -265,6 +317,7 @@ YouOpenApp ==
 \* The Pause all button only shows while something runs (Notifications.showPauseAll, the tile and the
 \* in-app header); the fixed design also allows it with only held work, which covers more states.
 YouPauseAllFromNotification ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ ((process = "alive" /\ service = "foreground" /\ engine = "running")
       \/ (process = "dead" /\ ~userShutdown))
   /\ (hasActive \/ sd = "active"
@@ -301,6 +354,10 @@ YouResumeAllFromNotification ==
   /\ engine' = "running"
   /\ service' = "foreground"
   /\ hasUserPaused' = FALSE
+  \* Only what Pause all stopped (paused_by_all) starts. The rejected "resumeHandPaused" design started every
+  \* transfer paused by you, including one you had paused by hand.
+  /\ hasHandPaused' = IF DESIGN = "resumeHandPaused" THEN FALSE ELSE hasHandPaused
+  /\ handRunByAll' = (handRunByAll \/ (DESIGN = "resumeHandPaused" /\ hasHandPaused))
   \* Released torrents start, or a torrent whose SD card is still gone or whose disk is still full
   \* goes back to its storage tag (nativeReleaseToHealth) and starts by itself once storage is back.
   /\ \/ /\ hasActive' = TRUE
@@ -326,9 +383,10 @@ YouResumeAllFromNotification ==
 \* In the rejected "holdClearsPaused" design, holding the notification for a user
 \* Pause all counts as wanted = TRUE, which clears user_paused_all.
 PollAndDriveService ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ process = "alive"
   /\ engine = "running"
-  /\ LET holdingPaused == (holdForPaused /\ hasUserPaused)
+  /\ LET holdingPaused == (holdForPaused /\ AnyUserPaused)
          newWanted == IF DESIGN = "holdClearsPaused"
                       THEN RealWork \/ holdingPaused \/ hasSchedPaused
                       ELSE RealWork \/ hasSchedPaused
@@ -339,7 +397,7 @@ PollAndDriveService ==
         /\ service' = IF RealWork \/ holdingPaused THEN "foreground"
                       ELSE IF queuedHeadless /= "none" THEN service
                       ELSE "stopped"
-        /\ holdForPaused' = IF ~hasActive /\ ~hasUserPaused THEN FALSE ELSE holdForPaused
+        /\ holdForPaused' = IF ~hasActive /\ ~AnyUserPaused THEN FALSE ELSE holdForPaused
   \* StorageHealthDriver.onTelemetry re-checks the mount on the poll: a transfer tagged
   \* storage_unavailable whose folder is back gets its tag cleared, as MEDIA_MOUNTED would.
   \* The rejected "noMountRecheck" design relies on the receiver alone.
@@ -355,13 +413,14 @@ PollAndDriveService ==
 \* The schedule window closes and the 10 s grace expires: pause active work, persist scheduleHeld,
 \* and stop the service if no rule-paused work or notification hold keeps it up.
 SchedulePauses ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ ~SdWork
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ engine = "running"
   /\ hasActive
   /\ ~hasRulePaused
-  /\ ~(holdForPaused /\ hasUserPaused)
+  /\ ~(holdForPaused /\ AnyUserPaused)
   /\ hasActive' = FALSE
   /\ hasSchedPaused' = TRUE
   /\ scheduleHeld' = TRUE
@@ -373,6 +432,7 @@ SchedulePauses ==
 
 \* The schedule alarm fires (ACTION_SCHEDULE_RESUME): clear scheduleHeld and queue headlessStart.
 ScheduleWindowOpens ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ hasSchedPaused
   /\ scheduleHeld
@@ -389,6 +449,7 @@ ScheduleWindowOpens ==
 \* The user taps "Shut down" on the notification: bump shutdownEpoch, stop engine and service,
 \* close the app task (finishAppTasks), and persist user_shutdown.
 YouShutdown ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ service = "foreground"
@@ -404,6 +465,7 @@ YouShutdown ==
 
 \* Android kills the process while Maglev is not in front. All in-memory state is lost.
 AndroidKillsProcess ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ app /= "front"
@@ -418,6 +480,7 @@ AndroidKillsProcess ==
 
 \* Android restarts the START_STICKY service with a null intent: enterForeground, then queue headlessStart.
 AndroidStickyRestart ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "dead"
   /\ process' = "alive"
@@ -430,6 +493,7 @@ AndroidStickyRestart ==
 
 \* The queued EngineHost.headlessStartLocked coroutine acquires lifecycleLock and runs.
 RunQueuedHeadless ==
+  /\ UNCHANGED <<hasHandPaused, handRunByAll>>
   /\ UNCHANGED <<card, sd, polledStale, hasParked>>
   /\ process = "alive"
   /\ queuedHeadless /= "none"
@@ -450,7 +514,7 @@ RunQueuedHeadless ==
                       scheduleHeld, holdForPaused, pausedAllIntent>>
      ELSE
        LET allow == IF DESIGN = "noIntentFlags"
-                    THEN (hasActive \/ hasRulePaused \/ hasUserPaused \/ hasSchedPaused)
+                    THEN (hasActive \/ hasRulePaused \/ AnyUserPaused \/ hasSchedPaused)
                     ELSE (~userShutdown /\ ~userPausedAll /\ ~scheduleHeld /\ wanted)
            hasCounted == RealWork \/ hasSchedPaused
        IN IF ~allow THEN
@@ -479,6 +543,8 @@ Next ==
   \/ WorkFinishes
   \/ RulePausesWork
   \/ RuleClearsWork
+  \/ YouPauseOne
+  \/ YouResumeOne
   \/ YouGoHome
   \/ YouOpenApp
   \/ YouPauseAllFromNotification
@@ -517,13 +583,18 @@ PausedAllStaysStopped ==
 \* While the schedule holds transfers (and no other work or notification hold is active),
 \* the foreground service does not stay running.
 ScheduleHoldStopsService ==
-  (scheduleHeld /\ ~RealWork /\ ~(holdForPaused /\ hasUserPaused)) =>
+  (scheduleHeld /\ ~RealWork /\ ~(holdForPaused /\ AnyUserPaused)) =>
     (queuedHeadless = "none" => service = "stopped")
 
 \* After the user taps Pause all, nothing runs until Resume all (or new work): not a transfer
 \* a rule or the schedule had paused before, when that rule clears or the schedule window opens.
 PauseAllHoldsEverything ==
   pausedAllIntent => (~hasActive /\ sd /= "active")
+
+\* Resume all from the notification or the tile starts only what Pause all stopped: a transfer you
+\* paused by hand stays paused.
+ResumeAllKeepsHandPauses ==
+  ~handRunByAll
 
 \* A poll that runs with the SD card in never leaves a transfer marked "SD card isn't there".
 \* Resume refuses such a transfer and the banner only offers Move, so it would be stuck.

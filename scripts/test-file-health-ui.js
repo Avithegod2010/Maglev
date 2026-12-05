@@ -165,6 +165,8 @@ async function main() {
   check('elapsed hours', m.formatElapsed(3720) === '1h 02m', m.formatElapsed(3720));
   check('resolving line', m.resolvingLine(7, 12) === 'Looking for peers · 7 found · 12s');
 
+  check('stuck magnet: line and banner after two minutes', m.resolvingLine(null, 130).startsWith('No one has sent the file list') && m.stuckMagnetBanner({ secs: 119 }) === null && m.stuckMagnetBanner({ secs: 120, pageUrl: 'https://a.test/p', torrentUrl: 'https://a.test/t.torrent' }).buttons.map((b) => b.id).join() === 'tryTorrent,openPage' && m.stuckMagnetBanner({ secs: 200 }).buttons.length === 0);
+
   // Magnet
   const mag = buildMagnet('abc', 'My File', ['udp://t1.example:80/announce', 'http://t2.example/a?x=1&y=2', 'udp://t1.example:80/announce']);
   check('magnet has xt and dn', mag.startsWith('magnet:?xt=urn:btih:abc&dn=My%20File'), mag);

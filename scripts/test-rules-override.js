@@ -3,6 +3,7 @@
  * Rule pauses: "Resume anyway" per item, and seeding on mobile data (static checks).
  */
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -14,7 +15,7 @@ const rs = 'native/maglev-core/src/';
 const host = read(kt + 'EngineHost.kt');
 const mod = read(kt + 'MaglevEngineModule.kt');
 const nativeCore = read(kt + 'NativeCore.kt');
-const notif = read(kt + 'service/Notifications.kt');
+const notif = read(kt + 'service/Notifications.kt') + read(kt + 'service/DownloadNoticeText.kt');
 const types = read(src + 'MaglevEngine.types.ts');
 const bridge = read(src + 'MaglevNativeBridge.ts');
 const mock = read(src + 'MaglevMockEngine.ts');
@@ -22,10 +23,10 @@ const mockDl = read(src + 'MaglevMockDownloads.ts');
 const settingsTypes = read(src + 'MaglevSettings.types.ts');
 const toNative = read(src + 'toNativeConfig.ts');
 const sched = read(rs + 'scheduler.rs');
-const engine = read(rs + 'engine.rs');
+const engine = readRustModule(rs + 'engine.rs');
 const meta = read(rs + 'meta.rs');
 const jni = read(rs + 'jni.rs');
-const dl = read(rs + 'http_dl/driver.rs');
+const dl = readRustModule(rs + 'http_dl/driver.rs');
 
 let failed = 0;
 function check(name, ok) {

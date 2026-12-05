@@ -2,6 +2,7 @@
 // A link download reports its own speed limit (0 = no limit), so the sheet never invents "No limit" after a restart.
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let failed = 0;
@@ -23,7 +24,7 @@ check('download page reads the typed field', /d\.downLimitBps/.test(sheet));
 check('download page no longer casts to read the limit', !/as \{ downLimitBps\?: number \}/.test(sheet));
 check('download page does not fall back to a session-only value', !/downLimitBps \?\? chosen/.test(sheet));
 
-const rs = read('native/maglev-core/src/http_dl/driver.rs');
+const rs = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 const fn = (rs.match(/pub fn snapshots\(&self\)[\s\S]*?\n    \}\n/) || [''])[0];
 check('Rust snapshot serialises down_limit_bps', /"down_limit_bps": r\.down_limit_bps/.test(fn));
 check('Rust test covers the snapshot field', /snapshot_carries_the_download_limit_and_it_survives_a_restart/.test(rs));
