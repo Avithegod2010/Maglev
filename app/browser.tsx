@@ -1122,6 +1122,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   const setRedirectsBlocked = (blocked: boolean) => {
     if (!redirectHost) return;
+    // Like the pop-up and ad switches: a private tab's choice is put back when the private session ends.
+    beforeSiteChoice(redirectHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({
       redirectBlockHosts: setRedirectBlock(p.redirectBlockHosts, redirectHost, blocked),
     }));
