@@ -298,6 +298,13 @@ pub async fn connect_on(host: &str, port: u16) -> io::Result<(TcpStream, Ticket)
             }
         }
         bind_result(handle, true);
+        // Tests tell a relay connection from any other at the far end by its port, so it is noted before connecting.
+        #[cfg(test)]
+        if addr.is_ipv4() && sock.bind(SocketAddr::from(([127, 0, 0, 1], 0))).is_ok() {
+            if let Ok(a) = sock.local_addr() {
+                RELAY_PORTS.lock().insert(a.port());
+            }
+        }
         tokio::select! {
             _ = cancel.cancelled() => return Err(refused("boost stopped")),
             r = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)) => match r {
@@ -844,6 +851,23 @@ where
         }
     }
     let _ = w.shutdown().await;
+}
+
+/// Local ports of the sockets the relay made, so a test server can tell mobile requests from the others.
+#[cfg(test)]
+static RELAY_PORTS: LazyLock<Mutex<std::collections::HashSet<u16>>> = LazyLock::new(|| Mutex::new(Default::default()));
+
+#[cfg(test)]
+pub(crate) fn test_is_relay_port(port: u16) -> bool {
+    RELAY_PORTS.lock().contains(&port)
+}
+
+/// Forgets the relay, so the next `relay_url` starts one on the calling test's own runtime (a relay lives only as long as
+/// the runtime that started it), and forgets the ports it used.
+#[cfg(test)]
+pub(crate) fn test_reset_relay() {
+    *RELAY.lock() = None;
+    RELAY_PORTS.lock().clear();
 }
 
 #[cfg(test)]
