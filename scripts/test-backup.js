@@ -225,7 +225,8 @@ async function main() {
   const v1 = E.downloadToBackup(vid());
   check('video site: the page link is saved with its video id, not the file address', v1.url === 'https://video.example/watch?v=abc123' && v1.video.page === v1.url && v1.video.kind === 'video');
   check('video site: a signed query on the page link is still scrubbed', E.downloadToBackup(vid({ pageUrl: 'https://video.example/watch?v=abc&sig=SECRET9&token=T' })).video.page === 'https://video.example/watch?v=abc');
-  check('video site: a stream with a page link is a video entry too', E.downloadToBackup(dl('https://cdn.example/m.m3u8', { stream: { kind: 'hls', segmentsDone: 0, segmentsTotal: 5 }, pageUrl: 'https://video.example/p/1' })).video.page === 'https://video.example/p/1');
+  check('video site: a stream read from a video site keeps its page link', E.downloadToBackup(dl('https://cdn.example/m.m3u8', { fromRead: true, stream: { kind: 'hls', segmentsDone: 0, segmentsTotal: 5 }, pageUrl: 'https://video.example/p/1' })).video.page === 'https://video.example/p/1');
+  check('video site: a stream saved from a browser page is not read back by its page (it may hold several videos)', E.downloadToBackup(dl('https://cdn.example/m.m3u8', { stream: { kind: 'hls', segmentsDone: 0, segmentsTotal: 5 }, pageUrl: 'https://video.example/p/1' })).video.page === null);
   check('video site: an item with no page link is kept with page null so restore can count it', E.downloadToBackup(vid({ pageUrl: null })).video.page === null);
   const mp3 = E.downloadToBackup(vid({ audioConvert: { format: 'mp3', kbps: 320, title: '', artist: '', coverPath: '' } })).video;
   const opus = E.downloadToBackup(vid({ audioConvert: { format: 'opus', kbps: 0, title: '', artist: '', coverPath: '' } })).video;

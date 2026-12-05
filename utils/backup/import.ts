@@ -2,6 +2,7 @@
  * Restore: turns a parsed backup into changes. Pure: the engine, the stores and the file system are injected.
  * Settings and prefs replace what is there; torrents and downloads are only added, always paused.
  */
+import { backupCopy } from '../../constants/copy.ts';
 import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import type { StatsSection } from '../stats/store.ts';
 import type { AddTorrentOptions, DownloadOptions, EngineResult, VideoQueueQuality, VideoQueueRequest } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
@@ -348,7 +349,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
       for (const g of groups) {
         let ok = false;
         try {
-          const res = start ? await start({ title: 'Restored downloads', pageUrl: g.entries[0].url, signIn: 'auto', ...g }) : null;
+          const res = start ? await start({ title: backupCopy.restoredQueueTitle, pageUrl: g.entries[0].url, signIn: 'auto', ...g }) : null;
           ok = !!res && res.ok;
         } catch {
           ok = false;

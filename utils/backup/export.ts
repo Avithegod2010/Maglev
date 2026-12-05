@@ -156,7 +156,8 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
     addedAt: d.addedAt,
   };
   if (isVideoDownload(d)) {
-    const page = d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? scrubUrl(d.pageUrl) : null;
+    // A stream saved from a browser page is one of possibly several on it; reading the page again would pick the first video, not this one.
+    const page = d.fromRead === true && d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? scrubUrl(d.pageUrl) : null;
     const audio = audioChoice(d);
     const video: BackupVideo = { page, kind: audio ? 'audio' : 'video', ...(audio ? { audio } : {}) };
     // Without a page link the entry is kept so restore can say how many could not come back.

@@ -320,6 +320,7 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.assistant.models.v1': 'cache',
   'maglev.backup.includeStats.v1': 'the Backup screen own tick',
   'maglev.backup.lastAt.v1': 'when this phone last saved a backup',
+  'maglev.boost.introSeen.v1': 'one-time sheet flag',
   'maglev.browser.popupLog.v1': 'log of blocked popups',
   'maglev.browser.privateHosts.v1': 'private browsing',
   'maglev.browser.privateSiteChoices.v1': 'private browsing, one session',
