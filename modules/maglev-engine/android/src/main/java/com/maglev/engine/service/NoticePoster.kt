@@ -66,6 +66,14 @@ object NoticePoster {
 
     private val tickRunnable = Runnable { tick() }
 
+    /**
+     * A post handed over before a cancel must never outlive it. Cancels run in queue order here, and each also bumps
+     * its id's count (the band's for [cancelBand]) on the caller's thread, so a post handed over under an older count
+     * is dropped even if the two calls race onto the queue.
+     */
+    private val cancelGen = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    private val bandGen = java.util.concurrent.atomic.AtomicInteger()
+
     @Synchronized
     fun attach(context: Context) {
         if (ctx != null) return
@@ -121,6 +129,7 @@ object NoticePoster {
 
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
     fun cancel(id: Int) {
+        cancelGen.merge(id, 1) { a, b -> a + b }
         onThread {
             val e = entries[id]
             if (e != null) {
@@ -135,6 +144,7 @@ object NoticePoster {
 
     /** Cancels every notice in the child band. The batch-done notice is a finished notice and stays. */
     fun cancelBand() {
+        bandGen.incrementAndGet()
         onThread {
             // The engine is stopping: nothing is wanted, and no sweep should run until it starts and polls again.
             reconcileOn = false
@@ -210,7 +220,11 @@ object NoticePoster {
     // endregion
 
     private fun submit(id: Int, prio: Prio, interval: Long, req: Request) {
+        val gen = cancelGen[id] ?: 0
+        val band = bandGen.get()
         onThread {
+            // A cancel arrived after this was handed over: it already removed the notice, and this must not bring it back.
+            if ((cancelGen[id] ?: 0) != gen || (isChildId(id) && bandGen.get() != band)) return@onThread
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
             // Android 14 and later let the user swipe the service's notification away while the service runs. The
             // summary comes every poll, so an unchanged one that is no longer on screen is posted again.

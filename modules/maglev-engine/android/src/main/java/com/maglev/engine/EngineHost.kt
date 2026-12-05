@@ -1185,7 +1185,8 @@ object EngineHost {
             } catch (t: Throwable) {
                 Log.w(TAG, "completion detail failed", t)
             } finally {
-                open?.let { finishOpen[key] = it }
+                // Removed while its action was being built: nothing may name it any more.
+                if (noticeBatch.hasSaved(key)) open?.let { finishOpen[key] = it }
                 noticeBatch.refineSize(key, size)
                 noticeBatch.settleOpen()
                 // The batch may be over now: don't wait for the idle poll to say so.
@@ -1413,6 +1414,8 @@ object EngineHost {
      * item's subtitles goes too. A notice that still names other saved files stays.
      */
     private fun dropFinishedNotice(key: String, id: String) {
+        // Out of the open batch too, so the batch's end doesn't announce it later.
+        noticeBatch.forget(key)
         finishOpen.remove(key)
         if (batchDoneKeys.remove(key) && batchDoneKeys.isEmpty()) NoticePoster.cancel(Notifications.ID_BATCH_DONE)
         ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }

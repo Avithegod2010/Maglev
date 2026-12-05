@@ -566,6 +566,24 @@ class DownloadBatchTest {
         assertEquals(2, b.observe(emptyList(), false, 2000)!!.saved.size)
     }
 
+    @Test fun aRemovedFileLeavesTheBatch() {
+        val b = DownloadBatch()
+        b.observe(listOf(item("t:a"), item("t:b")), false, 0)
+        b.save("t:a")
+        assertTrue(b.forget("t:a"))
+        assertFalse(b.hasSaved("t:a"))
+        b.save("t:b")
+        assertEquals(listOf("t:b"), b.observe(emptyList(), false, 1000)!!.saved.map { it.key })
+    }
+
+    @Test fun aBatchWhoseOnlyFileWasRemovedSaysNothing() {
+        val b = DownloadBatch()
+        b.observe(listOf(item("t:a"), item("t:b")), false, 0)
+        b.save("t:a")
+        b.forget("t:a")
+        assertNull(b.observe(emptyList(), false, 1000))
+    }
+
     @Test fun aPendingOpenActionHoldsTheBatch() {
         val b = DownloadBatch()
         b.save("t:a")
