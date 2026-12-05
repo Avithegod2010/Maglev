@@ -23,7 +23,7 @@ import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination'
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { findFinishedDownload } from '../utils/alreadyDownloaded';
-import { extractYouTubePlaylistUrl, isYouTubePlaylistUrl } from '../utils/videoPlaylist';
+import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { isSignInCode, startFailureText } from '../utils/signIn';
@@ -245,7 +245,7 @@ export default function AddDownloadScreen() {
         return;
       }
       // A playlist link opens the picker instead of being read as one video.
-      if (isYouTubePlaylistUrl(input)) {
+      if (isPlaylistUrl(input)) {
         router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
