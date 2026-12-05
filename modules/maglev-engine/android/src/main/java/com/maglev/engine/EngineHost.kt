@@ -2718,35 +2718,37 @@ object EngineHost {
 
     fun pauseDownload(id: String) = call { NativeCore.nativePauseDownload(id) }.also { pollNow() }
     fun resumeDownload(id: String) = call { NativeCore.nativeResumeDownload(id) }.also {
-        forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
+        // A failed resume leaves it paused, so Pause all's list must still name it.
+        if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
         pollNow()
     }
 
     /** Resume one torrent by hand. */
     fun resumeTorrent(id: String) = call { NativeCore.nativeResume(id) }.also {
-        forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+        if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
         pollNow()
     }
 
     /** Resume one torrent and exempt it from the rule pauses. */
     fun resumeAnyway(id: String): Map<String, Any?> {
-        forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
-        return resumeExempt { NativeCore.nativeResumeAnyway(id) }
+        return resumeExempt(DownloadNoticeModel.keyOfTorrent(id)) { NativeCore.nativeResumeAnyway(id) }
     }
 
     /** The same for a link download. */
     fun resumeDownloadAnyway(id: String): Map<String, Any?> {
-        forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
-        return resumeExempt { NativeCore.nativeResumeDownloadAnyway(id) }
+        return resumeExempt(DownloadNoticeModel.keyOfDownload(id)) { NativeCore.nativeResumeDownloadAnyway(id) }
     }
 
     /**
      * The exempt item is real work. `setWanted(true)` clears an earlier user stop, and the next poll counts the
      * running item, which starts the service (`ensureServiceStarted`) even while the schedule had it down.
      */
-    private fun resumeExempt(block: () -> String): Map<String, Any?> {
+    private fun resumeExempt(key: String, block: () -> String): Map<String, Any?> {
         val res = call(block)
-        if (isOk(res)) ctx?.let { setWanted(it, true) }
+        if (isOk(res)) {
+            forgetPausedByAll(key)
+            ctx?.let { setWanted(it, true) }
+        }
         pollNow()
         return res
     }
