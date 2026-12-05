@@ -103,7 +103,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const readIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
 
-  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
+  const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, url);
 
   const stopRead = useCallback(() => {
     const id = readIdRef.current;
@@ -519,7 +519,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     const res = await maglevEngine.videoQueueStart({
       title: queue.title,
       pageUrl: queue.pageUrl,
-      quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType),
+      quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, queue.pageUrl),
       ...(queue.audio ? { audio: queue.audio } : {}),
       ...(queue.folder ? { folder: queue.folder } : {}),
       signIn: queue.signIn ?? 'auto',

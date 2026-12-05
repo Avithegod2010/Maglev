@@ -88,15 +88,16 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 
 | Area | What Maglev does |
 | --- | --- |
-| **Torrents and magnets** | Runs torrents and magnet links via Rust `librqbit`, lets you pick files before starting, streams video before completion, and stops seeding at a set ratio or time limit. |
-| **Multi-part web files** | Splits supported HTTP/HTTPS downloads into concurrent parts, pauses and resumes across restarts, and asks for a fresh URL when an expired link interrupts a transfer. |
-| **Built-in browser** | Blocks 42,000+ ad, tracker, and crypto-mining domains from `StevenBlack/hosts`, upgrades to HTTPS when supported, holds unrequested pop-ups, and uses page cookies to download files found on the page. |
+| **Torrents and magnets** | Runs torrents and magnet links via Rust `librqbit` with uTP and IPv6 peers (60 connections per torrent by default), lets you pick files before starting (with a Filter files box on Add torrent), streams video before completion, and stops seeding at a set ratio or time limit. A torrent whose files were moved or deleted waits as "Needs your choice" instead of switching folder or starting over on its own. |
+| **Debrid services** | Experimental. Sends a torrent to your own TorBox, AllDebrid, Real-Debrid or Offcloud account, then saves the files to your phone. Each service needs its own paid plan; Maglev itself is free. Off until you turn one on in Settings → Debrid services. |
+| **Multi-part web files** | Splits supported HTTP/HTTPS downloads into concurrent parts (8 by default, up to 32), pauses and resumes across restarts, and lets you Change link when an expired or slow link interrupts a transfer. Video, browser and playlist downloads use parts too, and Settings sets how many video chunks load at once. |
+| **Built-in browser** | A Browser tab (on by default for new installs; Settings → Appearance → Tabs). Its ad blocker runs Brave's blocking engine (`adblock-rust`) on the phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves. It hides empty ad boxes, runs uBlock Origin's page fixes, hides cookie notices, pop-up overlays and "open in app" banners, removes tracking parameters from links and typed addresses, sends the Global Privacy Control signal, and can be switched off for one site from the ⋮ menu. It also upgrades to HTTPS when supported, holds unrequested pop-ups, lets you add your own search engine (such as SearXNG or Kagi), and uses page cookies to download files found on the page. |
 | **HLS and DASH streams** | Detects on-demand `.m3u8` (including AES-128) and `.mpd` streams, lets you choose video quality and audio language, and joins segments into one file. |
 | **Torrent search** | Queries 40+ public indexes from one box, merges duplicate results, warns on sources known for fake uploads, filters by size range, and supports custom Jackett or Prowlarr indexers. |
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
-| **Subtitle lookup** | Searches 21 free sources for downloaded videos (fingerprint matching on Subtis and Napisy24, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
-| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). |
-| **Optional assistant** | Answers plain-language requests using your own [OpenRouter](https://openrouter.ai) key and asks before adding or changing any transfer. Turn it off and the tab disappears. |
+| **Subtitle lookup** | Searches 21 free sources with no account, plus OpenSubtitles.com with your own free API key (22 in all), for downloaded videos (fingerprint matching on Subtis, Napisy24 and OpenSubtitles, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
+| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 73 short tips. |
+| **Optional assistant** | Answers plain-language requests using your own key for OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, or a local Ollama or custom server, and asks before adding or changing any transfer. Turn it off and the tab disappears. |
 | **Themes and background service** | Runs in an Android foreground service with the screen off, supports custom SAF folders, and ships OLED, Dim, and Light themes with Clean, Retro, and Mono font styles. |
 
 Full details on the [Maglev website](https://harshdayal.dev/maglev#features).
@@ -109,7 +110,9 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 
 1. **Share or paste** the link into Maglev (or long-press a video in Maglev's browser and tap **Download this video**).
 2. **Pick a quality** from up to 8 qualities.
-3. **Download** with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
+3. **Download** as video, or as audio only (best quality, the original sound, Opus, M4A or MP3, with a bitrate list that shows each size), with pause and resume into `Download/Maglev` (new installs sort by type, so a video lands in `Download/Maglev/Videos`).
+
+**Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
 
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
@@ -126,7 +129,7 @@ Full 10-app matrix with sources on the [comparison page](https://harshdayal.dev/
 | Video sites (`yt-dlp`) | Yes | Yes | No | No |
 | Ad-blocking browser + stream capture | Yes (HLS, DASH) | No *(cookie sign-in page only)* | Partial *(1DM+ HLS, no DASH)* | No |
 | 40+ source torrent search | Yes | No | No | No |
-| Subtitle lookup for saved videos | Yes (21 sources) | Site subtitles only | No | No |
+| Subtitle lookup for saved videos | Yes (22 sources) | Site subtitles only | No | No |
 | Open source (GPL-3.0) | Yes | Yes | No | LibreTorrent: Yes / Flud: No |
 | No ads | Yes | Yes | 1DM+: Yes / ADM: No | LibreTorrent: Yes / Flud: No |
 
@@ -172,6 +175,13 @@ Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and
 </details>
 
 <details>
+<summary><strong>Can Maglev save photos?</strong></summary>
+
+Yes, from Instagram posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.
+
+</details>
+
+<details>
 <summary><strong>Can Maglev download m3u8 / HLS or DASH streams?</strong></summary>
 
 Yes, for on-demand HLS (`.m3u8`, including standard AES-128) and DASH streams. Maglev lets you pick quality and audio and joins the pieces into one file. DRM-protected videos and live streams are refused.
@@ -181,21 +191,21 @@ Yes, for on-demand HLS (`.m3u8`, including standard AES-128) and DASH streams. M
 <details>
 <summary><strong>Can Maglev find subtitles?</strong></summary>
 
-Yes. Tap **Find subtitles** on a finished download or a video in a torrent's **Files** tab. Maglev searches 21 free sources with no account and saves the file next to your video, or you can enable **Get subtitles for new videos** in **Settings → Subtitles**.
+Yes. Tap **Find subtitles** on a finished download or a video in a torrent's **Files** tab. Maglev searches 21 free sources with no account, plus OpenSubtitles.com if you add your own free API key (Settings → Subtitles → Add OpenSubtitles), and saves the file next to your video, or you can enable **Get subtitles for new videos** in **Settings → Subtitles**.
 
 </details>
 
 <details>
 <summary><strong>Can Maglev download torrents and magnet links?</strong></summary>
 
-Yes. Open any magnet link or `.torrent` file, pick which files to download, and run transfers in the background. You can also search public sources and automate downloads with RSS feeds.
+Yes. Open any magnet link or `.torrent` file, pick which files to download, and run transfers in the background. You can also search public sources and automate downloads with RSS feeds. Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud) are experimental and need a paid plan with that service.
 
 </details>
 
 <details>
 <summary><strong>Does Maglev have ads or tracking?</strong></summary>
 
-No. Maglev contains no ads, no analytics SDKs, and requires no account. Its browser blocks ads and trackers on pages you visit.
+No. Maglev contains no ads, no analytics SDKs, and requires no account. Its browser blocks ads and trackers on pages you visit, using filter lists downloaded to your phone.
 
 </details>
 
@@ -249,7 +259,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), the [handbook](handbook/README.md), and
 
 ## Disclaimer
 
-Maglev does not host, store, or distribute any content. Search queries third-party public indexes, the browser talks only to sites you open and your configured block lists, and the optional assistant sends messages to OpenRouter only when you use it.
+Maglev does not host, store, or distribute any content. Search queries third-party public indexes, the browser talks only to sites you open and the filter lists it downloads, and the optional assistant sends messages to the AI provider you pick only when you use it.
+
+Filter lists are downloaded to the phone from the sites of the people who maintain them (for example easylist.to, ublockorigin.github.io, filters.adtidy.org, malware-filter.gitlab.io and GitHub), and the list of uBlock Origin's lists renews daily from cdn.jsdelivr.net; each site sees an ordinary download request. OpenSubtitles.com, if you set it up, gets file names and a 64 KB fingerprint of finished videos (never a typed name's fingerprint), your own API key, and your username only if you sign in (the password is never saved). A custom search engine gets your search words when you search with it. The browser sends the Global Privacy Control signal on page loads.
 
 ## Credits
 
@@ -260,7 +272,7 @@ Maglev does not host, store, or distribute any content. Search queries third-par
 - [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
 - [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
 - [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
-- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list
+- [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list, off by default
 
 ## License
 

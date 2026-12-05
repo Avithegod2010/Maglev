@@ -103,6 +103,7 @@
         "Many Instagram posts need your account. Sign in to Instagram in Maglev's browser, and Maglev uses it for those posts.",
         "A private account's videos download only if your Instagram account can see them.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
+        "Photos save at full size with the Photo choice. A post with photos and videos opens on All, which saves every photo and video; a Reel is only ever Video or Audio.",
         "Results vary by post. Public Reels and posts are the ones that can work."
       ],
       "faq": [
@@ -127,8 +128,8 @@
           "In the Download/Maglev folder on your phone (in Videos, Music and other folders on new installs), where any file manager can open them."
         ],
         [
-          "Does it also work for Instagram posts, not only Reels?",
-          "Yes, the same way: paste the link and pick a quality. If Instagram asks for an account, sign in in Maglev's browser and try again."
+          "Does it also work for Instagram posts and photos?",
+          "Yes. Paste the post link. A post with photos has a Photo choice that saves each picture at full size, and a carousel lets you tick the photos you want. A post with photos and videos opens on All. If Instagram asks for an account, sign in in Maglev's browser and try again."
         ]
       ]
     },
