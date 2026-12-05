@@ -173,6 +173,29 @@ async function main() {
   const cd = cget();
   check('FILE_CHANGED retry resets active time, finish and bytes', FIELDS.every((f) => cd[f] === 0), JSON.stringify(cd));
 
+  // Boost on with a download saved: the boosting check must not build snapshots (which ask it again).
+  console.log('simulator boost');
+  e.updateNetworkState({ networkType: 'WIFI' });
+  e.settings.network.boost.enabled = true;
+  const bd = await e.addDownload('https://x.test/files/boost.bin', {});
+  check('boost: download added', bd.ok === true, JSON.stringify(bd));
+  e.stepDownloads(1);
+  e.stepDownloads(1);
+  let listed = null;
+  let status = null;
+  try {
+    listed = (await e.listTorrents()).downloads.find((x) => x.id === bd.id);
+    status = await e.getBoostStatus();
+  } catch (err) {
+    check('boost: snapshots and status build without recursion', false, String(err));
+  }
+  check('boost: a running download gets mobile parts', listed?.state === 'downloading' && listed.segmentsMobile > 0, JSON.stringify(listed));
+  check('boost: status says boosting', status?.state === 'boosting' && status.mobileConnections > 0, JSON.stringify(status));
+  await e.pauseDownload?.(bd.id);
+  listed = (await e.listTorrents()).downloads.find((x) => x.id === bd.id);
+  check('boost: a paused download has no mobile parts', listed.state === 'paused' && listed.segmentsMobile === undefined, JSON.stringify(listed?.state));
+  check('boost: nothing running reads idle', (await e.getBoostStatus()).state === 'idle');
+
   m.clear();
   e.shutdown?.();
 

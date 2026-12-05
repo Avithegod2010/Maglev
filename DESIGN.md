@@ -171,6 +171,8 @@ Motion tokens live in one place: `motion` in `constants/theme.ts`. `components/m
 | `motion.loop.bob` | 450 | One leg of the "more below" hint. |
 | `motion.loop.dotStep` | 160 | Stagger between loading dots. |
 | `motion.loop.step` | 320 | One step of the Assistant's working squares. |
+| `motion.loop.boostFlow` | 800 | One tile of Boost's Wi-Fi and mobile chevrons sliding along a download bar. |
+| `motion.loop.debridFlow` | 600 | One tile of debrid's chevrons sliding along a download bar. |
 
 The `loop` tokens are repeating animations, so they sit outside the ceiling. Holds and timeouts (`motion.finishHold`, the settings-search highlight, undo windows, debounces) are not motion and are not tokens. A one-off that must break a rule (a celebration longer than 250 ms, a linear clock) says why with `// design-exception:` on the line.
 

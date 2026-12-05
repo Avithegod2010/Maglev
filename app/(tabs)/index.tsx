@@ -33,6 +33,7 @@ import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
 import { BlockBanner } from '../../components/transfers/BlockBanner';
+import { BoostStrip } from '../../components/transfers/BoostStrip';
 import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
@@ -640,6 +641,8 @@ export default function TransfersScreen() {
           onFreeSpace={() => void openStorageSettings()}
         />
       ) : null}
+
+      {!nothingHere ? <BoostStrip /> : null}
 
       {/* Off by default (Settings → Appearance → Speed totals); Pause all / Resume all also live in the notification. */}
       {settings.appearance.showSpeedTotals && !nothingHere ? (

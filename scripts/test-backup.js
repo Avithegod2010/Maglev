@@ -43,6 +43,7 @@ async function main() {
   settings.network.proxy = { ...settings.network.proxy, enabled: true, host: 'h', port: 1, username: 'bob', password: 'hunter2' };
   settings.downloadFolder = { uri: 'content://tree/x', displayName: 'X', mode: 'direct' };
   settings.storage.customSafUri = 'content://tree/x';
+  settings.network.boost = { enabled: true, limitMb: 2000, period: 'month', monthStartDay: 15, chargingOnly: true };
 
   const prefs = {
     'maglev.search.prefs.v2': {
@@ -128,6 +129,15 @@ async function main() {
   check('old or broken settings are migrated to the current schema', old.ok && old.backup.settings.appearance.fontStyle === 'clean' && old.backup.settings.bandwidth.maxActiveDownloads === DEFAULT_SETTINGS.bandwidth.maxActiveDownloads && old.backup.settings.power && old.backup.settings.network.proxy);
   const merged = F.mergeDeviceBound(b.settings, settings);
   check("import keeps this phone's folder and proxy login", merged.downloadFolder.uri === 'content://tree/x' && merged.network.proxy.password === 'hunter2' && merged.storage.customSafUri === 'content://tree/x');
+  check('Boost settings survive the backup round trip', JSON.stringify(b.settings.network.boost) === JSON.stringify(settings.network.boost));
+  const noBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { wifiOnly: true } } } }));
+  check('a backup without Boost reads as off, 1 GB, per day, day 1', noBoost.ok && JSON.stringify(noBoost.backup.settings.network.boost) === JSON.stringify(DEFAULT_SETTINGS.network.boost) && noBoost.backup.settings.network.boost.limitMb === 1000);
+  const { toGovernance } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
+  const gb = toGovernance(settings).boost;
+  check('governance carries Boost and whether a proxy is set', gb && gb.enabled === true && gb.limitMb === 2000 && gb.period === 'month' && gb.monthStartDay === 15 && gb.chargingOnly === true && gb.proxySet === true);
+  const oddBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { boost: { enabled: true, limitMb: 777, period: 'week', monthStartDay: 40, chargingOnly: 'yes' } } } } }));
+  const ob = oddBoost.ok && oddBoost.backup.settings.network.boost;
+  check('odd Boost values fall back one by one', ob && ob.enabled === true && ob.limitMb === 1000 && ob.period === 'day' && ob.monthStartDay === 1 && ob.chargingOnly === false);
   check('import does not change onboarding state', F.mergeDeviceBound({ ...b.settings, onboarded: true }, { ...settings, onboarded: false }).onboarded === false);
 
   // ---- Bookmarks ----------------------------------------------------------------------------

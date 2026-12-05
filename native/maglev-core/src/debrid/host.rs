@@ -36,7 +36,7 @@ impl EngineHost {
 }
 
 impl Host for EngineHost {
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str) -> Result<String, EngineError> {
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError> {
         let opts = json!({
             "name": name,
             "folder": folder,
@@ -44,6 +44,8 @@ impl Host for EngineHost {
             "secret_link": true,
             "debrid_job_id": job_id,
             "file_key": file_key,
+            // Named now, so a job forgotten before the download finishes still counts under its service.
+            "stats": { "via": "debrid", "site": service },
         });
         self.downloads.add(url, &opts.to_string()).map(|a| a.id)
     }

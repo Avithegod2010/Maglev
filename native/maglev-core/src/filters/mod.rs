@@ -330,6 +330,9 @@ pub fn drop_pending(epoch: i64) {
 /// `nativeFiltersCheck`'s answers.
 pub const BLOCK: i32 = 1;
 pub const ALLOW: i32 = 0;
+/// A blocking rule matched and an exception rule overrode it. Callers that try several request types need this
+/// apart from ALLOW: an exception for one type wins, but a type no rule matched must not undo another type's block.
+pub const EXCEPTED: i32 = 2;
 pub const NO_ENGINE: i32 = -1;
 pub const UNREADABLE: i32 = -2;
 
@@ -343,8 +346,11 @@ pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: 
         if method.is_empty() { "GET" } else { method },
     ) {
         Ok(req) => {
-            if engine.check_network_request(&req).should_block() {
+            let result = engine.check_network_request(&req);
+            if result.should_block() {
                 BLOCK
+            } else if result.exception.is_some() {
+                EXCEPTED
             } else {
                 ALLOW
             }
