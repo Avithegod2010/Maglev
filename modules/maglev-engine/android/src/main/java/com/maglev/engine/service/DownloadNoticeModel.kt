@@ -315,9 +315,10 @@ object DownloadNoticeModel {
 
     /** The notice a followed item gets: its name, one line of state, one bar. Items with no phase of its own never come here. */
     fun childOf(i: Item): Child {
-        val pct = pctOf(i.done, i.total)
+        // Every byte is in while a file is checked or converted: a full bar and no speed would say nothing about what is left.
+        val pct = if (i.verifying) -1 else pctOf(i.done, i.total)
         val text = when (i.phase) {
-            Phase.DOWNLOADING -> DownloadNoticeText.oneText(pct, i.downBps, i.etaSecs)
+            Phase.DOWNLOADING -> if (i.verifying) DownloadNoticeText.CHILD_FINISHING else DownloadNoticeText.oneText(pct, i.downBps, i.etaSecs)
             Phase.PAUSED -> DownloadNoticeText.childPaused(pct)
             Phase.PAUSED_RULE -> DownloadNoticeText.childWaitingRule(i.pausedBy, pct)
             Phase.CHECKING -> DownloadNoticeText.CHILD_CHECKING
@@ -328,7 +329,7 @@ object DownloadNoticeModel {
             key = i.key,
             title = i.name,
             text = text,
-            slot = slotOf(i),
+            slot = if (i.verifying) slotFor(-1, kindColor(i.kind)) else slotOf(i),
             pct = pct,
             action = when {
                 i.phase == Phase.PAUSED -> ChildAction.RESUME

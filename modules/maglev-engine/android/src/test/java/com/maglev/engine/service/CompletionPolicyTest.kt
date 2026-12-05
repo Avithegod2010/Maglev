@@ -882,6 +882,8 @@ class NoticeFollowTest {
         // The engine ignores Pause while a file is being checked or converted, so the notice offers none.
         val verifying = m.childOf(item("d:a").copy(verifying = true))
         assertEquals(DownloadNoticeModel.ChildAction.NONE, verifying.action)
+        assertEquals("Finishing the file…", verifying.text)
+        assertEquals(-1, verifying.pct)
     }
 
     @Test fun anUnknownSizeShowsNoPercent() {

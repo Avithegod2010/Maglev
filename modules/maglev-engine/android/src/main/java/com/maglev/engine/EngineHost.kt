@@ -910,7 +910,7 @@ object EngineHost {
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
-        driveService(summary, notice)
+        driveService(summary, notice, followShown)
         postFollowed(followShown, grouped)
         healthTick(torrents, summary)
         copyStagedTorrents(torrents)
@@ -1292,14 +1292,16 @@ object EngineHost {
 
     // region service
 
-    private fun driveService(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
+    private fun driveService(s: TransferSummary, notice: DownloadNoticeModel.Notice, followShown: List<DownloadNoticeModel.Item>) {
         val c = ctx ?: return
         if (!initialized) return
         val timedOut = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_FGS_TIMEOUT, false)
         if (s.active == 0 && s.pausedByUser == 0) holdForPaused = false
         val svc = MaglevTorrentService.instance
         val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
-        val holdingPaused = holdForPaused && s.pausedByUser > 0
+        // A followed download the user paused keeps the service up as long as it stays followed: its notice, and so its
+        // Resume button, exists only while the service runs, and opening the app must not take it away.
+        val holdingPaused = (holdForPaused && s.pausedByUser > 0) || followShown.any { it.phase == DownloadNoticeModel.Phase.PAUSED }
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
