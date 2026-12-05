@@ -1301,7 +1301,9 @@ object EngineHost {
         val realWork = s.busy > 0 || s.pausedByRules > 0 || com.maglev.engine.videosites.VideoWork.busy(c)
         // A followed download the user paused keeps the service up as long as it stays followed: its notice, and so its
         // Resume button, exists only while the service runs, and opening the app must not take it away.
-        val holdingPaused = (holdForPaused && s.pausedByUser > 0) || followShown.any { it.phase == DownloadNoticeModel.Phase.PAUSED }
+        // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
+        val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
+            followShown.any { it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
         val others = realWork || holdingPaused
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
