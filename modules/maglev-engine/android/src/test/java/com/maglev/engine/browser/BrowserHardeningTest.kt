@@ -22,6 +22,54 @@ class BrowserHardeningTest {
         assertTrue(DownloadRules.tapped(100L, 1, true))
     }
 
+    @Test fun redirectSwitchBlocksServerHopsAndUntappedCrossSiteJumps() {
+        val blocked = setOf("example.com")
+        assertTrue(NavRules.blocksRedirect("m.example.com", "elsewhere.test", blocked, true) {
+            error("A server hop must not spend the tap")
+        })
+        assertTrue(NavRules.blocksRedirect("www.example.com", "elsewhere.test", blocked, false) { false })
+        assertTrue(NavRules.blocksRedirect("www.m.example.com", "elsewhere.test", blocked, false) { false })
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", blocked, false) { true })
+    }
+
+    @Test fun redirectSwitchAppliesOnlyToTheSendingHostAndAnotherSite() {
+        val blocked = setOf("example.com")
+        val unexpectedTapCheck: () -> Boolean = { error("No redirect check for this navigation") }
+        assertFalse(NavRules.blocksRedirect("example.com", "m.example.com", blocked, false, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect("go.example.com", "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("elsewhere.test", "example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", emptySet(), true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect(null, "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect(HttpsFirst.hostOf("http://[::1]/"), "elsewhere.test", setOf("::1"), true, unexpectedTapCheck))
+    }
+
+    @Test fun redirectSwitchKeepsHostingServiceTenantsSeparate() {
+        val blocked = setOf("alice.github.io")
+        val noTap: () -> Boolean = { error("No tap check for a server hop") }
+        assertTrue(NavRules.blocksRedirect("go.alice.github.io", "bob.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("alice.github.io", "go.alice.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("bob.github.io", "elsewhere.test", blocked, true, noTap))
+    }
+
+    @Test fun automaticAppHandoffUsesTheSameSiteRule() {
+        val optedIn = setOf("example.com")
+        val unasked = { false }
+        val directTap = { true }
+        assertTrue(NavRules.blocksAppRedirect("go.example.com", optedIn, true) { error("Server hop used a tap") })
+        assertTrue(NavRules.blocksAppRedirect("example.com", optedIn, false, unasked))
+        assertFalse(NavRules.blocksAppRedirect("example.com", optedIn, false, directTap))
+        assertFalse(NavRules.blocksAppRedirect("example.com", emptySet(), true) { error("Unlisted site used a tap") })
+    }
+
+    @Test fun webFallbackReceivesAnIndependentSiteDecision() {
+        val optedIn = setOf("example.com")
+        val noTap = { error("An app fallback must not reuse the app tap") }
+        assertTrue(NavRules.blocksRedirect("example.com", "another.test", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "another.test", emptySet(), true, noTap))
+    }
+
     // ---- back ----
     @Test fun backLandsOnTheNearestUserEntry() {
         assertEquals(2, BackRules.steps(listOf(true, true, false, false), 3))
@@ -150,7 +198,27 @@ class BrowserHardeningTest {
 
     @Test fun secFetchDestDecidesWhenItIsThere() {
         assertEquals("subdocument", RequestType.guess(false, mapOf("Accept" to "text/html", "Sec-Fetch-Dest" to "iframe"), "https://a.example/f"))
-        assertEquals("other", RequestType.guess(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "*/*", "Sec-Fetch-Dest" to "video"), "https://a.example/v"))
+    }
+
+    // ---- request type of a video player's requests ----
+    @Test fun aPlayersRequestsAreMediaOrXhrNeverOnlyOther() {
+        val star = mapOf("Accept" to "*/*")
+        // hls.js / video.js fetch playlists and segments with XHR; a <video> can load them too: both are tried.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/master.m3u8?t=1"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/seg-1-v1-a1.ts"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/dash/manifest.mpd"))
+        // A <video> reading an address with no extension sends a byte range.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star + ("Range" to "bytes=0-"), "https://cdn.example/video?id=123"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "video/webm,video/ogg,video/*;q=0.9,*/*;q=0.5"), "https://cdn.example/v"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/clip.mp4"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "XMLHttpRequest"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, mapOf("Accept" to "application/json, text/plain, */*"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, star + ("Sec-Fetch-Mode" to "cors"), "https://a.example/api"))
+        // WebView's own X-Requested-With (the app id) says nothing about XHR.
+        assertEquals(listOf("other", "xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "com.maglev"), "https://a.example/api"))
+        assertEquals("script", RequestType.guess(false, star + ("Range" to "bytes=0-"), "https://cdn.example/player.js"))
     }
 
     @Test fun aFetchForHtmlIsNotAFrame() {

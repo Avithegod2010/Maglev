@@ -216,6 +216,7 @@ export class MockDownloads {
       size: mockSizeFor(check.url),
       resumable: !check.url.toLowerCase().includes('noresume'),
       urlDisplay: check.display,
+      contentType: null,
     };
   }
 

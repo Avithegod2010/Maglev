@@ -25,8 +25,3 @@ export const videoSitesCopy = {
     updateFailed: "Couldn't update video support. Check your connection and try again.",
   },
 } as const;
-
-export const adListTimeCopy = {
-  /** A list saved by an older Maglev whose download time can't be known. The next update writes it. */
-  unknown: (domains: number | string) => `${domains} domains · update time unknown`,
-} as const;

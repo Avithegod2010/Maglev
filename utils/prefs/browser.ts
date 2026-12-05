@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
+import { redirectSiteKey } from '../browser/siteRules.ts';
 import { DEFAULT_FILTER_LISTS, STEVENBLACK_URL, migrateBlocklistUrls } from '../filters/catalog.ts';
 import {
   AUDIO_FORMATS, AUDIO_QUALITIES, MP3_BITRATES, type AudioFormatPref, type AudioQualityPref, type Mp3BitratePref,
@@ -58,6 +59,8 @@ export interface BrowserPrefs {
    * policy (utils/browser/popups.ts `decideNewWindow`). Set by the card's Block button and Settings › Blocked pop-ups.
    */
   popupBlockHosts: string[];
+  /** Sites blocked from sending automatic redirects to other sites, matched by site key. */
+  redirectBlockHosts: string[];
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
@@ -135,7 +138,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     adBlock: true,
     allowAdsHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
-    builtInApplied: [...DEFAULT_FILTER_LISTS],
+    builtInApplied: DEFAULT_FILTER_LISTS.map(appliedKey),
     customLists: [],
     filterAutoApplied: [],
     desktopMode: false,
@@ -148,6 +151,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     popupPolicy: 'ask',
     popupAllowHosts: [],
     popupBlockHosts: [],
+    redirectBlockHosts: [],
     browserTextZoom: TEXT_ZOOM_DEFAULT,
     privateBrowsing: false,
     keepPrivateSiteChoices: false,
@@ -181,6 +185,16 @@ function normalizeSiteList(v: unknown): string[] {
  */
 const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes'];
 
+/**
+ * The mark `builtInApplied` keeps for a default list. Maglev fixes has its own: builds before it loaded from the APK
+ * tried to download it, failed (the address did not exist yet) and switched it off, so every install that never held
+ * this mark gets it switched on once more. A later "off" is kept as for any default.
+ */
+const APPLIED_KEYS: Readonly<Record<string, string>> = { 'maglev-fixes': 'maglev-fixes:apk' };
+function appliedKey(id: string): string {
+  return APPLIED_KEYS[id] ?? id;
+}
+
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
 export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   const d = defaultBrowserPrefs();
@@ -194,11 +208,11 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
   let builtInApplied = Array.isArray(o.builtInApplied)
     ? strings(o.builtInApplied)
     : Array.isArray(o.filterLists)
-      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id))
-      : [...DEFAULT_FILTER_LISTS];
+      ? DEFAULT_FILTER_LISTS.filter((id) => !ADDED_AFTER_TRACKING.includes(id)).map(appliedKey)
+      : DEFAULT_FILTER_LISTS.map(appliedKey);
   for (const id of DEFAULT_FILTER_LISTS) {
-    if (builtInApplied.includes(id)) continue;
-    builtInApplied = [...builtInApplied, id];
+    if (builtInApplied.includes(appliedKey(id))) continue;
+    builtInApplied = [...builtInApplied, appliedKey(id)];
     if (!lists.filterLists.includes(id)) lists.filterLists = [...lists.filterLists, id];
   }
   // Saved by 1.3 or older: a plain preset id with no list. That value stays valid as it is.
@@ -222,6 +236,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
     popupBlockHosts: normalizeSiteList(o.popupBlockHosts),
+    redirectBlockHosts: [...new Set(strings(o.redirectBlockHosts).map(redirectSiteKey).filter(Boolean))],
     browserTextZoom: normalizeTextZoom(o.browserTextZoom),
     privateBrowsing: o.privateBrowsing === true,
     keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,

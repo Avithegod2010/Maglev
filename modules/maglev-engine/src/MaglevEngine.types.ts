@@ -45,6 +45,19 @@ export type PausedBy =
   | 'seed_metered'
   | HealthTag;
 
+/**
+ * The origin of an add. The engine keeps it as given and drops a text longer than 24 characters (`site`: 253) and a
+ * `durationSec` outside 1 to 172800. `noSite` asks the Stats screen to store no host.
+ */
+export interface StatsTag {
+  via?: string;
+  format?: string;
+  durationSec?: number;
+  batch?: string;
+  site?: string;
+  noSite?: boolean;
+}
+
 export interface TorrentTelemetry {
   id: string;
   finished?: boolean;
@@ -104,6 +117,8 @@ export interface TorrentTelemetry {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
 }
 
 export interface AggregatedTelemetry {
@@ -141,8 +156,6 @@ export interface TorrentDetailData extends TorrentTelemetry {
   trackers: TrackerInfo[];
   streamUrl?: string;
 }
-
-export type PieceMatrix = Uint8Array; // 256 bytes (16x16)
 
 // ---------------------------------------------------------------------------
 // Native engine types, camelCase on the JS side.
@@ -237,6 +250,8 @@ export type EngineErrorCode =
   /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
   | 'CHANGED_WHILE_DOWNLOADING'
   | 'NOT_A_FILE'
+  /** The link is an HLS or DASH playlist, to be saved through the stream sheet. */
+  | 'IS_STREAM'
   | 'CHECKSUM_MISMATCH'
   /** Opening a finished download: no app can open it. */
   | 'LAN_ADDRESS'
@@ -477,6 +492,8 @@ export interface Snapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
 }
 
 export type FilePriority = 'first' | 'normal' | 'skip';
@@ -583,6 +600,8 @@ export interface AddTorrentOptions {
   sort?: boolean;
   /** Custom folder name override for the sorted subfolder when already previewed. */
   category?: string | null;
+  /** Where the add came from, for the Stats screen. Stored with the torrent and echoed on its snapshot. */
+  stats?: StatsTag;
 }
 
 export interface FreeSpace {
@@ -775,6 +794,8 @@ export interface DownloadSnapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
+  stats?: StatsTag | null;
   /** The file's key inside its debrid job (`debridJobId`). Such a download in `needs_link` gets a fresh link from its job, never "Paste new link". It is the file path in the torrent. */
   fileKey?: string | null;
 }
@@ -977,6 +998,8 @@ export interface DownloadOptions {
    * `pageUrl` on any site. Needs `pageUrl`; ignored by `refreshDownloadUrl`.
    */
   fromRead?: boolean;
+  /** Where the add came from, for the Stats screen. Stored with the download and echoed on its snapshot. */
+  stats?: StatsTag;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
   /**
@@ -1021,6 +1044,8 @@ export interface UrlProbe {
   size: number | null;
   resumable: boolean;
   urlDisplay: string;
+  /** The server's Content-Type. Names a file whose link has no extension. */
+  contentType?: string | null;
 }
 export interface TorrentCompletedEvent {
   id: string;

@@ -204,7 +204,5 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   return api;
 }
 
-export type TabStore = ReturnType<typeof createTabStore>;
-
 /** The process-wide store every screen instance uses. */
 export const tabStore = createTabStore();

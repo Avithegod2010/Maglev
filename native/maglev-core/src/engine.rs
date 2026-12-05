@@ -1228,6 +1228,7 @@ impl MaglevEngine {
             bytes_mobile: m.timing.bytes_mobile,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
+            stats: m.stats.clone(),
         }
     }
 
@@ -1286,6 +1287,7 @@ impl MaglevEngine {
             bytes_mobile: m.timing.bytes_mobile,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
+            stats: m.stats.clone(),
         }
     }
 
@@ -1347,6 +1349,7 @@ impl MaglevEngine {
             bytes_mobile: m.timing.bytes_mobile,
             sorted_into: m.sorted_into.clone(),
             sort_fallback: m.sort_fallback,
+            stats: m.stats.clone(),
         }
     }
 
@@ -1992,6 +1995,7 @@ impl MaglevEngine {
         if opts.sort.is_none() {
             opts.sort = Some(self.config.lock().sort_by_type.enabled);
         }
+        opts.stats = opts.stats.take().and_then(|t| t.cleaned());
         let src = parse_source(source)?;
         let now = now_secs();
 
@@ -2008,6 +2012,7 @@ impl MaglevEngine {
             sequential: opts.sequential,
             pending,
             timing: Timing::new(),
+            stats: opts.stats.clone(),
             ..Default::default()
         };
 
@@ -2142,6 +2147,7 @@ impl MaglevEngine {
                 up_limit_bps: None,
                 sort: pending.sort,
                 category: pending.category.clone(),
+                stats: None,
                 sort_folders: pending.sort_folders.clone(),
                 folder_exact: pending.folder_exact,
             };

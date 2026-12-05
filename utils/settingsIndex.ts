@@ -990,8 +990,8 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Pop-ups and redirects",
   ),
   e(
-    "browser-popups-sites",
-    "Sites allowed to open pop-ups",
+    "browser-site-list",
+    "Sites with their own setting",
     "browser-blocking",
     "Browser · Ads and pop-ups",
     [
@@ -1000,8 +1000,32 @@ const ALL_SETTINGS: SettingEntry[] = [
       "redirect",
       "allow",
       "exception",
+      "automatic redirects",
+      "site settings",
+      "redirect block list",
     ],
     "Pop-ups and redirects",
+  ),
+  e(
+    "browser-redirect-toggle",
+    "Block automatic redirects",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["block redirects", "automatic jumps", "site settings"],
+  ),
+  e(
+    "browser-site-popup-control",
+    "Pop-ups",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["pop-up exception", "allow popups", "block popups"],
+  ),
+  e(
+    "browser-redirect-add-site",
+    "Add site",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["redirect", "block redirects", "website", "domain", "host"],
   ),
   e(
     "browser-clear-data",
@@ -2858,10 +2882,10 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["site", "turn off", "allow ads", "this site", "per site", "exception", "reload without blocking", "broken page"],
   ),
   e(
-    "browser-popup-sites-search",
+    "browser-site-rules-search",
     "Search sites",
-    "browser-popup-sites",
-    "Browser · Sites allowed to open pop-ups",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
     ["sites", "find site", "filter", "host", "domain", "allowed"],
   ),
   e(

@@ -120,7 +120,7 @@ object NativeCore {
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;
     // nativeFiltersCheck is the only one request threads call, and it answers an Int (1 block, 0 allow,
-    // -1 no engine, -2 an address the engine can't read).
+    // 2 a block an exception overrides, -1 no engine, -2 an address the engine can't read).
     @JvmStatic external fun nativeFiltersCompile(epoch: Long, listsJson: String, outPath: String): String
     @JvmStatic external fun nativeFiltersLoad(path: String, epoch: Long): String
     @JvmStatic external fun nativeFiltersCheck(url: String, sourceUrl: String, type: String, method: String): Int

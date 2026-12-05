@@ -550,7 +550,7 @@ impl Downloads {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
                     }
-                    Err(ProbeFail::Html) => {
+                    Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
@@ -611,7 +611,7 @@ impl Downloads {
                         self.dispatch(&id, Event::StreamRefused(stream_dl_error(e)));
                         return;
                     }
-                    ProbeFail::Html => {
+                    ProbeFail::Html | ProbeFail::Playlist => {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
