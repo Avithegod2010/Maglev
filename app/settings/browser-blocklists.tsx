@@ -227,7 +227,7 @@ export default function FilterListsSettings() {
         subtitle={c.addListSubtitle}
         initial="https://"
         placeholder="https://"
-        submitLabel={c.addListSubmit}
+        submitLabel="Add"
         validate={(raw) => (isHttpsUrl(raw) ? null : c.addListInvalid)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {

@@ -76,7 +76,6 @@ export const filterListsCopy = {
   couldntApply: (names: string) => `Couldn't apply that change to ${names}.`,
   addList: 'Add list address',
   addListSubtitle: 'A link to a hosts file.',
-  addListSubmit: 'Add',
   addListInvalid: 'Use an address that starts with https.',
   remove: (name: string) => `Remove ${name}`,
   credit: 'Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.',
