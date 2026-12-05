@@ -87,11 +87,13 @@ import { browserSettingsCopy } from '../constants/browserSettingsCopy';
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';
 
-/** A quiet notice for these, at most one every 5 seconds. */
+/** A quiet notice for these, at most one every 5 seconds (the two missing-site notices are exempt). */
 const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   popup: notices.browser.popup,
   scheme: notices.browser.scheme,
   permission: notices.browser.permission,
+  notFound: notices.browser.notFound,
+  redirectNotFound: notices.browser.redirectNotFound,
 };
 
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
@@ -756,6 +758,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.resetFound().catch(() => {});
   }, [patch, view]);
 
+  // A missing-site notice that arrived while this tab was in the background shows now.
+  useEffect(() => {
+    const d = activeId ? getData(activeId) : null;
+    if (!d?.missing) return;
+    const message = d.missing;
+    patch(activeId, (x) => void (x.missing = undefined));
+    showNotice({ message }, 3000);
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- events from each tab's view (the id is the tab that raised it) ----
   const impl: TabHandlers = {
     onPage: (id, e) => {
@@ -780,6 +791,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             d.blockedRedirects = undefined;
           }
           newDocument = true;
+          // The page went somewhere else, so a notice kept for the failed one no longer applies.
+          d.missing = undefined;
           d.lastUrl = e.url;
           d.notes.clear();
           d.hint = 'idle';
@@ -857,8 +870,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       const message = QUIET_NOTICE[e.reason];
       const now = Date.now();
-      if (id !== activeIdRef.current || !message || !noticeAllowed(lastNoticeAt.current, now)) return;
-      lastNoticeAt.current = now;
+      // A missing site is the page's only explanation, so it is never dropped by the limit that quiets pop-up notices.
+      const explainsFailure = e.reason === 'notFound' || e.reason === 'redirectNotFound';
+      // A background tab keeps its explanation until you open it, since nothing else on the page says why it is empty.
+      if (explainsFailure && message && id !== activeIdRef.current) {
+        patch(id, (d) => void (d.missing = message));
+        return;
+      }
+      if (id !== activeIdRef.current || !message || (!explainsFailure && !noticeAllowed(lastNoticeAt.current, now))) return;
+      if (!explainsFailure) lastNoticeAt.current = now;
       showNotice({ message }, 3000);
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
@@ -1057,6 +1077,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     } catch {
       haptic('fail');
       showNotice({ message: notices.browser.linkCopyFailed });
+    }
+  };
+
+  // The address bar's copy button shows its own check, so no toast.
+  const copyQuiet = async (text: string): Promise<boolean> => {
+    try {
+      await Clipboard.setStringAsync(text);
+      haptic('done');
+      return true;
+    } catch {
+      haptic('fail');
+      showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
     }
   };
 
@@ -1498,7 +1531,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               go(u);
             }}
             onFill={fillAddress}
-            onCopy={(u) => void copy(u)}
+            onCopy={copyQuiet}
             onShare={(u) => {
               Share.share({ message: u }).catch(() => {});
             }}
@@ -1519,7 +1552,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         pageUrl={page?.url}
         userAgent={page?.userAgent}
         onClose={() => setStreamItem(null)}
-        onCopyLink={(u) => void copy(u)}
+        onCopyLink={copyQuiet}
       />
 
       <LinkMenu target={linkTarget} onClose={() => setLinkTarget(null)} openInTab={openLinkInTab} download={downloadLink} addTorrent={toAddTorrent} notify={notify} />

@@ -77,6 +77,14 @@ export function VideoWorkBanners() {
     [load],
   );
 
+  const cancel = useCallback(
+    async (id: string) => {
+      await maglevEngine.videoWorkCancel(id);
+      await load();
+    },
+    [load],
+  );
+
   const withBusy = useCallback(async (id: string, run: () => Promise<void>) => {
     setBusyQueues((b) => ({ ...b, [id]: true }));
     try {
@@ -122,7 +130,10 @@ export function VideoWorkBanners() {
         return { label: 'Update', onPress: () => router.push('/settings/updates') };
       case 'choose_videos':
         return { label: C.title, onPress: () => router.push({ pathname: '/choose-videos', params: { url: j.url } }) };
+      case 'storage':
+        return { label: quickShareCopy.video.openStorage, onPress: () => router.push('/settings/storage') };
       default:
+        // Show: the line itself is the answer, and Dismiss sits beside it.
         return null;
     }
   };
@@ -179,7 +190,17 @@ export function VideoWorkBanners() {
       {jobs.map((j) => {
         const action = j.state === 'failed' ? jobAction(j) : null;
         if (j.state !== 'failed') {
-          return <Banner key={j.id} tone="info" title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting} body={j.title || j.url} />;
+          // A share that started at once has no card to take it back once its bar is gone: Cancel stops it here.
+          return (
+            <Banner
+              key={j.id}
+              tone="info"
+              title={j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting}
+              body={j.title || j.url}
+              actionLabel={C.cancelJob}
+              onAction={() => void cancel(j.id)}
+            />
+          );
         }
         // A sign-in code names the problem in the title and the video under it; Open lands on Download options.
         if (isSignInCode(j.code)) {
@@ -199,12 +220,14 @@ export function VideoWorkBanners() {
         }
         // The headline always says what happened; the video's own title sits under it in quotes, so a title that
         // reads like an alert ("Please don't buy a new phone !!") is never mistaken for one from Maglev or the phone.
-        const reason = videoSiteErrorMessage(j.code ?? undefined, j);
+        // A download folder the engine can't write to is not the video's fault: say what to fix instead.
+        const storage = j.action === 'storage';
+        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j);
         return (
           <Banner
             key={j.id}
             tone="danger"
-            title={C.jobFailedTitle}
+            title={storage ? quickShareCopy.video.storageTitle : C.jobFailedTitle}
             body={j.title ? `\u201C${j.title}\u201D\n${reason}` : reason}
             actionLabel={action?.label}
             onAction={action?.onPress}

@@ -4,6 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
+import { File as FsFile } from 'expo-file-system';
 import { maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -22,7 +23,8 @@ import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
-import { addTorrentFilterCopy, banners, empty, mobileDataLine, notices, watchCopy } from '../constants/copy';
+import { addMenu, addTorrentFilterCopy, banners, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
 import { riskyNotice } from '../utils/watch/logic';
@@ -31,6 +33,8 @@ import { buildSavePreview, categoryIdForFolder, largestSelectedFileName } from '
 import { sortByTypeCopy } from '../constants/copy';
 import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
+import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
+import { putLinkBatch } from '../utils/linkBatchHandoff';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
@@ -78,7 +82,7 @@ export default function AddTorrentScreen() {
   const insets = useSafeAreaInsets();
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
-  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string }>();
+  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string }>();
   const { telemetry, downloads, defaultStoragePath, storageStatus, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
@@ -503,6 +507,46 @@ export default function AddTorrentScreen() {
     }
   };
 
+  // Two or more different links in the field turn Get info into Review. One link keeps today's flow.
+  const deferredText = useDeferredValue(text);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+  const found = useMemo(() => (deferredText.length > MAX_TEXT_BYTES ? [] : extractLinks(deferredText)), [deferredText]);
+  const manyLinks = found.length >= 2;
+  const review = (links = found) => {
+    haptic('tap');
+    // The service chosen here (or the saved one) goes with the list: magnets never fall back to peers behind it.
+    const via = pickedRef.current || effChoice !== 'maglev' ? effChoice : undefined;
+    router.push({ pathname: '/add-links', params: via ? { batch: putLinkBatch(links), via } : { batch: putLinkBatch(links) } });
+  };
+
+  const handleImportTxt = async () => {
+    haptic('tap');
+    setFileNote(null);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ['text/plain'], copyToCacheDirectory: true });
+      if (res.canceled || !res.assets?.length) return;
+      const asset = res.assets[0];
+      if ((asset.size ?? 0) > MAX_TEXT_BYTES) {
+        setFileNote(linkBatchCopy.fileTooBig);
+        return;
+      }
+      const body = await new FsFile(asset.uri).text();
+      if (body.length > MAX_TEXT_BYTES) {
+        setFileNote(linkBatchCopy.fileTooBig);
+        return;
+      }
+      const links = extractLinks(body);
+      if (!links.length) {
+        setFileNote(linkBatchCopy.noneFound);
+        return;
+      }
+      setFileNote(linkBatchCopy.foundInFile(asset.name, links.length));
+      review(links);
+    } catch {
+      setFileNote(linkBatchCopy.fileUnreadable);
+    }
+  };
+
   const handlePaste = async () => {
     haptic('tap');
     let clip = '';
@@ -517,6 +561,11 @@ export default function AddTorrentScreen() {
       return;
     }
     setText(clip);
+    // Several links wait for Review; only one goes straight on, as before.
+    if (extractLinks(clip).length >= 2) {
+      setPhase('input');
+      return;
+    }
     submit(clip);
   };
 
@@ -758,6 +807,11 @@ export default function AddTorrentScreen() {
     [meta, deferredFileQuery],
   );
   const hasFileQuery = deferredFileQuery.trim().length > 0;
+  // The file list has just arrived: its first rows slide in one after another. Rows that mount later (scrolling) do not.
+  const arrivedAt = useRef<number | null>(null);
+  if (meta && (phase === 'preview' || phase === 'adding')) arrivedAt.current ??= Date.now();
+  else arrivedAt.current = null;
+  const fresh = arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000;
   const handleFileLongPress = useCallback((i: number) => {
     haptic('tap');
     setPrioIndex(i);
@@ -931,9 +985,10 @@ export default function AddTorrentScreen() {
         <FlatList
           data={visibleFiles}
           keyExtractor={(f) => String(f.index)}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <AddFileRow
               file={item}
+              arrivalIndex={fresh ? index : undefined}
               checked={selected.has(item.index)}
               first={firsts.has(item.index)}
               fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
@@ -1152,8 +1207,9 @@ export default function AddTorrentScreen() {
 
   // ---------- Input (and Invalid, Added) ----------
   const canSubmit = text.trim().length > 0 && phase !== 'added';
+  const recognised = recognisedLink(text);
   return (
-    <Screen title="Add a link" onBack={close} scroll contentStyle={styles.inputContent}>
+    <Screen title={params.multiple ? addMenu.multipleTitle : 'Add a link'} onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
         label="Link"
         value={text}
@@ -1163,8 +1219,9 @@ export default function AddTorrentScreen() {
         multiline
         minLines={3}
         returnKeyType="go"
-        onSubmitEditing={() => canSubmit && submit(text)}
-        help="A video, web page, file, magnet or .torrent link"
+        onSubmitEditing={() => canSubmit && !manyLinks && submit(text)}
+        autoFocus={!!params.multiple}
+        help={params.multiple ? 'One link on each line, or a block of text with links in it' : recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
         error={phase === 'invalid' && message ? message : undefined}
         accessibilityLabel="Link"
       />
@@ -1172,12 +1229,22 @@ export default function AddTorrentScreen() {
       <View style={styles.actions}>
         <Button label="Paste" icon="clipboard" variant="secondary" onPress={handlePaste} />
         <Button label="Open .torrent file" icon="file" variant="secondary" onPress={handlePickFile} />
+        <Button label={linkBatchCopy.importTxt} icon="file" variant="secondary" onPress={() => void handleImportTxt()} />
       </View>
+      {manyLinks || fileNote ? (
+        <Text style={styles.found} accessibilityLiveRegion="polite">
+          {fileNote ?? linkBatchCopy.found(found.length)}
+        </Text>
+      ) : null}
 
       {choiceNode}
 
       <View style={styles.gap}>
-        <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => submit(text)} />
+        {manyLinks ? (
+          <Button label={linkBatchCopy.review(found.length)} size="lg" fullWidth onPress={() => review()} />
+        ) : (
+          <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => submit(text)} />
+        )}
       </View>
     </Screen>
   );
@@ -1190,6 +1257,7 @@ const makeStyles = (c: ThemeColors) =>
     inputContent: { padding: spacing.lg, gap: spacing.md },
     riskTop: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    found: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     askCard: { padding: spacing.md, gap: spacing.sm },
     askTitle: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     gap: { marginTop: spacing.sm },

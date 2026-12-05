@@ -673,7 +673,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "backup-part-feeds",
-    "Feeds and rules",
+    "Feeds, rules and watched titles",
     "backup",
     "Backup and restore",
     ["restore", "rss", "auto-download", "rules"],
@@ -2531,6 +2531,23 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Found files",
   ),
   e(
+    "video-sites-share-action",
+    "When you share a link",
+    "video-sites",
+    "Video sites",
+    [
+      "share",
+      "quick card",
+      "skip card",
+      "download right away",
+      "one tap",
+      "instant",
+      "without asking",
+      "snaptube",
+    ],
+    undefined,
+  ),
+  e(
     "video-sites-type",
     "Save as",
     "video-sites",
@@ -2995,6 +3012,15 @@ const ALL_SETTINGS: SettingEntry[] = [
       "how much did i download",
     ],
     "App", { lead: ["stats","statistics"], route: "/stats" },
+  ),
+  e(
+    "settings-stop-maglev",
+    "Stop Maglev",
+    "settings",
+    "Settings",
+    ["stop", "shut down", "shutdown", "quit", "exit", "close", "kill", "turn off"],
+    undefined,
+    { route: "/settings" },
   ),
   e(
     "video-sites-page",
