@@ -107,6 +107,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val tracker = FoundTracker()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
+    /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
+    private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
     private val flushRunnable = Runnable { flush() }
     // Delayed page scan after a same-document navigation. Main thread only.
@@ -1084,6 +1086,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) s.setSafeBrowsingEnabled(true)
+        // Pull request builds only (an app id of its own, never the released app): pages can be inspected over USB
+        // with chrome://inspect, and every blocked request is logged, so a page broken by blocking can be traced.
+        if (context.packageName == PR_PACKAGE) {
+            prBuild = true
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
         if (defaultUserAgent.isEmpty()) defaultUserAgent = s.userAgentString
         val ua = if (desktopMode) desktopUserAgent(defaultUserAgent) else defaultUserAgent
         s.userAgentString = ua
@@ -1226,7 +1234,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (p != lastSentPage || t != lastSentTotal) {
             lastSentPage = p
             lastSentTotal = t
-            onBlockedCount(mapOf("page" to p, "total" to t))
+            onBlockedCount(mapOf("page" to p, "total" to t, "view" to viewId))
         }
     }
 
@@ -1250,7 +1258,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         hlsSeen = false
         newNonce()
         lastSentPage = 0
-        onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get()))
+        onBlockedCount(mapOf("page" to 0, "total" to blockedTotal.get(), "view" to viewId))
         lastSentTotal = blockedTotal.get()
     }
 
@@ -1731,7 +1739,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             val page = pageHost
             val source = docUrl ?: page?.let { "https://$it/" } ?: url
-            val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page))
+            val frame = frameSource(request.requestHeaders, page)
+            val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page), frame)
             if (blocked != null) {
                 blockedPage.incrementAndGet()
                 blockedTotal.incrementAndGet()
@@ -2202,6 +2211,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
+
+        /** The pull request build's app id (plugins/withPrBuild.js). The released app is com.maglev and never matches. */
+        private const val PR_PACKAGE = "com.maglev.pr"
+        /** Set once a view of a pull request build is made: only then are blocked requests logged ([logBlocked]). */
+        @Volatile private var prBuild = false
         // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 
@@ -2297,27 +2311,64 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             headers?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.takeIf { it.isNotBlank() }
 
         /**
+         * The page of the frame a sub-resource comes from, when that frame is on another host than the tab's page: the
+         * request's Referer, cut to its origin. Null when there is none, or it is the tab's own host. Lists judge
+         * `domain=` and first/third party against the frame that asks, so a video player embedded from another site is
+         * judged as that site: its fixes (`@@||cdn^$xmlhttprequest,domain=player.example`) apply, and its own CDN is
+         * first-party to it.
+         */
+        private fun frameSource(headers: Map<String, String>?, page: String?): String? {
+            if (page == null) return null
+            val ref = headerValue(headers, "Referer") ?: return null
+            return try {
+                val u = Uri.parse(ref)
+                val scheme = u.scheme?.lowercase()
+                val host = u.host?.lowercase()
+                if ((scheme != "http" && scheme != "https") || host.isNullOrEmpty() || host.equals(page, ignoreCase = true)) null
+                else "$scheme://$host/"
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        // What a stylesheet loads names the stylesheet as its Referer, not a frame, so these keep the tab's page.
+        private val LOADED_BY_STYLESHEETS = setOf("image", "font", "stylesheet")
+
+        /**
          * The answer for a sub-resource the miner list or the filter lists block, or null to let it load. [filtersOn] is
-         * the switch for the page ([page]) the request belongs to; the miner list applies whatever it says. Any thread.
+         * the switch for the page ([page]) the request belongs to; the miner list applies whatever it says. [frame] is the
+         * page of the cross-site frame that asks ([frameSource]), judged as the source instead of [source]. Any thread.
          */
         private fun blockedAnswer(
             url: String, host: String?, page: String?, source: String, headers: Map<String, String>?, method: String, filtersOn: Boolean,
+            frame: String? = null,
         ): WebResourceResponse? {
             if (host == null) return null
             // The miner list is its own check, whatever the ad-block setting or the site's switch.
             if (!host.equals(page, ignoreCase = true) && MinerList.matcher().matches(host)) return failedLoad(headers)
             // Every subresource, the site's own included: first-party rules are part of the lists.
             if (!filtersOn) return null
-            val type = RequestType.guess(false, headers, url)
-            if (FilterStore.check(url, source, type, method) != 1) {
+            // When the type is a guess between two, it is blocked only if both are: a player's typed exception wins.
+            val types = RequestType.candidates(false, headers, url)
+            val type = types.first()
+            val from = if (frame != null && type !in LOADED_BY_STYLESHEETS) frame else source
+            if (!blocksAll(url, from, types, method)) {
                 // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
-                // Whatever goes wrong in the uncloak step, the request loads as it would have.
+                // A video or a player's playlist on the site's own subdomain is not checked this way: it is first-party
+                // to the page, and its CDN's name (a third party) is on lists for other reasons. Whatever goes wrong in
+                // the uncloak step, the request loads as it would have.
                 try {
-                    if (CnameUncloak.eligible(host, page)) {
+                    if ("media" !in types && CnameUncloak.eligible(host, page)) {
                         CnameUncloak.noteHost(host, page)
                         for (target in CnameUncloak.targetsFor(host)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
-                            if (FilterStore.check(swapped, source, type, method) == 1) return failedLoad(headers)
+                            // A site's own XHR stays first-party under its CDN's name, so only rules for that name whatever
+                            // the party block it.
+                            val cnameFrom = if (type == "xmlhttprequest") "https://$target/" else from
+                            if (blocksAll(swapped, cnameFrom, types, method)) {
+                                logBlocked("cname", types, url, cnameFrom, target)
+                                return failedLoad(headers)
+                            }
                         }
                     }
                 } catch (_: Throwable) {
@@ -2325,8 +2376,57 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return null
             }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
-            return RedirectResponse.responseFor(url, source, type, method) ?: failedLoad(headers)
+            // The block may come from any candidate type (an XHR-only redirect rule on a request guessed as other or XHR),
+            // so the replacement is looked up for each; a type that doesn't block has none.
+            val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(url, from, it, method) }
+            logBlocked(if (stub != null) "redirect" else "list", types, url, from, host)
+            return stub ?: failedLoad(headers)
         }
+
+        /**
+         * True when the lists block [url] as at least one of [types] and no type has an exception that overrides a block.
+         * A type no rule matches says nothing (a `$media` rule still blocks a video guessed as media or XHR), while a
+         * typed exception, which a player's fixes use, wins over a block for the other type.
+         */
+        private fun blocksAll(url: String, source: String, types: List<String>, method: String): Boolean {
+            var blocked = false
+            for (t in types) {
+                when (FilterStore.check(url, source, t, method)) {
+                    1 -> blocked = true
+                    2 -> return false
+                }
+            }
+            return blocked
+        }
+
+        /**
+         * One logcat line per blocked request, in pull request builds only: how it was blocked, the guessed types, the
+         * host and path, the source host it was judged against, and the list with a rule for [ruleHost] (or "unknown"
+         * when the rule is a path or type rule that the host search can't find). Never the query or fragment (they can
+         * carry ids and tokens), never a header or cookie. The list search reads files, so it runs on a thread of its own.
+         */
+        private fun logBlocked(how: String, types: List<String>, url: String, source: String, ruleHost: String?) {
+            if (!prBuild) return
+            try {
+                val u = Uri.parse(url)
+                val line = "$how ${types.joinToString("|")} ${u.host}${u.path ?: ""} src=${Uri.parse(source).host}"
+                blockLog.execute {
+                    val list = try {
+                        ruleHost?.let { h -> blockLists.getOrPut(h) { FilterStore.listFor(h) ?: "unknown" } } ?: "unknown"
+                    } catch (_: Throwable) {
+                        "unknown"
+                    }
+                    Log.i(BLOCK_TAG, "$line list=$list")
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Made on the first logged block, so the released app never starts the thread.
+        private val blockLog by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+        private val blockLists = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        private const val BLOCK_TAG = "MaglevBlocked"
 
         /**
          * A blocked load that must look blocked. A frame is the exception: it gets an empty, transparent 200 page, not the
