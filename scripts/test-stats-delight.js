@@ -19,12 +19,17 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MBy = 1024 ** 2;
 
 function rawDb(d = new DatabaseSync(':memory:')) {
-  return {
+  const self = {
     raw: d,
     exec: async (sql) => { d.exec(sql); },
     run: async (sql, p = []) => ({ changes: Number(d.prepare(sql).run(...p).changes) }),
     all: async (sql, p = []) => d.prepare(sql).all(...p).map((r) => ({ ...r })),
+    tx: async (fn) => {
+      d.exec('BEGIN IMMEDIATE');
+      try { const r = await fn(self); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
+    },
   };
+  return self;
 }
 
 async function main() {
@@ -107,10 +112,9 @@ async function main() {
     const db = rawDb();
     await Schema.migrate(db);
     const store = Store.createStatsStore(db, () => ({ keepStats: true, mobileLimitMb: null }));
-    let baseline = null;
     let now = 0;
     const r = Rec.createRecorder({
-      store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), baselineIO: { load: () => baseline, save: (x) => { baseline = x; } },
+      store, prefs: () => ({ keepStats: true, mobileLimitMb: null }),
       origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0, tickMs,
     });
     return { store, r, at: (n) => { now = n; } };
