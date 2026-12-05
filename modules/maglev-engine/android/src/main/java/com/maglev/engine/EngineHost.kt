@@ -707,8 +707,6 @@ object EngineHost {
         initialized = false
         clearBlocks()
         startWarning = null
-        // Before the engine stops: what is saved so far is told once, whatever is still on the way.
-        noticeBatch.flush(lastNoticeItems)?.let { deliverBatchDone(it) }
         pollJob?.cancel()
         pollJob = null
         networkOffJob?.cancel()
@@ -722,6 +720,9 @@ object EngineHost {
         holdForPaused = false
         // Taking the poll lock waits for an in-flight poll. Later polls see initialized == false and return.
         val res = synchronized(pollLock) { call { NativeCore.nativeShutdown() } }
+        // What is saved so far is told once, whatever is still on the way. Only now: a poll already running when shutdown
+        // began may still have recorded a finish, and no later poll runs to end that batch.
+        noticeBatch.flush(lastNoticeItems)?.let { deliverBatchDone(it) }
         stopService()
         ctx?.let {
             // After the batch's post above, on the same thread, so the one sound is not lost to the cancels.

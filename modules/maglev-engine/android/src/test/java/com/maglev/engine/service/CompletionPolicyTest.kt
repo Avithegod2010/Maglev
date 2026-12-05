@@ -550,6 +550,16 @@ class DownloadBatchTest {
         assertNotNull(b.observe(listOf(item("t:w", DownloadNoticeModel.Phase.PAUSED)), false, 1))
     }
 
+    @Test fun aFinishedSeedWaitingOnARuleDoesNotHoldTheBatch() {
+        val b = DownloadBatch()
+        b.save("t:a")
+        val seedWaiting = DownloadNoticeModel.Item("t:s", "s", DownloadNoticeModel.Kind.TORRENT, DownloadNoticeModel.Phase.PAUSED_RULE, done = 100, total = 100)
+        assertNotNull(b.observe(listOf(seedWaiting), false, 0))
+        val unfinished = DownloadNoticeModel.Item("t:u", "u", DownloadNoticeModel.Kind.TORRENT, DownloadNoticeModel.Phase.PAUSED_RULE, done = 40, total = 100)
+        b.save("t:b")
+        assertNull(b.observe(listOf(unfinished), false, 1))
+    }
+
     @Test fun aPauseByYouDoesNotHoldTheBatchAndIsCounted() {
         val b = DownloadBatch()
         b.observe(listOf(item("t:p"), item("t:a")), false, 0)

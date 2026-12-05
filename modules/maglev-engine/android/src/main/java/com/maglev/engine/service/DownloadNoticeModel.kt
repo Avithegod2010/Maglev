@@ -29,7 +29,10 @@ object DownloadNoticeModel {
         val etaSecs: Long = -1,
         val addedAt: Long = 0,
         val errored: Boolean = false,
-    )
+    ) {
+        /** Every byte is in: a torrent paused by a rule in this state is a seed waiting, not a download. */
+        val finished: Boolean get() = total > 0 && done >= total
+    }
 
     /** A video the Quick card is still reading. It has no key of its own until it becomes a download. */
     data class Reading(val id: String, val host: String, val createdAt: Long)
@@ -474,7 +477,9 @@ class DownloadBatch {
         val holding = items.filter {
             !it.errored && when (it.phase) {
                 DownloadNoticeModel.Phase.DOWNLOADING, DownloadNoticeModel.Phase.QUEUED, DownloadNoticeModel.Phase.CHECKING,
-                DownloadNoticeModel.Phase.READING, DownloadNoticeModel.Phase.PAUSED_RULE -> true
+                DownloadNoticeModel.Phase.READING -> true
+                // A finished torrent held by "no seeding on mobile data" has nothing left to save, so it can't hold the batch.
+                DownloadNoticeModel.Phase.PAUSED_RULE -> !it.finished
                 DownloadNoticeModel.Phase.INITIALIZING -> !initGivenUp
                 else -> false
             }
