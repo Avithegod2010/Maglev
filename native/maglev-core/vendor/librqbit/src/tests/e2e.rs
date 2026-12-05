@@ -561,29 +561,29 @@ mod maglev_encryption {
         let leech_diag = || leech.live().map(|l| l.maglev_connect_diag()).unwrap_or_default();
 
         if expect == Expect::NoPeer {
-            // The side that requires encryption records the refusal.
-            timeout(Duration::from_secs(15), async {
-                loop {
+            // Watched for the whole 15 s, which spans the leecher's retry after its first
+            // refusal: no byte of the torrent may arrive at any point.
+            let refusals = || {
+                if leecher == Require {
                     let d = leech_diag();
-                    let refused_by_leecher = d.v4.encryption_refused + d.v6.encryption_refused > 0;
-                    let refused_by_seeder = seed_session.maglev_incoming_diag().plain_refused > 0;
-                    if refused_by_leecher || refused_by_seeder {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    d.v4.encryption_refused + d.v6.encryption_refused
+                } else {
+                    seed_session.maglev_incoming_diag().plain_refused
                 }
-            })
-            .await
-            .expect("no refusal was recorded");
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
-            let d = leech_diag();
-            if leecher == Require {
-                assert!(d.v4.encryption_refused >= 1, "{d:?}");
-            } else {
-                assert!(seed_session.maglev_incoming_diag().plain_refused >= 1);
+            };
+            let started = tokio::time::Instant::now();
+            let mut first_refusal = None;
+            while started.elapsed() < Duration::from_secs(15) {
+                assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
+                if first_refusal.is_none() && refusals() > 0 {
+                    first_refusal = Some(started.elapsed());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            assert_eq!(d.encrypted, 0, "{d:?}");
+            assert_eq!(leech.stats().progress_bytes, 0, "a refused peer sent data");
+            assert!(first_refusal.is_some(), "no refusal was recorded");
+            assert!(refusals() >= 2, "the retry was not refused too: {}", refusals());
+            assert_eq!(leech_diag().encrypted, 0);
         } else {
             timeout(Duration::from_secs(60), leech.wait_until_completed())
                 .await

@@ -957,6 +957,21 @@ async fn policy_table() {
     }
 }
 
+#[tokio::test]
+async fn remembered_plain_that_fails_before_any_handshake_is_forgotten() {
+    // The plain try from memory fails before the peer's handshake (here the socket itself):
+    // the entry goes, so the next try is encrypted again.
+    let ctx = MseContext::new(Policy::Prefer);
+    let addr: SocketAddr = ADDR.parse().unwrap();
+    ctx.remember_raw(addr, Remembered::PlainWorked, std::time::Instant::now());
+    let dial = ScriptedDial::new(&[]);
+    let (result, opened) = attempt(&ctx, &dial, quick()).await;
+    assert!(result.is_err());
+    assert_eq!(opened, 0);
+    assert_eq!(ctx.remembered(addr), None);
+    assert_eq!(ctx.first_try(addr, std::time::Instant::now()), FirstTry::Encrypted);
+}
+
 #[test]
 fn memory_follows_policy_and_expires() {
     let addr: SocketAddr = ADDR.parse().unwrap();

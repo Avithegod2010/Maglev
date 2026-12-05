@@ -344,7 +344,8 @@ E8. `src/peer_connection.rs:233-263`, `:266-276`, `:291-296` (`manage_peer_outgo
     move into `mse::policy::connect_outgoing`. Its callback runs right after each socket opens, before any handshake
     byte, and calls `on_connected` and `maglev_on_connect_kind` there, so the half-open slot is freed and the connect
     counted exactly when they were before (and again for a plain redial). Then the peer's handshake is read and
-    checked as before; a failed read after a plain-from-memory try calls `forget(addr)`; an accepted one calls
+    checked as before; a failed read after a plain-from-memory try calls `forget(addr)` (`connect_outgoing` itself
+    forgets on a failed connect or handshake write of that try); an accepted one calls
     `maglev_on_encrypted` and, after a fallback, `plain_worked(addr)`. Plain streams come back unwrapped.
 E9. `src/peer_connection.rs:199-201` (`manage_peer_incoming`): `maglev_on_encrypted(incoming.maglev_encrypted, false)`
     before `on_handshake`.
@@ -372,7 +373,7 @@ Tests: `src/tests/e2e.rs:380-654` (`maglev_encryption`): one seeder and one leec
 policies over TCP and Prefer/Prefer and Require/Require over uTP. Encrypted pairs check the torrent's and the
 incoming `encrypted` counters and that a TCP byte tap between them never sees `BitTorrent protocol`; Prefer against
 Disable checks one plain fallback and that the address is remembered as plain; Require against Disable (either way)
-checks that no data arrives within 15 s and the refusal is counted. `src/tests/e2e_another_local_client.rs:88-104`,
+checks that no data arrives at any point in 15 s, which spans a retry, and that both tries are refused. `src/tests/e2e_another_local_client.rs:88-104`,
 `:153-158`: `E2E_ENCRYPTION=prefer|require|disable` for the ignored tests against a local client.
 
 Running these tests: this crate is not a workspace member, so `cargo test -p librqbit` refuses to run. Add
