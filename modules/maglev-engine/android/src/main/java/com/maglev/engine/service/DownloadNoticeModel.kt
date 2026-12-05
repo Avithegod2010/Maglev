@@ -288,9 +288,9 @@ object DownloadNoticeModel {
         val storageFull = s.busy == 0 && s.pausedByUser == 0 && s.pausedByRules > 0 && s.ruleReason == "storage_full"
         val route = if (storageFull) "free-space" else null
 
-        fun state(title: String, text: String) = Notice(
+        fun state(title: String, text: String, tapKey: String? = null) = Notice(
             title, text, emptyList(), false, emptyList(), false, -1, null, false,
-            title, "", pauseAll, resumeAll, DownloadNoticeText.OPEN_MAGLEV, null, route,
+            title, "", pauseAll, resumeAll, DownloadNoticeText.OPEN_MAGLEV, tapKey, route,
         )
 
         if (onWay.isEmpty()) {
@@ -298,7 +298,8 @@ object DownloadNoticeModel {
                 val t = DownloadNoticeText.everyOwnTitle(followedWay.size)
                 return state(t, DownloadNoticeText.EACH_HAS_OWN)
             }
-            return state(DownloadNoticeText.stateTitle(s), DownloadNoticeText.stateText(s))
+            // One seeding torrent and nothing downloading: the tap opens its page, as it did before.
+            return state(DownloadNoticeText.stateTitle(s), DownloadNoticeText.stateText(s), seeding.singleOrNull()?.key)
         }
 
         val nonReading = onWay.size - reading
@@ -337,8 +338,10 @@ object DownloadNoticeModel {
             }
         }
 
-        // Seeding items get a slot and a row only while something else is on the way (that is always true here).
-        val shown = (onWay + seeding).sortedWith(ROW_ORDER)
+        // Seeding items get a slot and a row only while something else is on the way (that is always true here). One
+        // that finished in this batch already has its full slot among the saved ones, so it is not shown twice.
+        val savedKeys = saved.map { it.key }.toSet()
+        val shown = (onWay + seeding.filter { it.key !in savedKeys }).sortedWith(ROW_ORDER)
         val rowItems = if (shown.size > 1 || mixed) shown else emptyList()
         val rows = if (rowItems.size > MAX_ROWS) {
             rowItems.take(MAX_ROWS).map { rowOf(it) } + DownloadNoticeText.moreRow(rowItems.size - MAX_ROWS)
@@ -361,11 +364,7 @@ object DownloadNoticeModel {
             -1
         }
 
-        val tapKey = when {
-            downloading.size == 1 && onWay.size == 1 -> downloading[0].key
-            downloading.isEmpty() && onWay.isEmpty() && seeding.size == 1 -> seeding[0].key
-            else -> null
-        }
+        val tapKey = if (downloading.size == 1 && onWay.size == 1) downloading[0].key else null
 
         return Notice(
             title = title,
@@ -448,7 +447,7 @@ class DownloadBatch {
     private fun doneOf(items: List<DownloadNoticeModel.Item>): Done = Done(
         ArrayList(saved),
         stoppedKeys.size,
-        items.count { it.phase == DownloadNoticeModel.Phase.PAUSED && it.key in seen },
+        items.count { !it.errored && it.phase == DownloadNoticeModel.Phase.PAUSED && it.key in seen },
     )
 
     private fun reset() {

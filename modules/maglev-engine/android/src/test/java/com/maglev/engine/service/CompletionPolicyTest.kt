@@ -277,7 +277,21 @@ class DownloadNoticeModelTest {
         val n = build(listOf(item("s", phase = DownloadNoticeModel.Phase.SEEDING, up = 180L * 1024)), summary(seeding = 1, up = 180L * 1024))
         assertEquals("Seeding 1 torrent", n.title)
         assertFalse(n.showBar)
-        assertEquals("s", m.idOf(DownloadNoticeModel.keyOfTorrent("s")))
+        // One seeding torrent: a tap opens its page.
+        assertEquals("s", n.tapKey)
+    }
+
+    @Test fun twoSeedingTorrentsOpenTransfers() {
+        val items = listOf(item("s1", phase = DownloadNoticeModel.Phase.SEEDING), item("s2", phase = DownloadNoticeModel.Phase.SEEDING))
+        assertNull(build(items, summary(seeding = 2)).tapKey)
+    }
+
+    @Test fun aFinishedTorrentThatSeedsHasOneSlotNotTwo() {
+        val saved = listOf(DownloadNoticeModel.Saved("s", "s.iso", 10, DownloadNoticeModel.Kind.TORRENT, 0))
+        val items = listOf(item("s", phase = DownloadNoticeModel.Phase.SEEDING, up = 5), item("a", done = 10 * mib), item("b", done = 20 * mib))
+        val n = build(items, summary(downloading = 2, seeding = 1), saved = saved)
+        // The saved slot, then one per download.
+        assertEquals(3, n.slots.size)
     }
 
     @Test fun pausedByYouOffersResumeAll() {
@@ -532,6 +546,15 @@ class DownloadBatchTest {
         val done = b.observe(listOf(item("t:p", DownloadNoticeModel.Phase.PAUSED)), false, 1)!!
         assertEquals(1, done.paused)
         assertEquals(0, done.stopped)
+    }
+
+    @Test fun anErrorIsNotAlsoCountedAsPaused() {
+        val b = DownloadBatch()
+        b.observe(listOf(item("t:e"), item("t:a"), item("t:p")), false, 0)
+        b.save("t:a")
+        val done = b.observe(listOf(item("t:e", DownloadNoticeModel.Phase.PAUSED, errored = true), item("t:p", DownloadNoticeModel.Phase.PAUSED)), false, 1)!!
+        assertEquals(1, done.stopped)
+        assertEquals(1, done.paused)
     }
 
     @Test fun anErrorIsCountedAsStopped() {
