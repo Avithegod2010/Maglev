@@ -1,5 +1,5 @@
 {
-  "_note": "Sample data for the store screens. Sizes in bytes, speeds in bytes per second, times in seconds; the app's own formatters turn them into text. Content is public: Blender open movies (CC BY) and Linux releases. `pending` holds words from features that are not on dev yet, copied from their branch; a template uses the dev string instead as soon as it exists.",
+  "_note": "Sample data for the store screens. Sizes in bytes, speeds in bytes per second, times in seconds; the app's own formatters turn them into text. Content is public: Blender open movies (CC BY) and Linux releases.",
   "transfers": [
     { "name": "Big Buck Bunny 1080p.mp4", "icon": "file-video", "done": 102760448, "total": 268435456, "speed": 1321206, "eta": 125 },
     { "name": "Wing It! 720p.mp4", "icon": "file-video", "done": 24536678, "total": 43816550, "speed": 274432, "eta": 70 },
@@ -64,7 +64,7 @@
     ]
   },
   "photos": {
-    "title": "Post by someone", "site": "Instagram", "summary": "4 photos, 2 videos",
+    "title": "Post by someone", "fileName": "Post by someone", "ext": "jpg", "site": "Instagram", "summary": "4 photos, 2 videos",
     "rows": [["photo", 1, "1080 × 1350", true, "sintel-000530.jpg"], ["video", 2, "Video · 0:14", true, "bbb-000610.jpg"], ["photo", 3, "1080 × 1350", false, "sintel-001130.jpg"], ["photo", 4, "1080 × 1080", true, "bbb-000420.jpg"], ["video", 5, "Video · 0:32", true, "sintel-000240.jpg"], ["photo", 6, "1080 × 1350", true, "bbb-000050.jpg"]],
     "path": "Download/Maglev"
   },
@@ -77,17 +77,5 @@
       { "name": "Sintel trailer 1080p.mp4", "icon": "file-video", "doneIn": "Done in 18 s", "total": 46557593 },
       { "name": "Spring 1080p.mp4", "icon": "file-video", "doneIn": "Done in 1 min 5 s", "total": 185073418 }
     ]
-  },
-  "pending": {
-    "_from": "Words from unmerged branches, copied exactly. feat/boost-mode: networkCopy.boost, BoostStrip, the zap icon. feat/instagram-images: utils/downloadOptions.ts and photoCopy. feat/share-download-now: quickShareCopy.bar, QuickShareText. feat/hls-auto-mp4: the Finishing state.",
-    "boost": { "stripOn": "Boost on", "stop": "Stop", "onMobileData": "on mobile data", "today": "today" },
-    "photo": { "title": "Download options", "saves": "Save as", "all": "All", "video": "Video", "audio": "Audio", "photo": "Photo", "itemsLabel": "Photos and videos", "pickAll": "Pick all", "photoRow": "Photo", "videoRow": "Video", "fileName": "File name", "itemNamesHint": "Each photo and video gets its place in the post as its number.", "allOneByOne": "Photos full size, videos up to 1080p, saved one after another.", "download": "Download", "experimental": "Experimental" },
-    "share": { "addingToMaglev": "Adding to Maglev", "undo": "Undo", "open": "Open" },
-    "mp4": { "finishing": "Finishing" },
-    "icons": {
-      "boost": "M4 13h8v6h2v2h-2v2h-2v-8H2v-4h2v2Zm12 6h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2v-2h2v2Zm-6-6h8v4h-2v-2h-8V5h-2V3h2V1h2v8Zm-8 2H4V9h2v2Zm2-2H6V7h2v2Zm2-2H8V5h2v2Z",
-      "video": "M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"
-    },
-    "mobileChevron": "#C4A7FF"
   }
 }

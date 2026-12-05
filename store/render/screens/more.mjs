@@ -1,14 +1,10 @@
 // Screens for features added since the first store set: the browser's ad blocker, debrid on Add torrent,
 // Boost, photo choice for posts, share and download at once, and streams saved as MP4.
-// A feature still on a branch takes its words from data.json `pending` until the app has them (`say`).
-import { copy, format, debrid, icon, inline, asset, colors } from '../lib/app.mjs';
+import { copy, format, debrid, boost as boostUtils, downloadOptions, icon, inline, asset, colors, flowColors } from '../lib/app.mjs';
 import { statusBar, gesture, tabs, header, esc, alpha } from '../lib/page.mjs';
 import { CARD_CSS, card, brandHeader, filterRow, BROWSER_BAR_CSS, browserBar, WEB_CSS, webPage } from './core.mjs';
 
 const { formatBytes, formatSpeed, formatCompactAmount } = format;
-
-/** The app's string when dev has it, else the branch's string from data.json. */
-const say = (fromApp, pending) => fromApp ?? pending;
 
 export function adblockScreen(D) {
   const a = D.adblock;
@@ -69,14 +65,11 @@ ${d.files.map(([p, ic, z]) => `<div class=frow><div class=cbx><b>${icon('check',
   };
 }
 
-/** Decimal sizes for the Boost limit line ("327 MB of 1 GB today"), as utils/boost.ts writes them. */
-const dec = (b) => (b >= 1e9 ? `${+(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
-
 export function boostScreen(D) {
   const b = D.boost;
-  const P = D.pending.boost;
-  const B = copy.networkCopy?.boost ?? {};
-  const mobile = D.pending.mobileChevron;
+  // The strip's words come from the app's own model (utils/boost.ts), fed a status that says Boost is working.
+  const strip = boostUtils.boostStripModel(true, { state: 'boosting', downloading: true, mobileBps: b.speed, usedBytes: b.used, limitBytes: b.limit, period: 'day', mobileConnections: 2 });
+  const mobile = flowColors.mobileDark;
   // components/ui/FlowChevrons.tsx: 16 dp tiles of 2 dp cells, Wi-Fi chevrons in the download colour, mobile ones violet.
   const tile = (x, c) => `<path d='M${x} 0h2v2h-2zM${x + 2} 2h2v2h-2zM${x} 4h2v2h-2z' fill='${c}'/>`;
   const chev = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='6' shape-rendering='crispEdges'>${tile(0, colors.download)}${tile(8, mobile)}</svg>`)}")`;
@@ -95,7 +88,7 @@ export function boostScreen(D) {
 .fbar{position:relative;padding-right:14px}.fbar .bar b.flow{background:${alpha(colors.download, 0.22)} ${chev} 0 0/16px 6px repeat-x}
 .bolt{position:absolute;top:-3px;width:12px;height:12px;color:var(--warning);display:flex}.sbolt{color:var(--warning);display:flex;margin-right:4px}`,
     body: `${statusBar()}${brandHeader()}
-<div class=boostw><div class=boost><span class=z>${icon('boost', 20)}</span><div class=tx><div class=t>${say(B.stripOn, P.stripOn)}</div><div class=l><b>↓ ${formatSpeed(b.speed)}</b> ${say(B.onMobileData, P.onMobileData)} · ${dec(b.used)} of ${dec(b.limit)} ${P.today}</div></div><div class="btn ghost">${say(B.stop, P.stop)}</div></div></div>
+<div class=boostw><div class=boost><span class=z>${icon('boost', 20)}</span><div class=tx><div class=t>${strip.title}</div><div class=l><b>${strip.speed}</b> ${strip.line}</div></div><div class="btn ghost">${copy.networkCopy.boost.stop}</div></div></div>
 ${filterRow({ all: b.cards.length, downloading: active, seeding: 0 })}
 <div class=list>${b.cards.map((t) => card(t, { bar, slotPre: bolt })).join('')}</div>
 <div class=fab>${icon('plus', 24)}</div>${tabs('index')}${gesture()}`,
@@ -104,10 +97,17 @@ ${filterRow({ all: b.cards.length, downloading: active, seeding: 0 })}
 
 export function photosScreen(D) {
   const p = D.photos;
-  const P = D.pending.photo;
+  const P = copy.photoCopy;
+  const O = downloadOptions.OPTIONS_COPY;
+  const F = 'app/download-options.tsx';
   const picked = p.rows.filter((r) => r[3]);
   const nPhotos = picked.filter((r) => r[0] === 'photo').length, nVideos = picked.length - nPhotos;
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  // Sample rows keep their size as "1080 × 1350" and length as "Video · 0:14"; the app's own wording is rebuilt from them.
+  const detail = ([kind, , det]) => {
+    if (kind === 'video') return `${O.video} · ${det.split(' · ')[1]}`;
+    const [w, h] = det.split(' × ').map(Number);
+    return P.size(w, h);
+  };
   return {
     css: `.content{padding:0 16px;display:flex;flex-direction:column;gap:12px;flex:1;overflow:hidden}
 .head{display:flex;gap:12px;align-items:center}.head img{width:96px;height:54px;border-radius:6px;border:1px solid var(--border);object-fit:cover}
@@ -122,21 +122,24 @@ export function photosScreen(D) {
 .prow img{width:48px;height:48px;border-radius:6px;object-fit:cover}.prow .tx{flex:1}.prow .n{font-size:13px}.prow .d{font-size:12px;color:var(--muted);margin-top:2px}
 .cbx{width:44px;height:44px;display:flex;align-items:center;justify-content:center}.cbx b{width:20px;height:20px;border-radius:6px;border:2px solid var(--border-strong);display:flex;align-items:center;justify-content:center}
 .cbx b.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.namel{font-weight:600;font-size:12px;color:var(--muted);margin-bottom:6px}.nfield{display:flex;align-items:center;min-height:48px;border:1px solid var(--border-strong);border-radius:10px;background:var(--surface);padding:0 12px;font:500 15px Inter}.nfield .v{flex:1}.nfield .e{color:var(--muted)}
+.hint{font-size:12px;color:var(--muted)}
 .foot{padding:12px 16px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;flex-shrink:0}.foot .s{text-align:center;font-size:12px;color:var(--muted)}`,
-    body: `${statusBar()}${header(P.title)}<div class=content>
+    body: `${statusBar()}${header(O.title)}<div class=content>
 <div class=head><img src="${asset(p.rows[0][4])}"><div><div class=t>${esc(p.title)}</div><div class=m>${p.site} · ${p.summary}</div></div></div>
-<div class=seg>${[P.all, P.video, P.audio, P.photo].map((l, i) => `<div class="sg${i === 0 ? ' on' : ''}">${l}</div>`).join('')}</div>
-<div class=lrow><span class=lab>${P.itemsLabel}</span><span class=tag>${P.experimental}</span></div>
-<div class=crow><span class=c>${picked.length} of ${p.rows.length} picked</span><div class="btn ghost" style="padding:4px 8px">${P.pickAll}</div></div>
-<div class=plist>${p.rows.map(([kind, n, det, on, img]) => `<div class=prow><img src="${asset(img)}"><div class=tx><div class=n>${kind === 'photo' ? P.photoRow : P.videoRow} ${n}</div><div class=d>${det}</div></div><div class=cbx><b class="${on ? 'on' : ''}">${on ? icon('check', 16) : ''}</b></div></div>`).join('')}</div>
-</div><div class=foot><div class=s>You'll get ${plural(nPhotos, 'photo')} and ${plural(nVideos, 'video')}</div><div class="btn lg pri">${P.download}</div></div>${gesture()}`,
+<div class=seg>${[P.allLabel, O.video, O.audio, P.label].map((l, i) => `<div class="sg${i === 0 ? ' on' : ''}">${l}</div>`).join('')}</div>
+<div class=lrow><span class=lab>${P.itemsLabel}</span><span class=tag>${inline('components/ui/ExperimentalTag.tsx', 'Experimental')}</span></div>
+<div class=crow><span class=c>${P.picked(picked.length, p.rows.length)}</span><div class="btn ghost" style="padding:4px 8px">${P.pickAll}</div></div>
+<div class=plist>${p.rows.map(([kind, n, det, on, img]) => `<div class=prow><img src="${asset(img)}"><div class=tx><div class=n>${kind === 'photo' ? P.row(n) : P.videoRow(n)}</div><div class=d>${detail([kind, n, det])}</div></div><div class=cbx><b class="${on ? 'on' : ''}">${on ? icon('check', 16) : ''}</b></div></div>`).join('')}</div>
+<div><div class=namel>${inline(F, 'File name')}</div><div class=nfield><span class=v>${esc(p.fileName)}</span><span class=e> 2.${p.ext}…</span></div></div>
+<div class=hint>${P.itemNamesHint}</div><div class=hint>${P.allOneByOne(downloadOptions.allQueueQuality('1080'))}</div>
+</div><div class=foot><div class=s>${P.youllGetItems(nPhotos, nVideos)}</div><div class="btn lg pri">${O.download}</div></div>${gesture()}`,
   };
 }
 
 export function shareScreen(D) {
   const s = D.share;
-  const P = D.pending.share;
-  const Q = copy.quickShareCopy?.bar ?? {};
+  const Q = copy.quickShareCopy.bar;
   // Behind the bar: the video app the link was shared from, drawn as a plain generic player (no real app's look).
   return {
     css: `.vapp{flex:1;position:relative;background:#0F0F0F;color:#F1F1F1;font-family:Arial,sans-serif;overflow:hidden}
@@ -157,12 +160,12 @@ export function shareScreen(D) {
 <div class=vmeta><h1>${esc(s.title)}</h1><div class=v>${esc(s.views)}</div></div><div class=vch><span class=av></span><span class=n>${esc(s.channel)}</span></div>
 <div class=vacts><span>Like</span><span>Share</span><span>Save</span></div>
 <div class=vnext>${s.next.map(([t, by, img]) => `<div><img src="${asset(img)}"><p>${esc(t)}<s>${esc(by)}</s></p></div>`).join('')}</div>
-<div class=qwrap><div class=qbar><div class=qtile>${icon('video', 20)}</div><div class=qtx><div class=qt>${say(copy.quickShareCopy?.video?.addingToMaglev, P.addingToMaglev)}</div><div class=ql>${esc(s.site)} · ${esc(s.quality)}</div></div><div class=qb>${say(Q.undo, P.undo)}</div><div class=qb>${say(Q.open, P.open)}</div></div></div></div>${gesture()}`,
+<div class=qwrap><div class=qbar><div class=qtile>${icon('file-video', 20)}</div><div class=qtx><div class=qt>${copy.quickShareCopy.video.addingToMaglev}</div><div class=ql>${esc(s.site)} · ${esc(s.quality)}</div></div><div class=qb>${Q.undo}</div><div class=qb>${Q.open}</div></div></div></div>${gesture()}`,
   };
 }
 
 export function mp4Screen(D) {
-  const cards = D.mp4.cards.map((c) => ({ ...c, finishingLabel: D.pending.mp4.finishing }));
+  const cards = D.mp4.cards.map((c) => ({ ...c, finishingLabel: inline('utils/downloadCopy.ts', 'Finishing') }));
   return {
     css: CARD_CSS,
     body: `${statusBar()}${brandHeader()}${filterRow({ all: cards.length, downloading: 1, seeding: 0 })}<div class=list>${cards.map((t) => card(t)).join('')}</div>

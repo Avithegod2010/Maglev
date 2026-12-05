@@ -9,6 +9,27 @@
       "description": "Maglev's browser with Site settings open for news.example.org: Blocking on this site is switched on with 27 blocked on this page, and pop-ups set to Ask."
     },
     {
+      "id": "boost",
+      "source": "store/render boost",
+      "title": "Faster downloads with Boost",
+      "caption": "Wi-Fi and mobile data together, with a daily limit.",
+      "description": "The Transfers tab with Boost on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons."
+    },
+    {
+      "id": "photos",
+      "source": "store/render photos",
+      "title": "Save the photos you want",
+      "caption": "Pick from a post, one by one or all at once.",
+      "description": "Download options for an Instagram post with 4 photos and 2 videos: the All, Video, Audio and Photo switch on All, six rows with a picture and a tick box each (5 of 6 picked), a file name field and a Download button saying 3 photos and 2 videos."
+    },
+    {
+      "id": "share-download",
+      "source": "store/render share-download",
+      "title": "Share it, it downloads",
+      "caption": "Share a video to Maglev and keep watching.",
+      "description": "A video player with a small bar at the bottom reading Adding to Maglev, Video site, Up to 1080p, with Undo and Open buttons."
+    },
+    {
       "id": "quality",
       "source": "store/render quality",
       "title": "Pick quality, then save",
@@ -67,7 +88,6 @@
         "Pick a video quality up to 4K, or save Audio only as Best quality, Original, Opus, M4A or MP3, choosing the bitrate from a list that shows each size",
         "Paste a playlist link and tick the videos you want, each shown with its picture, and Maglev queues the ticked ones",
         "An MP3 or Opus file gets title, uploader and cover art, and the site's subtitles can save next to the video",
-        "Save the photos of a post from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr at full size with the Photo choice, no sign-in needed except where Instagram asks. A post with photos and videos opens on All, and you can tick just the items you want",
         "A link from any site yt-dlp can read is tried, not only the big ones",
         "Pick the sound language when a video has dubs, in its original language or your phone's",
         "A slow or stuck download can take another link: Change link keeps the file and carries on from where it stopped",
@@ -77,6 +97,39 @@
         "Videos that need your account: sign in to the site in Maglev's browser, or import a cookies.txt file. Your account is used only for the sites you list"
       ],
       "screen": "quality"
+    },
+    {
+      "id": "share-download",
+      "title": "Share a video and keep watching",
+      "text": "By default a shared video link opens the card. In Settings \u2192 Video sites, under When you share a link, choose Download right away. A small bar at the bottom of the screen then says Adding to Maglev, with the site and the quality, and the video starts at once. Tap Undo to take it back, or Open to see it in Maglev. This needs notifications: if they are off, the card opens instead, with a Turn on notifications button.",
+      "specs": [
+        "The download uses your Video sites settings, so set the quality there first",
+        "A YouTube playlist link still opens the card so you can tick the videos, and so does any link while video quality is set to Ask each time or notifications are off",
+        "A video you are already adding is not added twice"
+      ],
+      "screen": "share-download"
+    },
+    {
+      "id": "photos",
+      "title": "Save the photos of a post",
+      "text": "Share or paste a post from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.",
+      "specs": [
+        "Pick all or clear all, and see how many photos and videos you will get before you tap Download",
+        "In a post with photos and videos, All saves photos as photos and videos as video, at the quality from your Video sites settings, one after another",
+        "A Reel or any single video is only Video or Audio",
+        "No sign-in or key is needed, except where Instagram asks for an account: then sign in to Instagram in Maglev's browser and try again",
+        "Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and not every Tumblr post can be read"
+      ],
+      "screen": "photos"
+    },
+    {
+      "id": "open-with",
+      "title": "Open with Maglev for web links",
+      "text": "Maglev shows up under Open with for plain web links, and under Settings → Default apps → Browser. A link to a file or a .torrent opens its card, a video page opens the video card with an Open in Maglev's browser button, and any other page opens in Maglev's browser.",
+      "specs": [
+        "Nothing is added until you tap Download",
+        "Settings → Browser → General has a switch for it, on by default"
+      ]
     },
     {
       "id": "transfers",
@@ -104,7 +157,7 @@
       "title": "A browser that blocks ads and finds page files",
       "text": "Open any page inside Maglev, now in its own Browser tab. Ads and trackers are blocked before they load by Brave's blocking engine, running on your phone with uBlock Origin's filter lists. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.",
       "specs": [
-        "Brave's blocking engine with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list; Settings → Browser → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves",
+        "Brave's blocking engine with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list; Settings → Browser → Ads and pop-ups → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves",
         "Hides the empty boxes ads leave behind, runs uBlock Origin's page fixes against \"turn off your ad blocker\" walls, and hides cookie notices, pop-up overlays and \"open in app\" banners",
         "Removes tracking parameters from links and typed addresses, and sends the Global Privacy Control signal",
         "Switch blocking off for one site from the ⋮ menu; a page that is itself an ad or tracker is blocked with a short page that says so",
@@ -120,12 +173,13 @@
     {
       "id": "streams",
       "title": "Streaming video, saved as one file",
-      "text": "Many sites play video as small pieces listed in an [HLS](https://www.rfc-editor.org/rfc/rfc8216) (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and joins them into one video file.",
+      "text": "Many sites play video as small pieces listed in an [HLS](https://www.rfc-editor.org/rfc/rfc8216) (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and saves one video file, an MP4 whenever the video allows it.",
       "specs": [
         "Saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption",
         "Captures videos inside third-party embedded players using the player's referrer, cookies and User-Agent",
         "Unwraps stream segments disguised with image headers so they play normally",
-        "Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason"
+        "Separate video and audio tracks are joined without re-encoding; DRM-protected and live streams are refused with a clear reason",
+        "A stream that comes as one track, which used to save as .ts, now finishes as an MP4 that plays and shares anywhere, with no re-encoding and nothing to switch on. If the video can't go into an MP4 (some codecs, or a time jump such as an ad break), Maglev keeps the .ts file instead"
       ],
       "screen": "stream-sheet"
     },
@@ -202,8 +256,10 @@
         "A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)",
         "Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot",
         "Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish",
-        "Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi"
-      ]
+        "Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi",
+        "While it runs, Transfers shows a Boost strip with the mobile speed, how much of your limit is used and a Stop button"
+      ],
+      "screen": "boost"
     }
   ],
   "faq": [
@@ -245,11 +301,11 @@
     ],
     [
       "How do I save an HLS or m3u8 stream on Android?",
-      "Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and joins them into one video file. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
+      "Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and saves one video file, an MP4 whenever the video allows it. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
     ],
     [
       "What is a good m3u8 or HLS downloader for Android?",
-      "Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and joins the pieces into one video file. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams."
+      "Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and saves the pieces as one video file, an MP4 whenever the video allows it. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams."
     ],
     [
       "Which streams can't Maglev save?",
@@ -293,7 +349,7 @@
     ],
     [
       "How does Maglev's ad blocker work?",
-      "It runs Brave's blocking engine (adblock-rust) on your phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Filter lists offers every uBlock Origin list as well, and the lists for your language or country turn on by themselves. It also hides empty ad boxes, cookie notices, pop-up overlays and \"open in app\" banners, runs uBlock Origin's page fixes, removes tracking parameters from links and has a switch for each site in the ⋮ menu."
+      "It runs Brave's blocking engine (adblock-rust) on your phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Ads and pop-ups → Filter lists offers every uBlock Origin list as well, and the lists for your language or country turn on by themselves. It also hides empty ad boxes, cookie notices, pop-up overlays and \"open in app\" banners, runs uBlock Origin's page fixes, removes tracking parameters from links and has a switch for each site in the ⋮ menu."
     ],
     [
       "Can I use my own search engine in Maglev's browser?",
