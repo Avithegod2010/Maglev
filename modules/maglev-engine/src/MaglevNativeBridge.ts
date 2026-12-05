@@ -25,6 +25,7 @@ import type {
   FreeSpace,
   NetworkChangeEvent,
   NetworkState,
+  BoostStatus,
   HealthTag,
   ResolveFilesAction,
   TorrentExport,
@@ -200,6 +201,7 @@ export const READ_METHODS: readonly string[] = [
   'shareExportedTorrent', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
   'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState',
+  'getBoostStatus', 'boostStop', 'resetBoostCount',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
   'debridAccounts', 'debridConnectCancel', 'debridDisconnect', 'debridRefreshAccount',
@@ -540,7 +542,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public addTorrent(source: string, options: AddTorrentOptions = {}) {
     // The module forwards options to Rust as JSON, so they keep their snake_case keys.
     const wire = this.usingNative ? snakeizeKeys(options) : options;
-    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>('addTorrent', source, wire);
+    return this.route<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>('addTorrent', source, wire);
   }
   public listTorrents() {
     return this.route<
@@ -900,6 +902,23 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public getNetworkState(): Promise<EngineResult<NetworkState>> {
     return this.route('getNetworkState');
+  }
+  /** Never throws: a failed read says Boost is idle with nothing used. */
+  public async getBoostStatus(): Promise<BoostStatus> {
+    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0 };
+    try {
+      const r = await this.route<Partial<BoostStatus> | EngineResult>('getBoostStatus');
+      if (!r || typeof r !== 'object' || typeof (r as BoostStatus).state !== 'string') return idle;
+      return { ...idle, ...(r as BoostStatus) };
+    } catch {
+      return idle;
+    }
+  }
+  public boostStop(): Promise<EngineResult> {
+    return this.route('boostStop');
+  }
+  public resetBoostCount(): Promise<EngineResult> {
+    return this.route('resetBoostCount');
   }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.route('refreshDownloadUrl', id, url, options);

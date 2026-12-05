@@ -3,8 +3,9 @@
 ! Homepage: https://github.com/Kaos599/Maglev
 ! License: GPL-3.0
 !
-! Where this lives: modules/maglev-engine/filters/maglev-fixes.txt. The build copies it into the APK, and the phone
-! refreshes it from the main branch. One short comment above every group says what it hides and why.
+! Where this lives: modules/maglev-engine/filters/maglev-fixes.txt. The build copies it into the APK, which is the
+! only copy the phone uses: it is never downloaded, and each app update brings its new rules. One short comment above
+! every group says what it hides and why.
 
 ! --- Google One Tap ---
 ! The "Sign in as <name>" card that slides in from a third-party site. It is the iframe at gsi/iframe/select.

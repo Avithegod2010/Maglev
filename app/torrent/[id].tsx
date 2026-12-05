@@ -867,10 +867,10 @@ export default function TorrentDetailScreen() {
   }
 
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
-  const healthBanner: HealthBanner | null = fileHealthBanner(fh) ?? healthBannerFor(snap.health);
+  const healthBanner: HealthBanner | null = fileHealthBanner(fh, snap.holdReason) ?? healthBannerFor(snap.health);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
   const busyButton = fh.action === 'stop' ? 'stop' : fh.action === 'again' ? 'again' : fh.action === 'folder' ? 'folder' : fh.action === 'recheck' ? 'recheck' : null;
-  const choice = choiceOpen ? folderChoiceDialog(fh) : null;
+  const choice = choiceOpen ? folderChoiceDialog(fh, snap.holdReason) : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
   const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
@@ -1044,6 +1044,7 @@ export default function TorrentDetailScreen() {
             ratio={snap.ratio}
             peersLive={snap.peersLive}
             peersSeen={snap.peersSeen}
+            peersMobile={snap.peersMobile}
             totalBytes={snap.totalBytes}
             timing={{
               activeSecs: snap.activeSecs,
