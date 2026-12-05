@@ -294,3 +294,39 @@ IPv6 DHT), `ListenerMode::TcpAndUtp`, and the connect timeout (`ConnectionOption
       failure is `garbage`, nearly always an encrypted peer); new `pub fn maglev_incoming_diag(&self)`.
     Tests: `native/maglev-core/src/peer_diag.rs` (classifier, half-open limit, the log line). They live in maglev-core
     because this vendored crate's own tests do not run in CI.
+
+## Boost: extra download-only peers over mobile data (hunks M1-M8)
+
+Why: with Boost on, Maglev keeps mobile data up next to Wi-Fi. A downloading torrent can add a few peers over it so the
+two lines add up. Everything about mobile data itself (which network, the cancel when a VPN comes up, the data limit)
+stays in Maglev's `boost.rs`; a mobile peer is a SOCKS5 connection to Boost's relay on 127.0.0.1, reusing librqbit's own
+SOCKS5 client (`SocksProxyConfig`), so this crate only picks which peers go there and keeps them download only.
+
+M1. `src/maglev_mobile.rs` (new, `pub mod maglev_mobile` in `src/lib.rs`): the `MobileLine` trait the app installs with
+    `set_mobile_line` (`proxy_url()`, `incoming_on_mobile(&TcpStream)`, `reaches(&SocketAddr)` defaulting to public
+    addresses only), `slots_for(peer_limit) = clamp(peer_limit / 4, 1, 8)`, the session budget `SESSION_MAX` = 20 with
+    `SessionSlot` (RAII), `session_live()`, `CHOKED_DROP` (60 s) and `WATCH_EVERY` (5 s).
+M2. `src/stream_connect.rs`: `ConnectionKind::Mobile` (serde `"mobile"`); `StreamConnector.maglev_mobile` and
+    `StreamConnector::maglev_mobile(proxy_url, ipv4_only)` (TCP through the proxy only, tagged `Mobile`);
+    `maglev_has_proxy()`. Stats for `Mobile` share the `socks` counters.
+M3. `src/torrent_state/live/peers/stats/mod.rs`: `live_mobile` in `AggregatePeerStats`. `src/maglev_diag.rs`: `Mobile`
+    counts as `connected_other`.
+M4. `src/peer_connection.rs`: `PeerConnectionHandler::maglev_upload_allowed()` (default true). When false the writer
+    sends no `Unchoke` (the peer stays choked, the state every connection starts in) and skips any `ReadChunkRequest`.
+M5. `src/torrent_state/live/mod.rs`, peer adder: `enum OutgoingSlot { Wifi, Mobile }`. An address takes a Wi-Fi slot
+    (half-open then peer permit, both `try_acquire`) whenever there is room; only when there is none may
+    `maglev_mobile_slot` give it a mobile slot (not private, not finished, no user proxy, `reaches`, a free per-torrent
+    mobile permit, a session slot, a proxy URL). Otherwise it waits for Wi-Fi as upstream does, looking again every
+    `WATCH_EVERY` while a line is installed. `task_manage_outgoing_peer(addr, slot, half_open: Option<_>)` dials a
+    mobile peer through its own connector and has no half-open slot.
+M6. Same file, `PeerHandler.maglev_mobile`: `on_download_request` drops (and counts in `maglev_mobile_refused`) a
+    mobile peer's requests; `ut_metadata` requests from it are ignored and our extended handshake offers it
+    `ut_metadata` id 0 (BEP 10 "not supported"; the `m` dictionary can't omit a key); no PEX task is started for it;
+    piece bytes from it count in `maglev_mobile_bytes`. New `pub fn maglev_mobile_stats() -> (bytes, refused)`.
+M7. Same file, `maglev_watch_mobile_peer`, raced with the requester and the connection: ends a mobile peer when the
+    torrent finished (not needed), when `proxy_url()` is gone, or when it is not a seed and kept us choked for
+    `CHOKED_DROP` (an error, so the address is retried later with backoff, possibly over Wi-Fi).
+M8. `src/listen.rs`, TCP `accept`: a connection for which `refuse_incoming` is true (it came in over mobile data) is
+    closed and the next one awaited, without the error path's 10 s pause.
+Tests: `native/maglev-core/src/boost_torrent.rs` (a seeder reached through the relay, a mobile peer never uploaded to,
+private torrents and Wi-Fi first) and the slot and address tests in `src/maglev_mobile.rs`.

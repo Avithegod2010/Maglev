@@ -429,6 +429,8 @@ export interface Snapshot {
   peersSeen: number | null;
   /** Connected peers that have the whole torrent. Null or missing when the engine did not say. */
   seedsLive?: number | null;
+  /** Of `peersLive`, the extra peers reached over mobile data for Boost (download only). Absent means 0. */
+  peersMobile?: number;
   /** Web seeds configured for the torrent. 0 when none. */
   webSeeds: number;
   etaSecs: number; // -1 = unknown

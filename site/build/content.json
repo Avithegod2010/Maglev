@@ -176,7 +176,7 @@
         "A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)",
         "Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot",
         "Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish",
-        "Torrents don't use Boost yet"
+        "Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi"
       ]
     }
   ],

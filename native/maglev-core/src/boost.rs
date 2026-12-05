@@ -107,6 +107,11 @@ pub fn network_on() -> bool {
     REG.lock().handle != 0
 }
 
+/// The mobile network's handle, 0 for none (torrents use it to tell a peer that came in over mobile data).
+pub fn current_handle() -> u64 {
+    REG.lock().handle
+}
+
 /// A registered mobile connection. Dropping it takes it off the registry.
 pub struct Ticket {
     id: u64,

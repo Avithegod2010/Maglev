@@ -374,7 +374,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeSetBoostNetwork` | `handle: Long`: the mobile network Kotlin holds for Boost, 0 for none. Any change cancels every mobile connection, those still connecting too, before it returns. Process-wide, works before `nativeInit`. |
 | `nativeSetBoostLimit` | `json`: `{"enabled", "limit_bytes", "period": "day"\|"month", "month_start_day": 1-31}`. Process-wide. |
 | `nativeResetBoostCount` | none |
-| `nativeBoostStatus` | none. Answers `{handle_set, wanted, cap_hit, used_bytes, limit_bytes, period, mobile_bps, mobile_conns, bind_failed}`. `wanted`: a link or video download Boost may help is running (torrents never count). `bind_failed`: Rust dropped the handle after 3 failed socket binds in a row. |
+| `nativeBoostStatus` | none. Answers `{handle_set, wanted, cap_hit, used_bytes, limit_bytes, period, mobile_bps, mobile_conns, bind_failed}`. `wanted`: a link or video download Boost may help is running, or a torrent is downloading that is not private (seeding only does not count). `bind_failed`: Rust dropped the handle after 3 failed socket binds in a row. |
 | `nativeResolveMetadata` | `source`, `timeoutMs` |
 | `nativeResolveActivity`, `nativeCancelResolve` | `infoHash` |
 | `nativeAddTorrent` | `source`, `optionsJson` |
@@ -471,6 +471,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `downBps`, `upBps`, `peersLive`, `webSeeds` | Live numbers. |
 | `peersSeen` | Peer addresses found so far, or `null` when nothing measured it (a pending add that is not a magnet lookup). Never a made-up 0. |
 | `seedsLive` | Connected peers that have the whole torrent, or `null` or missing when the engine did not say. |
+| `peersMobile` | Of `peersLive`, the extra download-only peers Boost reached over mobile data. Missing means 0. Their piece bytes count in `bytesMobile`. |
 | `etaSecs` | `-1` when unknown. |
 | `ratio`, `seedingSecs`, `addedAt`, `outputFolder` | |
 | `error` | `null` or `{code, message}` with `code` one of `DISK_FULL`, `PERMISSION`, `FILES_MISSING`, `TRACKER`, `INTERNAL` (a failed move can leave its own code: `DISK_FULL`, `PERMISSION` or `INTERNAL`). |
