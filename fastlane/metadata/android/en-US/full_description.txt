@@ -46,7 +46,7 @@ Paste or share almost any link and Maglev downloads it: a video page, a file, a 
 <ul>
 <li>Wi-Fi only, VPN required, pause on low battery, and download only while charging.</li>
 <li>Transfers says why a download is held, with a button to change that setting. Swipe a row to pause, resume or remove it.</li>
-<li>Speed limits, a schedule, and Pause all, Resume all and Shut down from the notification.</li>
+<li>Speed limits, a schedule, and Pause all, Resume all and Shut down in the notification.</li>
 <li>Files go to Download/Maglev or any folder you choose.</li>
 <li>Backup and restore your settings, torrents and downloads in one file. API keys are not included.</li>
 </ul>

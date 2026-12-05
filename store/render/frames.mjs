@@ -28,7 +28,7 @@ export const FRAMES = [
 /**
  * fastlane phoneScreenshots 1.png..8.png: the first impression first. Boost takes the place of debrid (experimental, and
  * it needs a paid plan with another service). Photos, share and download, and MP4 streams stay on the website and README:
- * the first is Instagram only, the other two are not something a picture can show.
+ * the first needs a post with photos, the other two are not something a picture can show.
  */
 export const FASTLANE = ['any-link', 'quality', 'browser', 'ad-blocker', 'boost', 'search', 'subtitles', 'feeds'];
 

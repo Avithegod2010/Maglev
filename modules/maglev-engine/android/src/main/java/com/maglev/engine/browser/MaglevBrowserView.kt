@@ -105,6 +105,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tracker = FoundTracker()
+    // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
+    private val recentHeaders = RecentRequestHeaders()
+    // Per page load: which playlists found by type become items, and whether a player frame's blob: video was noted.
+    private val sniffGate = StreamSniffGate()
+    @Volatile private var sniffBlobNoted = false
+    // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
+    @Volatile private var streamFound = false
+    // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
+    private val sniffed = ArrayList<FoundItem>()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
@@ -227,6 +236,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The blocked page's Open anyway: this one address loads once without the page check.
     @Volatile private var allowOnceUrl: String? = null
     @Volatile private var curTitle: String = ""
+    // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
+    @Volatile private var titleStale = false
     @Volatile private var nonce: String = ""
     @Volatile private var hlsSeen = false
     @Volatile private var lastFlush = 0L
@@ -980,6 +991,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         tracker.clear()
+        val again = synchronized(sniffed) { ArrayList(sniffed) }
+        if (again.isNotEmpty()) {
+            for (item in again) tracker.add(item)
+            scheduleFlush()
+        }
         if (loading) scanAfterLoad = true else scan()
         promise.resolve(null)
     }
@@ -1104,6 +1120,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
         // Element hiding: the start script and its bridge, before the first load so every frame gets them.
         cosmetic.install(w)
+        installStreamSniff(w)
         applyGpcScript(w)
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
@@ -1190,7 +1207,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val w = webView
         val url = w.url ?: ""
         curUrl = url
-        curTitle = w.title ?: ""
+        val liveTitle = w.title ?: ""
+        curTitle = if (titleStale) "" else liveTitle
         // The reload ends once the page it started has been seen loading and has finished.
         if (reloadActive) {
             if (loading) {
@@ -1202,7 +1220,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onPage(
             mapOf(
                 "url" to url,
-                "title" to curTitle,
+                "title" to liveTitle,
                 "canGoBack" to (customView != null || w.canGoBack()),
                 "canGoForward" to w.canGoForward(),
                 "loading" to loading,
@@ -1254,6 +1272,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun resetPageState() {
         tracker.clear()
+        sniffGate.clear()
+        synchronized(sniffed) { sniffed.clear() }
+        sniffBlobNoted = false
+        streamFound = false
         blockedPage.set(0)
         hlsSeen = false
         newNonce()
@@ -1288,6 +1310,60 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!cosmetic.startScriptActive && blockingOn(pageHost)) {
             view.evaluateJavascript(CosmeticScripts.start(withHider = true, once = true), null)
         }
+    }
+
+    /**
+     * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds gets
+     * nothing: the page's world would let any page send fake playlists, and the address-based checks still run.
+     */
+    private fun installStreamSniff(w: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
+        var listener = false
+        try {
+            val rules = setOf("*")
+            val world = WebViewCompat.getExecutionWorld(w, CosmeticScripts.WORLD_NAME)
+            WebViewCompat.addWebMessageListener(w, StreamSniff.WORLD_OBJECT, rules, world) { _, m, origin, main, _ ->
+                onSniffMessage(m.data, origin, main)
+            }
+            listener = true
+            WebViewCompat.addJavaScriptOnEvent(w, StreamSniff.SCRIPT, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, world)
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "stream sniff not registered: ${t.message}")
+            if (listener) try { WebViewCompat.removeWebMessageListener(w, StreamSniff.WORLD_OBJECT) } catch (_: Throwable) {}
+        }
+    }
+
+    /** A playlist a frame fetched, found by its response type, or a player frame's blob: video. Main thread. */
+    private fun onSniffMessage(data: String?, origin: Uri?, isMainFrame: Boolean) {
+        if (destroyed) return
+        val m = StreamSniff.parse(data) ?: return
+        if (m.blob) {
+            // The main frame's own blob: video is the page scan's to report.
+            if (!isMainFrame && !sniffBlobNoted) {
+                sniffBlobNoted = true
+                // The note says the player can't be saved, which is wrong once its playlist is in the tray. The
+                // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
+                val page = nonce
+                mainHandler.postDelayed({
+                    if (!destroyed && page == nonce && !streamFound) onPageNote(mapOf("note" to "blob"))
+                }, BLOB_NOTE_WAIT_MS)
+            }
+            return
+        }
+        val url = m.url ?: return
+        val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
+        if (!sniffGate.admit(url)) return
+        if (c.stream == "hls") hlsSeen = true
+        streamFound = true
+        val seen = recentHeaders.get(url)
+        val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
+        val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua) ?: return
+        Log.i("MaglevBrowserView", "stream found by type: ${FoundClassifier.forLog(url)}")
+        tracker.setPageUserAgents(null, currentUserAgent)
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
     }
 
     private fun onScanReport(json: String) {
@@ -1734,7 +1810,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         }
                     }
                 }
-                noteNetwork(url, request.requestHeaders)
+                noteNetwork(url, request.requestHeaders, mainFrame = true)
                 return null
             }
             val page = pageHost
@@ -1932,6 +2008,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             followAllowUrl = null
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
+            titleStale = true
             resetPageState()
             loading = true
             progress = 0
@@ -1948,6 +2025,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (destroyed) return
+            titleStale = false
             loading = false
             progress = 100
             loadedOnce = true
@@ -2021,7 +2099,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun onReceivedTitle(view: WebView, title: String?) {
-            if (!destroyed) emitPage()
+            if (destroyed) return
+            titleStale = false
+            emitPage()
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -2128,7 +2208,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     )
 
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?) {
+    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
         var accept: String? = null
         var hasRange = false
         var referer: String? = null
@@ -2143,11 +2223,25 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 }
             }
         }
-        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen) ?: return
+        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
+        if (c == null) {
+            // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
+            // Images, styles and documents are never playlists, so they don't push the player's requests out.
+            val a = accept?.trim()?.lowercase().orEmpty()
+            if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
+                recentHeaders.put(url, referer, ua)
+            }
+            return
+        }
         if (c.stream == "hls") hlsSeen = true
+        if (c.stream != null) streamFound = true
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
         val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = referer, userAgent = resolvedUa) ?: return
+        // The page's own request arrives before the view has moved to it, so curUrl and curTitle still belong to the
+        // page being left. A playlist opened directly is its own page and has no title.
+        val pageUrl = if (mainFrame) url else curUrl
+        val pageTitle = if (mainFrame) "" else curTitle
+        val item = FoundClassifier.item(url, c, "network", pageUrl, pageTitle, referer = referer, userAgent = resolvedUa) ?: return
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         if (tracker.add(item)) scheduleFlush()
@@ -2209,6 +2303,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     companion object {
         /** Found items and the blocked count go out at most this often. */
         const val FLUSH_MS = 250L
+        /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */
+        const val BLOB_NOTE_WAIT_MS = 2000L
+        /** Items StreamSniff keeps per page for Scan again. */
+        const val MAX_SNIFFED = 100
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 

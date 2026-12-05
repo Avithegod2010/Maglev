@@ -335,7 +335,7 @@
       "name": "Can Maglev save photos?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, from Instagram posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
+        "text": "Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
       }
     },
     {
@@ -686,12 +686,13 @@
     <article class="ft" id="photos">
       <div class="ft-text">
         <h3>Save the photos of a post</h3>
-        <p>Share or paste an Instagram post that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.</p>
+        <p>Share or paste a post from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.</p>
         <ul class="specs">
           <li>Pick all or clear all, and see how many photos and videos you will get before you tap Download</li>
           <li>In a post with photos and videos, All saves photos as photos and videos as video, at the quality from your Video sites settings, one after another</li>
           <li>A Reel or any single video is only Video or Audio</li>
-          <li>Marked Experimental. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again</li>
+          <li>No sign-in or key is needed, except where Instagram asks for an account: then sign in to Instagram in Maglev's browser and try again</li>
+          <li>Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and not every Tumblr post can be read</li>
         </ul>
       </div>
       <figure class="phone">
@@ -702,7 +703,17 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="transfers">
+    <article class="ft plain" id="open-with">
+      <div class="ft-text">
+        <h3>Open with Maglev for web links</h3>
+        <p>Maglev shows up under Open with for plain web links, and under Settings → Default apps → Browser. A link to a file or a .torrent opens its card, a video page opens the video card with an Open in Maglev's browser button, and any other page opens in Maglev's browser.</p>
+      </div>
+      <ul class="specs cols">
+        <li>Nothing is added until you tap Download</li>
+        <li>Settings → Browser → General has a switch for it, on by default</li>
+      </ul>
+    </article>
+    <article class="ft" id="transfers">
       <div class="ft-text">
         <h3>Files and torrents in one list</h3>
         <p>Web files, videos, magnets and torrents sit in the same list with size, progress, speed and time left. Multi-part downloads split files across 8 connections by default and up to 32, and pause, resume and auto-retry survive an app or phone restart.</p>
@@ -730,7 +741,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft" id="browser">
+    <article class="ft flip" id="browser">
       <div class="ft-text">
         <h3>A browser that blocks ads and finds page files</h3>
         <p>Open any page inside Maglev, now in its own Browser tab. Ads and trackers are blocked before they load by Brave's blocking engine, running on your phone with uBlock Origin's filter lists. Play a video and Maglev lists it with the page's other files in a tray you can filter by type, downloading with the page's cookies, Referer and User-Agent.</p>
@@ -755,7 +766,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="streams">
+    <article class="ft" id="streams">
       <div class="ft-text">
         <h3>Streaming video, saved as one file</h3>
         <p>Many sites play video as small pieces listed in an <a href="https://www.rfc-editor.org/rfc/rfc8216" rel="noopener">HLS</a> (.m3u8) or DASH (.mpd) playlist. Maglev reads the playlist, lets you pick the quality and audio language, downloads the pieces and saves one video file, an MP4 whenever the video allows it.</p>
@@ -775,7 +786,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft" id="subtitles">
+    <article class="ft flip" id="subtitles">
       <div class="ft-text">
         <h3>Subtitles for single videos or whole seasons</h3>
         <p>Tap Find subtitles on a finished download or any video inside a torrent, or turn on Get subtitles for new videos in Settings. Maglev checks 21 free sources with no account, and OpenSubtitles.com too if you add your own free key, then saves the subtitle next to the video so your player picks it up.</p>
@@ -797,7 +808,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="search">
+    <article class="ft" id="search">
       <div class="ft-text">
         <h3>One search across 40+ torrent sources</h3>
         <p>Type once and Maglev asks over 40 built-in public torrent sources at the same time. Duplicate torrents are merged into one row showing every source that has it, sorted by Best match by default.</p>
@@ -816,7 +827,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft" id="feeds">
+    <article class="ft flip" id="feeds">
       <div class="ft-text">
         <h3>Feeds and watched searches</h3>
         <p>Subscribe to any RSS feed or watch a search query from Search. When a new item matches your rules, Maglev adds it to your downloads or notifies you automatically.</p>
@@ -833,7 +844,7 @@
         </picture>
       </figure>
     </article>
-    <article class="ft flip" id="assistant">
+    <article class="ft" id="assistant">
       <div class="ft-text">
         <h3>An optional assistant that asks first</h3>
         <p>Ask in plain words, like &quot;find the latest season of this show in 1080p&quot; or &quot;what's eating my storage?&quot;. It searches, compares results, checks size and free space, and waits until you tap Add or Confirm.</p>
@@ -867,7 +878,7 @@
         <li>No analytics or ads SDKs</li>
       </ul>
     </article>
-    <article class="ft flip" id="boost">
+    <article class="ft" id="boost">
       <div class="ft-text">
         <h3>Boost: Wi-Fi and mobile data together</h3>
         <p>With Boost on (Settings → Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.</p>
@@ -1031,7 +1042,7 @@
     </details>
     <details>
       <summary><span class="q">Can Maglev save photos?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Yes, from Instagram posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.</p></div>
+      <div class="a"><p>Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.</p></div>
     </details>
     <details>
       <summary><span class="q">Can Maglev download Instagram Reels?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

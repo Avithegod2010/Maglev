@@ -7,6 +7,7 @@ import { Pressable } from 'react-native-gesture-handler';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
+  getCookies,
   nameFromUrl,
   retainTabStates,
   type BrowserDownloadRequestEvent,
@@ -22,7 +23,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
-import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy } from '../constants/copy';
+import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundTray } from '../components/browser/FoundTray';
@@ -46,12 +47,14 @@ import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { isSameUrl, playlistKind } from '../components/browser/defaultName';
+import { isTorrentDownload } from '../components/browser/torrentLink';
+import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
-import { isInstaller, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -457,6 +460,37 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [router],
   );
 
+  // A .torrent link goes to Add torrent (same screen as a magnet) instead of being saved. The file is read into the app's
+  // cache with the page's cookie and referer; if that gives no torrent, the normal save sheet opens as before.
+  const pendingTorrent = useRef<AbortController | null>(null);
+  const openTarget = useCallback(
+    (t: DownloadTarget) => {
+      if (!isTorrentDownload(t)) {
+        setTarget(t);
+        return;
+      }
+      pendingTorrent.current?.abort();
+      const ctl = new AbortController();
+      pendingTorrent.current = ctl;
+      showNotice({ message: torrentLinkCopy.opening }, 2500);
+      void fetchTorrentToCache(t, getCookies, ctl.signal).then((path) => {
+        if (pendingTorrent.current === ctl) pendingTorrent.current = null;
+        // The user left the browser (or tapped another link) while this was loading: do not pull them back, and
+        // do not leave the file behind.
+        if (ctl.signal.aborted) {
+          removeCachedTorrent(path);
+          return;
+        }
+        if (!path) {
+          setTarget(t);
+          return;
+        }
+        router.push({ pathname: '/add-torrent', params: { source: path } });
+      });
+    },
+    [router, showNotice],
+  );
+
   const go = useCallback(
     (text: string) => {
       const t = toBrowserUrl(text, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst);
@@ -678,6 +712,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       };
     }, [handleBack, instanceId]),
   );
+  // Leaving the browser (or closing it) drops a .torrent that is still loading.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        pendingTorrent.current?.abort();
+        pendingTorrent.current = null;
+      },
+      [],
+    ),
+  );
 
   // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.
   const prevPrivateRef = useRef(prefs.privateBrowsing);
@@ -787,6 +831,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
+          const movedDocument = isNewDocument(d.lastUrl, e.url);
           if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
             d.blockedRedirects = undefined;
           }
@@ -798,8 +843,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.hint = 'idle';
           // A new document starts a new list. Files already tagged with it (found before this event) stay.
           d.found = pruneToPage(d.found, e.url);
-          d.dismissed = new Set();
+          // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
+          if (movedDocument) d.dismissed = new Set();
         }
+        // A title that arrives after a file was found names that file's page, never another one.
+        if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
       });
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
@@ -851,7 +899,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, userAgent: e.userAgent || d.page?.userAgent || '' });
         return;
       }
-      setTarget({
+      openTarget({
         url: e.url,
         name: e.name || nameFromUrl(e.url),
         size: e.size,
@@ -963,10 +1011,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const downloadLink = useCallback(
     (url: string) => {
       const d = getData(activeIdRef.current);
-      setTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', userAgent: d.page?.userAgent ?? '' });
+      openTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', userAgent: d.page?.userAgent ?? '' });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [openTarget],
   );
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
@@ -1055,7 +1103,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       router.push({ pathname: '/add-download', params: { url: sitePage } });
       return;
     }
-    setTarget({
+    openTarget({
       url: item.url,
       name: item.name,
       size: item.size,

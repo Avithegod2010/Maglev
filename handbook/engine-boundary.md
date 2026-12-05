@@ -46,7 +46,7 @@ maglevEngine.pause(id)
 
 `maglevEngine` (from `maglev-engine`) implements `MaglevEngineApi`. Every method resolves an `EngineResult<T>` unless the table says otherwise. The JNI column names the Rust export a call reaches; "Kotlin" means Kotlin answers it without Rust.
 
-These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder`, `pickDownloadFolder` and `useDefaultDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
+These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `pickFolder`, `pickDownloadFolder` and `useDefaultDownloadFolder`, `getAppIcon`, `openBatterySettings`, `openNotificationSettings` and `openLiveUpdateSettings`, `getPlaybackSupport`, `getScheduleStatus`, `getFeedAutomationStatus`, `getInstallSource`, `getPermissionStatus`, `verifyListSignature`, `videoSitesVersion`, `videoSitesStatus`, `videoSitesConfigure` and `videoSitesReport`, `listsConfigure`, and `getActiveBlocks`. `setFollowed` and `getFollowed` are plain too. `getPieceBitfield`, `version` and `sortPreview` are plain too (see their rows).
 
 ### Engine and torrents
 
@@ -64,7 +64,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck` | User actions. Resume clears a rule's `pausedBy`. |
 | `resumeAnyway(id)` | `nativeResumeAnyway` | Resumes and exempts this torrent from the rules a user may override until it finishes, is removed or is paused. |
-| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag and torrents that need your choice. |
+| `pauseAll()`, `resumeAll()` | Kotlin, looping `nativePause` / `nativeResume` | Pause all is saved, so a restart after process death doesn't undo it. Resume all skips torrents held by a file-health tag and torrents that need your choice. Pause all saves the keys it stopped; Resume all on the notification or the tile starts only those, so a download you paused by hand stays paused. The in-app Resume all starts everything you paused. |
 | `delete(id, deleteFiles)` | `nativeDelete` | |
 | `setIncludedFiles(id, indices)` | `nativeSetIncludedFiles` | |
 | `setFilePriorities(id, entries)` | `nativeSetFilePriorities` | `FilePriority` is `first`, `normal` or `skip`. |
@@ -169,6 +169,7 @@ For `files_foreign` there is no Use same folder: Android doesn't let this instal
 | `boostStop()` | Kotlin. Stops Boost for the downloads running now (`stopped`); it comes back when downloads next start from idle. |
 | `resetBoostCount()` | `nativeResetBoostCount`. The mobile data count of this period goes to 0. |
 | `getActiveBlocks()`, `addBlocksListener(fn)` | Every rule holding transfers right now (`ActiveBlock[]`). Never throws. |
+| `setFollowed(key, on)`, `getFollowed()` | Kotlin. Gives an unfinished download its own notification (`t:<id>` torrent, `d:<id>` link download), kept in SharedPreferences so it survives a restart. `getFollowed()` is the effective set, the big-download rule included. Plain values; neither throws. |
 | `setSchedule`, `getScheduleStatus` | Kotlin alarms. |
 | `setFeedAutomation`, `getFeedAutomationStatus`, `runFeedCheckNow` | Kotlin WorkManager job. |
 
@@ -409,6 +410,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeAddDownload` | `url`, `optionsJson` |
 | `nativePauseDownload`, `nativeResumeDownload`, `nativeResumeDownloadAnyway`, `nativeRetryDownload`, `nativeAllowLanHost` | `id` |
 | `nativeRemoveDownload` | `id`, `deleteFiles` |
+| `nativeCancelDownload` | `id`. Cancel on a download's own notification: removes it with its partial file; `INVALID_STATE` when it has finished, so the finished file stays. |
 | `nativeRefreshDownloadUrl` | `id`, `url`, `optionsJson` |
 | `nativeSetDownloadLimits` | `id`, `json` |
 | `nativeFinishMux` | `id`, `ok`, `errorMessage`. Kotlin reports the result of joining a video and an audio file or extracting a video's audio track. |
@@ -507,7 +509,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 
 ### FoundItem (`MaglevBrowserView` `onFound` event)
 
-`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download`), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional), `userAgents` (`string[]`, optional, at most 3).
+`id` (stable hash of normalized `url`), `url`, `kind` (`video` | `audio` | `image` | `document` | `other`), `mime` (`string | null`), `ext` (`string | null`), `name`, `size` (`number | null`), `width` (`number | null`), `height` (`number | null`), `source` (`network` | `page` | `download` | `stream-sniff`; `stream-sniff` is a playlist a frame fetched, found by its response type in the isolated world, with the Referer and User-Agent its own request carried, or the frame's origin when the request wasn't seen), `stream` (`null` | `hls` | `dash`), `pageUrl`, `pageTitle`, `referer` (`string | null`, optional), `userAgent` (`string | null`, optional), `userAgents` (`string[]`, optional, at most 3).
 
 `referer` and `userAgent` are captured from `shouldInterceptRequest` headers (falling back to the cached WebView user agent for `userAgent`) so cross-origin iframe players send their own `Referer` and derived `Origin` rather than the outer page's.
 

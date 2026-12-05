@@ -8,6 +8,7 @@
  */
 const assert = require('assert');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -35,7 +36,7 @@ function check(name, fn) {
 const found = read('components/browser/FoundDownload.tsx');
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const fetchRs = read('native/maglev-core/src/http_dl/stream/fetch.rs');
-const driver = read('native/maglev-core/src/http_dl/driver.rs');
+const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
 const sidecar = read('native/maglev-core/src/http_dl/sidecar.rs');
 

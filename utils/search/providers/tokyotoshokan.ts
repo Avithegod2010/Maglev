@@ -73,6 +73,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
       publishedAt: parseDate(/Date: ([^<]+)/.exec(bot)?.[1]),
       category,
       detailUrl: details ? `${base}/${details}` : undefined,
+      torrentUrl: /href="(https:\/\/nyaa\.si\/download\/\d+\.torrent)"/.exec(top)?.[1],
     });
     if (out.length >= ctx.limit) break;
   }

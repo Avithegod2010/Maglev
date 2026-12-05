@@ -102,6 +102,7 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 | **Debrid services** | Experimental. Sends a torrent to your own TorBox, AllDebrid, Real-Debrid or Offcloud account, then saves the files to your phone. Each service needs its own paid plan; Maglev itself is free. Off until you turn one on in Settings → Debrid services. |
 | **Multi-part web files** | Splits supported HTTP/HTTPS downloads into concurrent parts (8 by default, up to 32), pauses and resumes across restarts, and lets you Change link when an expired or slow link interrupts a transfer. Video, browser and playlist downloads use parts too, and Settings sets how many video chunks load at once. |
 | **Built-in browser** | A Browser tab (on by default for new installs; Settings → Appearance → Tabs). Its ad blocker runs Brave's blocking engine (`adblock-rust`) on the phone with nine built-in filter lists, including EasyList, EasyPrivacy, uBlock Origin's lists and HaGeZi's list. Settings → Browser → Ads and pop-ups → Filter lists offers every uBlock Origin list too, and lists for your language or country turn on by themselves. It hides empty ad boxes, runs uBlock Origin's page fixes, hides cookie notices, pop-up overlays and "open in app" banners, removes tracking parameters from links and typed addresses, sends the Global Privacy Control signal, and can be switched off for one site from the ⋮ menu. It also upgrades to HTTPS when supported, holds unrequested pop-ups, lets you add your own search engine (such as SearXNG or Kagi), and uses page cookies to download files found on the page. |
+| **Video links and photos** | Share a video page from YouTube, Instagram, X, TikTok and many more sites for a card with qualities, Audio only and subtitles, or save the photos of a post from Instagram, X, Bluesky, Pinterest, Tumblr and Flickr at full size. Maglev also appears under Open with for plain web links. |
 | **HLS and DASH streams** | Detects on-demand `.m3u8` (including AES-128) and `.mpd` streams, lets you choose video quality and audio language, and saves one file, an MP4 whenever the video allows it (otherwise `.ts`). |
 | **Torrent search** | Queries 40+ public indexes from one box, merges duplicate results, warns on sources known for fake uploads, filters by size range, and supports custom Jackett or Prowlarr indexers. |
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
@@ -125,7 +126,9 @@ Share or paste a YouTube, Instagram Reels, or X (Twitter) link and Maglev resolv
 
 **Share and download at once.** By default a shared video link opens a card. In **Settings → Video sites**, under **When you share a link**, choose **Download right away** and a small bar says **Adding to Maglev** with **Undo** and **Open**, and the video starts at once, using your Video sites settings. It needs notifications: if they are off, the card opens with a **Turn on notifications** button. A YouTube playlist, or video quality set to **Ask each time**, still opens the card.
 
-**Photos.** An Instagram post with photos has a **Photo** choice that saves each picture at full size. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio.
+**Photos.** A post with photos from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr has a **Photo** choice that saves each picture at full size, with no sign-in or key except where Instagram asks. A post with photos and videos opens on **All**, which saves every photo and every video, and you can tick just the ones you want. A Reel is only ever Video or Audio. Limits: Pinterest idea and carousel pins give only their cover; Flickr gives the largest public size, not the original; Tumblr gives its largest size and not every post can be read.
+
+**Open with Maglev.** Maglev appears under **Open with** for plain web links, and under **Settings → Default apps → Browser**. A link to a file or a .torrent gives its card, a video page gives the video card with an **Open in Maglev's browser** button, and any other page opens in Maglev's browser. Settings → Browser → General has a switch for it (on by default).
 
 Guides: [YouTube downloader for Android](https://harshdayal.dev/maglev/youtube-downloader-android) · [Instagram Reels downloader](https://harshdayal.dev/maglev/instagram-reels-downloader) · [X (Twitter) video downloader](https://harshdayal.dev/maglev/twitter-video-downloader)
 
@@ -190,7 +193,7 @@ Yes. Paste or share a link (including YouTube Shorts and public Reels/posts) and
 <details>
 <summary><strong>Can Maglev save photos?</strong></summary>
 
-Yes, from Instagram posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again.
+Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick **Photo** to save the pictures at full size, one file each. A carousel lets you tick the photos you want. A post with photos and videos opens on **All**; you can switch to Video, Audio or Photo. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again. Other sites that are not on this list are tried but may not give photos.
 
 </details>
 

@@ -50,6 +50,11 @@ data class TransferSummary(
     val boostText: String? = null,
     /** Boost is running or waiting for mobile data, so Stop boost is offered. */
     val boostStoppable: Boolean = false,
+    /**
+     * Of [pausedByUser], the ones Pause all stopped. Resume all starts these and nothing else: a download you paused
+     * by hand stays paused.
+     */
+    val pausedByAll: Int = 0,
 ) {
     val active: Int get() = downloading + seeding
 
@@ -67,7 +72,11 @@ object Notifications {
     const val CH_REMINDERS = "maglev_reminders"
     const val ID_SCHEDULE_READY = 4103
     const val GROUP_COMPLETED = "maglev_completed"
+    /** One per download: the summary and a notification for each download, shown as one group. */
+    const val GROUP_DOWNLOADS = "maglev_downloads"
     const val ID_COMPLETED_SUMMARY = 4999
+    /** The one notification, with the one sound, when a batch of downloads is over. */
+    const val ID_BATCH_DONE = 4109
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -123,119 +132,221 @@ object Notifications {
         }
     }
 
-    private fun rulesOnly(s: TransferSummary) = s.busy == 0 && s.pausedByUser == 0 && s.pausedByRules > 0
-
-    private fun reasonLabel(reason: String?): String = when (reason) {
-        "battery" -> "battery"
-        "charging_only" -> "charging"
-        "storage_full" -> "free space"
-        "storage_unavailable" -> "the SD card"
-        "network_unvalidated" -> "internet"
-        "vpn_required" -> "VPN"
-        else -> "Wi-Fi"
-    }
-
-    /** Foreground notification title per state. */
-    fun title(s: TransferSummary): String {
-        val name = s.primaryName?.takeIf { it.isNotBlank() } ?: "Download"
-        return when {
-            s.downloading == 1 -> name
-            s.downloading > 1 -> "$name +${s.downloading - 1} more"
-            s.seeding > 0 -> if (s.seeding == 1) "Seeding 1 torrent" else "Seeding ${s.seeding} torrents"
-            rulesOnly(s) && s.ruleReason == "seed_metered" -> "Paused: seeding waits for Wi-Fi"
-            rulesOnly(s) && s.ruleReason == "storage_full" -> StorageGuard.PAUSED_TITLE
-            rulesOnly(s) -> "Paused: waiting for ${reasonLabel(s.ruleReason)}"
-            s.busy == 0 && s.pausedBySchedule > 0 -> "Scheduled pause"
-            s.busy == 0 && s.pausedByUser > 0 -> if (s.pausedByUser == 1) "Paused \u00B7 1 download" else "Paused \u00B7 ${s.pausedByUser} downloads"
-            else -> "Maglev"
-        }
-    }
-
-    fun showPauseAll(s: TransferSummary): Boolean = s.busy > 0
-
-    fun showResumeAll(s: TransferSummary): Boolean = s.pausedByUser > 0
-
-    /** Empty string means no content text. */
-    fun text(s: TransferSummary): String = when {
-        s.downloading == 1 -> listOfNotNull(
-            if (s.downloadingPct >= 0) "${s.downloadingPct}%" else null,
-            "\u2193 ${speed(s.downBps)}",
-            eta(s.primaryEtaSecs)?.let { "$it left" },
-        ).joinToString(" \u00B7 ")
-        s.downloading > 1 -> "${s.downloading} downloading \u00B7 \u2193 ${speed(s.downBps)}"
-        s.seeding > 0 -> "\u2191 ${speed(s.upBps)}"
-        rulesOnly(s) && s.ruleReason == "storage_full" -> StorageGuard.PAUSED_TEXT
-        rulesOnly(s) -> ""
-        s.busy == 0 && s.pausedBySchedule > 0 -> s.scheduleResumeAt?.let { "Resumes $it" } ?: ""
-        s.lookingForInfo -> "Looking for torrent info\u2026"
-        s.checking > 0 -> "Checking files\u2026"
-        s.queued > 0 -> "Waiting for a free slot"
-        s.pausedByUser > 0 -> "Tap Resume all to continue"
-        else -> ""
-    }
-
-    /** "12 min left" style, without the word "left". Null when unknown. */
-    fun eta(secs: Long): String? = when {
-        secs < 0 -> null
-        secs < 60 -> "under 1 min"
-        secs < 3600 -> "${(secs + 59) / 60} min"
-        secs < 86_400 -> {
-            val h = secs / 3600
-            val m = (secs % 3600) / 60
-            if (m == 0L) "$h h" else "$h h $m min"
-        }
-        else -> "${secs / 86_400} d ${(secs % 86_400) / 3600} h"
-    }
+    /** "12 min" style, without the word "left". Null when unknown. */
+    fun eta(secs: Long): String? = DownloadNoticeText.eta(secs)
 
     /** The same text the app shows (`SpeedText`, twin of `formatSpeed`). */
     fun speed(bps: Long): String = SpeedText.format(bps)
 
     /**
-     * Content comes from [s] (latest telemetry). While something downloads the notification asks for promotion
-     * (Live Updates, API 36+) with a ProgressStyle and a short chip text. Never colorized, no RemoteViews,
-     * and the channel is IMPORTANCE_LOW (above MIN). Below API 36 the same builder is a standard notification.
+     * Android 16 only: whether the expanded rows go in the content text under the segmented bar. A notification has one
+     * style and `ProgressStyle` has no rows or expand chevron: Android 16 shows the title, about two lines of text (a
+     * third is cut with "…") and the bar. Rows there would push out the line that matters, so the bar carries the detail
+     * and the title already says how many are on the way, how fast and how long. Android 15 and older keep the rows in
+     * their expandable big text.
      */
-    fun ongoing(context: Context, s: TransferSummary): Notification {
+    const val ROWS_UNDER_PROGRESS_STYLE = false
+
+    /**
+     * The accent in every theme. From Android 12 it tints only the small icon (contrast-adjusted for the shade): action
+     * text and the plain bar take the system's own accent unless the notification is colorized, and a colorized one
+     * fills its whole background and can't be a Live Update. So the actions keep the system colour on purpose.
+     */
+    private const val LIME = 0xFFCCFF00.toInt()
+
+    /** The Android 16 notification with a segmented bar. */
+    private const val API_PROGRESS_STYLE = 36
+
+    /** A tap opens one item's screen, the storage page, or Transfers. */
+    private fun tapIntent(context: Context, n: DownloadNoticeModel.Notice): PendingIntent? {
+        n.tapRoute?.let { return contentIntent(context, route = it) }
+        val r = n.tapKey?.let { DownloadNoticeModel.routeOf(it) } ?: return contentIntent(context)
+        return contentIntent(context, route = r.first + "/" + Uri.encode(r.second))
+    }
+
+    /**
+     * The service's notification, from the model. While something downloads it asks for promotion (Live Updates,
+     * API 36+) with a chip text. Never colorized, no RemoteViews, and the channel is IMPORTANCE_LOW (above MIN). The
+     * segmented bar needs API 36; below it the same notification gets one plain bar and the rows as big text. The
+     * lock screen shows the public version unless the user lets Android show everything.
+     */
+    fun ongoing(context: Context, n: DownloadNoticeModel.Notice): Notification {
         val b = NotificationCompat.Builder(context, CH_TRANSFERS)
             .setSmallIcon(R.drawable.ic_tile_maglev)
-            .setContentTitle(title(s))
+            .setColor(LIME)
+            .setContentTitle(n.title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(
-                if (rulesOnly(s) && s.ruleReason == "storage_full") contentIntent(context, route = "free-space")
-                else contentIntent(context, s.singleTorrentId),
-            )
-        val text = text(s)
-        if (text.isNotEmpty()) b.setContentText(text)
-        s.boostText?.let { b.setSubText(it) }
-        if (s.downloading > 0) {
-            val pct = s.downloadingPct
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(context, n.publicTitle, n.publicText))
+            .setContentIntent(tapIntent(context, n))
+        n.boostText?.let { b.setSubText(it) }
+        // Only while a download's own notification is up: a group summary with no children may be removed by Android,
+        // and this one is the service's. The poster posts a child first and drops the group before the last child goes.
+        if (n.grouped) b.setGroup(GROUP_DOWNLOADS).setGroupSummary(true)
+        val segmented = n.showBar && Build.VERSION.SDK_INT >= API_PROGRESS_STYLE
+        if (segmented) {
             val style = NotificationCompat.ProgressStyle()
-                .addProgressSegment(NotificationCompat.ProgressStyle.Segment(100))
-            if (pct >= 0) style.setProgress(pct) else style.setProgressIndeterminate(true)
+            if (n.indeterminate) {
+                style.setProgressSegments(
+                    listOf(NotificationCompat.ProgressStyle.Segment(DownloadNoticeModel.SLOT_LEN).setColor(DownloadNoticeModel.TORRENT_DONE)),
+                )
+                style.setProgressIndeterminate(true)
+            } else {
+                val segs = n.slots.flatMap { it.segs }.map { NotificationCompat.ProgressStyle.Segment(it.length).setColor(it.color) }
+                style.setProgressSegments(segs)
+                // One progress value for the whole bar: every segment keeps its own colour instead of fading the ones ahead.
+                style.setStyledByProgress(false)
+                style.setProgress(n.progressMax)
+            }
             b.setStyle(style)
+            val shown = if (ROWS_UNDER_PROGRESS_STYLE) n.expandedText else n.text
+            if (shown.isNotEmpty()) b.setContentText(shown)
+        } else {
+            if (n.text.isNotEmpty()) b.setContentText(n.text)
+            if (n.showBar) b.setProgress(100, n.barPct.coerceAtLeast(0), n.barPct < 0)
+            if (n.rows.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.expandedText))
+        }
+        // A group summary can't be promoted, so One per download has no Live Update chip while its children show.
+        if (n.promote && !n.grouped) {
             b.setRequestPromotedOngoing(true)
-            if (pct >= 0) b.setShortCriticalText("$pct%")
-        } else if (s.progressPct >= 0) {
-            b.setProgress(100, s.progressPct, false)
+            n.chip?.let { b.setShortCriticalText(it) }
         }
-        // Pause all only when something runs, Resume all only when the user paused something,
-        // and Shut down always, because this notification is the foreground service's.
-        if (showPauseAll(s)) {
-            b.addAction(0, "Pause all", serviceAction(context, MaglevTorrentService.ACTION_PAUSE_ALL, 1))
-        }
-        if (showResumeAll(s)) {
-            b.addAction(0, "Resume all", serviceAction(context, MaglevTorrentService.ACTION_RESUME_ALL, 2))
-        }
+        // Pause all only when something runs, Resume all only when the user paused something. There is no stop button:
+        // that lives in Settings, because this notification is the foreground service's and a stray tap must not stop it.
+        if (n.pauseAll) b.addAction(0, DownloadNoticeText.PAUSE_ALL, serviceAction(context, MaglevTorrentService.ACTION_PAUSE_ALL, 1))
+        if (n.resumeAll) b.addAction(0, DownloadNoticeText.RESUME_ALL, serviceAction(context, MaglevTorrentService.ACTION_RESUME_ALL, 2))
         // At most three actions: Stop boost only fits when Pause all and Resume all are not both showing.
-        if (s.boostStoppable && !(showPauseAll(s) && showResumeAll(s))) {
-            b.addAction(0, "Stop boost", serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
+        if (n.boostStoppable && !(n.pauseAll && n.resumeAll)) {
+            b.addAction(0, DownloadNoticeText.STOP_BOOST, serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
         }
-        b.addAction(0, "Shut down", serviceAction(context, MaglevTorrentService.ACTION_SHUTDOWN, 3))
+        b.addAction(0, n.openLabel, contentIntent(context))
+        return b.build()
+    }
+
+    /** `maglev-notice:<verb>:<key>`: the verb and the key ride in the data, so each button is its own PendingIntent. */
+    private fun noticeAction(context: Context, action: String, verb: String, key: String): PendingIntent {
+        val i = Intent(context, MaglevTorrentService::class.java).setAction(action).setData(MaglevTorrentService.noticeData(verb, key))
+        // Request code from verb and key together: Pause can never be filled in as Cancel for the same download.
+        return PendingIntent.getService(context, (verb + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** A swipe on a followed notice: a "not now" that [NoticeDismissReceiver] remembers (a swipe grants no service start). */
+    private fun dismissIntent(context: Context, key: String): PendingIntent {
+        val i = Intent(context, NoticeDismissReceiver::class.java).setData(MaglevTorrentService.noticeData("dismiss", key))
+        return PendingIntent.getBroadcast(context, ("dismiss" + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /**
+     * One followed download's own notice: silent, name, one line, one bar, Pause or Resume and Cancel. It never asks for
+     * promotion (the summary holds the app's one Live Update chip) and the system removes it 30 minutes after its last
+     * post if nobody renews it. The lock screen gets "1 download · 45%".
+     */
+    fun followed(context: Context, c: DownloadNoticeModel.Child, grouped: Boolean = false): Notification {
+        val route = DownloadNoticeModel.routeOf(c.key)
+        val tap = if (route != null) contentIntent(context, route = route.first + "/" + Uri.encode(route.second)) else contentIntent(context)
+        val b = NotificationCompat.Builder(context, CH_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setColor(LIME)
+            .setContentTitle(c.title)
+            .setContentText(c.text)
+            // Only Android 14+ lets people swipe an ongoing notice away; older phones would have no way to hide it.
+            .setOngoing(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(context, c.publicText, ""))
+            .setContentIntent(tap)
+            .setDeleteIntent(dismissIntent(context, c.key))
+            .setTimeoutAfter(NoticePoster.CHILD_TIMEOUT_MS)
+        if (grouped) b.setGroup(GROUP_DOWNLOADS)
+        if (Build.VERSION.SDK_INT >= API_PROGRESS_STYLE) {
+            val style = NotificationCompat.ProgressStyle()
+            if (c.pct < 0) {
+                // Size unknown: a moving bar in the item's own colour.
+                val color = c.slot.segs.first().color.takeIf { it != DownloadNoticeModel.TRACK } ?: DownloadNoticeModel.LINK_DONE
+                style.setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(DownloadNoticeModel.SLOT_LEN).setColor(color)))
+                style.setProgressIndeterminate(true)
+            } else {
+                style.setProgressSegments(c.slot.segs.map { NotificationCompat.ProgressStyle.Segment(it.length).setColor(it.color) })
+                style.setStyledByProgress(false)
+                style.setProgress(DownloadNoticeModel.SLOT_LEN)
+            }
+            b.setStyle(style)
+        } else {
+            b.setProgress(100, c.pct.coerceAtLeast(0), c.pct < 0)
+        }
+        when (c.action) {
+            DownloadNoticeModel.ChildAction.RESUME ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key)).build())
+            DownloadNoticeModel.ChildAction.PAUSE ->
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key)).build())
+            DownloadNoticeModel.ChildAction.NONE -> Unit
+        }
+        // On a locked phone Cancel asks for the unlock first (Android 12+); below that the hint is ignored.
+        b.addAction(
+            NotificationCompat.Action.Builder(0, DownloadNoticeText.CANCEL, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_CANCEL, "cancel", c.key))
+                .setAuthenticationRequired(true)
+                .build(),
+        )
+        return b.build()
+    }
+
+    /** What shows on the lock screen when the user hides sensitive content: no names, rows or buttons. */
+    private fun publicVersion(context: Context, title: String, text: String): Notification {
+        val b = NotificationCompat.Builder(context, CH_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setColor(LIME)
+            .setContentTitle(title)
+            .setSilent(true)
+            .setShowWhen(false)
+        if (text.isNotEmpty()) b.setContentText(text)
+        return b.build()
+    }
+
+    /**
+     * The one notification with the one sound, when a batch is over. A single file opens itself ([openFile], built
+     * when it finished); more than one opens Transfers. Replaces the one still showing and sounds again.
+     */
+    fun batchDone(context: Context, done: DownloadBatch.Done, openFile: PendingIntent?): Notification {
+        val names = done.saved.map { it.name }
+        val single = done.saved.size == 1 && done.stopped == 0 && done.paused == 0
+        val title = DownloadNoticeText.batchTitle(names, done.stopped, done.paused)
+        val allSaved = done.stopped == 0 && done.paused == 0
+        val b = NotificationCompat.Builder(context, CH_COMPLETED)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setColor(LIME)
+            .setContentTitle(title)
+            .setContentText(DownloadNoticeText.batchText(names, done.saved.firstOrNull()?.size ?: 0L, single))
+            // Sounds every time: a new batch replaces the old notice in place and must be heard again.
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CH_COMPLETED)
+                    .setSmallIcon(R.drawable.ic_tile_maglev)
+                    .setColor(LIME)
+                    .setContentTitle(DownloadNoticeText.batchPublic(done.saved.size, allSaved))
+                    .build(),
+            )
+        val first = done.saved.firstOrNull()
+        val route = if (done.saved.size == 1) first?.key?.let { DownloadNoticeModel.routeOf(it) } else null
+        val tap = if (route != null) contentIntent(context, route = route.first + "/" + Uri.encode(route.second)) else contentIntent(context)
+        b.setContentIntent(tap)
+        if (names.size > 1) {
+            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
+            names.take(DownloadNoticeText.BATCH_LINES).forEach { inbox.addLine(it) }
+            if (names.size > DownloadNoticeText.BATCH_LINES) inbox.setSummaryText(DownloadNoticeText.moreRow(names.size - DownloadNoticeText.BATCH_LINES))
+            b.setStyle(inbox)
+        }
+        b.addAction(0, DownloadNoticeText.OPEN, if (single && openFile != null) openFile else contentIntent(context))
         return b.build()
     }
 
@@ -254,17 +365,19 @@ object Notifications {
     }
 
     /**
-     * "Download finished". [openFile] is non-null only for a single-file torrent.
-     * Two or more showing at once get a group summary.
+     * A note about one finished file (its subtitles couldn't be placed). The finish itself was told by the batch's
+     * one sound, so this stays quiet. Two or more showing at once get a group summary.
      */
-    fun notifyCompleted(context: Context, id: String, name: String, sizeBytes: Long, openFile: PendingIntent?, note: String? = null) {
-        val nid = 5000 + (id.hashCode() and 0xFFFF)
+    /** The id of [notifyNote]'s notice for a download, so removing the download can take it away. */
+    fun noteId(id: String): Int = 5000 + (id.hashCode() and 0xFFFF)
+
+    fun notifyNote(context: Context, id: String, name: String, openFile: PendingIntent?, note: String) {
+        val nid = noteId(id)
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
             .setSmallIcon(R.drawable.ic_tile_maglev)
             .setContentTitle(name)
-            .setContentText(note ?: CompletionPolicy.body(sizeBytes))
-            // A note replaces the finished notice already showing, so it must not buzz again.
-            .setOnlyAlertOnce(note != null)
+            .setContentText(note)
+            .setSilent(true)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setGroup(GROUP_COMPLETED)
@@ -496,12 +609,8 @@ object Notifications {
         }
     }
 
-    fun update(context: Context, notification: Notification) {
-        post(context, ID_ONGOING, notification)
-    }
-
     /** True when the notification was handed to the system (notifications allowed, permission granted). */
-    private fun post(context: Context, id: Int, n: Notification): Boolean {
+    internal fun post(context: Context, id: Int, n: Notification): Boolean {
         return try {
             ensureChannels(context)
             val nm = NotificationManagerCompat.from(context)

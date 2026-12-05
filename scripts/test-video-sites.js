@@ -5,6 +5,7 @@
 //   node scripts/test-video-sites.js
 process.removeAllListeners('warning');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 let failed = 0;
@@ -419,6 +420,30 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // A photo's page link carries its place in the post, so the queue and a later fresh link find it by place.
     const post = 'https://www.instagram.com/p/C1abc/';
     check('photo links: img_index is the place; the post link drops it; one photo alone keeps the plain post', V.photoPosition(`${post}?img_index=3`) === 3 && V.photoPosition(post) === null && V.postLink(`${post}?img_index=3`) === post && V.postLink(`${post}?a=1&img_index=3&b=2`) === `${post}?a=1&b=2` && V.photoLink(post, 4) === `${post}?img_index=4` && V.photoLink(`${post}?img_index=2`, 5) === `${post}?img_index=5` && V.photoPage(post, 1, 1) === post && V.photoPage(post, 1, 3) === `${post}?img_index=1`);
+    // Other photo sites: X keeps an item's place in its path (where yt-dlp reads it), the rest in img_index.
+    const xp = 'https://x.com/a/status/123';
+    check('photo links on X: the place is /photo/N (or /video/N), the post link drops it', V.photoPosition(`${xp}/photo/3`) === 3 && V.photoPosition(`${xp}/video/2?s=20`) === 2 && V.postLink(`${xp}/video/2?s=20`) === `${xp}?s=20` && V.photoLink(`${xp}/photo/1?s=20`, 4) === `${xp}/photo/4?s=20` && V.photoPage(xp, 1, 2) === `${xp}/photo/1` && V.photoPosition(xp) === null);
+    check('photo type from a Bluesky original\'s fragment', V.photoExtOf('https://pds.example/xrpc/com.atproto.sync.getBlob?did=d&cid=c#format=png') === 'png' && V.photoExtOf('https://pds.example/xrpc/com.atproto.sync.getBlob?did=d&cid=c') === 'jpg');
+    {
+      const KTR = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/';
+      const pr = read(`${KTR}PhotoReader.kt`);
+      const vs2 = read(`${KTR}VideoSites.kt`);
+      check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
+      check('photo sites: a Bluesky server on the local network, by name or by where its name points, is refused, and a redirect from it counts as not reachable', /isLanHost\(host\) && !resolvesLocally\(host\)/.test(pr) && /getAllByName\(host\)/.test(pr) && /instanceFollowRedirects = false/.test(pr));
+      check('photo sites: the photo fallback wraps the read with your account too', /viaAccount\(context, read, site, need\) \{ acct -> photosOr\(context, read\) \{ videoOnce\(context, read, acct\) \} \}/.test(read(`${KTR}VideoSites.kt`)));
+      check('photo sites: the lookup is checked for a Stop after it returns, found or not', (vs2.match(/PhotoReader\.read\(VideoHosts\.postLink\(read\.url\), read\.photoStop\)\n\s*(?:\/\/[^\n]*\n\s*)?if \(read\.killing\)/g) || []).length === 2 && /read\.photoStop\.stop\(\)/.test(vs2) && /holdsForPhotos\(read\.url\)/.test(vs2));
+    }
+    check('photo type from X\'s query', V.photoExtOf('https://pbs.twimg.com/media/A?format=png&name=orig') === 'png' && V.photoExtOf('https://cdn.bsky.app/img/feed_fullsize/plain/did/cid@jpeg') === 'jpg');
+    check('photo sites are on the host list', V.videoSiteName('https://www.pinterest.com/pin/123/') === 'Pinterest' && V.videoSiteName('https://bsky.app/profile/a.bsky.social/post/3abc') === 'Bluesky' && V.videoSiteName('https://www.flickr.com/photos/me/123/') === 'Flickr' && V.isVideoLink('https://pin.it/abc12') && !V.isVideoLink('https://www.pinterest.com/me/boards/'));
+    {
+      const KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+      const vs2 = read(`${KT2}videosites/VideoSites.kt`);
+      const pr = read(`${KT2}videosites/PhotoReader.kt`);
+      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
+      check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
+      check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
+      check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
+    }
     const RF = await import('../utils/videoSiteRefresh.ts');
     check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
@@ -428,7 +453,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // Kotlin: the read, the trim, the queue and the card.
     const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     const vs = read(`${KT}videosites/VideoSites.kt`);
-    check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /isInstagram\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && VideoHosts\.isInstagram\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
+    check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
     check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,200}trim\(raw, position\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));
@@ -474,7 +499,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
-  const rsOpts = read('native/maglev-core/src/http_dl/driver.rs');
+  const rsOpts = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   check('rust: parts option, mutually exclusive with stream', /pub parts: Option<PartsSpec>/.test(rsOpts) && /opts\.stream\.is_some\(\)/.test(rsOpts));
   const rsStream = read('native/maglev-core/src/http_dl/stream/mod.rs');
   check('rust: parts become a video track and an audio track (mux_needed)', /pub fn parts_resolved/.test(rsStream) && /TrackRole::Video/.test(rsStream) && /fn parts_options_parse/.test(rsStream));
@@ -695,7 +720,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const viewSrc = read(`${ktDir}browser/MaglevBrowserView.kt`);
   check('private browsing: a profile whose setProfile threw is handed back by name, so it is deleted', viewSrc.includes('PrivateProfiles.viewClosed(name)') && viewSrc.includes('PrivateProfiles.viewClosed(kept)') && !/PrivateProfiles\.viewClosed\(\)/.test(viewSrc));
   const engineSrc = read(`${ktDir}EngineHost.kt`);
-  check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && read('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
+  check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && readRustModule('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
   const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
   check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
@@ -704,7 +729,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('kotlin: a subtitle language is a plain code before it reaches a file name, and a queue gives every entry its own id', read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(lang)') && read(`${ktDir}videosites/VideoSites.kt`).includes('SUBTITLE_LANG.matches(l)') && read(`${ktDir}videosites/PlaylistQueue.kt`).includes('usedIds.add(eid)'));
   check('kotlin: work ids from the bridge never reach a path unless they are ours', read(`${ktDir}videosites/VideoWork.kt`).includes('safeId(id)'));
   check('kotlin: a Quick card that closed while its add ran does not queue more work on its stopped worker', /out\.duplicate -> \{[\s\S]*?if \(isDestroyed\) return[\s\S]*?worker\.execute/.test(read(`${ktDir}share/QuickShareActivity.kt`)));
-  check('rust: the downloads list is saved one writer at a time through a temp file of its own', read('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
+  check('rust: the downloads list is saved one writer at a time through a temp file of its own', readRustModule('native/maglev-core/src/http_dl/driver.rs').includes('SAVE_LOCK.lock()') && read('native/maglev-core/src/meta.rs').includes('COUNTER.fetch_add'));
 
   // ---- the queue screen's Try again keeps the picks, the quality and the account choice
   const PL = await import('../utils/videoPlaylist.ts');
@@ -905,7 +930,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const convKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Converter.kt');
   const routeKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp3Route.kt');
   check('kotlin: decode fills 0 to 900 and the copy out of app storage reports the rest, one chunk at a time', convKt.includes('const val DECODE_PERMILLE_CAP = 900') && /copyDurably\(work, tmp, isCancelled, onProgress\)/.test(routeKt) && routeKt.includes('SYNC_PERMILLE') && routeKt.includes('onProgress(1000)'));
-  check('rust: an event that leaves a download in Verifying keeps its conversion percent', /if before != State::Verifying \{\s*rec\.mux_progress = None;/.test(read('native/maglev-core/src/http_dl/driver.rs')));
+  check('rust: an event that leaves a download in Verifying keeps its conversion percent', /if before != State::Verifying \{\s*rec\.mux_progress = None;/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
   check('download options: a tap during the re-check waits and then starts, and the old two-tap banner is gone', /refreshingRef\.current\) \{[^}]*startAfterReadRef\.current = true/.test(optsScreen) && optsScreen.includes('startAfterReadRef') && !optsScreen.includes("'updated'") && !/refresh === 'checking';\s*return/.test(optsScreen));
   check('download options: the stale timer and a quiet re-check never start under a running add', /!refreshingRef\.current && !addingRef\.current\) void startRead/.test(optsScreen) && /quiet && addingRef\.current\) return/.test(optsScreen));
 

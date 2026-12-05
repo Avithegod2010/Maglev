@@ -141,6 +141,16 @@ export function preferredStreamName(args: {
 }
 
 /**
+ * The tray name for a found stream. A playlist's own name (`master.m3u8`) is kept. One found by its type has an
+ * address that names nothing (`deeznuts.txt`, `v1.<token>`), so it is named after the page it plays on, or the
+ * page's site when the title is unusable.
+ */
+export function foundStreamItemName(item: { stream?: string | null; name: string; pageTitle?: string | null; pageUrl?: string | null }): string {
+  if (!item.stream || /\.(?:m3u8|mpd)$/i.test(item.name)) return item.name;
+  return usablePageTitle(item.pageTitle, item.pageUrl) || hostOf(item.pageUrl) || item.name;
+}
+
+/**
  * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
  * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
  * file's extension, or one from `mime` when the name has none. Script extensions (`.php`) and numeric ones (`.5`)

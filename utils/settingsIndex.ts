@@ -1557,6 +1557,24 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Proxy",
   ),
   e(
+    "network-encryption",
+    "Encrypt peer connections",
+    "network-advanced",
+    "Advanced network",
+    [
+      "encryption",
+      "encrypt",
+      "obfuscate",
+      "scramble",
+      "provider",
+      "isp",
+      "throttle",
+      "require",
+      "peers",
+    ],
+    "Encryption",
+  ),
+  e(
     "network-ip-blocklist",
     "Block bad addresses",
     "network-advanced",
@@ -1599,7 +1617,8 @@ const ALL_SETTINGS: SettingEntry[] = [
       "ringtone",
       "alert sound",
     ],
-    undefined,
+    // "Downloads in notifications" has the word in its title; the shorthand still means the alerts first.
+    undefined, { lead: ["notifs"] },
   ),
   e(
     "notifications-progress",
@@ -1620,6 +1639,31 @@ const ALL_SETTINGS: SettingEntry[] = [
       "running in background",
     ],
     undefined, { lead: ["background"] },
+  ),
+  e(
+    "notifications-downloads",
+    "Downloads in notifications",
+    "notifications",
+    "Notifications",
+    [
+      "one summary",
+      "one per download",
+      "each download",
+      "grouped",
+      "shade",
+      "progress",
+      "calm",
+      "many notifications",
+    ],
+    undefined,
+  ),
+  e(
+    "notifications-big-own",
+    "Own notification for big downloads",
+    "notifications",
+    "Notifications",
+    ["big", "large", "1 GB", "own notification", "follow", "separate"],
+    undefined,
   ),
 
   // Power

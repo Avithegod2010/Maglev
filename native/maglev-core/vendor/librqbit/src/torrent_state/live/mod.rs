@@ -753,7 +753,9 @@ impl TorrentStateLive {
         let permit = self.maglev_mobile_semaphore.clone().try_acquire_owned().ok()?;
         let session = crate::maglev_mobile::SessionSlot::try_take()?;
         let url = line.proxy_url()?;
-        let connector = StreamConnector::maglev_mobile(&url, ipv4_only).ok()?;
+        // MAGLEV PATCH: the session's encryption context, so mobile peers follow the same policy and memory.
+        let connector =
+            StreamConnector::maglev_mobile(&url, ipv4_only, self.shared.connector.maglev_mse().clone()).ok()?;
         Some(OutgoingSlot::Mobile {
             _permit: permit,
             _session: session,
@@ -961,7 +963,14 @@ impl TorrentStateLive {
     /// Walks the peer table once; meant for a log line every few tens of seconds, not every tick.
     pub fn maglev_connect_diag(&self) -> crate::maglev_diag::ConnectDiag {
         let (v4, v6) = self.maglev_connect_diag.snapshot();
-        let mut d = crate::maglev_diag::ConnectDiag { v4, v6, ..Default::default() };
+        let (encrypted, plain_fallbacks) = self.maglev_connect_diag.encryption_snapshot();
+        let mut d = crate::maglev_diag::ConnectDiag {
+            v4,
+            v6,
+            encrypted,
+            plain_fallbacks,
+            ..Default::default()
+        };
         for e in self.peers.states.iter() {
             d.seen += 1;
             if let SocketAddr::V6(a) = e.key() {
@@ -1397,6 +1406,16 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     fn maglev_on_connect_kind(&self, kind: ConnectionKind) {
         if !self.incoming {
             self.state.maglev_connect_diag.connected(self.addr, kind);
+        }
+    }
+
+    fn maglev_on_encrypted(&self, encrypted: bool, fell_back: bool) {
+        // Outgoing only, like every other per-torrent connect counter: incoming encrypted peers
+        // are counted session-wide in the incoming diag.
+        if !self.incoming {
+            self.state
+                .maglev_connect_diag
+                .encryption(encrypted, fell_back);
         }
     }
 

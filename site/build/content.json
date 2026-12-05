@@ -112,14 +112,24 @@
     {
       "id": "photos",
       "title": "Save the photos of a post",
-      "text": "Share or paste an Instagram post that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.",
+      "text": "Share or paste a post from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.",
       "specs": [
         "Pick all or clear all, and see how many photos and videos you will get before you tap Download",
         "In a post with photos and videos, All saves photos as photos and videos as video, at the quality from your Video sites settings, one after another",
         "A Reel or any single video is only Video or Audio",
-        "Marked Experimental. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again"
+        "No sign-in or key is needed, except where Instagram asks for an account: then sign in to Instagram in Maglev's browser and try again",
+        "Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and not every Tumblr post can be read"
       ],
       "screen": "photos"
+    },
+    {
+      "id": "open-with",
+      "title": "Open with Maglev for web links",
+      "text": "Maglev shows up under Open with for plain web links, and under Settings → Default apps → Browser. A link to a file or a .torrent opens its card, a video page opens the video card with an Open in Maglev's browser button, and any other page opens in Maglev's browser.",
+      "specs": [
+        "Nothing is added until you tap Download",
+        "Settings → Browser → General has a switch for it, on by default"
+      ]
     },
     {
       "id": "transfers",
@@ -311,7 +321,7 @@
     ],
     [
       "Can Maglev save photos?",
-      "Yes, from Instagram posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
+      "Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
     ],
     [
       "Can Maglev download Instagram Reels?",

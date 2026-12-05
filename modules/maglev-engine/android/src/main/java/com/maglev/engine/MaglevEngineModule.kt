@@ -360,6 +360,23 @@ class MaglevEngineModule : Module() {
             }
             promise.resolve(list)
         }
+        // Kotlin only: whether a download has its own notification. Plain values, never rejects.
+        AsyncFunction("setFollowed") { key: String, on: Boolean, promise: Promise ->
+            try {
+                EngineHost.setFollowed(key, on)
+            } catch (t: Throwable) {
+                android.util.Log.w("MaglevEngine", "setFollowed failed", t)
+            }
+            promise.resolve(null)
+        }
+        AsyncFunction("getFollowed") { promise: Promise ->
+            val keys = try {
+                EngineHost.followedKeys()
+            } catch (t: Throwable) {
+                emptyList<String>()
+            }
+            promise.resolve(keys)
+        }
         AsyncFunction("listTorrents") { promise: Promise ->
             engine(promise) { EngineHost.listTorrents() }
         }
@@ -370,7 +387,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativeResume(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.resumeTorrent(id) }
         }
         AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeAnyway(id) }
@@ -816,6 +833,9 @@ class MaglevEngineModule : Module() {
                 context?.let { c ->
                     com.maglev.engine.storage.GalleryHide.save(c, rules)
                     AutoRetry.save(c, rules)
+                    // Downloads in notifications and the big-download switch: read by every poll, so redraw now.
+                    com.maglev.engine.service.NoticePrefs.save(c, rules)
+                    EngineHost.pollNow()
                     EngineHost.ioScope.launch { com.maglev.engine.storage.GalleryHide.apply(c) }
                 }
                 EngineHost.setGovernance(

@@ -202,6 +202,13 @@ export const banners = {
   },
   detail: {
     updatesPaused: { title: 'Updates paused' },
+    // A magnet that has found no one to ask for its file list after a couple of minutes.
+    noMetadata: {
+      title: 'No one has sent the file list yet',
+      body: "Some listings aren't shared any more. The site's page or .torrent file may still work.",
+      openPage: 'Open page',
+      tryTorrent: 'Try the .torrent',
+    },
     torrentProblem: { title: 'This torrent has a problem' },
     deleteFailed: { title: "Couldn't delete" },
     removeFailed: { title: "Couldn't remove" },
@@ -1356,6 +1363,15 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
+  // Peer connection encryption. Each choice says what it costs; the note is true for all three.
+  encryptionTitle: 'Encrypt peer connections',
+  encryptionPrefer: 'When possible',
+  encryptionPreferDetail: "Encrypts when the other side can, so your provider can't spot torrent traffic as easily. Falls back to a normal connection when it can't, and those can be spotted.",
+  encryptionRequire: 'Always',
+  encryptionRequireDetail: "Skips peers that don't support encryption. Harder for your provider to spot, but some torrents may find no peers. Switch to When possible to reach them.",
+  encryptionOff: 'Off',
+  encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
+  encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
 } as const;
 // endregion network advanced
 
@@ -1840,8 +1856,17 @@ export const audioCopy = {
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
 
-/** Stop Maglev: the row in Settings and in the Transfers menu, and its confirmation. */
+/** Download notifications: the menu row that gives one download its own notification, and Stop Maglev (the row in Settings and in the Transfers menu, and its confirmation). */
 export const notificationsCopy = {
+  downloadsTitle: 'Downloads in notifications',
+  summaryTitle: 'One summary',
+  summaryBody: 'One calm notification for everything.',
+  eachTitle: 'One per download',
+  eachBody: 'A notification for each download, up to 5.',
+  bigTitle: 'Own notification for big downloads',
+  bigBody: 'Downloads over 1 GB get their own notification.',
+  followTitle: 'Show in notifications',
+  followBody: "Gets its own notification until it's done.",
   stopTitle: 'Stop Maglev',
   stopBody: 'Stops every download and closes Maglev.',
   stopConfirmTitle: 'Stop Maglev?',
@@ -1874,4 +1899,13 @@ export const recognisedCopy = {
   song: (site: string) => `${site} song`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
+};
+
+/** A .torrent link tapped in the browser opens Add torrent; this is the way to still keep the file itself. */
+export const torrentLinkCopy = {
+  opening: 'Opening the torrent…',
+  saveFile: 'Save the .torrent file',
+  saved: 'Saved the .torrent file to Transfers.',
+  alreadySaved: 'That .torrent file is already in Transfers.',
+  saveFailed: "Couldn't save the .torrent file.",
 };

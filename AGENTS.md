@@ -94,7 +94,7 @@ Work containing any of the following is rejected:
 3. Pipeline jargon. Say "Add torrent", "Settings", "Resume", "Pieces", "Waiting for Wi-Fi", "Storage full".
 4. Desktop artifacts such as "Save configuration" buttons or SaaS avatars.
 5. Touch targets under 44×44 px. Use `hitSlop` when the visual element is smaller.
-6. Marketing claims in release notes or About that the code does not prove.
+6. Marketing claims in release notes or About that the code does not prove. Release notes longer than 8 short lines per section, or lines that explain how a feature is built; see [handbook/maintaining.md](handbook/maintaining.md#release-notes).
 7. Mixed icon families or system `monospace`.
 
 ---
