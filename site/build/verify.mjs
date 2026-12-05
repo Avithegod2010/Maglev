@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks the built site (index.html, compare/index.html, privacy/index.html, brand/index.html, 404.html). Exits 1 on any problem.
+// Checks the built site (index.html, compare/index.html, privacy/index.html, sponsor/index.html, brand/index.html, 404.html). Exits 1 on any problem.
 //   node site/build/verify.mjs                 static checks only (no browser)
 //   node site/build/verify.mjs --shots <dir> [--prefix v4]   also renders index and 404 at 390x844 and 1440x900 with
 //                                              Playwright, checks layout, and writes screenshots to <dir>
@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +63,7 @@ function checkLinks(name, html) {
   const refs = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
   for (const m of html.matchAll(/\ssrcset="([^"]+)"/g)) refs.push(...m[1].split(',').map((c) => c.trim().split(/\s+/)[0]));
   for (const r of refs) {
-    if (/^(https?:|mailto:|data:|#)/.test(r)) continue;
+    if (/^(https?:|mailto:|upi:|data:|#)/.test(r)) continue;
     if (r !== BASE_PATH && !r.startsWith(`${BASE_PATH}/`) && !r.startsWith(`${BASE_PATH}#`)) { fail(`${name}: not root-absolute under ${BASE_PATH}: ${r}`); continue; }
     if (/^\/maglev\/?(#|$)/.test(r) || r.startsWith(`${BASE_PATH}#`)) { if (!fs.existsSync(path.join(SITE, 'index.html'))) fail(`${name}: ${r}: no index.html`); continue; }
     if (/\/$/.test(r.split('#')[0])) fail(`${name}: trailing slash in ${r}`);
@@ -125,10 +126,45 @@ function checkBrand() {
   if (urls.length < 5) fail(`brand.json names only ${urls.length} URLs`);
 }
 
+/**
+ * The support page: the links and the ID come from constants/aboutCopy.ts, each QR code carries the SHA-256 of what it
+ * encodes (qr-upi.svg: the UPI link, qr-kofi.svg: the Ko-fi address) so a changed link without a new code fails here,
+ * the copy button and the pay link are there, and the visible words name no country.
+ */
+function checkSponsor() {
+  const name = 'sponsor/index.html';
+  const html = fs.readFileSync(path.join(SITE, name), 'utf8');
+  const about = fs.readFileSync(path.join(ROOT, 'constants/aboutCopy.ts'), 'utf8');
+  const get = (n) => (about.match(new RegExp(`export const ${n} = '([^']+)'`)) || [])[1];
+  const [sponsors, kofi, upiId] = ['SPONSORS_URL', 'KOFI_URL', 'UPI_ID'].map(get);
+  if (!sponsors || !kofi || !upiId) return fail('constants/aboutCopy.ts: SPONSORS_URL, KOFI_URL or UPI_ID missing');
+  const upiUrl = `upi://pay?pa=${upiId}&pn=Maglev&tn=Maglev%20tip&cu=INR`;
+  for (const [url, label] of [[sponsors, 'GitHub Sponsors'], [kofi, 'Ko-fi'], [upiUrl, 'UPI pay link']]) {
+    if (!html.includes(`href="${url.replace(/&/g, '&amp;')}"`)) fail(`${name}: no link for ${label}`);
+  }
+  if (!html.includes('id="upi-id"') || !html.includes('data-copy="upi-id"')) fail(`${name}: UPI ID or its copy button missing`);
+  for (const [file, data] of [['qr-upi.svg', upiUrl], ['qr-kofi.svg', kofi]]) {
+    const f = path.join(SITE, 'assets', file);
+    if (!fs.existsSync(f)) { fail(`${file} missing`); continue; }
+    const svg = fs.readFileSync(f, 'utf8');
+    const want = crypto.createHash('sha256').update(data).digest('hex');
+    if ((svg.match(/data-source-sha256="(\w+)"/) || [])[1] !== want) fail(`${file} does not encode what constants/aboutCopy.ts says now: regenerate it (site/build/README.md)`);
+    if (!/role="img"/.test(svg) || !/aria-label="[^"]+"/.test(svg)) fail(`${file}: role or aria-label missing`);
+    if (!html.includes(`assets/${file}`)) fail(`${name}: ${file} is not on the page`);
+  }
+  // No country anywhere in what a visitor reads or hears (attributes such as the pay link's currency code don't count).
+  const body = html.replace(/<script[\s\S]*?<\/script>/g, ' ');
+  const spoken = decode(body.replace(/<[^>]*\s(?:alt|aria-label|title)="([^"]*)"[^>]*>/g, ' $1 ').replace(/<(?!\/?\s)[^>]*>/g, ' '));
+  const country = spoken.match(/\b(India|Indian|INR|rupees?|Bharat)\b|₹/i);
+  if (country) fail(`${name}: names a country or currency: ${country[0]}`);
+}
+
 function staticChecks() {
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`)].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
+  if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
+  else checkSponsor();
   for (const name of pages) {
     const html = fs.readFileSync(path.join(SITE, name), 'utf8');
     const f = checkFaq(name, html);
@@ -152,7 +188,9 @@ function staticChecks() {
   const sm = fs.readFileSync(path.join(SITE, 'sitemap.xml'), 'utf8');
   if (pages.includes('compare/index.html') && !sm.includes('/maglev/compare</loc>')) fail('sitemap.xml lacks /maglev/compare');
   if (pages.includes('privacy/index.html') && !sm.includes('/maglev/privacy</loc>')) fail('sitemap.xml lacks /maglev/privacy');
+  if (pages.includes('sponsor/index.html') && !sm.includes('/maglev/sponsor</loc>')) fail('sitemap.xml lacks /maglev/sponsor');
   if (!sm.includes('/maglev/brand</loc>')) fail('sitemap.xml lacks /maglev/brand');
+  if (!fs.readFileSync(path.join(SITE, 'llms.txt'), 'utf8').includes('/maglev/sponsor')) fail('llms.txt lacks /maglev/sponsor');
   if (fs.existsSync(path.join(SITE, 'robots.txt'))) fail('site/robots.txt exists: robots.txt is only read at the domain root, so none is built here');
   checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
@@ -203,7 +241,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ['404', `${base}/no/such/page`]];
   for (const [name, url] of targets) {
     for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const ctx = await browser.newContext({ viewport: vp });
