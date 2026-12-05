@@ -18,6 +18,8 @@ export type TabData = {
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;
+  // The missing-site notice of a load that failed while the tab was in the background, shown when the tab comes forward.
+  missing?: string;
   lastUrl: string;
   blockedRedirects?: readonly BlockedRedirect[];
   notes: Set<string>;

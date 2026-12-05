@@ -95,6 +95,52 @@ async function main() {
   check('finish: done states', T.isFinishedState({ id: 'a', state: 'COMPLETED' }) && !T.isFinishedState({ id: 'a', state: 'ERROR' }));
   check('finish: the hold is not motion but stays short', motion.finishHold > 0 && motion.finishHold <= 1200);
 
+  // ---- small touches (constants/touches.ts)
+  const K = await import('../constants/touches.ts');
+  const fsx = require('fs');
+  const srcOf = (f) => fsx.readFileSync(require('path').join(__dirname, '..', f), 'utf8');
+  check('touches: finish flip is three 90 ms frames', K.FINISH_FLIP_FRAMES === 3 && K.FINISH_FLIP_FRAME_MS === 90);
+  check('touches: every one-shot stays within 600 ms', [K.MORPH_MS, K.REFRESH_QUICK_MS, K.COUNT_UP_MS, K.FILE_CASCADE_MS, K.FINISH_FLIP_FRAMES * K.FINISH_FLIP_FRAME_MS].every((ms) => ms <= 600), String(K.FILE_CASCADE_MS));
+  check('touches: the copied check lasts 1.2 s', K.COPIED_MS === 1200);
+  check('touches: stepped holds flat levels', K.stepped(0, 4) === 0 && K.stepped(0.26, 4) === 0.25 && K.stepped(0.99, 4) === 0.75 && K.stepped(1, 4) === 1 && K.stepped(NaN, 4) === 0 && K.stepped(2, 4) === 1);
+  check('touches: file rows stagger 20 ms apart', K.fileStaggerDelay(0) === 0 && K.fileStaggerDelay(3) === 60);
+  check('touches: the stagger stops after the first 20 rows', K.fileStaggerDelay(19) === 380 && K.fileStaggerDelay(20) === null && K.fileStaggerDelay(-1) === null && K.fileStaggerDelay(1.5) === null);
+  check('touches: count-up starts at zero, ends at the real total, never backwards', K.countUpShare(0) === 0 && K.countUpShare(K.COUNT_UP_STEPS) === 1 && Array.from({ length: 12 }, (_, i) => K.countUpShare(i + 1) >= K.countUpShare(i)).every(Boolean));
+  check('touches: count-up is fast at first', K.countUpShare(1) > 1 / K.COUNT_UP_STEPS * 2);
+  check('touches: count-up keeps decimals and units', K.countUpText('48.2 GB', 0) === '0.0 GB' && K.countUpText('213', 0.5) === '107' && K.countUpText('2 h 5 min', 0) === '0 h 0 min');
+  check('touches: count-up with commas', K.countUpText('1,204', 0.5) === '602');
+  check('touches: count-up at 1 leaves the text alone', K.countUpText('48.2 GB', 1) === '48.2 GB' && K.countUpText('—', 0) === '—');
+  const hap = srcOf('constants/haptics.ts');
+  check('finish tick: light tap, gated by app state, screen focus and a 3 s gap', /FINISH_TICK_GAP_MS = 3000/.test(hap) && /haptic\('tap'\)/.test(hap) && /AppState\.currentState/.test(hap) && !/FINISH_TICK_ENABLED/.test(hap));
+  check('finish tick: allowed only in front, on a visible screen, 3 s after the last', (() => {
+    const gap = 3000;
+    const ok = (st, vis, now, last) => st === 'active' && vis && (last === null || now - last >= gap);
+    return ok('active', true, 0, null) && !ok('background', true, 0, null) && !ok('inactive', true, 0, null) && !ok('active', false, 0, null) && !ok('active', true, 2999, 0) && ok('active', true, 3000, 0);
+  })() && /return lastTick === null \|\| now - lastTick >= FINISH_TICK_GAP_MS/.test(hap));
+  const flip = srcOf('components/transfers/FinishFlip.tsx');
+  check('finish flip: reads reduce motion and calls the tick only through finishTick', /useMotion/.test(flip) && /finishTick\(focused\)/.test(flip) && /useIsFocused/.test(flip) && !/haptic\(/.test(flip));
+  check('finish flip: a finished card with no action still shows the check (the flip is not inside the action branch)', /\(action \|\| finishing\) && !selectionMode/.test(srcOf('components/TransferCard.tsx')));
+  check('finish flip: TransferCard shows it for the finish transition, also with motion off', /<FinishFlip/.test(srcOf('components/TransferCard.tsx')) && !/isFinishTransition\(prev, next\) && !m\.disabled/.test(srcOf('components/TransferCard.tsx')));
+  const morph = srcOf('components/ui/MorphButton.tsx');
+  check('morph button: stepped squeeze, reads reduce motion', /MORPH_STEPS/.test(morph) && /useMotion/.test(morph));
+  check('morph button: Add a link and the download options use it', /<MorphButton/.test(srcOf('app/add-download.tsx')) && /<MorphButton/.test(srcOf('app/download-options.tsx')));
+  const train = srcOf('components/transfers/RefreshTrain.tsx');
+  check('refresh train: the brand mark, never held by a minimum', /MARK_BODY/.test(train) && /useReduceMotion/.test(train) && !/setTimeout/.test(train));
+  check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /reduce \|\| settled \?/.test(train));
+  const home = srcOf('app/(tabs)/index.tsx');
+  check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshControl[^>]*onRefresh=\{pullRefresh\}/.test(home) && /refreshTransfers\(\)\.finally\(\(\) => setRefreshing\(false\)\)/.test(home));
+  const row = srcOf('components/add/AddFileRow.tsx');
+  check('file rows: stagger only while arriving, reads reduce motion', /fileStaggerDelay\(arrivalIndex\)/.test(row) && /m\.disabled/.test(row) && /arrivalIndex=\{fresh \? index : undefined\}/.test(srcOf('app/add-torrent.tsx')));
+  const stats = srcOf('app/stats.tsx');
+  check('Stats: totals count up inside one provider, hero and tiles', /<CountUpProvider>/.test(stats) && /useCountUp\(sentence \? sentence\.lead : fmtSize/.test(stats) && /<Text style=\{s\.big\}>\{heroTotal\}<\/Text>\s*\{sentence\.rest\}/.test(stats) && /useCountUp/.test(srcOf('components/stats/StatCard.tsx')));
+  check('Stats: the count-up clock starts when the totals load, not when the screen opens', /useStartCountUp\(loaded != null \|\| failed\)/.test(stats) && /if \(!started\) return undefined;/.test(srcOf('components/stats/CountUp.tsx')));
+  const copiedSites = ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx', 'components/settings/DebridAccountSheet.tsx', 'components/transfers/ChangeLinkSheet.tsx'];
+  check('copy buttons turn into a check and announce, no toast', copiedSites.every((f) => /useCopied\(\)/.test(srcOf(f)) && /'check' : 'copy'/.test(srcOf(f))));
+  check('copy: the check shows only once the clipboard write succeeded', ['components/browser/HistorySuggestions.tsx', 'components/browser/StreamSheet.tsx'].every((f) => /\.then\(\(ok\) => ok && flashCopied/.test(srcOf(f))));
+  check('add link: the recognised-link line is no hook below the early returns', /const recognised = recognisedLink\(text\);/.test(srcOf('app/add-download.tsx')));
+  check('morph button: the resting height grows with the label', /rest\.value = Math\.max\(BUTTON_H/.test(srcOf('components/ui/MorphButton.tsx')));
+  check('copy: the announcement goes to screen readers', /announceForAccessibility/.test(srcOf('components/motion/useCopied.ts')));
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 }

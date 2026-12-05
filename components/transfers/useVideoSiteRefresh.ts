@@ -4,9 +4,9 @@ import { maglevEngine, type DownloadSnapshot, type EngineResult } from 'maglev-e
 import { useEngineActions, useEngineState, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
-import { buildVideoSiteInfo, engineHeaders, partsOption } from '../../utils/videoSites';
+import { buildVideoSiteInfo, engineHeaders, partsOption, postLink } from '../../utils/videoSites';
 import { isVideoSiteUrl } from '../../utils/videoSites';
-import { noteRefreshFailed, noteRefreshWorked, pickSameOption, shouldRefresh } from '../../utils/videoSiteRefresh';
+import { isPhotoName, noteRefreshFailed, noteRefreshWorked, pickSameOption, pickSamePhoto, shouldRefresh } from '../../utils/videoSiteRefresh';
 
 type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').DownloadOptions) => Promise<EngineResult>;
 
@@ -34,13 +34,23 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
-    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
+    // A photo is read from its post: the link's place (`img_index`) asks the read for the video at that place, which a mixed
+    // post with videos refuses for a photo. The place is still taken from `pageUrl` below.
+    const readUrl = isPhotoName(d.name) && !d.stream ? postLink(pageUrl) : pageUrl;
+    const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true);
     if (!res.ok) return false;
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
     if (!listed && (raw?._type === 'playlist' || Number(raw?.playlist_count) > 1)) return false;
+    const info = buildVideoSiteInfo(raw);
+    // A photo of a post is found again by its place in the post, never by its size.
+    if (isPhotoName(d.name) && !d.stream && info.photos.length > 0) {
+      const photo = pickSamePhoto(info, pageUrl);
+      if (!photo) return false;
+      return (await refreshDownloadUrl(d.id, photo.url, { pageUrl })).ok;
+    }
     // The size and the playlist mark pick the same sound file when the site offers several in one codec.
-    const option = pickSameOption(buildVideoSiteInfo(raw), d.name, d.size, Boolean(d.stream));
+    const option = pickSameOption(info, d.name, d.size, Boolean(d.stream));
     // The row must be the same kind as the download: a playlist row for a stream download, a file row for a file one,
     // since the engine reads the new link as the kind it already saved.
     if (!option || Boolean(option.stream) !== Boolean(d.stream)) return false;
