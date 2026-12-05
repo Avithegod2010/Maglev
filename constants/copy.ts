@@ -1299,7 +1299,6 @@ export const networkCopy = defineCopy('boost', {
     openSettings: 'Open settings',
     onMobileData: 'on mobile data',
     connectionsOnMobile: (n: number) => `${n} on mobile data`,
-    usedOfLimit: (used: string, limit: string) => `${used} of ${limit}`,
     oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
   },
 } as const);

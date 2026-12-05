@@ -83,7 +83,7 @@ export function BoostCard() {
               <Text style={styles.usedText}>
                 {month ? c.usedMonth : c.usedDay}:{' '}
                 <Text style={styles.usedNum}>
-                  {c.usedOfLimit(formatDecimalBytes(usedBytes), formatDecimalBytes(limitBytes))}
+                  {formatDecimalBytes(usedBytes)} of {formatDecimalBytes(limitBytes)}
                 </Text>
               </Text>
               <Button
@@ -98,7 +98,7 @@ export function BoostCard() {
               style={styles.meter}
               accessible
               accessibilityRole="progressbar"
-              accessibilityLabel={`${month ? c.usedMonth : c.usedDay}: ${c.usedOfLimit(formatDecimalBytes(usedBytes), formatDecimalBytes(limitBytes))}`}
+              accessibilityLabel={`${month ? c.usedMonth : c.usedDay}: ${formatDecimalBytes(usedBytes)} of ${formatDecimalBytes(limitBytes)}`}
             >
               <View style={[styles.meterFill, { width: `${pct}%` }]} />
             </View>
