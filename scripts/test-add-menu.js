@@ -13,14 +13,14 @@ try { sheet = read('components', 'add', 'AddMenuSheet.tsx'); } catch { /* red */
 const dl = read('app', 'add-download.tsx');
 
 check('AddMenuSheet exports AddMenuSheet and AddMenuSheetProps', /export function AddMenuSheet\b/.test(sheet) && /export interface AddMenuSheetProps/.test(sheet));
-for (const p of ['visible', 'onClose', 'clipboard\\?', 'onPaste', 'onType', 'onOpenFile', 'onSearch', 'onBrowse']) {
+for (const p of ['visible', 'onClose', 'clipboard\\?', 'onPaste', 'onType', 'onAddMultiple', 'onOpenFile', 'onSearch', 'onBrowse']) {
   check(`prop ${p.replace('\\', '')}`, new RegExp(`\\b${p}:`).test(sheet));
 }
-check('five rows in order', (() => {
-  const t = ['Paste link', 'Type a link', 'Open a .torrent file', 'Find on Search', 'Open the browser'].map((s) => sheet.indexOf(s));
+check('six rows in order', (() => {
+  const t = ['Paste link', 'Type a link', 'addMenu.multipleTitle', 'Open a .torrent file', 'Find on Search', 'Open the browser'].map((s) => sheet.indexOf(s));
   return t.every((i) => i >= 0) && t.every((v, i) => i === 0 || v > t[i - 1]);
 })());
-check('rows use ListRow', (sheet.match(/<ListRow/g) || []).length === 5 || /ROWS|rows\.map/.test(sheet));
+check('rows use ListRow', (sheet.match(/<ListRow/g) || []).length === 6 || /ROWS|rows\.map/.test(sheet));
 check('browser row uses the network icon', /icon[:=]\s*['"{]*\s*['"]network['"]/.test(sheet));
 check('search row uses the search icon', /['"]search['"]/.test(sheet));
 check('paste is disabled with "Copy a link first"', /Copy a link first/.test(read('constants', 'copy.ts')) && /addMenu\.copyFirst/.test(sheet) && /disabled=/.test(sheet));
