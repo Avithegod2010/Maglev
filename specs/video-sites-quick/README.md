@@ -94,9 +94,11 @@ Card (`QuickCard.tla`):
 | `NoBrowserLoop` | The stream-only error's way out (Maglev's browser, then the found stream) never leads back to the same error. |
 | `ErrorMapping` | Every answer maps to one card, an unknown code to "Couldn't read this video", and a read never closes the card by itself. |
 | `ErrorHasWayOut` | Every error card offers something besides Close. |
+| `UndoLeavesNothing` | Download right away: after Undo on the bar, no download from that job is in Transfers and none is ever added, whatever state the job had reached. |
+| `OneJobPerLink` | Download right away: at most one live job per page link, also when one link is shared twice from two apps at once. |
 | `PageReadEnds` (liveness) | A guess on a page that isn't a known video site never reads for ever: it answers, fails, or gives up at about 20 s. |
 | `SlowSiteStillShown` (liveness) | A slow site's answer reaches the card after 60 s, unless you leave. |
-| `DownloadTapEnds` (liveness) | A Download tap ends: added, or a notification says why not, even after Android closed Maglev. |
+| `DownloadTapEnds` (liveness) | A Download tap, or a share the bar confirmed, ends: added, a notification says why not, or you took it back (Undo, Cancel), even after Android closed Maglev. |
 | `OptionsReadEnds` (liveness) | Download options never waits for ever: its read answers, or the 3-minute limit ends it. |
 | `KilledReadsDie` (liveness) | Every read Maglev kills does die. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
@@ -122,6 +124,10 @@ The liveness rules are checked with `FairSpec`: Maglev's own steps (a process st
 |---|---|---|
 | `QuickCard.cfg` | The shipped card. | All rules hold in 3,835,504 states (two shares, three reads plus the job's). |
 | `QuickCardLive.cfg` | The shipped card, liveness. | Holds in 69,694 states (one share). |
+| `ShareDirect.cfg` | The shipped design with Download right away on: a share with no card writes its job under the lock that checks for a live job of the same link; Undo keeps an in-memory record of an add already done. One card read, so TLC stays quick (three reads already fill its time budget for the card alone). | All rules hold in 619,118 states (two shares). |
+| `ShareDirectLive.cfg` | The same, liveness. | Holds in 7,393 states (one share). |
+| `DedupeOutsideLock.cfg` | The share checks "is a job for this link live?" in one step and writes its job in another. | `OneJobPerLink` breaks in 4 steps: two shares of one link both check, then both write. |
+| `UndoOnlyDeletesFile.cfg` | Undo deletes the job file but keeps no record of an add already done. | `UndoLeavesNothing` breaks in 7 steps: the job adds just before you tap Undo, and the download stays. |
 | `DropWithoutKill.cfg` | Closing the card stops listening but leaves yt-dlp running (1.2's `resolve` has no process id). | `ReadsDieOrBelong` breaks in 2 steps: you share a link and close the card. |
 | `KillOnce.cfg` | `destroyProcessById` is called once. | `ReadsDieOrBelong` breaks in 3 steps: you close the card before the process started, the call misses, the process starts. |
 | `CardPerShare.cfg` | No `singleTop` and no `CurrentCard`: each share opens its own card. | `OneLiveReadPerCard` breaks in 2 steps: two shares, two reads. |
@@ -191,7 +197,12 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `YouChooseVideos` | The playlist card's Choose videos. |
 | `YouOpenBrowser`, `YouTapFoundStream` | The error's Open in Maglev's browser; `app/browser.tsx` `pickFile` and `utils/browser/mediaHit.ts` send `item.stream` to `StreamSheet`. |
 | `CardGoesStale`, `HandoffGoesStale` | No code: time passes. The card and Download options keep the time their answer came. |
-| `AndroidKillsMaglev` | Android does this. |
+| `YouShareDirect` | `QuickShareActivity` with Download right away on and a quality set: `VideoJobs.createDirect`, which checks for a live job of the same page link (`VideoWork.pageLinkMatches`) and writes the new one in one `VideoWork.lock` step, then starts the service. The bar (`KT/share/QuickShareBar.kt`) shows only after it returns. A card on screen is replaced, as with any share. |
+| `ShareWrites` | No code: the rejected design's second step. |
+| `YouUndo`, `YouCancel` | `VideoJobs.cancel` (Undo on the bar; Cancel on a live job's banner in Transfers, bridge `videoWorkCancel`): under the lock, the job file deleted, or the added download's id taken from the in-memory record; after the lock, `VideoSites.cancel` on the read and `EngineHost.removeDownload(id, deleteFiles = true)`. |
+| `BarCloses` | The bar's timer (4 s, or the accessibility timeout, never more than 30 s), a tap outside it, Back, or Open. |
+| `RecordExpires` | No code: 30 s pass after the add (`VideoJobs.RECENT_ADD_MS`). |
+| `AndroidKillsMaglev` | Android does this. The bar and the in-memory record die with it; Cancel in Transfers still works on the job on disk. |
 | `Done` | No code. Nothing more happens. |
 
 ## What the model leaves out
@@ -201,6 +212,7 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 - **yt-dlp's own redirects and embeds.** The host is checked against private addresses before a read. `probe_url` gives no final URL for a page or a 403, so the quiet read reads the shared link, and redirects yt-dlp follows aren't guarded. A known gap.
 - **What the engine does, as `dev` has it.** `addDownload` on a full disk answers Ok and the download waits paused with `storage_full` (so the queue and the job check before they add). A page link with a secret-looking query is saved without that query, so a lookup by page link compares the link the same way. No engine change is assumed.
 - **The read lock** (`YtDlpInstall.reading`) and the yt-dlp updater waiting on it. A kill that lands releases the lock, which `KilledReadsDie` covers.
-- **Several jobs at once.** The model follows one job at a time: a new Download waits in the model until the last job ended. Jobs share nothing but the engine, and the app never makes you wait.
+- **The read slot limit.** A job at `waiting` starts its read only while fewer reads than Active downloads run. It is an in-memory gate on when a read starts and changes nothing on disk.
+- **Several jobs at once.** The model follows one job at a time: a new Download waits in the model until the last job ended. Jobs share nothing but the engine, and the app never makes you wait. So a share with no card while a job is live stands for a second share of the same page link; shares of other links each get their own job.
 - **Subtitles.** They're fetched at add time and copied next to the video when it finishes; a failure never touches the video's states. Their staging (`SubtitleStaging`) is one lock for the folder's state; a fetch marker with no running fetch (the app was killed) counts as failed.
 - **The single-video card's own adds while it's open** (Add a link in the app). That screen adds directly and has no background step.

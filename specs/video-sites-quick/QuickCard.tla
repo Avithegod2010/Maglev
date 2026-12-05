@@ -22,7 +22,8 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  DESIGN,     \* "shipped" (QuickCard.cfg) or one of the rejected designs named in README.md
+  DESIGN,     \* "shipped" (QuickCard.cfg), "shareDirect" (the shipped design with Download right away on,
+              \* ShareDirect.cfg) or one of the rejected designs named in README.md
   MaxReads,   \* how many yt-dlp reads one run may start for the card and Download options
   MaxShares   \* how many links you share in one run
 
@@ -69,12 +70,21 @@ VARIABLES
   usedStale,  \* TRUE once a download started from a stale read result
   browser,    \* Maglev's browser, opened from the stream-only error: "no", "playing", "sheet" (StreamSheet)
   fromBrowser,\* TRUE when the card on screen came from a stream the browser found
-  silent      \* TRUE once a card closed by itself after a read, with nothing shown
+  silent,     \* TRUE once a card closed by itself after a read, with nothing shown
+  bar,        \* Download right away: the bar at the bottom of the screen, "none", "shown" ("Adding to
+              \* Maglev" with Undo and Open, the job is on disk) or "already" ("Already adding this video")
+  recent,     \* TRUE while this process remembers which download the job added (in memory, 30 s)
+  leftBehind, \* TRUE once an Undo left a download in Transfers, or let one be added after it
+  extraJob,   \* TRUE once a second live job was written for the same page link
+  pending     \* rejected design only: shares that checked "no job for this link" and haven't written yet
 
 vars == <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
           answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
           jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
-          usedStale, browser, fromBrowser, silent>>
+          usedStale, browser, fromBrowser, silent, bar, recent, leftBehind, extraJob, pending>>
+
+\* What only the shares with no card change. Every other step leaves them as they are.
+shareVars == <<bar, recent, leftBehind, extraJob, pending>>
 
 \* Reads 1..MaxReads are for the card, Try again and Download options. One more
 \* slot is the job's own read (a stale card, or after Android closed Maglev). A
@@ -120,7 +130,7 @@ TypeOK ==
   /\ quality \in {"default", "ask"}
   /\ picked \in BOOLEAN
   /\ armed \in BOOLEAN
-  /\ job \in {"none", "added", "notified", "lost"} \cup JobBusy
+  /\ job \in {"none", "added", "notified", "lost", "cancelled"} \cup JobBusy
   /\ jobRead \in 0..JobSlot
   /\ jobAnswer \in Answers
   /\ jobSpeed \in Speeds
@@ -138,6 +148,11 @@ TypeOK ==
   /\ browser \in {"no", "playing", "sheet"}
   /\ fromBrowser \in BOOLEAN
   /\ silent \in BOOLEAN
+  /\ bar \in {"none", "shown", "already"}
+  /\ recent \in BOOLEAN
+  /\ leftBehind \in BOOLEAN
+  /\ extraJob \in BOOLEAN
+  /\ pending \in 0..MaxShares
 
 Init ==
   /\ card = "none"
@@ -175,6 +190,11 @@ Init ==
   /\ browser = "no"
   /\ fromBrowser = FALSE
   /\ silent = FALSE
+  /\ bar = "none"
+  /\ recent = FALSE
+  /\ leftBehind = FALSE
+  /\ extraJob = FALSE
+  /\ pending = 0
 
 \* ---- Helpers: dropping reads and starting one --------------------------------
 
@@ -225,6 +245,8 @@ YouShare(w, a, s) ==
   /\ fromBrowser' = FALSE
   /\ UNCHANGED <<quality, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded, picker,
                  handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, silent>>
+  /\ bar' = "none"
+  /\ UNCHANGED <<recent, leftBehind, extraJob, pending>>
 
 \* You close the card: the X, Back, a tap outside it. Its read is killed.
 YouClose ==
@@ -238,6 +260,7 @@ YouClose ==
                  quality, picked, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* Try again, on "This site is taking too long" or "Couldn't read this video": the
 \* old read is killed and a new one starts, with a fresh clock.
@@ -258,6 +281,7 @@ YouTryAgain ==
   /\ UNCHANGED <<shares, via, answer, speed, quality, picked, armed, job, jobRead, jobAnswer,
                  jobSpeed, jobPicked, jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer,
                  optSpeed, extraRead, usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* With "Ask each time", you pick a quality chip. Chips show only once the read landed.
 YouPickQuality ==
@@ -267,6 +291,7 @@ YouPickQuality ==
                  via, answer, speed, late, quality, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
                  usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* Download is on at once with the default quality, and stays on while the read
 \* runs, also after 60 s. With "Ask each time" it waits for the read and a pick.
@@ -317,6 +342,7 @@ YouTapDownload ==
   /\ UNCHANGED <<cardRead, errCode, shownFrom, cardAge, proc, killing, nextRead, shares, via, answer, speed,
                  late, quality, picked, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed,
                  extraRead, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* Choose videos on the playlist card opens the picker (PlaylistQueue.tla takes it
 \* from there). The rejected "oneTapAnyPlaylist" design adds the whole list at once.
@@ -330,6 +356,7 @@ YouChooseVideos ==
                  speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds,
                  deaths, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* More options opens Download options in Maglev. It uses the card's read: the
 \* running read itself, or the answer with its age (a stale one is read again
@@ -359,6 +386,7 @@ YouTapMoreOptions ==
   /\ UNCHANGED <<cardRead, errCode, shownFrom, cardAge, shares, via, answer, speed, late, quality, picked,
                  armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded, picker,
                  usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* Download in Download options. The rejected "staleHandoff" design uses a read
 \* result however old it is.
@@ -372,6 +400,7 @@ YouDownloadFromOptions ==
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, optAnswer, optSpeed, extraRead, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* Try again on Download options' error: a new read of the same link.
 YouRetryOptions ==
@@ -386,6 +415,7 @@ YouRetryOptions ==
                  quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, handoff, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* You go back from Download options. A read it was waiting for is killed, and
 \* the result it held is dropped.
@@ -398,6 +428,7 @@ YouLeaveOptions ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed,
                  late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* "Open in Maglev's browser" on the stream-only error. You play the video there.
 YouOpenBrowser ==
@@ -408,6 +439,7 @@ YouOpenBrowser ==
                  speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds,
                  deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale,
                  fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* You tap the stream the browser found while the video played. It opens the
 \* stream sheet. The rejected "streamToPageRead" design (1.2's pickFile) sends
@@ -436,6 +468,7 @@ YouTapFoundStream ==
   /\ UNCHANGED <<shares, answer, speed, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed,
                  jobPicked, jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed,
                  extraRead, usedStale, silent>>
+  /\ UNCHANGED shareVars
 
 \* ---- The server, yt-dlp, timers --------------------------------------------
 
@@ -457,6 +490,7 @@ ServerAnswers ==
   /\ UNCHANGED <<errCode, shownFrom, cardAge, killing, shares, via, answer, speed, late, quality, picked,
                  armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded, picker,
                  handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* The yt-dlp process starts and the library puts it in its id map. Only now can
 \* destroyProcessById find it.
@@ -467,6 +501,7 @@ ProcessStarts(r) ==
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
                  usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* Maglev calls destroyProcessById. On a running process it works. On one that
 \* hasn't started yet it returns false: the shipped design tries again until the
@@ -484,6 +519,7 @@ KillerTries(r) ==
                  late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
                  fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* What a read answers, and whether it can answer now. The card's read answers by
 \* the site's speed: a quick site before 60 s, a slow one after. A site that hangs
@@ -551,6 +587,7 @@ ReadAnswers(r, a) ==
   /\ UNCHANGED <<cardRead, owner, nextRead, shares, via, answer, speed, late, quality, picked,
                  jobRead, jobAnswer, jobSpeed, jobPicked, deaths, optAnswer, optSpeed, extraRead, usedStale,
                  browser, fromBrowser>>
+  /\ UNCHANGED shareVars
 
 \* 60 s pass with no answer. The card says "This site is taking too long", and the
 \* read keeps going, so a late answer still lands. The rejected "dropLateAnswer"
@@ -570,6 +607,7 @@ SixtySecondsPass ==
                  picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* The 3-minute hard limit: a site that never answers. The read is killed and the
 \* card says "Couldn't read this video" with Try again.
@@ -586,6 +624,7 @@ HardLimit ==
                  picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* A link the server check called a page (or 403) is a guess: it isn't on the list of
 \* video sites, so the read gets about 20 s, not 60. The read is killed and the card says
@@ -607,6 +646,7 @@ PageGiveUp ==
                  picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* The same 3-minute limit on a read Download options waits for: the read is
 \* killed and the screen shows "Couldn't read this video" with Try again.
@@ -620,6 +660,7 @@ OptionsHardLimit ==
                  late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, handoff, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* 10 minutes pass for the answer on the card: it goes stale.
 CardGoesStale ==
@@ -629,6 +670,7 @@ CardGoesStale ==
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
                  usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* 10 minutes pass for the result Download options holds: it goes stale.
 HandoffGoesStale ==
@@ -638,6 +680,7 @@ HandoffGoesStale ==
                  answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
                  jobAdds, deaths, bulkAdded, picker, options, optAnswer, optSpeed, extraRead, usedStale,
                  browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* Download options sees a stale result and reads again before Download is enabled.
 OptionsReadsAgain ==
@@ -653,6 +696,7 @@ OptionsReadsAgain ==
   /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, killing, shares, via, answer, speed, late,
                  quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* ---- The background job ----------------------------------------------------
 
@@ -670,6 +714,7 @@ JobStartsRead ==
                  late, quality, picked, armed, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
                  picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
                  silent>>
+  /\ UNCHANGED shareVars
 
 \* The job's read hits the hard limit. It's killed, and a notification says the
 \* site took too long, with Try again.
@@ -684,6 +729,7 @@ JobHardLimit ==
                  late, quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths,
                  bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
                  fromBrowser, silent>>
+  /\ UNCHANGED shareVars
 
 \* The job adds the download and writes the result, under one lock. The engine
 \* takes it (a normal Transfers row; on a full disk it's added paused with
@@ -696,6 +742,8 @@ JobAdds(ok) ==
                  answer, speed, late, quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, deaths,
                  bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser,
                  fromBrowser, silent>>
+  /\ recent' = (ok \/ recent)
+  /\ UNCHANGED <<bar, leftBehind, extraJob, pending>>
 
 \* After a restart, a job left at "adding" looks in Transfers for its page link
 \* first: there, it's added; otherwise it adds now. The rejected "jobResumeBlind"
@@ -707,6 +755,129 @@ JobLooksUp ==
                  answer, speed, late, quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds,
                  deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale,
                  browser, fromBrowser, silent>>
+  /\ UNCHANGED shareVars
+
+\* ---- Download right away: a share with no card -----------------------------
+
+\* With "Download right away" on, a share of one video on a known site, with a
+\* quality set (not Ask each time), writes the job at once and shows the bar; no
+\* card opens. The model follows one job at a time, so a share while a job is
+\* live stands for a second share of the same page link (jobs of other links
+\* share nothing but the engine). The check "is a job for this link live?" and
+\* the write are one step under the job lock; the rejected "dedupeOutsideLock"
+\* design checks first and writes later, so two shares of one link from two
+\* apps can both see "no job". A card on screen is replaced, and its read killed.
+\* Download right away is checked in its own designs with fewer reads: the card
+\* alone already fills TLC's time budget at three.
+DirectOn == DESIGN \in {"shareDirect", "dedupeOutsideLock", "undoOnlyDeletesFile"}
+
+DirectJob(a, s) ==
+  /\ job' = "waiting"
+  /\ jobRead' = 0
+  /\ jobAnswer' = a
+  /\ jobSpeed' = s
+  /\ jobPicked' = TRUE
+  /\ jobAdds' = 0
+  /\ bar' = "shown"
+  /\ recent' = FALSE
+
+NoNewJob == UNCHANGED <<job, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, recent>>
+
+YouShareDirect(a, s) ==
+  /\ DirectOn
+  /\ shares < MaxShares
+  /\ quality = "default"
+  /\ LET old == IF card \in OpenCards THEN One(cardRead) ELSE {}
+     IN /\ owner' = OwnerAfter(old, 0, "none")
+        /\ killing' = KillingAfter(old)
+  /\ card' = IF card \in OpenCards THEN "closed" ELSE card
+  /\ cardAge' = "none"
+  /\ armed' = FALSE
+  /\ shares' = shares + 1
+  /\ IF job \in JobBusy
+       THEN /\ bar' = "already"
+            /\ NoNewJob
+            /\ UNCHANGED pending
+       ELSE IF DESIGN = "dedupeOutsideLock"
+              THEN /\ pending' = pending + 1
+                   /\ NoNewJob
+                   /\ UNCHANGED bar
+              ELSE /\ DirectJob(a, s)
+                   /\ UNCHANGED pending
+  /\ UNCHANGED <<cardRead, errCode, shownFrom, proc, nextRead, via, answer, speed, late, quality, picked,
+                 deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale,
+                 browser, fromBrowser, silent, leftBehind, extraJob>>
+
+\* Rejected design only: a share that checked earlier writes its job now, whether
+\* or not another share wrote one for the same link in between.
+ShareWrites ==
+  /\ pending > 0
+  /\ pending' = pending - 1
+  /\ IF job \in JobBusy
+       THEN /\ extraJob' = TRUE
+            /\ bar' = "shown"
+            /\ NoNewJob
+       ELSE /\ \E a \in Answers, s \in Speeds : DirectJob(a, s)
+            /\ UNCHANGED extraJob
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
+                 answer, speed, late, quality, picked, armed, deaths, bulkAdded, picker, handoff, options,
+                 optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser, silent, leftBehind>>
+
+\* Undo on the bar takes the share back at any state. Under the job lock the job
+\* file is deleted (and, for a job that already added, the added download's id is
+\* taken from the in-memory record); then the read is killed and the download
+\* removed. The add holds the same lock, so Undo lands wholly before it or wholly
+\* after it. The rejected "undoOnlyDeletesFile" design keeps no record of the
+\* add, so Undo after it leaves the download in Transfers.
+YouUndo ==
+  /\ bar = "shown"
+  /\ job \in {"waiting", "reading", "adding", "notified", "added"}
+  /\ job' = "cancelled"
+  /\ bar' = "none"
+  /\ recent' = FALSE
+  /\ IF job = "reading"
+       THEN /\ owner' = OwnerAfter({jobRead}, 0, "none")
+            /\ killing' = KillingAfter({jobRead})
+       ELSE UNCHANGED <<owner, killing>>
+  /\ leftBehind' = (leftBehind \/ (job = "added" /\ ~(recent /\ DESIGN # "undoOnlyDeletesFile")))
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed, late,
+                 quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
+                 picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
+                 silent, extraJob, pending>>
+
+\* Cancel on a live job's banner in Transfers: the same function as Undo, on a
+\* job still on disk (also after Android closed Maglev, when the bar is gone).
+YouCancel ==
+  /\ job \in JobBusy
+  /\ job' = "cancelled"
+  /\ IF job = "reading"
+       THEN /\ owner' = OwnerAfter({jobRead}, 0, "none")
+            /\ killing' = KillingAfter({jobRead})
+       ELSE UNCHANGED <<owner, killing>>
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, nextRead, shares, via, answer, speed, late,
+                 quality, picked, armed, jobRead, jobAnswer, jobSpeed, jobPicked, jobAdds, deaths, bulkAdded,
+                 picker, handoff, options, optAnswer, optSpeed, extraRead, usedStale, browser, fromBrowser,
+                 silent, bar, recent, leftBehind, extraJob, pending>>
+
+\* The bar goes: its few seconds pass, you tap outside it, Back, or Open.
+BarCloses ==
+  /\ bar # "none"
+  /\ bar' = "none"
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
+                 answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
+                 jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
+                 usedStale, browser, fromBrowser, silent, recent, leftBehind, extraJob, pending>>
+
+\* The record of the add is forgotten 30 s after the add. The bar never stays
+\* longer than that, so the record outlives every bar that can still Undo it.
+RecordExpires ==
+  /\ recent
+  /\ bar # "shown"
+  /\ recent' = FALSE
+  /\ UNCHANGED <<card, cardRead, errCode, shownFrom, cardAge, proc, killing, owner, nextRead, shares, via,
+                 answer, speed, late, quality, picked, armed, job, jobRead, jobAnswer, jobSpeed, jobPicked,
+                 jobAdds, deaths, bulkAdded, picker, handoff, options, optAnswer, optSpeed, extraRead,
+                 usedStale, browser, fromBrowser, silent, bar, leftBehind, extraJob, pending>>
 
 \* ---- Android ----------------------------------------------------------------
 
@@ -737,12 +908,17 @@ AndroidKillsMaglev ==
   /\ UNCHANGED <<cardRead, errCode, shownFrom, nextRead, shares, via, answer, speed, late, quality,
                  picked, jobAnswer, jobSpeed, jobPicked, bulkAdded, picker, optAnswer, optSpeed, extraRead,
                  usedStale, fromBrowser, silent>>
+  /\ bar' = "none"
+  /\ recent' = FALSE
+  /\ pending' = 0
+  /\ UNCHANGED <<leftBehind, extraJob>>
 
 \* Nothing more happens: no process is alive and nothing waits.
 Done ==
   /\ \A r \in Reads : proc[r] \notin Live
   /\ job \notin JobBusy
   /\ options # "reading"
+  /\ pending = 0
   /\ UNCHANGED vars
 
 Next ==
@@ -756,6 +932,8 @@ Next ==
   \/ SixtySecondsPass \/ HardLimit \/ PageGiveUp \/ OptionsHardLimit
   \/ CardGoesStale \/ HandoffGoesStale \/ OptionsReadsAgain
   \/ JobStartsRead \/ JobHardLimit \/ \E ok \in BOOLEAN : JobAdds(ok) \/ JobLooksUp
+  \/ \E a \in Answers, s \in Speeds : YouShareDirect(a, s)
+  \/ ShareWrites \/ YouUndo \/ YouCancel \/ BarCloses \/ RecordExpires
   \/ AndroidKillsMaglev
   \/ Done
 
@@ -823,13 +1001,20 @@ PlaylistAlwaysPicked == ~bulkAdded
 \* With "Ask each time", nothing is downloaded before you pick a quality.
 NoDownloadWithoutQuality == job # "none" => jobPicked
 
-\* A Download tap always ends on an added download or a notification with the
-\* reason and an action: it is never dropped.
+\* A Download tap, or a share the bar confirmed, always ends on an added
+\* download, a notification with the reason and an action, or your Undo or
+\* Cancel: it is never dropped.
 BackgroundEndsVisible == job # "lost"
 
 \* Android closing Maglev between the job's add and its "added" on disk never
 \* adds the video twice.
 JobAddedOnce == jobAdds <= 1
+
+\* After Undo, no download from that job is in Transfers and none is ever added.
+UndoLeavesNothing == ~leftBehind
+
+\* At most one live job per page link, also with two shares of it from two apps.
+OneJobPerLink == ~extraJob
 
 \* Download options never reads a link again while a fresh read of it exists.
 OneReadPerCard == ~extraRead
@@ -863,8 +1048,9 @@ SlowSiteStillShown ==
 PageReadEnds ==
   (card = "reading" /\ via \in {"page", "forbidden"}) ~> (card # "reading")
 
-\* A Download tap ends: the video is added, or a notification says why not.
-DownloadTapEnds == (job \in JobBusy) ~> (job \in {"added", "notified"})
+\* A Download tap or a confirmed share ends: the video is added, a notification
+\* says why not, or you took it back.
+DownloadTapEnds == (job \in JobBusy) ~> (job \in {"added", "notified", "cancelled"})
 
 \* Download options never waits for ever: its read answers or hits the limit.
 OptionsReadEnds == (options = "reading") ~> (options # "reading")
