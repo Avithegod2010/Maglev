@@ -99,7 +99,7 @@ What we take and what we change:
 
 | From #633 | Kept | Changed |
 |---|---|---|
-| `mse/dh768.rs` (166 lines) | yes | the two modexps run on the blocking spawner on incoming, see [Incoming](#incoming-connections) |
+| `mse/dh768.rs` (166 lines) | yes | on incoming, the two modexps run in a `tokio::task::spawn_blocking` job that the check awaits, see [Incoming](#incoming-connections) |
 | `mse/stream.rs` (270) | the RC4 reader | **the writer's retry path**: #633's `poll_write`, when ciphertext is pending, flushes it and returns `Ok(data.len())` for whatever buffer the caller passed this time. If the caller dropped a pending write and wrote different bytes, those bytes are reported written and never sent. Ours never reports bytes it did not encrypt from that call's buffer (see test 5) |
 | `mse/mod.rs` (484) | `outgoing`, `incoming`, key derivation, sniff | byte-at-a-time `read_exact` in the pad and VC scans becomes a buffered scan (one read fills up to 628 bytes); `MseMode` becomes our `Policy` |
 | `mse/tests.rs` (413) | all | plus the wire vectors, transcript and tests listed under [Tests](#tests); those are new work, #633 has DH vectors only |
@@ -202,7 +202,7 @@ The returned streams: the RC4 reader implements `AsyncRead` and becomes a `BoxAs
 3. **New, E10:** `mse::accept_incoming(ctx, reader, writer, rwtimeout, info_hashes)` replaces `read_buf.read_handshake(..)` at `:991`, inside the same `rwtimeout`. It reads the first 20 bytes into a local array (not into `ReadBuf`: `read_handshake` resets the buffer at `read_buf.rs:61-62`, so anything put there first would be lost).
    - **Plain** (`\x13BitTorrent protocol`): under "Always" return `Error::EncryptionRefused`. Otherwise `read_exact` the other 48 bytes from the same reader, parse with `Handshake::deserialize`, and return the **unwrapped** reader with a fresh `ReadBuf::new()`. Plain incoming peers keep the vectored read path.
    - **Not plain, policy "Off"**: return `Error::DeserializeHandshake`, exactly what today's read gives, so the diag still counts it as `garbage`.
-   - **Not plain, otherwise**: the 20 bytes are the start of Ya. First the limiter (below); if it says no, return `Error::EncryptionBusy` and close. Then read the rest of Ya, compute Yb and S on the blocking spawner, send Yb + PadB, scan for `HASH('req1', S)` within 512 + 20 bytes, read the req2/req3 xor, xor it with `HASH('req3', S)`, and find the torrent whose `HASH('req2', info_hash)` matches. The hash list comes lazily from `self.db.read().torrents` (the same map `:1000-1006` searches), only when this step is reached. Then decrypt VC, `crypto_provide` (must contain `0x02`), PadC and IA. IA is the peer's plain handshake; it is parsed directly and the reader handed back is the RC4 reader with an empty `ReadBuf`.
+   - **Not plain, otherwise**: the 20 bytes are the start of Ya. First the limiter (below); if it says no, return `Error::EncryptionBusy` and close. Then read the rest of Ya, compute Yb and S in a spawned blocking job (below), send Yb + PadB, scan for `HASH('req1', S)` within 512 + 20 bytes, read the req2/req3 xor, xor it with `HASH('req3', S)`, and find the torrent whose `HASH('req2', info_hash)` matches. The hash list comes lazily from `self.db.read().torrents` (the same map `:1000-1006` searches), only when this step is reached. Then decrypt VC, `crypto_provide` (must contain `0x02`), PadC and IA. IA is the peer's plain handshake; it is parsed directly and the reader handed back is the RC4 reader with an empty `ReadBuf`.
 4. The handshake's info hash must equal the one matched in step 3; otherwise refuse. A peer could otherwise unlock with one torrent's hash and ask for another.
 5. `maglev_incoming.handshake_result(..)` (`:992-993`) stays where it is and sees the result of step 3; its mapping grows, see [Diagnostics](#diagnostics).
 6. The rest (`:995-1026`: our own peer id, finding the torrent, `live_wait_initializing`) is unchanged.
@@ -210,7 +210,7 @@ The returned streams: the RC4 reader implements `AsyncRead` and becomes a `BoxAs
 **Incoming key exchanges are rationed.** Anyone can send 96 random bytes and make the phone do two 768-bit modexps before any torrent is known. `max_pending_incoming_handshake_checks` (256, `listen.rs:31`) limits how many checks are open at once, not how fast they come; a sender that closes at once frees its slot at once. And `task_listener` (`session.rs:1028-1070`) polls every check inline in one task, so a modexp run inline would stall `accept()` for everyone. So:
 
 - `MseContext` holds a semaphore of **8** concurrent incoming key exchanges and a token bucket of **20 per second** (burst 20). With neither available, the connection is closed before any DH work and counted as `shed`.
-- The modexps run on the session's `BlockingSpawner` (already passed to every `PeerConnection`, `peer_connection.rs:96`), not inline.
+- The modexps run in a separate `tokio::task::spawn_blocking` job that the check awaits, not inline. Not on the session's `BlockingSpawner`: that calls `block_in_place` or runs the closure directly (`spawn_utils.rs:33-35`), so it would still pause the one listener task. The limiter permit moves into the blocking job and is released there after both powers, so a check that times out while the job is queued or running does not free the slot early.
 - Scans read into a buffer, never one byte per await.
 
 uTP: the same code runs over a uTP stream. MSE sits above the transport in libtorrent and Transmission alike, and the uTP read half implements the read traits the wrapper needs (`vectored_traits.rs:62-70`).
@@ -262,7 +262,7 @@ All in `src/maglev_diag.rs` (Maglev's hunk 29) and `native/maglev-core/src/peer_
 - `Outcome::EncryptionRefused`. `FamilyAtomic.outcomes` grows from `[AtomicU64; 9]` (`:105`) to 10; `outcome_index`, the `FamilyDiag` snapshot field, and the failure sum in `peer_diag.rs` (`failed`, near `:60`) gain it. `classify` (`:73-96`) maps `Error::EncryptionRefused` to it before the catch-all.
 - `connected` is counted by the callback right after each socket opens (see [Outgoing](#outgoing-connections)), so a socket that opens and is then refused under "Always" is counted as connected, then `EncryptionRefused`. The hint arithmetic (`sockets` vs `ended`) stays consistent. Boost's `Mobile` arm in the same match is kept.
 - Per-torrent counters `encrypted` and `plain_fallbacks`, bumped by `PeerHandler::maglev_on_encrypted` (E11), which is per torrent. The session-level `MseContext` only keeps session counters (`shed`).
-- `IncomingDiag` (`:226-262`) gains `encrypted`, `plain_refused` and `shed`. `handshake_result` keeps its signature (`&Result<(), &Error>`): `accept_incoming` returns `crate::Error`, and the match grows arms for `EncryptionRefused` → `plain_refused` and `EncryptionBusy` → `shed`; an `Ok` from an encrypted handshake also bumps `encrypted`.
+- `IncomingDiag` (`:226-262`) gains `encrypted`, `plain_refused` and `shed`. `handshake_result` keeps its signature (`&Result<(), &Error>`): `accept_incoming` returns `crate::Error`, and the match grows arms for `EncryptionRefused` → `plain_refused` and `EncryptionBusy` → `shed`. Plain and encrypted successes both arrive there as `Ok(())`, so `encrypted` is not bumped by `handshake_result`: the caller in `check_incoming_connection` reads the encrypted flag that `accept_incoming` returns and, on success, calls a separate `maglev_incoming.encrypted()`.
 - `peer_diag::hint`: `handshake_fails` keeps "peers may want encryption" only under "Off". A new hint `encryption_refused` when most failures are `EncryptionRefused` (only possible under "Always").
 
 ## The torrent page
@@ -353,7 +353,7 @@ Rust units run `cargo test` in `native/maglev-core`; the app unit runs `npm test
 1. **The half-open slot held through the handshake**, so "When possible" against a silent swarm starves new connects. The callback frees it when the socket opens (test 10).
 2. **Keystream or data loss in the writer** on a partial or dropped write (test 5, both halves).
 3. **Boost's mobile connector without the context**, so "Always" sends plain handshakes over mobile data (M2 rule, Boost test).
-4. **CPU flood on incoming** (limiter, blocking spawner, test 11).
+4. **CPU flood on incoming** (limiter, spawned blocking job, test 11).
 5. **Unlock with one torrent, handshake for another** (incoming step 4).
 6. **Plain incoming bytes lost** by prefilling `ReadBuf` (local array plus `read_exact`, test 7).
 7. **"Always" redialling plain-only peers on every backoff step** (`Refused` memory, test 8).
@@ -381,7 +381,7 @@ About 5 days of worker time. If Boost lands first, unit 2 also changes `StreamCo
 
 Android 16, a PR build (`com.maglev.pr`), Wi-Fi, no VPN unless stated. A well-seeded public torrent: a current Debian netinst or Ubuntu desktop image.
 
-1. **Off vs Always.** "Off", restart, add the torrent, wait 3 minutes, note peers, speed and the connect diag line. Remove it with its data. "Always", restart, add again, wait 3 minutes. Expect: the download runs; the diag `encrypted` counter equals the connected peers; the peer count is lower than "Off" but not zero; the diag shows `EncryptionRefused` for the missing ones, and no address is dialled again before its backoff. Record both counts in the PR.
+1. **Off vs Always.** "Off", restart, add the torrent, wait 3 minutes, note peers, speed and the connect diag line. Remove it with its data. "Always", restart, add again, wait 3 minutes. Expect: the download runs; the torrent's diag `encrypted` total equals its accepted-handshake total (`handshakes`, both families; both are totals since the torrent went live, so peers leaving does not break the comparison) and `plain_fallbacks` stays 0; the peer count is lower than "Off" but not zero; the diag shows `EncryptionRefused` for the missing ones, and no address is dialled again before its backoff. Record both counts in the PR.
 2. **When possible.** Same torrent. Expect the encrypted count above zero and `plain_fallbacks` above zero within 3 minutes, and the half-open count in the diag never above the limit. (The total peer count depends on the swarm, so it is recorded, not asserted.)
 3. **Cost.** Unit 1's debug line: median key exchange under 10 ms. "Always" vs "Off" download speed within 10% on the same Wi-Fi (two runs each, alternating).
 4. **Incoming.** With the port reachable (UPnP on a home router), seed a finished torrent for 10 minutes under "Always": the incoming diag shows `encrypted` above zero and no plain peer accepted.
