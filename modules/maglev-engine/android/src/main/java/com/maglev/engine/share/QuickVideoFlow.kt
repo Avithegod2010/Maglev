@@ -124,7 +124,7 @@ class QuickVideoFlow(
     private val hardTimer = Runnable { hardLimit() }
     private val pageTimer = Runnable { pageGiveUp() }
 
-    private val isPlaylistLink get() = VideoHosts.isYouTubePlaylist(url)
+    private val isPlaylistLink get() = VideoHosts.isPlaylist(url)
 
     // region the model's actions
 

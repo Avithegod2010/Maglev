@@ -256,6 +256,12 @@ async function main() {
   check('video card: Download anyway passes anyway to the job, which saves it and skips its space check',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
+  check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
+    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(url\)\) \{ playlist\(c, id\)/.test(jobs));
+  const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
+  check('video card: Snapchat errors have their own title and body and end on Close',
+    /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
+      && /"SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY"[^\n]*-> ErrorStep\.CLOSE to null/.test(qtext));
   check('a job joins the live read its holder already has instead of starting a second one',
     /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
   check('a cookies file domain with a leading dot or #HttpOnly_ is a site',

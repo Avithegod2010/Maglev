@@ -358,6 +358,8 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
+        @Volatile var target: String? = null
     }
 
     private val readSeq = java.util.concurrent.atomic.AtomicLong()
@@ -409,6 +411,12 @@ object VideoSites {
     const val PLAYLIST_EMPTY = "PLAYLIST_EMPTY"
     const val READ_TIMEOUT = "READ_TIMEOUT"
     const val LAN_ADDRESS = "LAN_ADDRESS"
+    /** Snapchat's reader failed: Snapchat changes its pages often and the reader catches up on its own. */
+    const val SNAPCHAT_DOWN = "SITE_SNAPCHAT_DOWN"
+    /** A Snapchat story, profile or Discover page: no reader saves these. */
+    const val SNAPCHAT_STORY = "SITE_SNAPCHAT_STORY"
+    private const val SNAPCHAT_DOWN_MESSAGE = "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
+    private const val SNAPCHAT_STORY_MESSAGE = "Snapchat stories and profiles can't be saved."
 
     /** A fresh holder id for a caller that doesn't bring one (`maglev-hold-<n>`). */
     fun newHolder(): String = "maglev-hold-${readSeq.incrementAndGet()}"
@@ -539,13 +547,14 @@ object VideoSites {
     private fun run(context: Context, read: Read) {
         try {
             ensureInit(context) // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
+            if (VideoHosts.isSnapchat(read.url)) read.target = snapchatTarget(read)
             read.answer = withPolicy(
                 context, read,
                 plain = { videoOnce(context, read, null) },
                 account = { site, need -> viaAccount(context, read, site, need) { acct -> videoOnce(context, read, acct) } },
             )
         } catch (e: VideoSitesException) {
-            read.error = e
+            read.error = if (VideoHosts.isSnapchat(read.url)) snapchatError(e) else e
         } catch (t: Throwable) {
             read.error = VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
@@ -555,6 +564,62 @@ object VideoSites {
             }
             read.done.countDown()
         }
+    }
+
+    /**
+     * The page yt-dlp reads for a Snapchat link: a short link (`/t/…`) is followed to where it leads first, and a
+     * Spotlight page in the `/@user/spotlight/<id>` form becomes the `/spotlight/<id>` form yt-dlp's reader knows. A
+     * story, a profile or anything else Snapchat ends on [SNAPCHAT_STORY] at once, without a read that can only fail.
+     */
+    private fun snapchatTarget(read: Read): String {
+        val landed = if (VideoHosts.isSnapchatShort(read.url)) followRedirects(read.url) ?: return read.url else read.url
+        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        VideoHosts.snapchatSpotlight(landed)?.let { return it }
+        // A short link that led off Snapchat, or nowhere Maglev could follow: yt-dlp follows it itself.
+        if (!VideoHosts.isSnapchat(landed) || VideoHosts.isSnapchatShort(landed)) return landed
+        throw VideoSitesException(SNAPCHAT_STORY, SNAPCHAT_STORY_MESSAGE)
+    }
+
+    /**
+     * A failed Snapchat read in plain words. yt-dlp's Snapchat reader breaks each time Snapchat changes its pages, which
+     * shows as a failed read, an unknown page or no video. Saying "try again" or "open the browser" would send people
+     * round in circles, so those say Snapchat isn't working and that a fixed reader arrives by itself. Every other code keeps
+     * its own meaning (removed, offline, timed out, stopped).
+     */
+    internal fun snapchatError(e: VideoSitesException): VideoSitesException = when (e.code) {
+        FAILED, NOT_SUPPORTED, NO_VIDEO, OUTDATED -> VideoSitesException(SNAPCHAT_DOWN, SNAPCHAT_DOWN_MESSAGE)
+        else -> e
+    }
+
+    private const val REDIRECT_HOPS = 5
+    private const val REDIRECT_TIMEOUT_MS = 8000
+
+    /**
+     * Where [url] leads after its redirects, at most [REDIRECT_HOPS] of them, https only and never to an address on the
+     * phone's own network (each hop is checked before it is opened). Null when it can't be followed; the caller then
+     * hands the original link to yt-dlp, which follows redirects itself.
+     */
+    private fun followRedirects(url: String): String? {
+        var at = url
+        repeat(REDIRECT_HOPS) {
+            val host = android.net.Uri.parse(at).host ?: return null
+            if (!at.startsWith("https://", ignoreCase = true) || com.maglev.engine.browser.LocalHost.isLanHost(host)) return null
+            val conn = try { java.net.URL(at).openConnection() as java.net.HttpURLConnection } catch (t: Throwable) { return null }
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = REDIRECT_TIMEOUT_MS
+                conn.readTimeout = REDIRECT_TIMEOUT_MS
+                val code = conn.responseCode
+                if (code !in 300..399) return at
+                val next = conn.getHeaderField("Location")?.trim()?.ifEmpty { null } ?: return at
+                at = java.net.URL(java.net.URL(at), next).toString()
+            } catch (t: Throwable) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return at
     }
 
     /**
@@ -703,7 +768,7 @@ object VideoSites {
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-        val request = YoutubeDLRequest(read.url)
+        val request = YoutubeDLRequest(read.target ?: read.url)
         build(request)
         if (acct == null) request.addOption("--no-warnings") else request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
@@ -1371,6 +1436,15 @@ object VideoSites {
     }
 
     /**
+     * An entry link without the data yt-dlp tucks into its fragment for itself (`#__youtubedl_smuggle=…`, which JioSaavn's
+     * lists add). The song page reads the same without it, and the link is shown, saved as the page and read again later.
+     */
+    internal fun plainEntryUrl(url: String): String {
+        val at = url.indexOf("#__youtubedl_smuggle=")
+        return if (at >= 0) url.substring(0, at) else url
+    }
+
+    /**
      * Keeps playlist metadata and up to [PLAYLIST_PAGE] entries (`id`, `title`, `url`, `duration`, `availability`,
      * `thumbnail`, `live_status`). Private, removed and other unavailable entries are left out before the page is counted, so a page
      * holds up to 100 videos that can be downloaded. `next` is the 1-based position the next page starts at, and
@@ -1395,9 +1469,9 @@ object VideoSites {
             val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
             val availability = if (e.isNull("availability")) "" else e.optString("availability", "")
             if (availability in UNAVAILABLE_ENTRY || title in UNAVAILABLE_TITLES) continue
-            // Playlists are YouTube-only in 1.3, so an entry with only an id gets a YouTube watch link.
+            // A YouTube flat list can give an entry only its id, so an id alone gets a YouTube watch link.
             val link = when {
-                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> rawUrl
+                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> plainEntryUrl(rawUrl)
                 id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
                 else -> ""
             }

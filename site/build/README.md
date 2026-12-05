@@ -17,6 +17,7 @@ Node 22, no dependencies. `--shots` finds `playwright-core` the way `store/rende
 | Words: FAQ, feature text and specs, How it works | `content.json` (links as `[text](url)`) |
 | Phone screens beside each feature | `store/images/canon/screens/*.png` (1080x2400), encoded once to `assets/screens/<id>-540` and `-1080` as `.webp` and `.avif` (Pillow). Re-encode them if the canon screens change. |
 | Comparison teaser on the home page, and `compare/index.html` | `compare.json` (apps, rows, sources, page prose and FAQ). A missing value, or "Not listed", shows as No, except in the `min-android` row. |
+| Support page `sponsor/index.html` | Words in `content.json` (`sponsor`). The three links and the ID are read from `constants/aboutCopy.ts` by the build. `verify.mjs` checks the links, the QR codes and that the page names no country. |
 | Version, "updated" date | `app.json` `expo.version`; the build date, or `SITE_DATE=YYYY-MM-DD` |
 | Brand page `brand/index.html` and `brand.json` (logo files, sizes, alt text, colours) | `BRAND_FILES` and `BRAND_COLOURS` in `build-site.mjs`. The files are the ones in `assets/`. |
 | Base URL for canonical, Open Graph, sitemap, JSON-LD and the 404 page | `SITE_URL` in `build-site.mjs` |
@@ -26,7 +27,7 @@ Node 22, no dependencies. `--shots` finds `playwright-core` the way `store/rende
 
 There is no `robots.txt` here: crawlers read it only at the domain root (`harshdayal.dev/robots.txt`), which is managed outside this repo.
 
-Hand-written files: `assets/site.css`, `assets/site.js`, `assets/download.js`, `assets/qr-maglev.svg`, the fonts in `assets/fonts/` (Inter 400 and 700, and Silkscreen, subset to woff2 with `pyftsubset`), the icons, and `assets/og.png`. `og.png` is a 1200x630 render of the layout in `store/frames/feature.html`. 
+Hand-written files: `assets/site.css`, `assets/site.js`, `assets/download.js`, `assets/qr-maglev.svg`, `assets/qr-upi.svg`, `assets/qr-kofi.svg`, the fonts in `assets/fonts/` (Inter 400 and 700, and Silkscreen, subset to woff2 with `pyftsubset`), the icons, and `assets/og.png`. `og.png` is a 1200x630 render of the layout in `store/frames/feature.html`. 
 
 ## Smart Download
 
@@ -52,6 +53,8 @@ for y, row in enumerate(m):
 open('site/assets/qr-maglev.svg', 'w').write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" width="{n*6}" height="{n*6}" shape-rendering="crispEdges" role="img" aria-label="QR code for harshdayal.dev/maglev"><rect width="{n}" height="{n}" fill="#F3F4F6"/><path fill="#05070A" d="{"".join(d)}"/></svg>\n')
 PY
 ```
+
+`assets/qr-upi.svg` encodes `UPI_URL` and `assets/qr-kofi.svg` encodes `KOFI_URL` from `constants/aboutCopy.ts`, made with the recipe above (same colours, 4-module quiet zone) with the data swapped and one extra attribute, `data-source-sha256`, the SHA-256 of the encoded text. `verify.mjs` recomputes it, so changing a link without regenerating its code fails the check.
 
 ## Rules
 

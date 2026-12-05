@@ -445,7 +445,10 @@ object PlaylistQueue {
         if (json == null) return
         val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         if (isPhoto(q, e)) { addPhoto(c, q, e, info); return }
-        val quality = q.optString("quality", "720p")
+        // A song (a JioSaavn album's entries) has no picture to pick a height for: it saves as Audio whatever the chip says,
+        // as the Quick card does for a sound-only read.
+        val soundOnly = info != null && info.options.isNotEmpty() && info.options.none { !it.audioOnly }
+        val quality = if (soundOnly) "audio" else q.optString("quality", "720p")
         // Audio follows the Audio settings the queue was started with; a queue saved without them uses the current ones.
         val audio = if (quality == "audio" && info != null) AudioAdd.choose(info, audioPrefsOf(c, q)) else null
         val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
