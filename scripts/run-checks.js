@@ -6,6 +6,7 @@
 //   node scripts/run-checks.js --area search    only the checks for one area (comma list allowed)
 //   node scripts/run-checks.js --list           print the areas and what each one runs
 //   node scripts/run-checks.js --all            also the checks CI does not run (updater, unlisted files)
+//   node scripts/run-checks.js --no-models      skip the TLA+ models (CI runs them in their own job)
 //   node scripts/run-checks.js --quiet          print only checks that did not pass, plus the summary
 //   node scripts/run-checks.js --jobs 8         checks to run at once (default 4)
 //
@@ -337,7 +338,7 @@ function judge(r) {
   const lines = r.out.split('\n');
   const failLines = lines.filter((l) => FAIL_LINE.test(l));
   const skipLines = lines.filter((l) => SKIP_LINE.test(l));
-  if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
+  if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(r.check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
   if (r.code !== 0) return { status: 'FAIL', note: `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
   // tsc prints errors as "file(1,2): error TS..." and exits non-zero, so exit 0 is enough for it.
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
@@ -372,7 +373,7 @@ async function main() {
 
   // CI runs the models first and nothing else runs if they fail; do the same here. TLC needs Java 11 or newer,
   // so without it say so in one line and carry on (CI is the place that always has Java).
-  if (!wanted.length) {
+  if (!wanted.length && !flag('--no-models')) {
     const jv = spawnSync('java', ['-version'], { encoding: 'utf8' });
     const verMatch = /version "(\d+)(?:\.(\d+))?/.exec(`${jv.stdout || ''}\n${jv.stderr || ''}`);
     // Old style is "1.8.0", new style is "17.0.2".

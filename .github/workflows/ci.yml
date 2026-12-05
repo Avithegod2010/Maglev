@@ -192,21 +192,20 @@ jobs:
           path: ~/.npm
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck, unit, contract, search and assistant tests
+        # One runner, four checks at a time, and it reads the output as well as the exit code. The models have their own
+        # job above.
+        run: node scripts/run-checks.js --no-models --quiet
 
-      - name: Unit and contract tests
-        run: npm test
+      - name: Native bridge names agree (Kotlin, Rust, TypeScript)
+        run: npm run check:bridge
 
-      - name: Assistant tests
-        run: npm run test:assistant
+      - name: No dead exports
+        run: npm run check:exports
 
       - name: Assistant eval (scripted model, no key)
         # run.js exits 1 when any check fails or a scenario errors.
         run: node scripts/eval-assistant/run.js --fake
-
-      - name: Search providers (offline fixtures)
-        run: npm run test:search
 
   # On a push to main: if this merge commit has exactly the tree of the pull request it came from, and that
   # pull request's CI (base main) passed, the job `sign` re-signs that run's test-signed com.maglev APKs

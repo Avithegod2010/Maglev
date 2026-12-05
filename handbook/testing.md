@@ -18,6 +18,7 @@ node scripts/run-checks.js --area ui,settings several areas
 node scripts/run-checks.js --list             the areas and how many checks each has
 node scripts/run-checks.js --quiet            print only what did not pass
 node scripts/run-checks.js --all              also any check CI does not run (a script in `scripts/` that no npm script chains)
+node scripts/run-checks.js --no-models        skip the TLA+ models (CI runs them in their own job)
 node scripts/run-checks.js --jobs 8           run more checks at once (default 4)
 ```
 
@@ -79,7 +80,7 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 |---|---|---|---|
 | `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual, and nightly at 02:17 UTC on `dev`'s tree | **Models** | Installs Java and runs `scripts/check-models.js` (see [Models](#models)): every model on pull requests into `main`, on `main`, by hand and nightly; elsewhere the must-pass models plus every folder that changed. Runs side by side with the other jobs; only **Sign with the release key** waits for it. Skipped on a push to `main` whose tree is exactly the pull request's (the pull request's run checked every model) |
 | | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. The job first fetches the seven filter lists the APK carries (`scripts/build-filter-lists.js`) and the filter tests compile them and run the canaries. Clippy runs but does not block |
-| | | **JS checks** | `npm run typecheck`, `npm test` (includes the reality contracts, ABI splits, config plugins, feed rules and version scheme), `npm run test:search` (the offline search-provider fixtures), `npm run test:assistant`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
+| | | **JS checks** | `node scripts/run-checks.js --no-models --quiet` (tsc, `npm test`, `npm run test:search` and `npm run test:assistant` in one parallel runner that also fails on a printed FAIL), `npm run check:bridge`, `npm run check:exports`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network) |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI (arm64-v8a only for `com.maglev.pr` builds, all three otherwise). Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
 | | | **Build APK** | Prebuild and release build signed with the public test key, a check that every APK carries the test key and the expected app id (`com.maglev.pr` for pull requests into `dev` and other branches, `com.maglev` for `dev`, `main` and pull requests into `main`), a check that the build made exactly the APKs it should (arm64-v8a only for `com.maglev.pr` builds, no universal APK; all three ABIs plus the universal APK for pushes to `dev` and `main`, pull requests into `main` and the nightly run), versionCode check (base × 10 + ABI digit), a check that every `libpython.zip.so` (yt-dlp's Python runtime) was rewritten without its dead entries by `scripts/slim-python-runtime.py` and still holds what yt-dlp needs, then the Kotlin unit tests (`:maglev-engine:testDebugUnitTest`). Every Gradle call goes through `scripts/ci/gradle-retry.sh`, which runs it again (up to three times, with `--refresh-dependencies`) only when a dependency download failed |
 | | | **Build app bundle (Accrescent APK set)** | Off unless CI is started by hand with `accrescent: true` (Accrescent isn't accepting new developers, and its rules forbid self-updaters): the app bundle, its versionCode and package, and a trial `bundletool build-apks` with the test key |
@@ -105,6 +106,22 @@ Which models CI runs:
 The must-pass models are the shipped designs (`expect: pass`) of `app-updater`, `transfer-rules`, `link-downloads`, `service-restart`, `torrents`, `download-files` and `beta-channel` (a folder that doesn't exist yet is ignored); the list is `MUST_PASS_FOLDERS` in `scripts/check-models.js`. They run on every run. A rejected design (`expect: fail`) runs only when something in its folder changed. A folder counts as unchanged when the sha256 of every file in it, the TLC version and `check-models.js` itself match a run where every model in the folder passed; that run left a marker in `.cache/models/passed/`. CI keeps `.cache/models` with `actions/cache`: each run restores the newest copy its branch can read (its own, its base branch's, or `main`'s) and saves a new one when it passes. A pull request's copy stays in its own scope, so it can never make `dev` or `main` skip a model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
+
+### Checks CI does not run
+
+Two checks exist that no npm script that CI runs chains, so CI never runs them. You need to run them yourself:
+
+- **`test-ux-027`** is chained only by `npm run test:update`.
+- **`test-browser-tabs-native`** is listed in no npm script.
+
+`node scripts/run-checks.js --all` runs them. `test-ux-027` and `test-browser-tabs-native` currently fail, because the code they read moved and the checks weren't updated. CI doesn't run them, so they don't block a pull request. Fix or delete a stale check you find; don't leave it red and unlisted.
+
+## Drift checks
+
+These two are checks, not tests, and need no device or toolchain. Both exit 1 and print one line per problem.
+
+- `npm run check:bridge` compares the three sides of the native bridge. Every Kotlin `external fun` must have its Rust `Java_...` symbol and the other way round. Every `Function`/`AsyncFunction` a Kotlin module declares must be used from TypeScript, and every native method TypeScript calls must be declared in Kotlin. The mock engine needs no check: `tsc` already makes it implement the same interface as the real bridge.
+- `npm run check:exports` lists exported symbols that nothing references. Delete the export, or add it to the `ALLOW` list at the top of `scripts/check-dead-exports.js` with a reason.
 
 ## Reading a failure
 
@@ -175,6 +192,8 @@ A PR that changes something on screen should list the steps a reviewer can repea
 | `npm run test:version`, `test:feeds`, `test:rates`, `test:format`, `test:trackers`, `test:error-actions`, `test:admission`, `test:remove-files`, `test:tracker-edit`, `test:follow`, `test:done-actions`, `test:url-download`, `test:font-style`, `test:search-title-lines` | One check each, for a quick loop while you work |
 | `npm run models` | TLA+ model checks (needs Java) |
 | `npm run check` | `scripts/run-checks.js` |
+| `npm run check:bridge` | `scripts/check-bridge.js`, the native bridge name check (see [Drift checks](#drift-checks)) |
+| `npm run check:exports` | `scripts/check-dead-exports.js`, the dead export check |
 | `npm run eval:assistant` | The Assistant eval above |
 | `npm run e2e:phone` | The Maestro flows on a phone |
 
