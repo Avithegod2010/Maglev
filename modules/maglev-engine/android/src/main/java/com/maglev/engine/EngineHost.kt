@@ -1336,6 +1336,9 @@ object EngineHost {
     fun setFollowed(key: String, on: Boolean) {
         val c = ctx ?: return
         NoticeFollow.set(c, key, on, System.currentTimeMillis())
+        // A download paused by you keeps no service up by itself, and its notice shows only while the service runs:
+        // following it holds the service the way Pause from a notice does.
+        if (on && lastNoticeItems.any { it.key == key && it.phase == DownloadNoticeModel.Phase.PAUSED }) holdForPaused = true
         pollNow()
     }
 
@@ -1356,6 +1359,9 @@ object EngineHost {
         val torrent = key.startsWith("t:")
         scope.launch {
             if (!engineReadyForAction("notice_$verb")) return@launch
+            // Read the list now: after Android closed Maglev the engine has only just started and no poll has filled it,
+            // and an empty list would drop the tap.
+            pollOnce()
             // The notice can outlive the download by up to a poll. One that finished meanwhile now holds the user's saved
             // file, so a late tap must not remove it (Cancel deletes the unfinished file of a link download).
             if (lastNoticeItems.none { it.key == key && !it.errored && it.phase != DownloadNoticeModel.Phase.SEEDING }) {
