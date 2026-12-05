@@ -79,10 +79,20 @@ class BrowserHardeningTest {
         assertFalse(NavRules.allowsRedirect("idp.test", "example.com", blocked, pairs))
         assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", emptySet(), pairs))
         assertTrue(NavRules.allowsRedirect("www.github.io", "idp.test", blocked, pairs))
-        assertFalse(NavRules.allowsRedirect("github.io", "idp.test", blocked, pairs))
         assertTrue(NavRules.allowsRedirect("www.example.com", "m.idp.test", blocked, pairs))
-        assertFalse(NavRules.allowsRedirect("example.com", "m.idp.test", blocked, pairs))
         assertFalse(NavRules.allowsRedirect("www.example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("m.example.com", "m.idp.test", blocked, pairs))
+    }
+
+    @Test fun wwwIsTheSamePlaceOnBothSidesOfASavedRedirect() {
+        val blocked = setOf("example.com")
+        val bare = setOf("example.com" to "idp.test")
+        assertTrue(NavRules.allowsRedirect("www.example.com", "www.idp.test", blocked, bare))
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, bare))
+        val withWww = setOf("www.example.com" to "www.idp.test")
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("example.com", "m.idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", blocked, bare))
     }
 
     // ---- back ----

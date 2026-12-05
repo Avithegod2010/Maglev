@@ -60,7 +60,11 @@ object NavRules {
     ): Boolean {
         val source = sourceHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
         val destination = destinationHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
-        return RegistrableHost.siteOf(source) in blockedSites && (source to destination) in pairs
+        if (RegistrableHost.siteOf(source) !in blockedSites) return false
+        // A leading "www." is the same place to a person, so a saved pair matches with or without it. Any other subdomain stays exact.
+        val from = source.removePrefix("www.")
+        val to = destination.removePrefix("www.")
+        return pairs.any { (s, d) -> s.trim().lowercase().trimEnd('.').removePrefix("www.") == from && d.trim().lowercase().trimEnd('.').removePrefix("www.") == to }
     }
 }
 

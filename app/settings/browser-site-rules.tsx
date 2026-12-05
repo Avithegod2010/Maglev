@@ -3,9 +3,10 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { siteSheetCopy } from '../../constants/copy';
 import { Card, ChipGroup, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Button, ListRow, Toggle } from '../../components/ui';
 import { hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock, type PopupOverride } from '../../utils/browser/siteRules';
-import { redirectPair } from '../../utils/browser/redirects';
+import { asciiAddress, redirectPair, sameRedirectPair } from '../../utils/browser/redirects';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 const copy = browserSettingsCopy.siteRules;
@@ -45,12 +46,14 @@ export default function BrowserSiteRules() {
               <Card>
                 {destinations.map(([from, to]) => (
                   <ListRow key={`${from}/${to}`} title={to} subtitle={copy.from(from)}
-                    accessory={<Button label="Remove" variant="ghost" accessibilityLabel={copy.removeDestination(from, to)}
+                    accessory={<Button label={copy.remove} variant="ghost" accessibilityLabel={copy.removeDestination(from, to)}
                       onPress={() => setPrefs((p) => ({
                         redirectAllowPairs: p.redirectAllowPairs.filter(([s, d]) => s !== from || d !== to),
                       }))} />} />
                 ))}
-                <ListRow title={copy.addDestination} icon="plus" onPress={() => setAddOpen(true)} />
+                <FocusAnchor anchorKey={rowKey(copy.addDestination)}>
+                  <ListRow title={copy.addDestination} icon="plus" onPress={() => setAddOpen(true)} />
+                </FocusAnchor>
               </Card>
             </Section>
           ) : null}
@@ -63,17 +66,17 @@ export default function BrowserSiteRules() {
         </>
       ) : null}
       <InputSheet visible={addOpen && redirectsBlocked} title={copy.addDestination} subtitle={copy.addDestinationHint(host)}
-        initial="" placeholder="example.com" submitLabel="Add"
+        initial="" placeholder={copy.destinationPlaceholder} submitLabel={copy.addSubmit}
         validate={(raw) => {
-          const target = hostFromAddress(raw, true);
+          const target = hostFromAddress(asciiAddress(raw), true);
           if (!target) return copy.invalidSite;
           const pair = redirectPair(host, target);
           if (!pair) return copy.sameDestination;
-          return destinations.some(([from, to]) => from === pair[0] && to === pair[1]) ? copy.duplicateDestination : null;
+          return destinations.some((saved) => sameRedirectPair(saved, pair)) ? copy.duplicateDestination : null;
         }}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {
-          const pair = redirectPair(host, hostFromAddress(raw, true));
+          const pair = redirectPair(host, hostFromAddress(asciiAddress(raw), true));
           if (pair) setPrefs((p) => ({ redirectAllowPairs: [...p.redirectAllowPairs, pair] }));
           setAddOpen(false);
         }} />

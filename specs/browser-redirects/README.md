@@ -8,10 +8,10 @@ The switch is off by default. Turning it on blocks automatic cross-site hops fro
 | Navigate | `NavRules.blocksRedirect` checks the sending site and destination. The WebView carries the last allowed request as the source of the next server hop. |
 | AppHandoff | Automatic app launches follow the site rule before the app is opened. A web fallback is a separate navigation. |
 | OpenOnce | `followRedirect` loads the blocked GET address. The next hop still goes through the normal checks. |
-| Save, Remove | Site settings saves the exact host pair. The site manager removes a pair without changing the rest of the site's rules. |
+| Save, Remove | Site settings saves the host pair. The site manager removes a pair without changing the rest of the site's rules. |
 
 The model distinguishes hosts from sites and advances the current host only when a hop is allowed. `AllowsServer.cfg` gives a server hop the earlier tap's permission and fails the block rule. `MatchesHost.cfg` uses exact host matching and fails on a subdomain. The two app-link configurations fail when the rule skips either the app launch or its web fallback. The model leaves URL parsing, Android's callback details and the existing pop-up controls to their own checks.
 
 See the [blocked redirect chooser](../redirect-chooser/) for choosing among destinations.
 
-Saved exceptions cover a single exact sending and receiving host pair. Removing a site rule drops its pairs. Open once keeps the saved list unchanged.
+Saved exceptions cover a single sending and receiving host pair; a leading "www." is ignored on both sides and any other subdomain must match exactly. An allowed pair also skips the cross-site hold for an untapped script navigation between the two hosts. Removing a site rule drops its pairs. Open once keeps the saved list unchanged.

@@ -84,7 +84,7 @@ check('clearing a redirect rule only clears the selected site',
       ['/sign-in', '/sign-in?provider=mail#continue']));
 }
 
-const { normalizeRedirectPairs } = require('../utils/browser/redirects.ts');
+const { asciiAddress, normalizeRedirectPairs, sameRedirectPair } = require('../utils/browser/redirects.ts');
 check('redirect exceptions keep exact sending subdomains and drop pairs for sites with the switch off',
   eq(normalizeRedirectPairs([
     ['https://go.example.com/login', 'https://idp.test/start'],
@@ -246,6 +246,17 @@ check('both app-link entry points check a web fallback before loading it',
   /fun openApp\([\s\S]+?blockAppFallback\(fallback, source\)[\s\S]+?"fallbackBlocked"/.test(view) &&
   /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?loadMain\(fb\)/.test(view) &&
   /fun blockAppFallback\([\s\S]+?NavRules\.blocksRedirect[\s\S]+?stopSiteRedirect\(url, "redirect", source, canOpenOnce = true/.test(view));
+check('a saved pair matches with or without a leading www on either side, but not other subdomains',
+  sameRedirectPair(['example.com', 'idp.test'], ['www.example.com', 'www.idp.test']) &&
+  !sameRedirectPair(['example.com', 'idp.test'], ['example.com', 'm.idp.test']) &&
+  eq(normalizeRedirectPairs([['example.com', 'idp.test'], ['www.example.com', 'www.idp.test']], ['example.com']), [['example.com', 'idp.test']]));
+check('a typed address in another alphabet is saved in the ASCII form the browser reports',
+  asciiAddress('münchen.de') === 'xn--mnchen-3ya.de' &&
+  asciiAddress('https://BÜCHER.example/path') === 'https://xn--bcher-kva.example/path' &&
+  asciiAddress('例え.jp') === 'xn--r8jz45g.jp' &&
+  asciiAddress('example.com') === 'example.com');
+check('an allowed pair also skips the cross-site hold for an untapped script navigation',
+  /val held = !allowedOnce && !siteAllowsRedirect && scheme != "about"/.test(view));
 check('saved destinations use the exact pair for app fallbacks as well as in-tab hops',
   /fun blockAppFallback\([\s\S]+?NavRules\.allowsRedirect\(from, to, redirectBlockHosts, redirectAllowPairs\)[\s\S]+?NavRules\.blocksRedirect/.test(view));
 check('the main-frame filter receives the navigation state and the redirect rules share one tap decision',
