@@ -781,6 +781,20 @@ export const backupCopy = {
   done: 'Done',
 } as const;
 
+// region snapchat
+/**
+ * Snapchat's read errors. Its reader breaks whenever Snapchat changes its pages and catches up when the video reader
+ * updates itself, so the message says to come back later rather than to try again or open the browser. Kotlin's
+ * `VideoSites` and `QuickShareText` hold the same words; scripts/test-video-sites.js keeps them equal.
+ */
+export const snapchatCopy = {
+  downTitle: 'Try Snapchat again later',
+  down: "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.",
+  storyTitle: "Maglev can't save this from Snapchat",
+  story: "Snapchat stories and profiles can't be saved.",
+} as const;
+// endregion snapchat
+
 // region quick share
 /** The card that floats over the app you shared from. Mirrored in share/QuickShareText.kt; scripts/test-quick-share.js keeps them equal. */
 export const quickShareCopy = {
@@ -872,6 +886,8 @@ export const quickShareCopy = {
       SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
       SIGN_IN_UNAVAILABLE: "Couldn't use your account",
       SITE_NO_VIDEO: 'No video in this post',
+      SITE_SNAPCHAT_DOWN: snapchatCopy.downTitle,
+      SITE_SNAPCHAT_STORY: snapchatCopy.storyTitle,
       STREAM_LIVE: 'This is a live stream',
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
@@ -1548,6 +1564,10 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
       return "This video isn't ready yet";
     case 'SITE_NO_VIDEO':
       return 'No video here';
+    case 'SITE_SNAPCHAT_DOWN':
+      return snapchatCopy.downTitle;
+    case 'SITE_SNAPCHAT_STORY':
+      return snapchatCopy.storyTitle;
     case 'SITE_NO_FORMAT':
     case 'SITE_STREAM_ONLY':
     case 'SITE_NOT_SUPPORTED':
