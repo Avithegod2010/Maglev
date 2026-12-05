@@ -658,6 +658,7 @@ fn build_options(cfg: &NativeConfig, session_dir: &Path, network_off: bool, ipv6
                 connect_timeout: Some(PEER_CONNECT_TIMEOUT),
                 ..Default::default()
             }),
+            maglev_encryption: cfg.encryption.into(),
         }),
         ratelimits: LimitsConfig {
             upload_bps: nonzero_bps(cfg.upload_limit_bps),

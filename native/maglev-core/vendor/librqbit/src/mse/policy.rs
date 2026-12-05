@@ -385,8 +385,24 @@ pub(crate) async fn connect_outgoing<D: Dial>(
     match ctx.first_try(addr, Instant::now()) {
         FirstTry::FailNow => return Err(Error::EncryptionRefused),
         FirstTry::Plain { from_memory } => {
-            let (kind, read, mut write) = dial_once(dialer, addr, timeouts, &mut on_socket).await?;
-            send_plain(&mut write, &ia, timeouts).await?;
+            let sent = async {
+                let (kind, read, mut write) =
+                    dial_once(dialer, addr, timeouts, &mut on_socket).await?;
+                send_plain(&mut write, &ia, timeouts).await?;
+                Ok::<_, Error>((kind, read, write))
+            }
+            .await;
+            let (kind, read, write) = match sent {
+                Ok(v) => v,
+                Err(e) => {
+                    // The memory said plain and plain failed before any handshake came back:
+                    // the peer may have switched to requiring encryption, so try encrypted next.
+                    if from_memory {
+                        ctx.forget(addr);
+                    }
+                    return Err(e);
+                }
+            };
             return Ok(Attempt {
                 kind,
                 read,
@@ -552,7 +568,11 @@ where
         }
         Ok(Accepted {
             handshake,
-            reader: Box::new(enc.read.into_vectored_compat()),
+            reader: if enc.after_handshake.is_empty() {
+                Box::new(enc.read.into_vectored_compat())
+            } else {
+                Box::new(PrefixReader::new(enc.after_handshake, enc.read).into_vectored_compat())
+            },
             writer: Box::new(enc.write),
             read_buf: ReadBuf::new(),
             encrypted: true,

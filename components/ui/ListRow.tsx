@@ -29,6 +29,8 @@ export interface ListRowProps {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   testID?: string;
+  /** Ref to the row's pressable, so a sheet it opens can return screen reader focus to it. */
+  pressableRef?: React.Ref<any>;
 }
 
 export function ListRow(props: ListRowProps) {
@@ -55,6 +57,7 @@ function ListRowBody({
   accessibilityLabel,
   accessibilityHint,
   testID,
+  pressableRef,
 }: ListRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -122,6 +125,7 @@ function ListRowBody({
   }
   return (
     <PressableScale
+      pressableRef={pressableRef}
       onPress={onPress}
       disabled={disabled}
       testID={testID}

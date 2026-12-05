@@ -202,6 +202,9 @@ pub struct IncomingEncrypted<R, W> {
     pub read: Rc4Reader<PrefixReader<R>>,
     pub write: Rc4Writer<W>,
     pub handshake_bytes: Vec<u8>,
+    /// Decrypted bytes the initiator put in IA after its 68-byte handshake. The spec lets IA
+    /// carry more than the handshake; these come before anything `read` yields.
+    pub after_handshake: Vec<u8>,
     pub info_hash: [u8; 20],
     pub key_exchange: Duration,
 }
@@ -501,13 +504,17 @@ where
 
     let mut ia_length = [0u8; 2];
     read.take_decrypted(&mut decrypt, &mut ia_length).await?;
+    // Up to 65,535 bytes by the length field. The handshake is the first 68; anything after
+    // it in IA is the start of the peer's message stream and is handed on, not dropped.
     let ia_length = u16::from_be_bytes(ia_length) as usize;
-    if ia_length > BT_HANDSHAKE_LEN {
-        bail!("MSE IA length exceeds {BT_HANDSHAKE_LEN} bytes");
-    }
     let mut handshake_bytes = vec![0u8; ia_length];
     read.take_decrypted(&mut decrypt, &mut handshake_bytes)
         .await?;
+    let after_handshake = if ia_length > BT_HANDSHAKE_LEN {
+        handshake_bytes.split_off(BT_HANDSHAKE_LEN)
+    } else {
+        Vec::new()
+    };
 
     // Respond before waiting for the rest of the BT handshake. An initiator
     // with IA=0 may not send that data until PE4 selects the cipher.
@@ -519,7 +526,7 @@ where
     encrypt.apply_keystream(&mut response);
     write.write_all(&response).await?;
 
-    let mut remaining = vec![0u8; BT_HANDSHAKE_LEN - ia_length];
+    let mut remaining = vec![0u8; BT_HANDSHAKE_LEN - handshake_bytes.len()];
     read.take_decrypted(&mut decrypt, &mut remaining).await?;
     handshake_bytes.extend_from_slice(&remaining);
 
@@ -528,6 +535,7 @@ where
         read: Rc4Reader::new(read, decrypt),
         write: Rc4Writer::new(write, encrypt),
         handshake_bytes,
+        after_handshake,
         info_hash,
         key_exchange,
     })
