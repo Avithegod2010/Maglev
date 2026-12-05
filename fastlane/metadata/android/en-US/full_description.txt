@@ -23,7 +23,7 @@ Paste or share almost any link and Maglev downloads it: a video page, a file, a 
 
 <b>A browser with an ad blocker</b>
 <ul>
-<li>Open a page inside Maglev. Ads and trackers are blocked before they load, on your phone, using nine built-in filter lists. Settings > Browser > Filter lists adds more, and lists for your language or country turn on by themselves.</li>
+<li>Open a page inside Maglev. Ads and trackers are blocked before they load, on your phone, using nine built-in filter lists. Settings > Browser > Ads and pop-ups > Filter lists adds more, and lists for your language or country turn on by themselves.</li>
 <li>It also hides empty ad boxes, cookie notices, pop-up overlays and "open in app" banners, and removes tracking parameters from links.</li>
 <li>Blocking can be switched off for one site from the menu. Pages can't fill your Back history, and pop-ups you didn't tap for wait until you choose.</li>
 <li>Videos, audio, images and documents on the page show up in a tray. Tap one to download it. Streaming videos (HLS and DASH) are saved as one file.</li>
