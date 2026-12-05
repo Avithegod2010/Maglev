@@ -734,6 +734,8 @@ export const sortByTypeCopy = {
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
+  /** The name of the queue a restore hands its video downloads to. */
+  restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
   includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded.' },
@@ -749,7 +751,7 @@ export const backupCopy = {
   parts: {
     settings: 'Settings',
     search: 'Search sources',
-    feeds: 'Feeds and rules',
+    feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
     assistant: 'Assistant',
     torrents: 'Torrents',
@@ -767,6 +769,10 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
+  expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
+  signInAgain: (name: string) => `Sign in again to ${name}`,
+  openDebrid: 'Open Debrid services',
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
