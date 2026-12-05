@@ -558,6 +558,11 @@ export default function AddTorrentScreen() {
       return;
     }
     setText(clip);
+    // Several links wait for Review; only one goes straight on, as before.
+    if (extractLinks(clip).length >= 2) {
+      setPhase('input');
+      return;
+    }
     submit(clip);
   };
 

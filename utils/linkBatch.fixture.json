@@ -17,5 +17,8 @@
   { "label": "links inside html", "text": "<a href=\"https://example.com/a.zip\">a</a>", "keys": ["example.com/a.zip"] },
   { "label": "other schemes are listed so they can be refused", "text": "ftp://old.example.com/pub/readme.txt\ncontent://x/y\nfile:///sdcard/a.txt", "keys": ["ftp://old.example.com/pub/readme.txt", "content://x/y", "file:///sdcard/a.txt"] },
   { "label": "order follows the text", "text": "https://b.example/x magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567 https://a.example/y", "keys": ["b.example/x", "btih:0123456789abcdef0123456789abcdef01234567", "a.example/y"] },
-  { "label": "windows line endings", "text": "https://a.example/1\r\nhttps://a.example/2\r\n", "keys": ["a.example/1", "a.example/2"] }
+  { "label": "windows line endings", "text": "https://a.example/1\r\nhttps://a.example/2\r\n", "keys": ["a.example/1", "a.example/2"] },
+  { "label": "s and t pick the file on an ordinary host", "text": "https://example.com/file.zip?s=1 https://example.com/file.zip?s=2&utm_source=x", "keys": ["example.com/file.zip?s=1", "example.com/file.zip?s=2"] },
+  { "label": "s is only tracking on a video site", "text": "https://x.com/u/status/1?s=20 https://x.com/u/status/1", "keys": ["x.com/u/status/1"] },
+  { "label": "a letters-only base32 magnet is a magnet", "text": "magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEF", "keys": ["btih:00443214c74254b635cf84653a56d7c640110c85"] }
 ]

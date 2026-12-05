@@ -586,6 +586,8 @@ export const linkBatchCopy = {
   lines: {
     torrent: 'Magnet link',
     hash: 'Info hash. Tick it to add it as a torrent.',
+    hashName: 'Torrent by info hash',
+    serviceOn: 'Your saved service is on. Add this on its own.',
     torrentFile: (host: string) => `Torrent file · ${host}`,
     video: (host: string) => `Video page · ${host}`,
     stream: (host: string) => `Stream · ${host}`,

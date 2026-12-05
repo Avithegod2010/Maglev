@@ -2,7 +2,6 @@
 // The Kotlin twin is android/.../share/LinkFinder.kt. Both are tested against linkBatch.fixture.json: same
 // pattern, same trimming, same keys, same order. Keep the two in step.
 import { parseDownloadUrl } from '../modules/maglev-engine/src/downloadLink.ts';
-import { linkKey } from './alreadyDownloaded.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isVideoLink } from './videoSites.ts';
 
@@ -55,10 +54,11 @@ function base32ToHex(s: string): string | null {
 }
 
 /** The 40 character lower-case hash for 40 hex or 32 base32 characters, else null. */
-function hashOf(raw: string): string | null {
+function hashOf(raw: string, bare = false): string | null {
   if (HEX_HASH.test(raw)) return raw.toLowerCase();
-  // 32 letters alone on a line are far more often a word than a hash: a base32 hash must carry a digit.
-  if (BASE32_HASH.test(raw) && /[2-7]/.test(raw)) return base32ToHex(raw);
+  // 32 letters alone on a line are far more often a word than a hash, so a bare one must carry a digit. Inside a
+  // magnet the whole base32 alphabet is fine.
+  if (BASE32_HASH.test(raw) && (!bare || /[2-7]/.test(raw))) return base32ToHex(raw);
   return null;
 }
 
@@ -77,6 +77,32 @@ function trimLink(raw: string): string {
     }
     return s;
   }
+}
+
+/** Hosts where `s`, `t`, `si`, `feature`, `pp` and `ref` only say where a link was shared from. Anywhere else they may pick the file. */
+const SHARE_HOSTS = /^(?:(?:www|m|mobile)\.)?(?:youtube\.com|youtu\.be|x\.com|twitter\.com|instagram\.com|reddit\.com|facebook\.com|tiktok\.com)$/i;
+const SHARE_PARAMS = /^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$/i;
+const ANY_TRACKING = /^(?:utm_.*|fbclid|igsh|igshid)$/i;
+
+/** One key per page: lower-case host without www or m, a trailing slash dropped, youtu.be as youtube.com/watch, sorted query. */
+export function batchKey(url: string): string {
+  const m = /^https?:\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec((url ?? '').trim());
+  if (!m) return '';
+  let host = m[1].toLowerCase().replace(/^(www|m|mobile)\./, '');
+  let path = m[2] === '/' ? '' : m[2].replace(/\/+$/, '');
+  const shareHost = SHARE_HOSTS.test(m[1]);
+  const params = (m[3] ?? '').replace(/^\?/, '').split('&').filter(Boolean);
+  if (host === 'twitter.com') host = 'x.com';
+  if (host === 'youtu.be') {
+    params.unshift(`v=${path.replace(/^\//, '')}`);
+    host = 'youtube.com';
+    path = '/watch';
+  }
+  const kept = params.filter((p) => {
+    const name = p.split('=')[0];
+    return !ANY_TRACKING.test(name) && !(shareHost && SHARE_PARAMS.test(name));
+  }).sort();
+  return `${host}${path}${kept.length ? `?${kept.join('&')}` : ''}`;
 }
 
 function safeDecode(s: string): string {
@@ -110,8 +136,10 @@ function hostOf(url: string): string {
 /** localhost, loopback, link-local, private ranges and .local names: a list from a file must not reach these silently. */
 export function isOwnNetworkHost(host: string): boolean {
   const h = host.toLowerCase();
-  if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home')) return true;
-  if (h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  // The downloader's own rule: a name with no dot ("nas"), .local, .lan, .home.arpa and .localdomain are local names.
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home.arpa') || h.endsWith('.localdomain')) return true;
+  if (h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  if (h && !h.includes('.') && !h.includes(':')) return true;
   const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h);
   if (!m) return false;
   const a = Number(m[1]);
@@ -136,7 +164,7 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
     return { url, key: url.toLowerCase(), kind: 'unsupported', name: null, ticked: false };
   }
   if (!parseDownloadUrl(url).ok) return null;
-  const key = linkKey(url);
+  const key = batchKey(url);
   const path = url.replace(/^https?:\/\/[^/?#]*/i, '').split(/[?#]/)[0];
   const file = lastSegment(url);
   if (isPlaylistUrl(url)) return { url, key, kind: 'playlist', name: null, ticked: false };
@@ -166,7 +194,7 @@ export function extractLinks(text: string): FoundLink[] {
     out.push({ ...d, times: 1 });
   };
   for (const line of (text ?? '').split(/\r\n|\r|\n/)) {
-    const bare = hashOf(line.trim());
+    const bare = hashOf(line.trim(), true);
     if (bare) {
       add({ url: line.trim(), key: `btih:${bare}`, kind: 'hash', name: null, ticked: false });
       continue;
@@ -195,8 +223,8 @@ export function matchTransfers(
   const ids = new Set(torrentIds.map((i) => i.toLowerCase()));
   const keys = new Set<string>();
   for (const d of downloads) {
-    if (d.pageUrl) keys.add(linkKey(d.pageUrl));
-    keys.add(linkKey(d.urlDisplay));
+    if (d.pageUrl) keys.add(batchKey(d.pageUrl));
+    keys.add(batchKey(d.urlDisplay));
   }
   const have = new Set<string>();
   for (const f of found) {

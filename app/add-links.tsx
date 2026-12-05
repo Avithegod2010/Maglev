@@ -3,6 +3,8 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
+import { useSettings } from '../context/SettingsContext';
+import { effectiveDefault } from '../utils/debridAdd';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
@@ -40,13 +42,14 @@ function hostOf(url: string): string {
 /** The name a row shows: what the link carries, else a plain word for its kind. */
 function nameOf(l: FoundLink): string {
   if (l.name) return l.name;
-  if (l.kind === 'hash') return l.url.slice(0, 12);
+  if (l.kind === 'hash') return C.lines.hashName;
   if (l.kind === 'torrent') return C.lines.torrent;
   return l.url.replace(/^[a-z]+:\/\/(?:www\.)?/i, '');
 }
 
-function lineOf(l: FoundLink, have: boolean): string {
+function lineOf(l: FoundLink, have: boolean, serviceOn: boolean): string {
   if (have) return C.lines.inTransfers;
+  if (serviceOn && (l.kind === 'torrent' || l.kind === 'hash')) return C.lines.serviceOn;
   const host = hostOf(l.url);
   switch (l.kind) {
     case 'torrent': return C.lines.torrent;
@@ -78,6 +81,9 @@ export default function AddLinksScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { telemetry, downloads, showNotice } = useMaglevEngine();
+  const { settings } = useSettings();
+  // A saved download service is a privacy choice made for magnets: this list never sends one to peers behind it.
+  const serviceOn = effectiveDefault(settings.debrid) !== 'maglev';
   const [links, setLinks] = useState<FoundLink[] | null>(null);
   const taken = useRef(false);
   useEffect(() => {
@@ -99,10 +105,11 @@ export default function AddLinksScreen() {
     () =>
       (links ?? []).map((link) => {
         const have = haveKeys.has(link.key);
-        const canTick = !NEVER.has(link.kind) && ADDABLE.has(link.kind);
-        return { link, have, canTick, line: lineOf(link, have) };
+        const magnet = link.kind === 'torrent' || link.kind === 'hash';
+        const canTick = !NEVER.has(link.kind) && ADDABLE.has(link.kind) && !(serviceOn && magnet);
+        return { link, have, canTick, line: lineOf(link, have, serviceOn) };
       }),
-    [links, haveKeys],
+    [links, haveKeys, serviceOn],
   );
 
   // What was ticked by hand is kept when the Transfers marks change; the first look ticks every plain row.

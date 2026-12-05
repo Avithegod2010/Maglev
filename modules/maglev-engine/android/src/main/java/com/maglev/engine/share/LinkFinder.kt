@@ -13,7 +13,9 @@ object LinkFinder {
     private val HTTP_URL = Regex("^(https?)://([^\\s/?#]+)([^\\s?#]*)(\\?[^\\s#]*)?(#\\S*)?$", I)
     private val KEY_PARTS = Regex("^https?://([^/?#]+)([^?#]*)(\\?[^#]*)?", I)
     private val BTIH = Regex("(?:^|[?&])xt=urn:btih:([a-z0-9]+)", I)
-    private val TRACKING = Regex("^(utm_.*|si|s|t|feature|ref|ref_src|ref_url|fbclid|igsh|igshid|pp)$", I)
+    private val SHARE_HOSTS = Regex("^(?:(?:www|m|mobile)\\.)?(?:youtube\\.com|youtu\\.be|x\\.com|twitter\\.com|instagram\\.com|reddit\\.com|facebook\\.com|tiktok\\.com)$", I)
+    private val SHARE_PARAMS = Regex("^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$", I)
+    private val ANY_TRACKING = Regex("^(?:utm_.*|fbclid|igsh|igshid)$", I)
     private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
     private fun base32ToHex(s: String): String? {
@@ -32,9 +34,9 @@ object LinkFinder {
         return if (hex.length == 40) hex.toString() else null
     }
 
-    private fun hashOf(raw: String): String? = when {
+    private fun hashOf(raw: String, bare: Boolean = false): String? = when {
         HEX_HASH.matches(raw) -> raw.lowercase()
-        BASE32_HASH.matches(raw) && raw.any { it in '2'..'7' } -> base32ToHex(raw)
+        BASE32_HASH.matches(raw) && (!bare || raw.any { it in '2'..'7' }) -> base32ToHex(raw)
         else -> null
     }
 
@@ -53,9 +55,10 @@ object LinkFinder {
         return s
     }
 
-    /** One key per page: lower-case host without www or m, x.com and twitter.com alike, youtu.be as youtube.com/watch, no tracking. */
-    internal fun linkKey(url: String): String {
+    /** Twin of `batchKey` in linkBatch.ts: the share-tracking parameters go only on hosts that add them. */
+    internal fun batchKey(url: String): String {
         val m = KEY_PARTS.find(url.trim()) ?: return ""
+        val shareHost = SHARE_HOSTS.matches(m.groupValues[1])
         var host = m.groupValues[1].lowercase().replace(Regex("^(www|m|mobile)\\."), "")
         var path = if (m.groupValues[2] == "/") "" else m.groupValues[2].trimEnd('/')
         val params = m.groupValues[3].removePrefix("?").split('&').filter { it.isNotEmpty() }.toMutableList()
@@ -65,7 +68,10 @@ object LinkFinder {
             host = "youtube.com"
             path = "/watch"
         }
-        val kept = params.filter { !TRACKING.matches(it.substringBefore('=')) }.sorted()
+        val kept = params.filter { p ->
+            val name = p.substringBefore('=')
+            !ANY_TRACKING.matches(name) && !(shareHost && SHARE_PARAMS.matches(name))
+        }.sorted()
         return host + path + (if (kept.isEmpty()) "" else "?" + kept.joinToString("&"))
     }
 
@@ -80,14 +86,14 @@ object LinkFinder {
         val authority = m.groupValues[2]
         val host = if (authority.contains('@')) authority.substring(authority.lastIndexOf('@') + 1) else authority
         if (host.isEmpty() || host.startsWith(":")) return null
-        return linkKey(url)
+        return batchKey(url)
     }
 
     /** The keys of every link in [text], in order, each key once. */
     fun keys(text: String?): List<String> {
         val out = LinkedHashSet<String>()
         for (line in (text ?: "").split(Regex("\r\n|\r|\n"))) {
-            val bare = hashOf(line.trim())
+            val bare = hashOf(line.trim(), true)
             if (bare != null) {
                 out.add("btih:$bare")
                 continue

@@ -66,6 +66,8 @@ async function finder() {
   check('Kotlin finder test reads the shared fixture', /linkBatch\.fixture\.json/.test(read('modules', 'maglev-engine', 'android', 'src', 'test', 'java', 'com', 'maglev', 'engine', 'share', 'LinkFinderTest.kt')));
   const kinds = (t) => extractLinks(t).map((l) => l.kind).join(',');
   check('kinds', kinds('https://www.youtube.com/watch?v=x https://192.168.1.2/a.mkv https://e.com/a.torrent https://e.com/s.m3u8 https://e.com/f.zip https://e.com/r https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs ftp://x/y') === 'video,own_network,torrent_file,stream,file,link,playlist,unsupported', kinds('https://www.youtube.com/watch?v=x https://192.168.1.2/a.mkv https://e.com/a.torrent https://e.com/s.m3u8 https://e.com/f.zip https://e.com/r https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs ftp://x/y'));
+  check('local names are listed but not ticked', kinds('http://nas/a.zip https://my.lan/b http://host.home.arpa/x http://pc.localdomain/y') === 'own_network,own_network,own_network,own_network');
+  check('the review never shows a raw info hash and holds magnets back when a service is saved', !/slice\(0, 12\)/.test(links) && /serviceOn && magnet/.test(links) && /extractLinks\(clip\)\.length >= 2/.test(addTorrent));
   const two = extractLinks('https://a.example/x\nhttps://a.example/x?utm_source=q');
   check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
   check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);
