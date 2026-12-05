@@ -80,7 +80,10 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const blockCtx = useBlockContext();
   const action = downloadAction(d, blockCtx);
   const statusOpts = useStatusOpts(d.id, d.state === 'downloading' ? d.downBps : 0, { hasRail: selectionMode || showFileIcon, hasPlay: false, hasAction: !!action && !selectionMode }, d.state === 'downloading');
-  const status = downloadStatus(d, etaLabel, blockCtx, { ...statusOpts, rootName });
+  // Boosting right now: bytes are arriving and part of the file runs over mobile data.
+  const boosting = d.state === 'downloading' && d.downBps > 0 && (d.segmentsMobile ?? 0) > 0;
+  const baseStatus = downloadStatus(d, etaLabel, blockCtx, { ...statusOpts, rootName });
+  const status = boosting && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
 
@@ -122,7 +125,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
           {d.name}
         </Text>
-        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} />
+        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} flow={boosting ? 'boost' : null} />
         <StatusLine status={status} />
         </View>
       </PressableScale>
@@ -171,6 +174,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     !!x.stream === !!y.stream &&
     x.downloaded === y.downloaded &&
     x.downBps === y.downBps &&
+    (x.segmentsMobile ?? 0) > 0 === (y.segmentsMobile ?? 0) > 0 &&
     x.stalled === y.stalled &&
     x.eta === y.eta &&
     x.error?.code === y.error?.code &&

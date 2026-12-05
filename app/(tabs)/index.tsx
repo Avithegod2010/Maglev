@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +20,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleStates';
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
+import { RefreshTrain } from '../../components/transfers/RefreshTrain';
 import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
@@ -33,6 +34,7 @@ import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
 import { BlockBanner } from '../../components/transfers/BlockBanner';
+import { BoostStrip } from '../../components/transfers/BoostStrip';
 import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
@@ -116,7 +118,14 @@ export default function TransfersScreen() {
     resumeDownload,
     removeDownload,
     getFreeSpace,
+    refreshTransfers,
   } = useEngineActions();
+  const [refreshing, setRefreshing] = useState(false);
+  // Starts the re-read at once and ends with it: the train never holds the list.
+  const pullRefresh = useCallback(() => {
+    setRefreshing(true);
+    void refreshTransfers().finally(() => setRefreshing(false));
+  }, [refreshTransfers]);
   const focused = useIsFocused();
   const downloadActions = useDownloadActions();
   const subtitleAvail = useSubtitleAvailability();
@@ -641,6 +650,8 @@ export default function TransfersScreen() {
         />
       ) : null}
 
+      {!nothingHere ? <BoostStrip /> : null}
+
       {/* Off by default (Settings → Appearance → Speed totals); Pause all / Resume all also live in the notification. */}
       {settings.appearance.showSpeedTotals && !nothingHere ? (
         <SpeedTelemetryHeader
@@ -693,6 +704,8 @@ export default function TransfersScreen() {
               />
             </View>
           ) : (
+            <>
+            <RefreshTrain refreshing={refreshing} />
             <FlashList
               data={items}
               keyExtractor={keyOfItem}
@@ -700,11 +713,16 @@ export default function TransfersScreen() {
               renderItem={renderItem}
               extraData={selectedIds}
               onScrollBeginDrag={closeOpenSwipe}
+              refreshControl={
+                // The platform spinner is invisible: the Maglev train above the list is the indicator.
+                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+              }
               ItemSeparatorComponent={Separator}
               contentContainerStyle={listContentStyle}
               maintainVisibleContentPosition={NO_ANCHOR}
               showsVerticalScrollIndicator={false}
             />
+            </>
           )}
         </ProgressMotionContext.Provider>
       )}

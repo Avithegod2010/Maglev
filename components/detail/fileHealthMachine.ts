@@ -3,6 +3,8 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
+import { longerFileCopy } from '../../constants/copy.ts';
+
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
 /**
@@ -197,10 +199,13 @@ const FOREIGN_TITLE = 'Files from an earlier install are in this folder.';
 export const FOREIGN_REASON = "Android doesn't let this install of Maglev change files an earlier install made.";
 const MISSING_TITLE = 'Some files were deleted outside Maglev.';
 
+/** Why a `files_foreign` hold waits, from the snapshot: `longer` is a bigger file of the same name in the folder. */
+export type HoldReason = 'longer' | null | undefined;
+
 /** The file-health banner for the machine's state, or null when none shows. */
-export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
+export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason): HealthBanner | null {
   if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
-    return { tone: 'warning', title: FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
+    return { tone: 'warning', title: holdReason === 'longer' ? longerFileCopy.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
   }
   if (state.kind === 'missing' || (state.kind === 'picking') || (state.kind === 'working' && state.back === 'missing')) {
     const n = state.indices.length;
@@ -239,7 +244,11 @@ export interface FolderChoiceDialog {
  * the screen). The screen shows it only for something the person did there: adding, resuming or opening the torrent,
  * or tapping its Choose folder button. Background checks only change the row.
  */
-export function folderChoiceDialog(state: FileHealthState): FolderChoiceDialog | null {
+export function folderChoiceDialog(state: FileHealthState, holdReason?: HoldReason): FolderChoiceDialog | null {
+  if (state.kind === 'foreign' && holdReason === 'longer') {
+    // The same hold, but the file isn't an earlier install's: there's nothing Android refuses, only a file to keep.
+    return { title: longerFileCopy.title, body: longerFileCopy.body, buttons: FOREIGN_BUTTONS };
+  }
   if (state.kind === 'foreign') {
     return {
       title: FOREIGN_TITLE,

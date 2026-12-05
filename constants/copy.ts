@@ -734,6 +734,8 @@ export const sortByTypeCopy = {
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
+  /** The name of the queue a restore hands its video downloads to. */
+  restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
   includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded.' },
@@ -749,7 +751,7 @@ export const backupCopy = {
   parts: {
     settings: 'Settings',
     search: 'Search sources',
-    feeds: 'Feeds and rules',
+    feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
     assistant: 'Assistant',
     torrents: 'Torrents',
@@ -767,6 +769,10 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
+  expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
+  signInAgain: (name: string) => `Sign in again to ${name}`,
+  openDebrid: 'Open Debrid services',
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
@@ -1283,6 +1289,61 @@ export const networkAdvancedCopy = {
 } as const;
 // endregion network advanced
 
+// region boost
+/** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
+export const networkCopy = {
+  boost: {
+    header: 'Boost',
+    title: 'Boost',
+    subtitle: 'Use Wi-Fi and mobile data together for faster downloads.',
+    caption: 'Some parts of each download come over mobile data. It uses more battery, and stops at your limit, while roaming and while a VPN is on.',
+    limitLabel: 'Mobile data limit',
+    periodLabel: 'Count it',
+    perDay: 'Per day',
+    perMonth: 'Per month',
+    monthStartTitle: 'Month starts on',
+    monthStartSheetTitle: 'Month starts on',
+    monthStartSheetBody: 'Enter the day of the month your plan renews, from 1 to 31. A day past the end of a short month means its last day.',
+    monthStartInvalid: 'Enter a whole number from 1 to 31.',
+    chargingTitle: 'Only while charging',
+    chargingSubtitle: 'Boost pauses when the phone is not charging.',
+    usedDay: 'Used today',
+    usedMonth: 'Used this month',
+    reset: 'Reset count',
+    disabledVpnOnly: "Boost can't run while Only download over a VPN is on.",
+    disabledProxy: "Boost can't run while a proxy is set.",
+    disabledWifiOnly: "Boost can't run while Wi-Fi only is on.",
+    sheetTitle: 'Turn on Boost?',
+    sheetBody: 'Boost uses your mobile data and more battery while it runs. It stops at your limit, while roaming, and while a VPN is on.',
+    sheetNote: 'Some sites only work on one connection. Those stay on Wi-Fi.',
+    sheetConfirm: 'Turn on',
+    sheetCancel: 'Cancel',
+    stripOn: 'Boost on',
+    stripStarting: 'Boost is starting',
+    stripWaiting: 'Waiting for mobile data',
+    stripUnavailable: "Mobile data isn't available",
+    stripUnavailableLine: 'Turn on mobile data to boost.',
+    stripPaused: 'Boost paused',
+    stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
+    stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
+    stripVpn: 'Boost is off while a VPN is on',
+    stripVpnLine: 'Your VPN keeps your address hidden.',
+    stripRoaming: 'Boost is off while roaming',
+    stripHot: 'Your phone is warm. Boost comes back when it cools.',
+    stripBatterySaver: 'Battery saver is on.',
+    stripCharging: 'Boost runs only while charging.',
+    stripDataSaver: 'Boost is off',
+    stripDataSaverLine: 'Data Saver is on for Maglev.',
+    stop: 'Stop',
+    changeLimit: 'Change limit',
+    openSettings: 'Open settings',
+    onMobileData: 'on mobile data',
+    connectionsOnMobile: (n: number) => `${n} on mobile data`,
+    oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
+  },
+} as const;
+// endregion boost
+
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
   back: 'Back',
@@ -1658,6 +1719,12 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
+export const longerFileCopy = {
+  title: 'A file with the same name is already here and is bigger than this one.',
+  body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
+} as const;
+
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
 export const audioCopy = {
   qualityLabel: 'Audio quality',
@@ -1686,3 +1753,28 @@ export const audioCopy = {
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// small touches (#531): refresh, copied, link recognised
+// ---------------------------------------------------------------------------------------------
+/** The still version of the refresh train: nothing moves, so one word says it is working. */
+export const refreshCopy = {
+  checking: 'Checking',
+};
+
+/** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
+export const copiedCopy = {
+  link: 'Link copied',
+  code: (word: string) => `${word} copied`,
+};
+
+/** The line under the Add a link field: what Maglev recognised, before the person taps anything. */
+export const recognisedCopy = {
+  line: (what: string) => `Recognised: ${what}`,
+  /** A video page: "YouTube video". Posts and songs are named by the site's own word. */
+  video: (site: string) => `${site} video`,
+  post: (site: string) => `${site} post`,
+  song: (site: string) => `${site} song`,
+  /** Any other address. */
+  other: (host: string) => `Link to ${host}`,
+};

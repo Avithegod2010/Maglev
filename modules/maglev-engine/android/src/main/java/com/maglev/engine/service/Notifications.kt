@@ -46,6 +46,10 @@ data class TransferSummary(
     val scheduleResumeAt: String? = null,
     /** A player was fed stream bytes in the last 60 s. Counts as real work. */
     val streaming: Boolean = false,
+    /** Boost's line for the notification's header, or null. */
+    val boostText: String? = null,
+    /** Boost is running or waiting for mobile data, so Stop boost is offered. */
+    val boostStoppable: Boolean = false,
 ) {
     val active: Int get() = downloading + seeding
 
@@ -207,6 +211,7 @@ object Notifications {
             )
         val text = text(s)
         if (text.isNotEmpty()) b.setContentText(text)
+        s.boostText?.let { b.setSubText(it) }
         if (s.downloading > 0) {
             val pct = s.downloadingPct
             val style = NotificationCompat.ProgressStyle()
@@ -225,6 +230,10 @@ object Notifications {
         }
         if (showResumeAll(s)) {
             b.addAction(0, "Resume all", serviceAction(context, MaglevTorrentService.ACTION_RESUME_ALL, 2))
+        }
+        // At most three actions: Stop boost only fits when Pause all and Resume all are not both showing.
+        if (s.boostStoppable && !(showPauseAll(s) && showResumeAll(s))) {
+            b.addAction(0, "Stop boost", serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
         }
         b.addAction(0, "Shut down", serviceAction(context, MaglevTorrentService.ACTION_SHUTDOWN, 3))
         return b.build()

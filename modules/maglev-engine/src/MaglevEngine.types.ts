@@ -447,6 +447,8 @@ export interface Snapshot {
   peersSeen: number | null;
   /** Connected peers that have the whole torrent. Null or missing when the engine did not say. */
   seedsLive?: number | null;
+  /** Of `peersLive`, the extra peers reached over mobile data for Boost (download only). Absent means 0. */
+  peersMobile?: number;
   /** Web seeds configured for the torrent. 0 when none. */
   webSeeds: number;
   etaSecs: number; // -1 = unknown
@@ -464,6 +466,8 @@ export interface Snapshot {
   health: HealthTag | null;
   /** The folder a "Pick a folder" answer left the old files in, while it exists. Null or absent otherwise. */
   oldFolder?: string | null;
+  /** With `files_foreign`: `longer` when a file of the same name in its folder is bigger than the torrent's file, so adding it would cut that file. Null or absent for an earlier install's files. */
+  holdReason?: 'longer' | null;
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
@@ -617,6 +621,23 @@ export interface NetworkState {
   connected: boolean;
 }
 
+export type BoostState =
+  | 'off' | 'idle' | 'waiting' | 'unavailable' | 'boosting' | 'limit' | 'vpn' | 'roaming' | 'batterySaver'
+  | 'hot' | 'dataSaver' | 'proxy' | 'wifiOnly' | 'vpnOnly' | 'charging' | 'stopped';
+
+/** What Boost is doing now. `downloading`: something Boost may help is running on Wi-Fi or Ethernet. */
+export interface BoostStatus {
+  state: BoostState;
+  downloading: boolean;
+  /** Bytes per second coming over mobile data. */
+  mobileBps: number;
+  /** Mobile data Boost used in the current period. */
+  usedBytes: number;
+  limitBytes: number;
+  period: 'day' | 'month';
+  mobileConnections: number;
+}
+
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
 export interface NetworkChangeEvent {
   connected: boolean;
@@ -635,6 +656,16 @@ export interface GovernanceConfig {
   vpnOnly: boolean;
   /** Keep seeding on mobile data. Default false. */
   seedOnMobileData: boolean;
+  /** Boost (Wi-Fi and mobile data together). Kotlin saves it and pushes the limit to the engine. */
+  boost?: {
+    enabled: boolean;
+    limitMb: number;
+    period: 'day' | 'month';
+    monthStartDay: number;
+    chargingOnly: boolean;
+    /** The SOCKS5 proxy is on: Boost can't run. */
+    proxySet: boolean;
+  };
   /** Quick share: add a shared magnet, .torrent or file link without the card. Saved for Kotlin. */
   quickAdd?: boolean;
   /** Quick share: where a shared magnet goes. A service keeps it away from peers until Add torrent. Saved for Kotlin. */
@@ -719,6 +750,10 @@ export interface DownloadSnapshot {
   /** Seconds left, -1 = unknown. */
   eta: number;
   segmentsActive: number;
+  /** Of `segmentsActive`, the parts running on mobile data now (Boost). Absent means 0. */
+  segmentsMobile?: number;
+  /** Boost did not use mobile data for this download (the site refused it, or it is skipped: debrid, signed-in, YouTube). Absent means false. */
+  boostOff?: boolean;
   /** This download's own speed limit in bytes per second. 0 = no limit. Saved, so it survives a restart. */
   downLimitBps: number;
   resumable: boolean;
@@ -1140,7 +1175,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign' }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer' }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1423,6 +1458,12 @@ export interface MaglevEngineApi {
   shareDownload(id: string): Promise<EngineResult>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
+  /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
+  getBoostStatus(): Promise<BoostStatus>;
+  /** Stops Boost for the downloads running now. The setting stays on; it comes back when downloads next start from idle. */
+  boostStop(): Promise<EngineResult>;
+  /** Sets the used count for this period to 0. */
+  resetBoostCount(): Promise<EngineResult>;
   /**
    * A new link for a `needs_link` or a paused download. `needs_link`: the same file queues, another file is FILE_CHANGED (Restart).
    * Paused plain file: the same file keeps its bytes and stays paused; another file, or a server that can't continue,
@@ -1577,7 +1618,7 @@ export interface ActiveBlock {
 }
 
 /** `photo`: each entry is one photo of a post (its link carries its place, `img_index`), saved full size. */
-export type VideoQueueQuality = 'best' | '1080p' | '720p' | '480p' | '360p' | 'audio' | 'photo';
+export type VideoQueueQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p' | 'audio' | 'photo';
 
 export interface VideoQueueRequest {
   title: string;
@@ -1613,6 +1654,8 @@ export interface VideoQueueEntry {
   id: string;
   title: string;
   url: string;
+  /** In a queue of a post's photos and videos (All): what the entry is. Absent in any other queue. */
+  kind?: 'photo' | 'video' | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;

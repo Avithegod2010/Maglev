@@ -69,7 +69,7 @@ object PlaylistQueue {
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
     private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
     /** `photo`: every entry is one photo of a post (its link carries its place, `img_index`), saved full size as it is. */
-    private val QUALITIES = setOf("best", "1080p", "720p", "480p", "360p", "audio", "photo")
+    private val QUALITIES = setOf("best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "audio", "photo")
 
     /**
      * `videoQueueStart`: writes the queue to disk (synced) before it answers, then starts it. [spec] is
@@ -555,6 +555,8 @@ object PlaylistQueue {
                     "id" to e.optString("id"),
                     "title" to e.optString("title"),
                     "url" to e.optString("url"),
+                    // What an All queue's entry is (photo or video), so a Try again sends it back the same way.
+                    "kind" to (if (e.has("kind")) e.optString("kind") else null),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
                     "site" to (if (e.has("site")) e.optString("site") else null),

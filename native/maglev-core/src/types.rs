@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub peers_seen: Option<u32>,
     /// Connected peers that have the whole torrent. `None` while there are no live stats.
     pub seeds_live: Option<u32>,
+    /// Of `peers_live`, the extra peers reached over mobile data for Boost (download only).
+    pub peers_mobile: u32,
     /// Web seeds (BEP 19) configured for the torrent, from `url-list`, `ws=` or added later. 0 when none.
     pub web_seeds: u32,
     pub eta_secs: i64,
@@ -65,6 +67,9 @@ pub struct Snapshot {
     pub health: Option<String>,
     /// The folder a "Pick a folder" answer left the old files in, while it still exists; otherwise null.
     pub old_folder: Option<String>,
+    /// Why a `files_foreign` hold waits: `longer` when a file of the same name in its folder is bigger than the
+    /// torrent's file. Null for an earlier install's files, and whenever the torrent isn't held.
+    pub hold_reason: Option<String>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
     /// File name (last path part) of the largest included, non-padding file, so the list can
@@ -248,6 +253,18 @@ pub fn foreign_file_in(dir: &std::path::Path, rel_files: &[String], can_write: &
     })
 }
 
+/// True when a file of the torrent already sits under `dir` and is longer than the torrent says it is.
+/// librqbit sets every included file to the torrent's length when it adds the torrent, before any piece is
+/// checked, so such a file would lose its end: most likely it is another file that only shares the name.
+/// A shorter or equal file is fine: growing a file loses nothing, and the pieces in it are checked.
+/// `files` holds the included files only, as `(relative path, length)`; skipped files are never opened.
+pub fn longer_file_in(dir: &std::path::Path, files: &[(String, u64)]) -> bool {
+    files.iter().any(|(rel, len)| {
+        // Followed like librqbit's open: a link to a longer file would be cut the same way.
+        std::fs::metadata(dir.join(rel)).is_ok_and(|m| m.is_file() && m.len() > *len)
+    })
+}
+
 /// The torrent's own folder for a folder the user picked. A torrent with several files gets
 /// `picked/<name>`, the way an add does, unless `picked` itself already holds some of its files (the user
 /// picked the folder the files were moved to): then the files are where they are. A single file goes
@@ -326,6 +343,23 @@ mod tests {
         // Real probe: an existing file we own is writable; a missing one is not.
         assert!(can_open_for_write(&dir.join("sub/a.srt")));
         assert!(!can_open_for_write(&PathBuf::from(dir.join("nope"))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_a_longer_included_file_counts_as_longer() {
+        let root = std::env::temp_dir().join(format!("maglev-longer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.srt"), b"12345").unwrap();
+        let f = |len: u64| vec![("sub/a.srt".to_string(), len), ("missing.bin".to_string(), 1)];
+        assert!(longer_file_in(&root, &f(4)), "bigger than the torrent says");
+        assert!(!longer_file_in(&root, &f(5)), "same length");
+        assert!(!longer_file_in(&root, &f(6)), "shorter");
+        // A file left out of the list (skipped) is never looked at.
+        assert!(!longer_file_in(&root, &[("missing.bin".to_string(), 0)]));
+        // A folder where a file should be is not a file to cut.
+        assert!(!longer_file_in(&root, &[("sub".to_string(), 0)]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

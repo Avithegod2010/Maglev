@@ -171,6 +171,8 @@ Motion tokens live in one place: `motion` in `constants/theme.ts`. `components/m
 | `motion.loop.bob` | 450 | One leg of the "more below" hint. |
 | `motion.loop.dotStep` | 160 | Stagger between loading dots. |
 | `motion.loop.step` | 320 | One step of the Assistant's working squares. |
+| `motion.loop.boostFlow` | 800 | One tile of Boost's Wi-Fi and mobile chevrons sliding along a download bar. |
+| `motion.loop.debridFlow` | 600 | One tile of debrid's chevrons sliding along a download bar. |
 
 The `loop` tokens are repeating animations, so they sit outside the ceiling. Holds and timeouts (`motion.finishHold`, the settings-search highlight, undo windows, debounces) are not motion and are not tokens. A one-off that must break a rule (a celebration longer than 250 ms, a linear clock) says why with `// design-exception:` on the line.
 
@@ -193,7 +195,7 @@ Call `haptic(verb)` from `constants/haptics.ts`. Say what happened, not how it s
 | `warn` | A destructive confirmation opens. |
 | `fail` | Their action failed or was refused. |
 
-At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. Do not import `expo-haptics` outside that file.
+At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. One exception: the light tick when a finished card flips to its check (`finishTick` in `constants/haptics.ts`), only while the app is in front and that screen is showing, at most once per 3 seconds. Do not import `expo-haptics` outside that file.
 
 ## Components
 
@@ -220,6 +222,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `LongName` | A transfer's whole name: up to 3 lines, then a "Show more" text button that opens the rest in place. The top of a detail screen (`size="title"`, `heading`) and the selection bar (`size="line"`). | A name in a list row (use `numberOfLines`). | `name`, `maxLines`, `size` (`title`, `line`), `heading`, `accessibilityLabel` |
 | `TextField` | Any text input: search box, link, file name, rule editor, address. Optional `label`, `help`, `error`, `leadingIcon`, a "Clear" button. | A choice among fixed options (use `SegmentedControl` or `Chip`). | `label`, `help`, `error`, `leadingIcon`, `clearable`, `clearLabel`, `mono`, `size` (`md`, `lg`), `trailing`, `bare`, `onSurface`, `multiline`, `minLines`, `maxLines`, plus every `TextInput` prop |
 | `PressableScale` | Building a custom pressable with the standard press feel. | Anything a `Button`, `Chip` or `ListRow` already covers. | `style` (may take `pressed`), `scaleTo`, `feedback` (`scale` or `sink`), `haptic` |
+| `MorphButton` (and `useMorphSettle`) | The large Start or Download button of a screen that leaves once the download is added: pressed, it squeezes into the progress bar in 4 hard steps (220 ms), and `useMorphSettle` waits that long before the screen leaves. | A button that does not start a download. | `label`, `onPress`, `morphed`, `disabled` |
 | `RadioCard` | A single choice that needs an icon and a description, such as an onboarding option. | A plain list of choices (use `SegmentedControl` or `ListRow`). | `title`, `description`, `icon`, `selected`, `onPress`, `dashed` |
 | `RangeSlider` | Choosing a low and high stop on a track. | One value (use `SegmentedControl` or a stepper row). | `steps`, `low`, `high`, `onChange`, `labelLow`, `labelHigh`, `valueText`, `minGap` |
 

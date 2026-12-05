@@ -1,6 +1,9 @@
 package com.maglev.engine
 
+import com.maglev.engine.network.BoostInputs
+import com.maglev.engine.network.BoostPolicy
 import com.maglev.engine.network.DefaultNetworkTracker
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +47,46 @@ class DefaultNetworkTrackerTest {
         t.available("wifi")
         t.reset()
         assertFalse(t.available("cell"))
+    }
+
+    private val running = BoostInputs(enabled = true, wanted = true, onWifi = true)
+
+    @Test fun boostRunsWhenNothingBlocksIt() {
+        assertTrue(BoostPolicy.wants(running))
+        assertEquals("waiting", BoostPolicy.state(running, handleSet = false, unavailable = false))
+        assertEquals("boosting", BoostPolicy.state(running, handleSet = true, unavailable = false))
+        assertEquals("unavailable", BoostPolicy.state(running, handleSet = false, unavailable = true))
+    }
+
+    @Test fun precedenceFollowsTheList() {
+        val all = running.copy(wifiOnly = true, vpnOnly = true, proxySet = true, vpn = true, roaming = true, dataSaver = true,
+            batterySaver = true, hot = true, chargingOnly = true, charging = false, capHit = true, stopped = true)
+        assertEquals("wifiOnly", BoostPolicy.blocker(all))
+        assertEquals("vpnOnly", BoostPolicy.blocker(all.copy(wifiOnly = false)))
+        assertEquals("vpn", BoostPolicy.blocker(all.copy(wifiOnly = false, vpnOnly = false, proxySet = false)))
+        assertEquals("limit", BoostPolicy.blocker(running.copy(capHit = true, stopped = true)))
+        assertEquals("stopped", BoostPolicy.blocker(running.copy(stopped = true)))
+        assertEquals("off", BoostPolicy.blocker(all.copy(enabled = false)))
+    }
+
+    @Test fun idleWithoutWorkOrWifi() {
+        assertEquals("idle", BoostPolicy.state(running.copy(wanted = false), handleSet = false, unavailable = false))
+        assertEquals("idle", BoostPolicy.state(running.copy(onWifi = false), handleSet = false, unavailable = false))
+    }
+
+    @Test fun thermalHasHysteresis() {
+        assertEquals(android.os.PowerManager.THERMAL_STATUS_SEVERE, BoostPolicy.THERMAL_SEVERE)
+        assertEquals(android.os.PowerManager.THERMAL_STATUS_MODERATE, BoostPolicy.THERMAL_MODERATE)
+        assertTrue(BoostPolicy.hot(false, android.os.PowerManager.THERMAL_STATUS_SEVERE))
+        assertFalse(BoostPolicy.hot(false, android.os.PowerManager.THERMAL_STATUS_MODERATE))
+        assertTrue(BoostPolicy.hot(true, android.os.PowerManager.THERMAL_STATUS_MODERATE))
+        assertFalse(BoostPolicy.hot(true, android.os.PowerManager.THERMAL_STATUS_LIGHT))
+    }
+
+    @Test fun notificationTextUsesDecimalSizes() {
+        assertEquals("Boost \u00B7 312 MB of 1 GB today", BoostPolicy.subText("boosting", true, 312_400_000L, 1_000_000_000L, "day"))
+        assertEquals("Boost \u00B7 1.5 GB of 2 GB this month", BoostPolicy.subText("boosting", true, 1_500_000_000L, 2_000_000_000L, "month"))
+        assertEquals(null, BoostPolicy.subText("boosting", false, 0L, 1L, "day"))
+        assertEquals(null, BoostPolicy.subText("stopped", true, 0L, 1L, "day"))
     }
 }

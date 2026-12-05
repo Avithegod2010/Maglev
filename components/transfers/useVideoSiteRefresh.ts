@@ -4,7 +4,7 @@ import { maglevEngine, type DownloadSnapshot, type EngineResult } from 'maglev-e
 import { useEngineActions, useEngineState, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
-import { buildVideoSiteInfo, engineHeaders, partsOption } from '../../utils/videoSites';
+import { buildVideoSiteInfo, engineHeaders, partsOption, postLink } from '../../utils/videoSites';
 import { isVideoSiteUrl } from '../../utils/videoSites';
 import { isPhotoName, noteRefreshFailed, noteRefreshWorked, pickSameOption, pickSamePhoto, shouldRefresh } from '../../utils/videoSiteRefresh';
 
@@ -34,7 +34,10 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
-    const res = await maglevEngine.videoSitesResolve(pageUrl, undefined, true);
+    // A photo is read from its post: the link's place (`img_index`) asks the read for the video at that place, which a mixed
+    // post with videos refuses for a photo. The place is still taken from `pageUrl` below.
+    const readUrl = isPhotoName(d.name) && !d.stream ? postLink(pageUrl) : pageUrl;
+    const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true);
     if (!res.ok) return false;
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
