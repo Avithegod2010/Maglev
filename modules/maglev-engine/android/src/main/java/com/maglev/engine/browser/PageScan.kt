@@ -231,16 +231,18 @@ object StreamSniff {
     }
 
     /**
-     * The Referer a found playlist is fetched with: the one its own request carried ([seen]), else the frame that
-     * fetched it, else the page. [frameUrl] is what the frame says about itself, so it counts only when it has the
-     * origin the WebView reported for the sender ([senderOrigin]); otherwise the origin alone is used.
+     * The Referer a found playlist is fetched with. When Maglev saw the playlist's own request ([seen] not null) it is
+     * exactly what that request carried, and null when it carried none (a no-referrer page): nothing is made up.
+     * Otherwise it is what a browser sends by default: the whole frame address only when the playlist is on the
+     * frame's own origin, else just that origin, else the page. [frameUrl] is what the frame says about itself, so it
+     * counts only when it has the origin the WebView reported for the sender ([senderOrigin]).
      */
-    fun refererFor(seen: String?, frameUrl: String?, senderOrigin: String?, pageUrl: String): String {
-        seen?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    fun refererFor(seen: SeenHeaders?, url: String, frameUrl: String?, senderOrigin: String?, pageUrl: String): String? {
+        if (seen != null) return seen.referer
         val origin = senderOrigin?.trim()?.trimEnd('/')?.lowercase()?.takeIf { FoundClassifier.normalize(it) != null }
-        if (frameUrl != null && origin != null && originOf(frameUrl) == origin) return frameUrl
-        if (origin != null) return "$origin/"
-        return pageUrl
+            ?: return pageUrl
+        if (frameUrl != null && originOf(frameUrl) == origin && originOf(url) == origin) return frameUrl
+        return "$origin/"
     }
 
     private fun originOf(url: String): String? {

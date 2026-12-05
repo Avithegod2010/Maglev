@@ -303,13 +303,17 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     fun add(item: FoundItem): Boolean {
         val prev = items[item.id]
         if (prev != null) {
+            // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
+            // turns the entry into a stream, so it lands under Video and opens the stream sheet.
+            val promote = item.stream != null && prev.stream == null
             val nextReferer = prev.referer ?: item.referer
             val seen = requestUas[item.id].orEmpty()
             requestUas[item.id] = (seen + item.userAgents).distinct().take(FoundClassifier.MAX_USER_AGENTS)
             val list = candidates(item.id)
             val nextUserAgent = list.firstOrNull() ?: prev.userAgent ?: item.userAgent
-            if (nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
-            val merged = prev.copy(referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
+            if (!promote && nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
+            val merged = base.copy(referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
             items[item.id] = merged
             pending.removeAll { it.id == item.id }
             pending.add(merged)
@@ -362,13 +366,11 @@ class RecentRequestHeaders(private val cap: Int = 256) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SeenHeaders>?) = size > cap
     }
 
+    /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
     fun put(url: String, referer: String?, userAgent: String?) {
         val key = FoundClassifier.normalize(url) ?: return
-        val r = referer?.trim()?.takeIf { it.isNotEmpty() }
-        val ua = userAgent?.trim()?.takeIf { it.isNotEmpty() }
-        if (r == null && ua == null) return
-        map[key] = SeenHeaders(r, ua)
+        map[key] = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     @Synchronized

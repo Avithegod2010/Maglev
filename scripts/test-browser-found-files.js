@@ -69,6 +69,12 @@ async function main() {
     check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
     check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
     check('files are never renamed', f.mergeFound([], [mk('plain')])[0].name === 'plain.mp4');
+    {
+      const link = mk('cx', { url: 'https://cdnx.test/s/deeznuts.txt', kind: 'document', ext: 'txt', mime: null, name: 'deeznuts.txt', source: 'page' });
+      const up = f.mergeFound([link], [sniff('cx', 'https://cdnx.test/s/deeznuts.txt')]);
+      check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
+      check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
+    }
     check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
   }
   {

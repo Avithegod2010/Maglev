@@ -48,9 +48,14 @@ export function mergeFound(existing: readonly FoundItem[], incoming: readonly Fo
       const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
-      if (referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
+      const promote = !!item.stream && !prev.stream;
+      if (promote || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+        const base = promote
+          ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
+          : prev;
         next[idx] = {
-          ...prev,
+          ...base,
           ...(referer !== undefined ? { referer } : {}),
           ...(userAgent !== undefined ? { userAgent } : {}),
           ...(userAgents.length ? { userAgents } : {}),

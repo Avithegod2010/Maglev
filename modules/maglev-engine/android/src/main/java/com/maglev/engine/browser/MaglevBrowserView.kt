@@ -112,6 +112,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
+    // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
+    private val sniffed = ArrayList<FoundItem>()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
@@ -987,6 +989,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         tracker.clear()
+        val again = synchronized(sniffed) { ArrayList(sniffed) }
+        if (again.isNotEmpty()) {
+            for (item in again) tracker.add(item)
+            scheduleFlush()
+        }
         if (loading) scanAfterLoad = true else scan()
         promise.resolve(null)
     }
@@ -1263,6 +1270,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun resetPageState() {
         tracker.clear()
         sniffGate.clear()
+        synchronized(sniffed) { sniffed.clear() }
         sniffBlobNoted = false
         streamFound = false
         blockedPage.set(0)
@@ -1346,11 +1354,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (c.stream == "hls") hlsSeen = true
         streamFound = true
         val seen = recentHeaders.get(url)
-        val referer = StreamSniff.refererFor(seen?.referer, m.frameUrl, origin?.toString(), curUrl)
+        val referer = StreamSniff.refererFor(seen, url, m.frameUrl, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua) ?: return
         Log.i("MaglevBrowserView", "stream found by type: ${FoundClassifier.forLog(url)}")
         tracker.setPageUserAgents(null, currentUserAgent)
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
     }
 
@@ -2285,6 +2294,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
         /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */
         const val BLOB_NOTE_WAIT_MS = 2000L
+        /** Items StreamSniff keeps per page for Scan again. */
+        const val MAX_SNIFFED = 100
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 
