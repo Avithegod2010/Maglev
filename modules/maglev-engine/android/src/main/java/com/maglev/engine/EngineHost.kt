@@ -1385,7 +1385,8 @@ object EngineHost {
                     holdForPaused = true
                     if (torrent) call { NativeCore.nativePause(id) } else call { NativeCore.nativePauseDownload(id) }
                 }
-                "resume" -> if (torrent) call { NativeCore.nativeResume(id) } else call { NativeCore.nativeResumeDownload(id) }
+                // A resume by hand: the download is no longer Pause all's for the summary's Resume all to start.
+                "resume" -> if (torrent) resumeTorrent(id) else resumeDownload(id)
                 "cancel" -> if (torrent) deleteTorrent(id, false) else removeDownload(id, true, onlyUnfinished = true)
             }
             pollNow()
