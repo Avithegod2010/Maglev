@@ -326,6 +326,12 @@ impl Resolved {
         self.tracks.len() > 1
     }
 
+    /// One MPEG-TS track of an HLS stream: the only plan whose bytes would end as a `.ts` file. Kotlin rewraps it
+    /// into an MP4 after the download (no re-encoding), and keeps the `.ts` when that can't be done.
+    pub fn remuxable_ts(&self, kind: StreamKind) -> bool {
+        kind == StreamKind::Hls && self.extension() == "ts"
+    }
+
     /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
     pub fn extension(&self) -> &'static str {
         if self.mux_needed() || self.tracks.iter().any(|t| t.fmp4) {
@@ -683,6 +689,29 @@ mod tests {
         assert_eq!(two.extension(), "mp4");
         assert!(two.mux_needed());
         assert_eq!(two.total_items(), 2);
+    }
+
+    #[test]
+    fn only_a_single_ts_track_of_an_hls_stream_is_rewrapped() {
+        let main = Resolved {
+            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
+            duration_sec: 1.0,
+            est_bytes: None,
+            height: None,
+        };
+        assert!(main.remuxable_ts(StreamKind::Hls));
+        // The download itself is unchanged: one `<name>.part`, no join of separate parts.
+        assert!(!main.mux_needed());
+        assert_eq!(plan::part_file_name("Film.mp4", main.tracks[0].role), "Film.mp4.part");
+        assert!(!main.remuxable_ts(StreamKind::Dash));
+        assert!(!main.remuxable_ts(StreamKind::Parts));
+        let mut fmp4 = main.clone();
+        fmp4.tracks[0].fmp4 = true;
+        assert!(!fmp4.remuxable_ts(StreamKind::Hls));
+        let mut separate = main;
+        separate.tracks[0].role = TrackRole::Video;
+        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false });
+        assert!(!separate.remuxable_ts(StreamKind::Hls));
     }
 
     #[test]

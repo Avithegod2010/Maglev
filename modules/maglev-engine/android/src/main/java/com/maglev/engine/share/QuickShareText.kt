@@ -142,6 +142,8 @@ object QuickShareText {
         "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again"
         "SIGN_IN_UNAVAILABLE" -> "Couldn't use your account"
         "SITE_NO_VIDEO" -> "No video in this post"
+        "SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"
+        "SITE_SNAPCHAT_STORY" -> "Maglev can't save this from Snapchat"
         "STREAM_LIVE" -> "This is a live stream"
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
@@ -173,6 +175,8 @@ object QuickShareText {
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
         "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
+        "SITE_SNAPCHAT_DOWN" -> "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
+        "SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved."
         "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
         "SITE_UPCOMING" -> "Try again once it's out."
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
@@ -204,7 +208,7 @@ object VideoErrorSteps {
         "SITE_RATE_LIMITED" -> ErrorStep.CLOSE to null
         "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "SITE_NO_VIDEO", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
-        "SITE_PROTECTED", "SITE_UPCOMING", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
+        "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
         "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
         "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
