@@ -3,7 +3,7 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-import { longerFileCopy } from '../../constants/copy.ts';
+import { RELINK } from '../../constants/copy.ts';
 
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
@@ -205,7 +205,7 @@ export type HoldReason = 'longer' | null | undefined;
 /** The file-health banner for the machine's state, or null when none shows. */
 export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason): HealthBanner | null {
   if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
-    return { tone: 'warning', title: holdReason === 'longer' ? longerFileCopy.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
+    return { tone: 'warning', title: holdReason === 'longer' ? RELINK.longerFile.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
   }
   if (state.kind === 'missing' || (state.kind === 'picking') || (state.kind === 'working' && state.back === 'missing')) {
     const n = state.indices.length;
@@ -247,7 +247,7 @@ export interface FolderChoiceDialog {
 export function folderChoiceDialog(state: FileHealthState, holdReason?: HoldReason): FolderChoiceDialog | null {
   if (state.kind === 'foreign' && holdReason === 'longer') {
     // The same hold, but the file isn't an earlier install's: there's nothing Android refuses, only a file to keep.
-    return { title: longerFileCopy.title, body: longerFileCopy.body, buttons: FOREIGN_BUTTONS };
+    return { title: RELINK.longerFile.title, body: RELINK.longerFile.body, buttons: FOREIGN_BUTTONS };
   }
   if (state.kind === 'foreign') {
     return {

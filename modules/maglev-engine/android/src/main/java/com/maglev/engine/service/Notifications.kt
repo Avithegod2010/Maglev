@@ -233,7 +233,7 @@ object Notifications {
         }
         // At most three actions: Stop boost only fits when Pause all and Resume all are not both showing.
         if (s.boostStoppable && !(showPauseAll(s) && showResumeAll(s))) {
-            b.addAction(0, "Stop boost", serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
+            b.addAction(0, context.getString(R.string.maglev_notification_stop_boost), serviceAction(context, MaglevTorrentService.ACTION_STOP_BOOST, 4))
         }
         b.addAction(0, "Shut down", serviceAction(context, MaglevTorrentService.ACTION_SHUTDOWN, 3))
         return b.build()

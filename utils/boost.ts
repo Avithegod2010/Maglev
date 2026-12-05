@@ -1,9 +1,9 @@
 import type { BoostStatus } from 'maglev-engine';
 import { formatDecimalBytes, formatSpeed } from '../constants/format';
-import { networkCopy } from '../constants/copy';
+import { networkAdvancedCopy } from '../constants/copy';
 import type { PixelIconName } from '../components/PixelIcon';
 
-const c = networkCopy.boost;
+const c = networkAdvancedCopy.boost;
 
 /** "1st", "2nd", "3rd", "11th", "22nd": the value shown for the day a month starts on. */
 export function ordinalDay(n: number): string {
@@ -74,7 +74,7 @@ export function boostStripModel(enabled: boolean, s: BoostStatus | null): BoostS
       return {
         icon: 'boostOff',
         title: c.stripPaused,
-        line: month ? c.stripLimitMonth(size) : c.stripLimitDay(size),
+        line: (month ? c.stripLimitMonth : c.stripLimitDay).replace('{size}', () => size),
         mono: false,
         button: 'changeLimit',
       };

@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing, type, type ThemeColors } from '../../constants/theme';
-import { networkCopy } from '../../constants/copy';
+import { networkAdvancedCopy } from '../../constants/copy';
 import { useSettings } from '../../context/SettingsContext';
 import { PixelIcon } from '../PixelIcon';
 import { formatBytes, formatEta, formatSpeed } from '../../constants/format';
@@ -38,13 +38,13 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
           // Finished: "Done" here; the average speed is already on the timing row below, so Speed stays "—".
           { label: 'Time left', value: d.state === 'finished' ? 'Done' : running && d.eta >= 0 ? formatEta(d.eta) : '—' },
           { label: 'Downloaded', value: d.size ? `${formatBytes(d.downloaded)} of ${formatBytes(d.size)}` : formatBytes(d.downloaded) },
-          { label: 'Connections', value: connections, note: running && mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
+          { label: 'Connections', value: connections, note: running && mobile > 0 ? networkAdvancedCopy.boost.connectionsOnMobile.replace('{n}', () => String(mobile)) : undefined },
         ]}
       />
       {boostOn && d.boostOff ? (
         <View style={styles.note}>
           <PixelIcon name="about" size={16} color={colors.textMuted} />
-          <Text style={styles.noteText}>{networkCopy.boost.oneConnection}</Text>
+          <Text style={styles.noteText}>{networkAdvancedCopy.boost.oneConnection}</Text>
         </View>
       ) : null}
       <TimingRow

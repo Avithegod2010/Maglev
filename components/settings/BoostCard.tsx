@@ -5,13 +5,13 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatDecimalBytes } from '../../constants/format';
-import { networkCopy } from '../../constants/copy';
+import { networkAdvancedCopy } from '../../constants/copy';
 import { boostBlockedReason, limitLabel, ordinalDay } from '../../utils/boost';
 import { getBoostIntroSeen, markBoostIntroSeen } from '../../utils/prefs/boostIntro';
 import { Button, ListRow, Sheet, Toggle } from '../ui';
 import { Caption, Card, ChipGroup, InputSheet, parseIntIn } from './SettingsParts';
 
-const c = networkCopy.boost;
+const c = networkAdvancedCopy.boost;
 const LIMIT_OPTIONS = BOOST_LIMITS_MB.map((mb) => ({ value: mb, label: limitLabel(mb) }));
 const PERIOD_OPTIONS = [
   { value: 'day', label: c.perDay },
@@ -63,7 +63,7 @@ export function BoostCard() {
       <Card>
         <ListRow
           icon="boost"
-          title={networkCopy.boost.title}
+          title={networkAdvancedCopy.boost.title}
           subtitle={c.subtitle}
           accessory={
             <Toggle value={b.enabled && !blocked} onValueChange={onToggle} accessibilityLabel={c.title} disabled={!!blocked} />
@@ -71,11 +71,11 @@ export function BoostCard() {
         />
         {b.enabled && !blocked ? (
           <>
-            <ChipGroup label={networkCopy.boost.limitLabel} options={LIMIT_OPTIONS} value={b.limitMb} onChange={(v) => setBoost({ limitMb: v })} />
-            <ChipGroup label={networkCopy.boost.periodLabel} options={PERIOD_OPTIONS} value={b.period} onChange={(v) => setBoost({ period: v })} />
-            {month ? <ListRow title={networkCopy.boost.monthStartTitle} value={ordinalDay(b.monthStartDay)} onPress={() => setDayInput(true)} /> : null}
+            <ChipGroup label={networkAdvancedCopy.boost.limitLabel} options={LIMIT_OPTIONS} value={b.limitMb} onChange={(v) => setBoost({ limitMb: v })} />
+            <ChipGroup label={networkAdvancedCopy.boost.periodLabel} options={PERIOD_OPTIONS} value={b.period} onChange={(v) => setBoost({ period: v })} />
+            {month ? <ListRow title={networkAdvancedCopy.boost.monthStartTitle} value={ordinalDay(b.monthStartDay)} onPress={() => setDayInput(true)} /> : null}
             <ListRow
-              title={networkCopy.boost.chargingTitle}
+              title={networkAdvancedCopy.boost.chargingTitle}
               subtitle={c.chargingSubtitle}
               accessory={<Toggle value={b.chargingOnly} onValueChange={(v) => setBoost({ chargingOnly: v })} accessibilityLabel={c.chargingTitle} />}
             />
@@ -83,7 +83,7 @@ export function BoostCard() {
               <Text style={styles.usedText}>
                 {month ? c.usedMonth : c.usedDay}:{' '}
                 <Text style={styles.usedNum}>
-                  {formatDecimalBytes(usedBytes)} of {formatDecimalBytes(limitBytes)}
+                  {c.usedAmount.replace('{used}', () => formatDecimalBytes(usedBytes)).replace('{limit}', () => formatDecimalBytes(limitBytes))}
                 </Text>
               </Text>
               <Button
@@ -98,7 +98,10 @@ export function BoostCard() {
               style={styles.meter}
               accessible
               accessibilityRole="progressbar"
-              accessibilityLabel={`${month ? c.usedMonth : c.usedDay}: ${formatDecimalBytes(usedBytes)} of ${formatDecimalBytes(limitBytes)}`}
+              accessibilityLabel={c.usedLabel
+                .replace('{label}', () => (month ? c.usedMonth : c.usedDay))
+                .replace('{used}', () => formatDecimalBytes(usedBytes))
+                .replace('{limit}', () => formatDecimalBytes(limitBytes))}
             >
               <View style={[styles.meterFill, { width: `${pct}%` }]} />
             </View>

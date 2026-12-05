@@ -5,13 +5,13 @@ import { maglevEngine, type BoostStatus } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { networkCopy } from '../../constants/copy';
+import { networkAdvancedCopy } from '../../constants/copy';
 import { boostStripModel } from '../../utils/boost';
 import { PixelIcon } from '../PixelIcon';
 import { Button } from '../ui';
 
 const POLL_MS = 1500;
-const c = networkCopy.boost;
+const c = networkAdvancedCopy.boost;
 
 /** The engine's Boost status, read every couple of seconds while the screen is in front and Boost is on. */
 function useBoostStatus(enabled: boolean): [BoostStatus | null, () => void] {

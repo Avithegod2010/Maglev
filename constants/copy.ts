@@ -1244,12 +1244,7 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
-} as const;
-// endregion network advanced
-
-// region boost
-/** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
-export const networkCopy = {
+  /** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
   boost: {
     header: 'Boost',
     title: 'Boost',
@@ -1268,6 +1263,8 @@ export const networkCopy = {
     usedDay: 'Used today',
     usedMonth: 'Used this month',
     reset: 'Reset count',
+    usedAmount: '{used} of {limit}',
+    usedLabel: '{label}: {used} of {limit}',
     disabledVpnOnly: "Boost can't run while Only download over a VPN is on.",
     disabledProxy: "Boost can't run while a proxy is set.",
     disabledWifiOnly: "Boost can't run while Wi-Fi only is on.",
@@ -1282,8 +1279,9 @@ export const networkCopy = {
     stripUnavailable: "Mobile data isn't available",
     stripUnavailableLine: 'Turn on mobile data to boost.',
     stripPaused: 'Boost paused',
-    stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
-    stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
+    // {size} is filled in where it is shown, so a translation can place it anywhere in the sentence.
+    stripLimitDay: "You've used today's {size}. Wi-Fi carries on.",
+    stripLimitMonth: "You've used this month's {size}. Wi-Fi carries on.",
     stripVpn: 'Boost is off while a VPN is on',
     stripVpnLine: 'Your VPN keeps your address hidden.',
     stripRoaming: 'Boost is off while roaming',
@@ -1296,11 +1294,11 @@ export const networkCopy = {
     changeLimit: 'Change limit',
     openSettings: 'Open settings',
     onMobileData: 'on mobile data',
-    connectionsOnMobile: (n: number) => `${n} on mobile data`,
+    connectionsOnMobile: '{n} on mobile data',
     oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
   },
 } as const;
-// endregion boost
+// endregion network advanced
 
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
@@ -1676,12 +1674,11 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
-} as const;
-
-/** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
-export const longerFileCopy = {
-  title: 'A file with the same name is already here and is bigger than this one.',
-  body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
+  /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
+  longerFile: {
+    title: 'A file with the same name is already here and is bigger than this one.',
+    body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
+  },
 } as const;
 
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */

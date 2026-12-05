@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing } from '../../constants/theme';
 import { formatBytes, formatEta, formatSpeed } from '../../constants/format';
-import { networkCopy } from '../../constants/copy';
+import { networkAdvancedCopy } from '../../constants/copy';
 import type { TimingInput } from '../../utils/stats/format';
 import { StatGrid } from './StatGrid';
 import { TimingRow } from './TimingRow';
@@ -37,7 +37,7 @@ export function TorrentStats(p: TorrentStatsProps) {
           { label: 'Upload', value: formatSpeed(p.upBps), tint: colors.upload },
           { label: 'ETA', value: p.etaSecs > 0 ? formatEta(p.etaSecs) : '—' },
           { label: 'Ratio', value: p.ratio >= 0 ? p.ratio.toFixed(2) : '—' },
-          { label: 'Peers', value: peers, note: mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
+          { label: 'Peers', value: peers, note: mobile > 0 ? networkAdvancedCopy.boost.connectionsOnMobile.replace('{n}', () => String(mobile)) : undefined },
           { label: 'Size', value: p.totalBytes > 0 ? formatBytes(p.totalBytes) : '—' },
         ]}
       />
