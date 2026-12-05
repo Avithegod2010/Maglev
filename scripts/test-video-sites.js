@@ -375,6 +375,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('photo refresh: matched by place, never by size (places 2 and 3 share nothing but are told apart)', RF.pickSamePhoto(info, `${post}?img_index=3`)?.position === 3 && RF.pickSamePhoto(info, `${post}?img_index=2`)?.position === 2 && RF.pickSamePhoto(info, `${post}?img_index=9`) === null && RF.pickSamePhoto(only, post)?.position === 1);
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
     const hook = read('components/transfers/useVideoSiteRefresh.ts');
+    check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /isPhotoName\(d\.name\) && !d\.stream \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
     check('photo refresh: the hook gives a photo download the photo at its place', /isPhotoName\(d\.name\)[\s\S]{0,200}pickSamePhoto\(info, pageUrl\)/.test(hook));
     // Kotlin: the read, the trim, the queue and the card.
     const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
