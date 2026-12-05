@@ -1,4 +1,4 @@
-import { addSiteHost, hostFrom, normalizeSiteHost, registrablePart, removeSiteHost } from './popups.ts';
+import { addSiteHost, hostAllowed, hostFrom, normalizeSiteHost, registrablePart } from './popups.ts';
 
 /** Hosting providers whose subdomains are separate sites. Mirrors RegistrableHost.siteOf on Android. */
 const SHARED_SUFFIXES = new Set([
@@ -27,15 +27,17 @@ export function configuredSiteHosts(prefs: SiteRules): string[] {
   return [...new Set([...prefs.popupAllowHosts, ...prefs.popupBlockHosts, ...prefs.redirectBlockHosts])].sort();
 }
 
+/** What the browser does for this host: any covering entry counts, a block beating an allow, as in the page menu. */
 export function popupOverride(prefs: PopupRules, host: string): PopupOverride {
-  const normalized = normalizeSiteHost(host);
-  if (prefs.popupBlockHosts.includes(normalized)) return 'block';
-  return prefs.popupAllowHosts.includes(normalized) ? 'allow' : 'default';
+  if (hostAllowed(host, prefs.popupBlockHosts)) return 'block';
+  return hostAllowed(host, prefs.popupAllowHosts) ? 'allow' : 'default';
 }
 
 export function popupOverridePatch(prefs: PopupRules, host: string, mode: PopupOverride): PopupRules {
-  const allow = removeSiteHost(prefs.popupAllowHosts, host);
-  const block = removeSiteHost(prefs.popupBlockHosts, host);
+  // Drop every entry that covers this host (a parent site too), or a parent block would still win over a child allow.
+  const elsewhere = (list: string[]) => list.filter((entry) => !hostAllowed(host, [entry]));
+  const allow = elsewhere(prefs.popupAllowHosts);
+  const block = elsewhere(prefs.popupBlockHosts);
   return {
     popupAllowHosts: mode === 'allow' ? addSiteHost(allow, host) : allow,
     popupBlockHosts: mode === 'block' ? addSiteHost(block, host) : block,
@@ -43,6 +45,8 @@ export function popupOverridePatch(prefs: PopupRules, host: string, mode: PopupO
 }
 
 export function hostFromAddress(raw: string): string {
+  // The detail page gets the bracket-free form back through its route, so a bare IPv6 address must parse too.
+  if (/^[a-f\d:]*:[a-f\d:]*:[a-f\d:.]*$/i.test(raw.trim())) return raw.trim().toLowerCase();
   const match = /^(?:https?:\/\/)?(\[[a-f\d:.]+\]|[\w.-]+)(?::\d{1,5})?(?:[/?#][^\s\\]*)?$/i.exec(raw.trim());
   if (!match) return '';
   const host = hostFrom(match[1], true);

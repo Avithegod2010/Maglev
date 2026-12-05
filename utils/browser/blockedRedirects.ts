@@ -5,13 +5,17 @@ export type BlockedRedirect = { url: string; sourceUrl: string; canOpenOnce: boo
 export const redirectAttemptKey = (attempt: BlockedRedirect): string =>
   JSON.stringify([hostOf(attempt.sourceUrl), attempt.url, attempt.canOpenOnce]);
 
+/** A noisy page can't grow the list or its scan without bound; the oldest attempts drop first. */
+export const MAX_BLOCKED_REDIRECTS = 20;
+
 /** Keep earlier row positions and object identities when a page repeats an attempt. */
 export function appendBlockedRedirect(
   attempts: readonly BlockedRedirect[],
   attempt: BlockedRedirect,
 ): readonly BlockedRedirect[] {
   const key = redirectAttemptKey(attempt);
-  return attempts.some((entry) => redirectAttemptKey(entry) === key) ? attempts : [...attempts, attempt];
+  if (attempts.some((entry) => redirectAttemptKey(entry) === key)) return attempts;
+  return [...attempts, attempt].slice(-MAX_BLOCKED_REDIRECTS);
 }
 
 export function redirectRows(attempts: readonly BlockedRedirect[], appLabel: string) {

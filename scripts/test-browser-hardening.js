@@ -33,6 +33,14 @@ const { configuredSiteHosts, popupOverride, popupOverridePatch, redirectSiteKey,
     eq(popupOverridePatch(rules, 'news.test', 'default'), { popupAllowHosts: ['video.test'], popupBlockHosts: [] }));
   check('a recorded block wins over an older pop-up allow entry',
     popupOverride({ ...rules, popupAllowHosts: ['news.test'] }, 'news.test') === 'block');
+  const covered = { popupAllowHosts: [], popupBlockHosts: ['example.com'] };
+  check('a parent pop-up block shows on its subdomain, and Allow there replaces it',
+    popupOverride(covered, 'login.example.com') === 'block' &&
+    eq(popupOverridePatch(covered, 'login.example.com', 'allow'), { popupAllowHosts: ['login.example.com'], popupBlockHosts: [] }) &&
+    popupOverride(popupOverridePatch(covered, 'login.example.com', 'allow'), 'login.example.com') === 'allow');
+  const { hostFromAddress } = require('../utils/browser/siteRules.ts');
+  check('an IPv6 site survives the trip through the settings route',
+    hostFromAddress('[::1]') === '::1' && hostFromAddress(hostFromAddress('[::1]')) === '::1' && hostFromAddress('host:8080') === 'host');
 }
 
 check('redirect settings group subdomains without grouping unrelated hosting tenants',
@@ -66,6 +74,10 @@ check('clearing a redirect rule only clears the selected site',
   check('redirect chooser: the same URL from two hosts keeps both exact sending hosts',
     eq(twoSenders.map((row) => row.source), ['watch.example.com', 'go.example.com']) &&
     twoSenders[0].key !== twoSenders[1].key);
+  let flood = [];
+  for (let i = 0; i < 100; i++) flood = appendBlockedRedirect(flood, { ...first, url: first.url + '?n=' + i });
+  check('redirect chooser: a page that keeps redirecting keeps only the latest attempts',
+    flood.length === 20 && flood[19].url.endsWith('?n=99') && appendBlockedRedirect(flood, flood[5]) === flood);
   const alternative = { ...first, url: first.url + '?provider=mail#continue' };
   check('redirect chooser: the same host and path keeps its differing address details',
     eq(redirectRows([first, alternative], 'Another app').map((row) => row.detail),
