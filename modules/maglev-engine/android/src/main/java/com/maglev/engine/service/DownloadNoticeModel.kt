@@ -506,6 +506,16 @@ class DownloadBatch {
         if (pending > 0) pending--
     }
 
+    /**
+     * [key] was removed or its file deleted: it leaves the saved list, so a later end of the batch doesn't name a file
+     * that is gone. True when it was there.
+     */
+    @Synchronized
+    fun forget(key: String): Boolean = saved.removeAll { it.key == key }
+
+    @Synchronized
+    fun hasSaved(key: String): Boolean = saved.any { it.key == key }
+
     /** The finished items so far, for the summary's "N saved" and the finished slots. */
     @Synchronized
     fun savedSnapshot(): List<DownloadNoticeModel.Saved> = ArrayList(saved)
