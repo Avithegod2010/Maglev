@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import type { EncryptionMode } from 'maglev-engine';
@@ -27,6 +27,7 @@ export default function NetworkAdvancedSettings() {
   const [field, setField] = useState<Field | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [encryptionOpen, setEncryptionOpen] = useState(false);
+  const encryptionRowRef = useRef(null);
 
   const set = (patch: Partial<typeof n>) => updateSettings((prev) => ({ network: { ...prev.network, ...patch } }));
   const setProxy = (patch: Partial<typeof n.proxy>) =>
@@ -81,7 +82,7 @@ export default function NetworkAdvancedSettings() {
 
       <SectionHeader title="Encryption" />
       <Card>
-        <ListRow title={copy.encryptionTitle} subtitle={encryption.title} onPress={() => setEncryptionOpen(true)} />
+        <ListRow title={copy.encryptionTitle} subtitle={encryption.title} pressableRef={encryptionRowRef} onPress={() => setEncryptionOpen(true)} />
       </Card>
 
       <SectionHeader title="IP blocklist" />
@@ -96,7 +97,7 @@ export default function NetworkAdvancedSettings() {
       {fileError ? <Banner tone="danger" title={fileError} actionLabel="Retry" onAction={pickBlocklist} /> : null}
       <Button label={n.ipFilterPath ? 'Choose another file' : 'Choose blocklist file'} variant="secondary" onPress={pickBlocklist} />
 
-      <Sheet visible={encryptionOpen} onClose={() => setEncryptionOpen(false)} title={copy.encryptionTitle} testID="encryption-sheet">
+      <Sheet visible={encryptionOpen} onClose={() => setEncryptionOpen(false)} title={copy.encryptionTitle} returnFocusRef={encryptionRowRef} testID="encryption-sheet">
         {ENCRYPTION_CHOICES.map((o) => (
           <RadioCard
             key={o.value}
