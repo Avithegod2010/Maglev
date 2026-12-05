@@ -123,6 +123,18 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
 .pickerwrap{position:absolute;inset:0;display:none;flex-direction:column;z-index:8}
 .phone.picker-open .pickerwrap{display:flex}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);margin-top:8px}
+.fab{position:absolute;right:16px;bottom:72px;width:56px;height:56px;border-radius:12px;background:var(--accent);color:var(--onAccent);display:grid;place-items:center}
+.lrow{min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 16px;border-radius:10px;color:var(--text);cursor:pointer;background:none;border:0;width:100%;text-align:left;font:inherit}
+.lrow:hover{background:var(--raised)}
+.lrow.off{opacity:.4;cursor:default}
+.lrow .tile{width:32px;height:32px;border-radius:10px;background:var(--raised);display:grid;place-items:center;color:var(--muted);flex:none}
+.lrow .tile svg{width:16px;height:16px}
+.lrow .tx{flex:1;min-width:0}
+.lrow .a{font-size:16px}
+.lrow .b{font-size:12px;color:var(--muted)}
+.lrow .chev{color:var(--faint);flex:none}
+.lrow .chev svg{width:16px;height:16px}
+.lrow.new .a{font-weight:600}
 @media (max-width:420px){ body{padding:16px} .grid{gap:24px} }
 </style>
 </head>
@@ -134,7 +146,29 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
   <button type="button" data-t="light" aria-pressed="false">Light</button>
 </div>
 
-<h2>1. Paste box and the .txt entry point</h2>
+<h2>1. The + menu on Transfers</h2>
+<div class="grid">
+<figure>
+  <div class="phone sheet-open" id="pM">
+    <div class="bar"><div class="t" style="padding-left:12px">Transfers</div><button class="ib" aria-label="More"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg></button></div>
+    <div class="content">
+      <div class="tcard"><div class="n">ubuntu-24.04.1-desktop-amd64.iso</div><div class="prog"><i style="width:62%"></i></div><div class="meta">62% · 3.1 MB/s</div></div>
+      <div class="tcard"><div class="n">big-buck-bunny-1080p.mp4</div><div class="prog"><i style="width:18%"></i></div><div class="meta">18% · 1.4 MB/s</div></div>
+    </div>
+    <div class="fab" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M13 11h7v2h-7v7h-2v-7H4v-2h7V4h2v7Z"/></svg></div>
+    <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
+    <div class="scrim"></div>
+    <div class="sheet" role="dialog" aria-label="Add">
+      <div class="grab"></div>
+      <h3>Add</h3>
+      <div id="menuRows"></div>
+    </div>
+  </div>
+  <figcaption><b>The + button.</b> One new row, <b>Add many links</b>, sits right after Type a link. It opens the same paste box as the rest of this page, with Import a .txt file inside it, so there is no second screen to learn. Tap it to jump to the paste box.</figcaption>
+</figure>
+</div>
+
+<h2>2. Paste box and the .txt entry point</h2>
 <div class="grid">
 <figure>
   <div class="phone" id="pA">
@@ -180,7 +214,7 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
 </figure>
 </div>
 
-<h2>2. Review list, 3. options sheet</h2>
+<h2>3. Review list, 4. options sheet</h2>
 <div class="grid">
 <figure>
   <div class="phone" id="pB">
@@ -244,12 +278,12 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
     <div class="toast" id="toast" role="status"><div class="m" id="toastMsg">Adding 9 links.</div><button class="btn" id="undo" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 20h-6v-2h6v2Zm2-2h-2v-8h2v8Zm-10-4H8v-2H6v-2H4V8h2V6h2V4h2v4h8v2h-8v4Z"/></svg> Undo</button></div>
     <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
   </div>
-  <figcaption><b>After Add.</b> Back on Transfers, one toast with Undo, for the same time Remove's Undo gets. The line keeps its own Undo for that time too, in case another notice replaces the toast. Torrents and file links show up at once; video pages appear as each one is read. The line at the top counts the batch and offers Stop adding. Tap <b>Undo</b>, or <b>Replay</b> below.</figcaption>
+  <figcaption><b>After Add.</b> Back on Transfers, one toast with Undo that stays about 8 seconds (Remove's stays about 4). The line keeps its own Undo for that time too, in case another notice replaces the toast. Torrents and file links show up at once; video pages appear as each one is read. The line at the top counts the batch and offers Stop adding. Tap <b>Undo</b>, or <b>Replay</b> below.</figcaption>
   <div class="row" style="margin-top:8px"><button class="btn" id="replay" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg> Replay</button><button class="btn" id="finish" type="button">Show the end</button></div>
 </figure>
 </div>
 
-<h2>4. Large list (534 links from a .txt file)</h2>
+<h2>5. Large list (534 links from a .txt file)</h2>
 <div class="grid">
 <figure>
   <div class="phone" id="pD">
@@ -282,6 +316,22 @@ textarea{width:100%;min-height:150px;resize:vertical;background:var(--surface);c
     <div class="tabbar" style="margin-top:auto"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2v16h-2zm-2 10h2v4h-2zm-2 0h2v2h-2zm6 0h2v4h-2zm2 0h2v2h-2zM6 20h2V4H6zM4 10h2V6H4zm-2 0h2V8H2zm6 0h2V6H8zm2 0h2V8h-2z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 22h-2v-2h2v2Zm-2-2h-2v-2h2v2Zm-6-2H6v-2h8v2Zm4 0h-2v-2h2v2ZM6 16H4v-2h2v2Zm10 0h-2v-2h2v2ZM4 14H2V6h2v8Zm14 0h-2V6h2v8ZM6 6H4V4h2v2Zm10 0h-2V4h2v2Zm-2-2H6V2h8v2Z"/></svg></span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></svg></span></div>
   </div>
   <figcaption><b>Partial failure.</b> When the batch ends, the line says how many went in and opens a per-link result list. Nothing fails silently, and what was added stays added.</figcaption>
+</figure>
+</div>
+
+<h2>6. Sharing 2 or more links</h2>
+<div class="grid">
+<figure>
+  <div class="phone" id="pS">
+    <div class="bar"><button class="ib" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2zM10 15V7H8v8zm2 2V5h-2v12z"/></svg></button><div class="t">Review links</div></div>
+    <div class="sumline"><div class="counts">5 found · <b>5 ticked</b></div></div>
+    <div class="list" id="shareList" role="list"></div>
+    <div class="foot">
+      <button class="optrow" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"/></svg><div class="tx"><div class="a">Options</div><div class="b">Download/Maglev · Videos 720p · Start now</div></div></button>
+      <button class="btn primary full" type="button">Add 5 links</button>
+    </div>
+  </div>
+  <figcaption><b>Shared from another app.</b> Share a message with 2 or more links and Maglev opens in the app on this list, not on the small Quick card. One link still uses the Quick card as today. Nothing is fetched until you tap Add.</figcaption>
 </figure>
 </div>
 
@@ -436,6 +486,15 @@ tm.onclick = () => { mobile = !mobile; tm.setAttribute('aria-pressed', mobile); 
 document.getElementById('btnAdd').onclick = () => { playAdd(items.filter(e => e.ticked)); document.getElementById('pC').scrollIntoView({behavior:'smooth', block:'center'}); };
 items = parsed.length ? parsed : parse(SAMPLE);
 
+/* the + menu rows (real options from components/add/AddMenuSheet.tsx, plus the new one) */
+(function(){
+  const rows=[['clipboard','Paste link','Copy a link first',1,0],['link','Type a link','Enter any link, including a magnet link',0,0],['queue','Add many links','Paste a list or import a .txt file',0,1],['file','Open a .torrent file','Pick one from your phone',0,0],['search','Find on Search','Look in your sources',0,0],['network','Open the browser','Find a file or video on a web page',0,0]];
+  document.getElementById('menuRows').innerHTML=rows.map(r=>`<button type="button" class="lrow ${r[3]?'off':''} ${r[4]?'new':''}" data-n="${r[4]}"><span class="tile">${ic(r[0])}</span><span class="tx"><div class="a">${r[1]}</div><div class="b">${r[2]}</div></span><span class="chev">${ic('chevron-right')}</span></button>`).join('');
+  document.querySelector('#menuRows .new').onclick=()=>{document.getElementById('pA').scrollIntoView({behavior:'smooth',block:'center'});};
+  const sh=[['magnet','magnet:?xt=urn:btih:2c6b6858d61da9543d4231a71db4b1c9264b0685&dn=ubuntu-24.04.1-desktop-amd64.iso','Ubuntu 24.04.1 desktop','Torrent'],['file-video','https://cdn.example.net/big-buck-bunny-1080p.mp4','big-buck-bunny-1080p.mp4','File'],['file','https://files.example.org/talk-slides.pdf','talk-slides.pdf','File'],['stream','https://www.youtube.com/watch?v=dQw4w9WgXcQ','YouTube video','Video page'],['file','https://releases.example.com/debian-12.torrent','debian-12.torrent','Torrent file']];
+  document.getElementById('shareList').innerHTML=sh.map(e=>`<div class="item" role="listitem"><div class="tick"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h20v20H2z" fill="none" stroke="currentColor" stroke-width="2"/><path d="${ICON.check}"/></svg></div><div class="ty">${ic(e[0],'s')}</div><div class="tx"><div class="nm">${esc(e[2])}</div><div class="sb">${esc(e[3])}</div></div></div>`).join('');
+})();
+
 /* ---------- 3. after Add ---------- */
 let timers = [];
 function playAdd(list){
@@ -452,7 +511,7 @@ function playAdd(list){
   document.getElementById('bbBody').textContent = videos ? `${videos} video ${videos===1?'page is':'pages are'} read one at a time.` : 'Torrents and files go in first.';
   document.getElementById('bbStop').style.display = '';
   document.getElementById('bbUndo').style.display = '';
-  timers.push(setTimeout(() => { document.getElementById('bbUndo').style.display = 'none'; }, 6000));
+  timers.push(setTimeout(() => { document.getElementById('bbUndo').style.display = 'none'; }, 8000));
   title();
   const quick = list.filter(e => e.kind!=='video'), slow = list.filter(e => e.kind==='video');
   quick.concat(slow).forEach((e, i) => {
@@ -467,7 +526,7 @@ function playAdd(list){
       if (done === n) { document.getElementById('bbTitle').textContent = `Added ${n} of ${n}.`; document.getElementById('bbBody').textContent = ''; document.getElementById('bbStop').style.display = 'none'; }
     }, (e.kind==='video' ? 1400 + i*900 : 250 + i*180)));
   });
-  timers.push(setTimeout(() => { toast.style.display = 'none'; }, 6000));
+  timers.push(setTimeout(() => { toast.style.display = 'none'; }, 8000));
 }
 document.getElementById('bbUndo').onclick = () => document.getElementById('undo').click();
 document.getElementById('undo').onclick = () => {

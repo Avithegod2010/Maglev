@@ -24,9 +24,9 @@ The batch reuses the 1.3 playlist queue, which is modelled in [specs/video-sites
 16. [Edge cases](#edge-cases)
 17. [Build units](#build-units)
 18. [Phone checks](#phone-checks)
-19. [Open questions for the owner](#open-questions-for-the-owner)
+19. [Owner answers (2026-12-05)](#owner-answers-2026-12-05)
 
-Mockup: [add-many-links.html](add-many-links.html) (paste box, review list, options sheet, toast with Undo, .txt import, a 534-link list).
+Mockup: [add-many-links.html](add-many-links.html) (the + menu on Transfers, paste box, review list, options sheet, toast with Undo, .txt import, a 534-link list, the review list for a share).
 
 ## The problem
 
@@ -73,7 +73,8 @@ Each link has to be pasted and added on its own. People with a list (a chat mess
 1. **In.** Any of:
    - Add a link: type or paste text. The line under the field says "Found 12 links" and the button becomes **Review 12 links**. One link keeps Get info and the recognised line, exactly as today.
    - Add a link: **Import a .txt file** opens the system picker (`expo-document-picker`, `type: ['text/plain']`).
-   - Share text with 2+ links from another app, or share a `.txt` file.
+   - Transfers: the **+** button's menu gets **Add many links**, right after Type a link. It opens the same Add a link screen with the field focused, and Import a .txt file is on that screen. No second screen.
+   - Share text with 2+ links from another app, or share a `.txt` file. The review list opens in the app, not on the Quick card (one link still uses the Quick card).
    - The clipboard offer on Transfers, when the clipboard holds 2+ links: "Review 12 copied links".
 2. **Review** (`app/add-links.tsx`): each link with a tick box, its kind, a name, a line saying why when it isn't ticked. Options row. **Add N links**.
 3. **Add**: the batch is written to disk, the screen closes to Transfers, a notice says "Adding 9 links." with **Undo**.
@@ -146,7 +147,7 @@ One row above Add: "Options · Download/Maglev · Videos 720p · Start now". It 
 
 What is left out, on purpose: per-row options, Parts (uses the Settings value), file renaming, subtitles (Auto from Settings applies as for any add), a per-batch network choice.
 
-**Mobile data.** No new setting. The existing rule holds: with Wi-Fi only on, every transfer waits for Wi-Fi as it does today; the sheet says "Follows Settings › Network." On mobile data with Wi-Fi only off, a line above Add says "You're on mobile data. 9 links. Each size is known once it's checked." Sizes aren't known before Add, so `mobileDataLine` gets a count form. See [open questions](#open-questions-for-the-owner).
+**Mobile data.** No new setting. The existing rule holds: with Wi-Fi only on, every transfer waits for Wi-Fi as it does today; the sheet says "Follows Settings › Network." On mobile data with Wi-Fi only off, a line above Add says "You're on mobile data. 9 links. Each size is known once it's checked." Sizes aren't known before Add (nothing is probed before you tap it), so `mobileDataLine` gets a count form. There is no per-batch Wait for Wi-Fi choice; see [owner answers](#owner-answers-2026-12-05).
 
 ## How links are resolved
 
@@ -170,11 +171,11 @@ The runner is `PlaylistQueue`'s loop, generalised (`LinkQueue`; the file can kee
 ## After Add
 
 - The batch is written to disk (fsync) before the screen closes. If the write fails: the screen stays, "Couldn't save the list of links. Try again." Nothing is added.
-- `router.dismissTo('/')`, then `showNotice({ message: 'Adding 9 links.', actionLabel: 'Undo', onAction }, undoWindowMs())`: the same window Remove's Undo uses (at least 5 s, longer when Android's accessibility timeout asks for it).
+- `router.dismissTo('/')`, then `showNotice({ message: 'Adding 9 links.', actionLabel: 'Undo', onAction }, batchUndoWindowMs())`: about 8 s, twice Remove's (about 4 s), and longer when Android's accessibility timeout asks for it.
 - The notice has one slot and another notice can replace it. So the batch's line on Transfers also shows **Undo** until the same window ends. Undo is never lost to an error notice.
 - **Undo** = Stop adding + remove what this batch added: under the lock, the batch state becomes `undoing`, every entry left is `stopped`, the read in flight is killed, and every entry at `added` that is not `preexisting` is removed (torrents with only the data this batch fetched; downloads with their partial files). `duplicate` and `preexisting` entries are never touched. Each remove is written on the entry (`removed`) through a write path that works outside `running`, and the batch ends as `undone` when all are done. Then the notice says "Removed the links you just added."
 - An entry at `adding` when Undo lands (the engine call in flight) is looked up after the call returns, under the lock, and removed if it went in.
-- Undo after the window: not offered. Stop adding on the Transfers line stops the rest; what was added stays, and is removed the normal way.
+- Undo after the 8 s window: not offered. Stop adding on the Transfers line stops the rest; what was added stays, and is removed the normal way.
 - Transfers: one `VideoWorkBanners` line for the batch, as for a playlist queue: "Adding links: 3 of 9" + Stop adding, then the summary + Show details + Dismiss. Show details opens `app/choose-videos.tsx?queue=<id>` (the results view already works for any queue; its title becomes "Links" for a batch).
 
 ## Limits and errors
@@ -222,7 +223,7 @@ The parser, the merge keys and the review list are pure functions and are not mo
 
 ## Copy
 
-New object in `constants/copy.ts`, next to `PLAYLIST_COPY`. Notices follow the voice rules (past tense or what's true now, at most 12 words, ends with a period).
+New object in `constants/copy.ts`, next to `PLAYLIST_COPY`. The + menu gets two lines in the existing `addMenu` object: `manyTitle: 'Add many links'`, `manyHint: 'Paste a list or import a .txt file'`. Notices follow the voice rules (past tense or what's true now, at most 12 words, ends with a period).
 
 ```ts
 /** Add many links: the Add a link field's count, the review screen, its options, and the batch's notice and line. */
@@ -316,6 +317,7 @@ How the text reaches the screen: never through route params (500 links overflow 
 | `utils/linkBatch.ts` (new) | `extractLinks`, `keyOf`, `classify`, `matchTransfers`. Plain node can import it. |
 | `utils/linkBatchHandoff.ts` (new) | One-time in-memory handoff by id. |
 | `app/add-links.tsx` (new) | The review screen and options sheet. |
+| `components/add/AddMenuSheet.tsx`, `app/(tabs)/index.tsx` | A sixth row, `Add many links` (icon `queue`, a new `onAddMany` prop), after Type a link. It navigates to `/add-download` with `focus=many`, which focuses the field. Clipboard needs nothing. |
 | `app/add-download.tsx` | Field label "Links", count line, **Review N links**, **Import a .txt file**, Paste keeps every link. |
 | `app/choose-videos.tsx`, `components/transfers/VideoWorkBanners.tsx` | Show a batch's line and results with the batch copy. |
 | `context/EngineContext.tsx`, `utils/addableLink.ts` | Clipboard with 2+ links offers the review. |
@@ -323,7 +325,7 @@ How the text reaches the screen: never through route params (500 links overflow 
 | `native/maglev-core` | Save an `origin` string on a link download and return it in the list. |
 | `KT/share/ShareClassify.kt`, `QuickShareActivity.kt`, `plugins/withShareIntents.js` | `countLinks`; 2+ links → write the text, open the app's review; accept a `text/plain` `EXTRA_STREAM`. |
 | `modules/maglev-engine/src/*` | `linkQueueStart`, `linkQueueUndo` bridge and types; mock. |
-| `constants/copy.ts` | `linkBatchCopy`, `mobileDataCountLine`. |
+| `constants/copy.ts` | `linkBatchCopy`, `mobileDataCountLine`, and `addMenu.manyTitle` / `addMenu.manyHint` ("Add many links" / "Paste a list or import a .txt file"). |
 | `specs/video-sites-quick/PlaylistQueue.tla` and README | The three changes above. |
 | `scripts/test-add-flow.js` (existing) | Cases for `extractLinks` and `matchTransfers`. |
 
@@ -346,7 +348,7 @@ How the text reaches the screen: never through route params (500 links overflow 
 
 ## Build units
 
-1. **Parser and screen** (TS): `utils/linkBatch.ts`, handoff, `app/add-links.tsx`, Add a link changes, copy, tests in `scripts/test-add-flow.js`. Sonnet. Its Add button calls the bridge from unit 2, so unit 2 merges first.
+1. **Parser and screen** (TS): `utils/linkBatch.ts`, handoff, `app/add-links.tsx`, Add a link changes, the **Add many links** row in the Transfers + menu, copy, tests in `scripts/test-add-flow.js`, and the finder's shared fixture (Kotlin `countLinks` and TS `extractLinks` read one file). Sonnet. Its Add button calls the bridge from unit 2, so unit 2 merges first.
 2. **Queue** (Kotlin + model): `PlaylistQueue` entry kinds, two passes, per-site stop, `paused`, Undo with removes, look-ups per kind; bridge and mock; `PlaylistQueue.tla` changes and TLC on that spec only. Opus for the model, Sonnet for the Kotlin. Merges first.
 3. **Ways in** (Kotlin + TS): share with 2+ links and `.txt` shares, the clipboard offer. Sonnet.
 4. **Transfers line and results** wording for batches. Haiku.
@@ -356,8 +358,8 @@ How the text reaches the screen: never through route params (500 links overflow 
 On Android 16, with a PR build (`com.maglev.pr`):
 
 1. Paste the mockup's sample text: 12 found, 7 ticked, 2 already in Transfers (add those two first), 3 can't be added, the YouTube link shows "2×".
-2. Add: back on Transfers, the notice with Undo; magnets and files appear within 2 s; video pages one at a time.
-3. Undo within the notice's window (also from the Transfers line after an error notice replaced it): every item from the batch is gone; the two that were there before are still there.
+2. Tap + on Transfers: **Add many links** is after Type a link and opens the paste box with the field focused. Then Add: back on Transfers, the notice with Undo (about 8 s); magnets and files appear within 2 s; video pages one at a time.
+3. Undo within the 8 s window (also from the Transfers line after an error notice replaced it): every item from the batch is gone; the two that were there before are still there.
 4. Import a 534-line `.txt` from Files: the list opens in under a second, scrolls without dropped frames, the cap note shows, 500 ticked.
 5. Share a WhatsApp or Notes message with 5 links: the review screen opens with all 5.
 6. Add 20 YouTube links, then force-stop Maglev from Settings › Apps while the line says "Adding links: 6 of 20". Reopen: the batch resumes, nothing is added twice.
@@ -368,13 +370,14 @@ On Android 16, with a PR build (`com.maglev.pr`):
 11. Light, dim and OLED themes; largest font size: rows grow to fit, nothing clips the tick box or the reason line.
 12. Tick a finished "Already in Transfers" row, Add, force-stop while it is being added, reopen, Undo: the old download and its file are still there.
 
-## Open questions for the owner
+## Owner answers (2026-12-05)
 
-1. **Mobile data.** There is no "ask before a big add on mobile data" rule in the app today, only Wi-Fi only and a size line. This design keeps that (a count line, no prompt). Do you want a one-off "Wait for Wi-Fi" choice for batches on mobile data? It needs a per-transfer Wi-Fi hold the engine doesn't have.
-2. **Undo window.** The same as Remove's (at least 5 s, longer with accessibility timeouts), then only Stop adding. Longer for a batch?
-3. **"Already in Transfers" for finished items.** Unticked but tickable (matches the one-link "downloaded before" note). Or not tickable?
-4. **Read every link first (option D) later?** Sizes for file links before Add, at the cost of probing before you say yes.
-5. **Share with 2+ links.** Open the review in the app (this design), or a short list on the Quick card over the app you shared from?
+1. **Mobile data.** No per-batch "Wait for Wi-Fi" choice for now. The existing Wi-Fi only setting covers it, and the count line stays.
+2. **Undo window.** The batch's Undo stays up about 8 s. Remove's Undo stays about 4 s.
+3. **"Already in Transfers" items.** They can still be ticked by hand.
+4. **Sizes.** No probing before Add. Sizes show as they arrive after Add.
+5. **Share with 2+ links.** The review list opens in the app, not on the Quick card.
+6. **New entry point.** The + (add) button on Transfers gets an **Add many links** option next to the existing add options. It opens the same paste box and review list, with the .txt import inside it. The mockup's first frame shows the menu.
 
 ## Review findings and what changed
 
@@ -388,7 +391,7 @@ An adversarial review of the first draft found these, all fixed above:
 | `undone` was invisible to `busy`, `nextRunning` and Dismiss. | `undoing` is live; Dismiss refused while it runs; its own write path. |
 | Per-site stop collided with one `listStoppedBy` and one grant. | `stoppedSites` map, per-site retry and grant, site from the entry's link. |
 | No time limit on probes; Wi-Fi hold kept the service up. | 30 s step limits; `waitingNetwork` is not busy and is kicked by the network callback. |
-| Undo lost when another notice replaces it; fixed 6 s ignored accessibility. | `undoWindowMs()`; the Transfers line keeps Undo for the window. |
+| Undo lost when another notice replaces it; fixed 6 s ignored accessibility. | `batchUndoWindowMs()` (about 8 s); the Transfers line keeps Undo for the window. |
 | Kotlin and TS parsers could count differently. | One shared fixture; "2+" means 2+ distinct keys; the share precedence described correctly. |
 | A list of commit ids would become ticked magnets. | Bare hashes start unticked. |
 | `start` drops non-http entries. | Kind-aware `start`. |
