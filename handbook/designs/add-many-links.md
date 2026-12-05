@@ -42,7 +42,7 @@ Each link has to be pasted and added on its own. People with a list (a chat mess
 | Share | `KT/share/QuickShareActivity.kt`, `ShareClassify.classifyFirst` | Takes one link from shared text and drops the rest: a magnet first wherever it sits, then a `.torrent` link, then the first web link. Its trailing-punctuation rule always strips `)`. `SEND_MULTIPLE` takes torrent files only. A `.txt` sent as a file is not read. | Text with 2+ links goes to the review screen. |
 | Clipboard offer | `EngineContext.checkClipboard`, `utils/addableLink.ts` | Offers a copied link only when the whole clipboard is one link. | A clipboard with several links offers "Review N copied links". |
 | Duplicates | Torrents: infohash = torrent id (`DUPLICATE` from the core). Files: `QuickShareAdd.findExisting` on `url_display`. Video pages: `VideoWork.pageLinkMatches`. Browser: `transferKey` (drops the query). | Each check is one kind only. | One function that checks a found link against Transfers per kind. `transferKey` must not be used for video pages: it drops `?v=`, so every YouTube watch link would match every other. |
-| Mobile data | `settings.network.wifiOnly`, `mobileDataLine(onMetered, wifiOnly, size)` | No "ask before a big add" prompt exists. Wi-Fi only holds transfers; otherwise a line says the size. | The line, with a count instead of a size. No new prompt (see [open questions](#open-questions-for-the-owner)). |
+| Mobile data | `settings.network.wifiOnly`, `mobileDataLine(onMetered, wifiOnly, size)` | No "ask before a big add" prompt exists. Wi-Fi only holds transfers; otherwise a line says the size. | The line, with a count instead of a size. No new prompt (see [owner answers](#owner-answers-2026-12-05)). |
 | Read slot | none | No limit on reads at once. The playlist queue runs one entry at a time, and one queue at a time (`nextRunning`). | The batch's video entries go through that one runner, which is the read slot. |
 | Notice with Undo | `showNotice({message, actionLabel, onAction}, ms)`, `NoticeHost` | Remove uses Undo with the engine's timeout. | One notice after Add. |
 
@@ -62,7 +62,7 @@ Each link has to be pasted and added on its own. People with a list (a chat mess
 
 **D. Probe lazily in the review list.** As B, but file links are probed while visible, to show sizes.
 - Pros: sizes for files before Add.
-- Cons: a paste of 500 links fires probes as you scroll, before you have said yes, and the result is stale by the time you tap Add. Not worth it for the first version; it can come later without changing the rest.
+- Cons: a paste of 500 links fires probes as you scroll, before you have said yes, and the result is stale by the time you tap Add. The owner decided against it: no probing before Add.
 
 ## The recommendation
 
