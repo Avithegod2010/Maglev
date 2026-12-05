@@ -631,6 +631,8 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
+  shareAction?: 'card' | 'download';
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */

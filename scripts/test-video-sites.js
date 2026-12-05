@@ -714,6 +714,27 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('best quality: lossless only when the quality is Best (a cap takes the AAC), and an MP3 or WAV source is kept as it is', bestOf(flacSite, '160').src.codec === 'aac' && bestOf(flacSite, '128').save.ext === 'm4a' && AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').ext === 'mp3' && !AL.audioSaveOf(SRC('m', 'mp3', 192), 'best', 'variable').audioFormat && AL.audioSaveOf(SRC('w', 'wav', null), 'best', 'variable').ext === 'wav');
   check('best quality: always offered, and is itself with sources; with none the Audio only row is M4A', AL.effectiveFormat('best', ytSrc) === 'best' && AL.effectiveFormat('best', []) === 'm4a' && AL.formatsOffered(ytSrc)[0] === 'best' && AL.resolvedFormat(ytBest.src, 'best') === 'opus' && AL.resolvedFormat(aacBest.src, 'best') === 'm4a' && AL.resolvedFormat(flacBest.src, 'best') === 'original' && AL.resolvedFormat(ytBest.src, 'mp3') === 'mp3');
   const PB = await import('../utils/prefs/browser.ts');
+  check('share setting: the card by default and for a backup without it; Download right away stays; an unknown value reads as the card',
+    PB.defaultBrowserPrefs().shareAction === 'card' && PB.normalizeBrowserPrefs({}).shareAction === 'card' &&
+      PB.normalizeBrowserPrefs({ shareAction: 'download' }).shareAction === 'download' && PB.normalizeBrowserPrefs({ shareAction: 'now' }).shareAction === 'card');
+  {
+    const ctx = read('context/SettingsContext.tsx');
+    const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
+    const prefsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt');
+    check('share setting reaches Kotlin: the push, the bridge and QuickSharePrefs (share_action, card unless download)',
+      /shareAction: p\.shareAction/.test(ctx) && /shareAction: audio\.shareAction === 'download' \? 'download' : 'card'/.test(bridge) &&
+        /KEY_SHARE_ACTION = "share_action"/.test(prefsKt) && /rules\["shareAction"\][\s\S]{0,80}SHARE_ACTIONS/.test(prefsKt) && /getString\(KEY_SHARE_ACTION, "card"\) == "download"/.test(prefsKt));
+    const page = read('app/settings/video-sites.tsx');
+    check('share setting is the first card on Video sites, and asks for notifications when Download right away is picked',
+      page.indexOf('videoSitesCopy.shareAction.label') > 0 && page.indexOf('videoSitesCopy.shareAction.label') < page.indexOf('label="Save as"') && /requestNotifications\(\)/.test(page));
+    {
+      const VS = V;
+      const C = (await import('../constants/copy.ts')).videoSitesCopy.shareAction;
+      check('share caption names why the card still opens', VS.shareActionCaption('card', true, false) === C.captionCard && VS.shareActionCaption('download', false, true) === C.captionDownload &&
+        VS.shareActionCaption('download', true, true) === C.captionAsk && VS.shareActionCaption('download', true, false) === C.captionNoNotifications);
+    }
+    check('settings search finds the share setting', /"video-sites-share-action",\s*"When you share a link"/.test(read('utils/settingsIndex.ts')));
+  }
   check('audio format setting: the default is Best quality; a saved M4A, Opus, Original or MP3 stays; an unknown value reads as Best quality', PB.defaultBrowserPrefs().audioFormat === 'best' && PB.normalizeBrowserPrefs({}).audioFormat === 'best' && ['m4a', 'opus', 'original', 'mp3', 'best'].every((f) => PB.normalizeBrowserPrefs({ audioFormat: f }).audioFormat === f) && PB.normalizeBrowserPrefs({ audioFormat: 'wma' }).audioFormat === 'best');
   const qsp = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt');
   const alk = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/AudioLadder.kt');

@@ -206,7 +206,7 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'shareAction'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -1142,7 +1142,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     q: string,
     type: 'video' | 'audio',
     soundLanguage: 'original' | 'phone',
-    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'>,
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'shareAction'>>,
   ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
     const next: VideoSitePrefs = {
@@ -1152,6 +1152,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       audioQuality: audio.audioQuality,
       audioFormat: audio.audioFormat,
       mp3Bitrate: audio.mp3Bitrate,
+      shareAction: audio.shareAction === 'download' ? 'download' : 'card',
     };
     const prev = this.videoPrefs;
     if (
@@ -1161,7 +1162,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       prev.soundLanguage === next.soundLanguage &&
       prev.audioQuality === next.audioQuality &&
       prev.audioFormat === next.audioFormat &&
-      prev.mp3Bitrate === next.mp3Bitrate
+      prev.mp3Bitrate === next.mp3Bitrate &&
+      prev.shareAction === next.shareAction
     ) {
       return;
     }

@@ -2410,6 +2410,23 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Found files",
   ),
   e(
+    "video-sites-share-action",
+    "When you share a link",
+    "video-sites",
+    "Video sites",
+    [
+      "share",
+      "quick card",
+      "skip card",
+      "download right away",
+      "one tap",
+      "instant",
+      "without asking",
+      "snaptube",
+    ],
+    undefined,
+  ),
+  e(
     "video-sites-type",
     "Save as",
     "video-sites",

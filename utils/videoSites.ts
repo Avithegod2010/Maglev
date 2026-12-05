@@ -1,6 +1,7 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
 import { sizeLabel } from '../constants/format.ts';
+import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 
@@ -1215,4 +1216,14 @@ export function partsOption(option: VideoSiteOption): { video: { url: string; si
   if (!option.audio) return null;
   const side = (p: VideoSitePart) => (p.size ? { url: p.url, size: p.size } : { url: p.url });
   return { video: side(option.video), audio: side(option.audio) };
+}
+
+/**
+ * The caption under "When you share a link". With Download right away on it says when the card still opens: Ask each
+ * time for video (a quality is a promise to ask), or notifications off (a failure would have nowhere to show).
+ */
+export function shareActionCaption(action: 'card' | 'download', askForVideo: boolean, notificationsOn: boolean): string {
+  if (action === 'card') return videoSitesCopy.shareAction.captionCard;
+  if (!notificationsOn) return videoSitesCopy.shareAction.captionNoNotifications;
+  return askForVideo ? videoSitesCopy.shareAction.captionAsk : videoSitesCopy.shareAction.captionDownload;
 }

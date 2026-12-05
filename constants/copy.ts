@@ -1600,6 +1600,20 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Settings › Video sites: "When you share a link", the first card on the page. */
+export const videoSitesCopy = {
+  shareAction: {
+    label: 'When you share a link',
+    card: 'Show the card',
+    download: 'Download right away',
+    captionCard: 'The card shows what you shared. Pick a quality or tap Download.',
+    captionDownload: 'Video links start downloading with the settings below. A playlist still opens the card.',
+    captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
+    captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
+    turnOnNotifications: 'Turn on notifications',
+  },
+} as const;
+
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
 export const audioCopy = {
   qualityLabel: 'Audio quality',
