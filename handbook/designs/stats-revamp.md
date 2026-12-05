@@ -885,7 +885,7 @@ To avoid parallel edits of `recorder.ts`, U1a adds every recorder hook once. Tho
 4. Then U7.
 5. Then U9.
 
-The screen can ship before U3 and U4 have produced data: their cards show their empty states until data arrives. **No unit may reach a release without U1a and U1b in the same release.**
+The screen can ship before U3 and U4 have produced data: their cards show their empty states until data arrives. **No unit may reach a release without U1a and U1b in the same release, and U1a may not reach a release without U5 (backup v2): U1a starts saving fields that only the U5 backup format keeps, so a release with U1a but not U5 would drop them from backups.**
 
 **U9 capture choice:** react-native-view-shot (`captureRef`) is a new native dependency. A small native method avoids one: `View.drawToBitmap` in `MaglevEngineModule.kt`, then `FileActions.shareLocalFile`. The worker researches both, as the house rules ask, and picks one in the PR. Neither costs money.
 

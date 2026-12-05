@@ -274,5 +274,3 @@ export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: Secret
     },
   };
 }
-
-export type OpenSubtitlesPrefsStore = ReturnType<typeof createOpenSubtitlesPrefsStore>;

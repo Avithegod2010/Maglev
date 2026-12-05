@@ -3,7 +3,6 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-export type HealthTagName = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
 
 /**
