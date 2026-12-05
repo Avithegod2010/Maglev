@@ -76,6 +76,8 @@ function applyMainActivity(src) {
 
 // --- Quick share ---
 const QUICK_ACTIVITY = 'com.maglev.engine.share.QuickShareActivity';
+/** Fully qualified, like the app icon aliases, so the PR and beta builds (another applicationId) resolve the same class. */
+const OPEN_WEB_LINK = 'com.maglev.OpenWebLink';
 const A = 'android.intent.action.';
 const C = 'android.intent.category.';
 /** Shown in the text-selection menu (per-filter label: https://developer.android.com/guide/topics/manifest/intent-filter-element#label). */
@@ -160,6 +162,28 @@ function quickShareFilters() {
   ];
 }
 
+/**
+ * Makes Maglev a browser in Android's eyes, so "Open with" lists it for a plain web link. Android counts a filter as a
+ * browser's when it is VIEW + BROWSABLE with http or https and no host; the default browser role also needs DEFAULT and
+ * a filter with no mime type. So this filter must never get a host, a path or a type, or Maglev stops counting.
+ * It is an alias, not a second filter on the card: an alias can be switched off on its own (Settings › Browser), and it
+ * has its own component name, which Firefox and its forks key on when they drop apps that answer a plain page from
+ * their download prompt. The alias gets dropped there; the card, which answers the typed download, stays listed.
+ * Enabled in the manifest so it is on for new installs and updates before the app is ever opened.
+ * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/content/IntentFilter.java
+ */
+function openWebLinkAlias() {
+  return {
+    $: {
+      'android:name': OPEN_WEB_LINK,
+      'android:targetActivity': QUICK_ACTIVITY,
+      'android:exported': 'true',
+      'android:enabled': 'true',
+    },
+    'intent-filter': [filter(['VIEW'], ['DEFAULT', 'BROWSABLE'], [{ scheme: 'http' }, { scheme: 'https' }])],
+  };
+}
+
 /** True for a MainActivity filter the card now owns: any SEND, a magnet, or a .torrent type or path. */
 function isShareFilter(f) {
   const actions = (f.action || []).map((a) => a.$['android:name']);
@@ -196,6 +220,8 @@ function applyQuickShareManifest(manifest) {
   if (at >= 0) activities[at] = quick;
   else activities.push(quick);
   app.activity = activities;
+  // Keep the app icon aliases (withAppIcons) and replace only this one.
+  app['activity-alias'] = [...(app['activity-alias'] || []).filter((a) => !(a.$ && a.$['android:name'] === OPEN_WEB_LINK)), openWebLinkAlias()];
   return manifest;
 }
 
@@ -233,4 +259,5 @@ module.exports = withShareIntents;
 module.exports.applyMainActivity = applyMainActivity;
 module.exports.KOTLIN = KOTLIN;
 module.exports.applyQuickShareManifest = applyQuickShareManifest;
+module.exports.OPEN_WEB_LINK = OPEN_WEB_LINK;
 module.exports.PROCESS_TEXT_LABEL = PROCESS_TEXT_LABEL;

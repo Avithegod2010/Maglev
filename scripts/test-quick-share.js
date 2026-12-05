@@ -233,6 +233,40 @@ async function main() {
   check('plugin is idempotent', twice.manifest.application[0].activity.filter((a) => a.$['android:name'] === ACT).length === 1 && flat(twice.manifest.application[0].activity.find((a) => a.$['android:name'] === ACT)).length === qf.length);
   assert.throws(() => run({ manifest: { application: [{ activity: [] }] } }), /MainActivity/);
 
+  // Open with Maglev for web links: one alias that Android counts as a browser (VIEW + BROWSABLE + http and https, no host,
+  // path or type) and that can be switched off on its own. Any extra rule on it would stop Android listing Maglev.
+  const aliases = out.manifest.application[0]['activity-alias'] || [];
+  const alias = aliases.find((a) => a.$['android:name'] === 'com.maglev.OpenWebLink');
+  check('browser alias: declared once, exported, enabled in the manifest, aimed at the card', !!alias && aliases.filter((a) => a.$['android:name'] === 'com.maglev.OpenWebLink').length === 1 && alias.$['android:exported'] === 'true' && alias.$['android:enabled'] === 'true' && alias.$['android:targetActivity'] === ACT);
+  const af = alias ? flat(alias) : [];
+  check('browser alias: exactly one filter, VIEW with DEFAULT and BROWSABLE', af.length === 1 && af[0].actions.join() === 'VIEW' && [...af[0].cats].sort().join() === 'BROWSABLE,DEFAULT');
+  check('browser alias: http and https only, no host, path or type', af.length === 1 && af[0].data.length === 2 && af[0].data.every((d) => Object.keys(d).length === 1 && (d['android:scheme'] === 'http' || d['android:scheme'] === 'https')) && af[0].data.some((d) => d['android:scheme'] === 'http') && af[0].data.some((d) => d['android:scheme'] === 'https'));
+  check('browser alias: the card keeps its own filters', flat(quick).length === qf.length && !(alias && quick['intent-filter'].includes(alias['intent-filter'][0])));
+  check('browser alias: replaces only its own, keeps the app icon aliases', (() => {
+    const mf = manifest();
+    mf.manifest.application[0]['activity-alias'] = [{ $: { 'android:name': 'com.maglev.MaglevIcon_lime' } }];
+    const both = run(run(mf)).manifest.application[0]['activity-alias'].map((a) => a.$['android:name']);
+    return both.length === 2 && both.includes('com.maglev.MaglevIcon_lime') && both.includes('com.maglev.OpenWebLink');
+  })());
+  check('browser alias: a plain link tap is a browser link, a typed or host-bound filter would not be', af.length === 1 && matches({ ...af[0], actions: af[0].actions }, { url: 'https://example.com/news/article', type: null, cats: ['BROWSABLE', 'DEFAULT'] }));
+  {
+    const qa = read(ENGINE_KT + 'share/QuickShareActivity.kt');
+    const ol = read(ENGINE_KT + 'share/OpenLinks.kt');
+    const mod = read(ENGINE_KT + 'share/MaglevQuickShareModule.kt');
+    check('alias routing: the alias name is the same in the plugin and Kotlin', plugin.OPEN_WEB_LINK === 'com.maglev.OpenWebLink' && qa.includes('"com.maglev.OpenWebLink"') && ol.includes('"com.maglev.OpenWebLink"'));
+    check('alias routing: an alias link counts as from a browser (never trusted, never added unasked)', /val fromBrowser = viaAlias \|\|/.test(qa));
+    check('alias routing: an alias link is judged by its path, not by text in it', /ShareClassify\.classifyWebLink\(aliasLink/.test(qa) && /fun classifyWebLink/.test(read(ENGINE_KT + 'share/ShareClassify.kt')));
+    check('alias routing: a page goes straight to the browser, with no card and no request', /aliasLink != null && cls\.kind == ShareKind\.WEB_PAGE\) \{\s*launchApp\("maglev:\/\/browser\?url=" \+ Uri\.encode\(aliasLink\)\)/.test(qa));
+    check('alias routing: a video page gets the browser line on its card', /viaAlias = aliasLink != null/.test(qa) && /openInBrowserLine\) listOf\(VButton\(CardAction\.OPEN_BROWSER/.test(read(ENGINE_KT + 'share/QuickVideoFlow.kt')));
+    check('switch: Kotlin turns the alias off with DONT_KILL_APP and skips an unchanged state', /COMPONENT_ENABLED_STATE_DISABLED/.test(ol) && /DONT_KILL_APP/.test(ol) && /if \(state != want\)/.test(ol) && !/SYNCHRONOUS/.test(ol));
+    check('switch: the module exposes setOpenLinks and openLinksState', /Function\("setOpenLinks"\)/.test(mod) && /Function\("openLinksState"\)/.test(mod));
+    const { normalizeBrowserPrefs, defaultBrowserPrefs } = await import('../utils/prefs/browser.ts');
+    check('switch: on by default', defaultBrowserPrefs().openLinksFromApps === true);
+    check('switch: a missing or non-boolean value reads as on, only false is off', normalizeBrowserPrefs({}).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: 'no' }).openLinksFromApps === true && normalizeBrowserPrefs({ openLinksFromApps: false }).openLinksFromApps === false);
+    const sc = read('context/SettingsContext.tsx');
+    check('switch: the alias follows the pref at start and on every change', /setOpenLinks\(on\)/.test(sc) && /subscribeBrowserPrefs\(push\)/.test(sc));
+  }
+
   console.log('native wiring');
   {
     const qa = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');

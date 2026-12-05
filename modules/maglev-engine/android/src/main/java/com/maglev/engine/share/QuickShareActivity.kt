@@ -110,15 +110,25 @@ class QuickShareActivity : Activity() {
             openMaglev(null)
             return
         }
+        // Opened through the browser alias (Open with on a plain web link). The component name is read from the activity and
+        // from the intent, because a second link that reaches a card already on screen (onNewIntent, then recreate) may be
+        // delivered to an instance that was started by the activity's own name. A caller can also name the alias on an
+        // explicit intent, so this never earns trust: it only makes the card stricter, like a BROWSABLE VIEW.
+        val viaAlias = original.action == Intent.ACTION_VIEW &&
+            (componentName.className == OPEN_WEB_LINK || original.component?.className == OPEN_WEB_LINK)
+        // The link of an alias hand-off is its data, and only that: an alias link is an address, not text to search.
+        val aliasLink = if (viaAlias) original.dataString?.takeIf { WEB_LINK.matches(it) } else null
         val (texts, mime) = candidates(original)
-        cls = ShareClassify.classifyFirst(texts, mime)
+        cls = if (aliasLink != null) ShareClassify.classifyWebLink(aliasLink, original.type, handOffName(original))
+        else ShareClassify.classifyFirst(texts, mime)
         if (cls.kind == ShareKind.NONE) {
             shape = shapeAsSent ?: handOffShape(original)
             Log.i(TAG, "No link in a hand-off:\n$shape")
         }
-        if (original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
-        // A web page can start a BROWSABLE VIEW, so that one always shows the card and never earns the trusted mark below.
-        val fromBrowser = original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE)
+        if (aliasLink == null && original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
+        // A web page can start a BROWSABLE VIEW, and so can any app through the alias, so those always show the card and
+        // never earn the trusted mark below. An Open with from a chat app usually carries no BROWSABLE, so the alias counts too.
+        val fromBrowser = viaAlias || (original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE))
         // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) gets the Quick
         // card at once, reading in the background. A channel or a feed on the same site doesn't match its path rule and
         // takes the server check below. A link from a web page is not read until you tap.
@@ -130,7 +140,14 @@ class QuickShareActivity : Activity() {
                 shareDirect(link)
                 return
             }
-            startVideo(link, viaPage = false, fromPage = fromBrowser)
+            startVideo(link, viaPage = false, fromPage = fromBrowser, viaAlias = aliasLink != null)
+            return
+        }
+        // Any other link that came through the alias is a page: it opens in Maglev's browser with the rules of a tapped link
+        // (the same route as Find videos), with no card and no request from here. A link that is really a file is caught by
+        // the browser's own download handling.
+        if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE) {
+            launchApp("maglev://browser?url=" + Uri.encode(aliasLink))
             return
         }
         // With a debrid service connected, a magnet is not read from peers before the user chose where it downloads: it goes
@@ -379,7 +396,7 @@ class QuickShareActivity : Activity() {
      * Starts the Quick card for [url]: a known video host ([viaPage] false), or a page or 403 the server check answered
      * (the quiet read, of the shared link itself: the probe gives no final URL for those).
      */
-    private fun startVideo(url: String, viaPage: Boolean, fromPage: Boolean) {
+    private fun startVideo(url: String, viaPage: Boolean, fromPage: Boolean, viaAlias: Boolean = false) {
         val app = applicationContext
         val host = object : QuickVideoFlow.Host {
             override fun render() = this@QuickShareActivity.render()
@@ -399,7 +416,7 @@ class QuickShareActivity : Activity() {
             card?.onChip = flow::pickQuality
             card?.onSegment = flow::pickType
         }
-        flow.share(url, sharedTitle(original), viaPage, fromPage)
+        flow.share(url, sharedTitle(original), viaPage, fromPage, viaAlias)
     }
 
     /**
@@ -794,6 +811,12 @@ class QuickShareActivity : Activity() {
 
     private companion object {
         const val TAG = "MaglevShare"
+
+        /** The manifest alias that makes Maglev a browser (plugins/withShareIntents.js), fully qualified like the app icon aliases. */
+        const val OPEN_WEB_LINK = "com.maglev.OpenWebLink"
+
+        /** An http(s) address and nothing else, the only data the alias filter lets in. */
+        val WEB_LINK = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE)
 
         /** How long the card asks a server what a link is before it gives up and says it could not check. */
         const val ASK_MS = 5_000L

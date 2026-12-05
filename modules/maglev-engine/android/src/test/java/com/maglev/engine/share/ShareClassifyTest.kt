@@ -104,4 +104,31 @@ class ShareClassifyTest {
         assertTrue(s.contains("data: none"))
         assertTrue(!s.contains("http"))
     }
+
+    // Links that came through "Open with": only the path says what a link is.
+
+    private fun open(url: String, mime: String? = null, name: String? = null) = ShareClassify.classifyWebLink(url, mime, name)
+
+    @Test fun openWithPathRulesDecide() {
+        assertEquals(ShareKind.TORRENT_FILE, open("https://x.example/a/ubuntu.torrent").kind)
+        assertEquals(ShareKind.FILE_LINK, open("https://x.example/files/app.zip").kind)
+        assertEquals(ShareKind.WEB_PAGE, open("https://x.example/news/article").kind)
+    }
+
+    @Test fun openWithQueryNeverMakesAFileOrTorrent() {
+        assertEquals(ShareKind.WEB_PAGE, open("https://x.example/view?f=a.torrent").kind)
+        assertEquals(ShareKind.WEB_PAGE, open("https://x.example/get?f=a.zip").kind)
+    }
+
+    @Test fun openWithNeverMakesAMagnet() {
+        val c = open("https://x.example/go?u=magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+        assertEquals(ShareKind.WEB_PAGE, c.kind)
+    }
+
+    @Test fun openWithTypeOrNameFromADownloadManagerIsAFile() {
+        assertEquals(ShareKind.FILE_LINK, open("https://x.example/dl?id=5", mime = "application/octet-stream").kind)
+        assertEquals("a.bin", open("https://x.example/dl?id=5", name = "a.bin").name)
+        assertEquals(ShareKind.TORRENT_FILE, open("https://x.example/dl?id=5", name = "a.torrent").kind)
+        assertEquals(ShareKind.WEB_PAGE, open("https://x.example/news", mime = "text/html").kind)
+    }
 }

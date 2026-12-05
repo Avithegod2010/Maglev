@@ -50,6 +50,7 @@ export const browserSettingsCopy = {
     security: 'Security',
     blockList: 'Block list',
     listAddresses: 'List addresses',
+    otherApps: 'Links from other apps',
   },
   /** One line under each pop-up choice. */
   popupLines: {
@@ -72,6 +73,12 @@ export const browserSettingsCopy = {
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',
+    openLinks: 'Open links from other apps',
+    openLinksSubtitle: 'Shows Maglev when you tap Open with on a link.',
+    openLinksCaption: "Pages open in Maglev's browser. File and video links open a card where you can download them.",
+    openLinksDefaultNote: 'Maglev is your default browser. If you turn this off, Android uses another browser or asks you which one to use.',
+    openLinksOffNotice: 'Maglev is no longer your default browser.',
+    openLinksFailed: "Couldn't change this. Try again.",
     addEngine: 'Add search engine',
     addEngineSubtitle: 'Use a site such as SearXNG or Kagi.',
     editEngine: 'Edit search engine',
