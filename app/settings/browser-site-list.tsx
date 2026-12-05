@@ -42,7 +42,7 @@ export default function BrowserConfiguredSites() {
         subtitle={copy.addHint}
         initial=""
         placeholder="example.com" // i18n-ok: sample host name, same in every language
-        submitLabel="Add"
+        submitLabel={copy.addSubmit}
         validate={(raw) => (hostFromAddress(raw) ? null : copy.invalidSite)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {

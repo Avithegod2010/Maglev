@@ -155,7 +155,7 @@
   "constants/bookmarkCopy.ts": 3,
   "constants/browserSettingsCopy.ts": 16,
   "constants/clipboardCopy.ts": 1,
-  "constants/copy.ts": 194,
+  "constants/copy.ts": 193,
   "constants/debridAddCopy.ts": 18,
   "constants/debridSettingsCopy.ts": 31,
   "constants/filterListsCopy.ts": 10,

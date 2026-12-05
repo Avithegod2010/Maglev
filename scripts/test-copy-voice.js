@@ -80,7 +80,7 @@ const TS_DIRS = ['app', 'components', 'context', 'utils', 'constants'];
 const TEXT_DIRS = ['app', 'components', 'context', 'utils'];
 
 // Props that always hold text a person reads.
-const TEXT_PROPS = new Set(['title', 'label', 'subtitle', 'caption', 'description', 'placeholder', 'accessibilityLabel', 'accessibilityHint', 'actionLabel', 'confirmLabel', 'cancelLabel']);
+const TEXT_PROPS = new Set(['title', 'label', 'subtitle', 'caption', 'description', 'placeholder', 'accessibilityLabel', 'accessibilityHint', 'actionLabel', 'confirmLabel', 'cancelLabel', 'submitLabel']);
 // Props that are text only on these components.
 const GENERIC_PROPS = new Set(['message', 'text', 'body', 'hint', 'value']);
 const TEXT_COMPONENTS = new Set(['showNotice', 'Banner', 'EmptyBlock', 'ListRow', 'Sheet', 'Dialog']);
@@ -518,6 +518,7 @@ function hardcodedTextChecks() {
   check('rule: { message: "Storage full." } is caught', n("const a = { message: 'Storage full.' };") === 1);
   check('rule: a plural ternary counts once', n("const a = n === 1 ? 'peer' : 'peers';") === 1);
   check('rule: toLocaleString and Intl are caught', n("const a = x.toLocaleString('en-US'); const b = new Intl.NumberFormat('en');") === 2);
+  check('rule: a button label passed as submitLabel is caught', n('const a = <InputSheet submitLabel="Add" />;') === 1);
   check('rule: generic props count only on text components', n('const a = <ListRow value="Off" />; const b = <Switch value="Off" />;') === 1);
   check('rule: copy file sentence built with a template is caught', n('export const f = (n: number) => `${n} more sources are off.`;', 'constants/aCopy.ts', true) === 1);
   check('rule: copy file tree needs defineCopy', n("export const fooCopy = { a: 'Hello there' };", 'constants/fooCopy.ts', true) === 1 && n("export const fooCopy = defineCopy('foo', { a: 'Hello there' });", 'constants/fooCopy.ts', true) === 0);
@@ -539,17 +540,22 @@ function hardcodedTextChecks() {
   // strings.xml: well formed, and every maglev_* used from Kotlin exists.
   const xmlFiles = walk('modules/maglev-engine/android/src/main/res', ['strings.xml']);
   const defined = { string: new Map(), plurals: new Map() };
+  // The default strings are read first, so a translation is compared whatever order the folders come in.
+  const isDefaultXml = (rel) => /\/values\/strings\.xml$/.test(rel);
+  for (const rel of xmlFiles.filter(isDefaultXml)) {
+    const names = stringNames(fs.readFileSync(path.join(root, rel), 'utf8'));
+    for (const kind of ['string', 'plurals']) for (const [k, v] of names[kind]) defined[kind].set(k, v);
+  }
   for (const rel of xmlFiles) {
     const xml = fs.readFileSync(path.join(root, rel), 'utf8');
     const problems = stringsXmlProblems(xml);
     check(`${rel} is well formed`, problems.length === 0, problems.join('; '));
     const names = stringNames(xml);
     // A translation must take the same arguments as the default string.
-    const isDefault = /\/values\/strings\.xml$/.test(rel);
+    const isDefault = isDefaultXml(rel);
     for (const kind of ['string', 'plurals']) {
       for (const [k, v] of names[kind]) {
-        if (isDefault) defined[kind].set(k, v);
-        else if (defined[kind].has(k)) check(`${rel}: ${k} takes the same arguments as the default`, defined[kind].get(k) === v);
+        if (!isDefault && defined[kind].has(k)) check(`${rel}: ${k} takes the same arguments as the default`, defined[kind].get(k) === v);
       }
     }
   }
