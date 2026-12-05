@@ -59,7 +59,7 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `BoostMode.cfg` | A mobile task reads the handle and registers itself in one step under the registry lock, before it connects. Turning the handle off (VPN, roaming, limit, mobile data lost, nothing to boost) stops every registered task. Units are written to disk as used before any task spends them (a lease). A 403 locks the download to Wi-Fi on disk and stops its mobile tasks; the part goes back to the queue only once its task stopped. | All rules hold in all 9,564 reachable states (seconds). |
+| `BoostMode.cfg` | A mobile task reads the handle and registers itself in one step under the registry lock, before it connects. Turning the handle off (VPN, roaming, limit, mobile data lost, nothing to boost) stops every registered task. Units are written to disk as used before any task spends them (a lease). A 403 locks the download to Wi-Fi on disk and stops its mobile tasks; the part goes back to the queue only once its task stopped. | All rules hold in all 9,516 reachable states (seconds). |
 | `ClearOnly.cfg` | On a VPN, Rust only forgets the handle, so no new part starts on mobile data, but open sockets carry on. | `NothingOnMobileWhenUnsafe` breaks in 4 steps: Kotlin turns Boost on, a part starts on mobile data, a VPN comes up, Kotlin clears the handle, and the part keeps going around the VPN. |
 | `RegisterAfterConnect.cfg` | A mobile task joins the kill list once its socket is open. | `NothingOnMobileWhenUnsafe` breaks in 4 steps: a part starts connecting on mobile data, a VPN comes up, the kill misses the part because it is not on the list yet, and it opens around the VPN. |
 | `CountAfterSpend.cfg` | The count is kept in memory and written to disk every few seconds. | `UnderLimit` breaks in 11 steps: Boost uses the whole limit, Android closes Maglev before the count is written, the restart reads the older count, and Boost uses more. |
@@ -67,7 +67,7 @@ stateDiagram-v2
 
 ## Actions and the code they stand for
 
-`KT/` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/`. All of this is planned code.
+`KT/` is `modules/maglev-engine/android/src/main/java/com/maglev/engine/`. Torrents are not built yet; the rest is.
 
 | Action | Code |
 |---|---|
@@ -75,7 +75,7 @@ stateDiagram-v2
 | `AndroidKills`, `Restart` | Android. The service is `START_STICKY`; Android drops a dead process's network requests by itself. |
 | `KotlinActs` | `KT/network/BoostController.kt` `evaluate()`: under its lock, works out the state, calls `requestNetwork` or `unregisterNetworkCallback`, then `NativeCore.setBoostNetwork(handle)` (0 to turn off). |
 | `EngineAsks` | The engine's `boost` event (limit reached, a download locked to Wi-Fi, nothing to boost), which makes Kotlin run `evaluate()` again. |
-| `CellStart` | `native/maglev-core/src/boost.rs` `connect_on()`: under the registry lock, read the handle, refuse when it is 0, add the task to the registry; then connect. |
+| `CellStart` | `native/maglev-core/src/boost.rs` `register()` (called first by `connect_on()`): under the registry lock, read the handle, refuse when it is 0 or the limit is used up, add the connection to the registry; only then resolve and connect. |
 | `CellOpens` | The connect returning. |
 | `Reserve` | `boost.rs` `lease()`: write the new used count (`boost.json`, fsync, rename) before handing units to tasks. |
 | `CellSpends` | Each chunk read on a mobile socket takes from the lease; a task with no lease waits for one or stops at the limit. |

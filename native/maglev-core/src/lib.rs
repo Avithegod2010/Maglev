@@ -8,6 +8,7 @@
 
 pub mod activity;
 pub mod android_log;
+pub mod boost;
 pub mod config;
 pub mod debrid;
 pub mod engine;

@@ -1,6 +1,6 @@
 # Boost: use Wi-Fi and mobile data together
 
-Issue: #515. Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged.
+Issue: #515. Links and video sites are being built (units 1 to 4); torrents later. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
 
 The rules that involve Android, Kotlin and Rust acting at once (a VPN coming up, the data limit across Android closing Maglev, a part refused on mobile data) are modelled in [specs/boost-mode/](../../specs/boost-mode/README.md).
 
@@ -27,7 +27,8 @@ The rules that involve Android, Kotlin and Rust acting at once (a VPN coming up,
 19. [Acceptance rules](#acceptance-rules)
 20. [Phone checks](#phone-checks)
 21. [Open questions](#open-questions)
-22. [Work split](#work-split)
+22. [The connector spike](#the-connector-spike)
+23. [Work split](#work-split)
 
 ## The problem
 
@@ -342,7 +343,7 @@ The model is [specs/boost-mode/BoostMode.tla](../../specs/boost-mode/BoostMode.t
 
 | Design | Result |
 |---|---|
-| `BoostMode.cfg` (this design) | All rules hold in all 9,564 states. |
+| `BoostMode.cfg` (this design) | All rules hold in all 9,516 states. |
 | `ClearOnly.cfg`: on a VPN, only forget the handle | `NothingOnMobileWhenUnsafe` breaks in 4 steps. |
 | `RegisterAfterConnect.cfg`: a connection joins the cancel list once open | `NothingOnMobileWhenUnsafe` breaks in 4 steps. |
 | `CountAfterSpend.cfg`: count in memory, write it every few seconds | `UnderLimit` breaks in 11 steps. |
@@ -481,16 +482,24 @@ Android 16, a PR build (`com.maglev.pr`), a SIM with mobile data, home Wi-Fi lim
 
 ## Open questions
 
-Each has a recommendation; the owner decides.
+The owner decided each one (December 2026). Where a decision differs from a section above, the decision wins.
 
-1. **A "No limit" choice?** Recommend no. #515 asks for a limit, and "defaults must just work" says the safe choice is the default. 5 GB a day is enough for anyone who wants Boost to run freely, and a mistaken tap on No limit could cost real money.
-2. **Default limit.** Recommend 1 GB a day: about a film at 1080p, small next to most plans.
-3. **When a month starts.** Recommend the 1st. A "plan renews on day N" choice adds a row most people don't need; Reset count covers a renewal on another day.
-4. **What Stop does.** Recommend "for the downloads running now", coming back on its own next time. Alternative: Stop turns the setting off. The first lets someone stop it for one big download without remembering to turn it back on.
-5. **Boost only while charging.** Recommend not in the first version. Battery saver and heat already pause it. Could be a later toggle.
-6. **Torrents in the first version?** Recommend links and video first (units 1 to 4) and torrents later (unit 5). Links gain the most for the least risk; torrents need another patch to the vendored librqbit, and gain mostly from seeds.
-7. **Where the setting lives.** Recommend Settings › Network, next to Wi-Fi only and VPN only, because it is about which network carries data. Alternative: Speed and sharing.
-8. **Wi-Fi only and Boost both on.** Recommend allowing it: Wi-Fi only is about downloading when Wi-Fi is gone; Boost only runs on Wi-Fi and has its own limit. The caption on Wi-Fi only is unchanged.
+1. **A "No limit" choice?** No. The limit is always on: 250 MB, 500 MB, 1 GB, 2 GB or 5 GB.
+2. **Default limit.** 1 GB a day.
+3. **When a month starts.** The person picks the day the month restarts, 1 to 31, default 1. A day past the end of a month counts as that month's last day.
+4. **What Stop does.** It pauses Boost for the downloads running now. The setting stays on, and Boost comes back the next time downloads start from idle.
+5. **Boost only while charging.** An extra switch in the Boost card, **Only while charging**, off by default. With it on and the phone not charging, Boost pauses.
+6. **Torrents in the first version?** No: links and video sites first (units 1 to 4), torrents later (unit 5). Until then torrents never use mobile data from Boost and never make Boost ask for it.
+7. **Where the setting lives.** Settings › Network.
+8. **Wi-Fi only and Boost both on.** Not allowed: with Wi-Fi only on, Boost can't run. The toggle is disabled with a short caption saying why, the same as for Only download over a VPN and a proxy.
+
+## The connector spike
+
+Unit 1 started with the spike [How link parts reach mobile data](#how-link-parts-reach-mobile-data) asked for. Result: **the connector hook can't do it; the relay is used.**
+
+- reqwest 0.13's `ClientBuilder::connector_layer` takes a tower layer whose service must answer with reqwest's own `Conn`. That type is sealed: its fields are private to reqwest and there is no public constructor, so a layer can wrap the whole connect (TCP and TLS together) but can't hand reqwest a socket Maglev made and marked for mobile data.
+- So the mobile client uses the fallback: a SOCKS5 relay on 127.0.0.1 (`socks5h`, so names are looked up on mobile data by the relay through `android_getaddrinfofornetwork`). It takes a random user name and password per run (RFC 1929, compared in constant time), and refuses targets on the phone or a local network. Its outgoing sockets come from `connect_on`, so they are in the registry before they connect, and their bytes are counted against the limit before they are read.
+- The cost is one more local hop per byte. The registry, the lease order and the model's steps are the same as with the connector.
 
 ## Work split
 

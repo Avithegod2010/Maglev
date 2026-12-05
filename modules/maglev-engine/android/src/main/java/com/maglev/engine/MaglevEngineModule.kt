@@ -784,6 +784,7 @@ class MaglevEngineModule : Module() {
 
         // region In-app updates
         updateFunctions()
+        boostFunctions()
 
         // endregion
 
@@ -812,6 +813,7 @@ class MaglevEngineModule : Module() {
                         autoExitOnComplete = rules["autoExitOnComplete"] == true,
                         vpnOnly = rules["vpnOnly"] == true,
                         seedOnMobileData = rules["seedOnMobileData"] == true,
+                        boost = com.maglev.engine.network.BoostPrefs.fromRules(rules["boost"]),
                     ),
                 )
             }
@@ -821,6 +823,28 @@ class MaglevEngineModule : Module() {
     }
 
     // region Definition parts
+
+    /** Boost: the state for Settings and Transfers, Stop boost, and Reset count. */
+    private fun ModuleDefinitionBuilder.boostFunctions() {
+        AsyncFunction("getBoostStatus") { promise: Promise ->
+            EngineHost.scope.launch {
+                promise.resolve(
+                    try {
+                        EngineHost.boostStatus()
+                    } catch (t: Throwable) {
+                        linkedMapOf<String, Any?>(
+                            "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
+                            "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                        )
+                    },
+                )
+            }
+        }
+
+        AsyncFunction("boostStop") { promise: Promise -> engine(promise) { EngineHost.boostStop() } }
+
+        AsyncFunction("resetBoostCount") { promise: Promise -> engine(promise) { EngineHost.resetBoostCount() } }
+    }
     // definition() hit the JVM 64 KB method limit (MethodTooLargeException in CI run 45378913724): every
     // AsyncFunction lambda is inlined into it. These member extensions move groups of functions into their own
     // methods. Called from definition(); behaviour is unchanged.

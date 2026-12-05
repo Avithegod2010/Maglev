@@ -172,9 +172,10 @@ WifiFinishes(p) ==
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, cell, locked, used, saved, lease, mem>>
 
 \* A part starts on mobile data: reads the handle and registers itself in one
-\* step (the registry lock), then connects.
+\* step (the registry lock), then connects. Registration is also refused once
+\* the limit is used up, before Kotlin has heard about it.
 CellStart(p) ==
-  /\ app = "up" /\ handleOn /\ ~locked /\ ~done[p]
+  /\ app = "up" /\ handleOn /\ ~locked /\ ~done[p] /\ ~CapHit
   /\ wifi[p] = "none" /\ cell[p] = "none"
   /\ cell' = [cell EXCEPT ![p] = "connecting"]
   /\ UNCHANGED <<app, deaths, vpn, roaming, cellUp, pending, req, handleOn, wifi, done, locked, used, saved, lease, mem>>

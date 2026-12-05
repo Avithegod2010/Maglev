@@ -857,6 +857,8 @@ impl MaglevEngine {
 
         // Half-written temp files of Maglev's own atomic writes that a kill left behind, once they are a day old.
         crate::meta::sweep_stale_tmp(&session_dir, std::time::Duration::from_secs(24 * 60 * 60));
+        // Boost's mobile data count lives next to the session; read before any download may spend from it.
+        crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
         let priorities = PriorityStore::load(&session_dir);
         let limits = LimitsStore::load(&session_dir);
