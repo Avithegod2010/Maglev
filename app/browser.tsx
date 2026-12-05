@@ -758,6 +758,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.resetFound().catch(() => {});
   }, [patch, view]);
 
+  // A missing-site notice that arrived while this tab was in the background shows now.
+  useEffect(() => {
+    const d = activeId ? getData(activeId) : null;
+    if (!d?.missing) return;
+    const message = d.missing;
+    patch(activeId, (x) => void (x.missing = undefined));
+    showNotice({ message }, 3000);
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- events from each tab's view (the id is the tab that raised it) ----
   const impl: TabHandlers = {
     onPage: (id, e) => {
@@ -767,6 +776,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.page = e;
         if (e.loading) {
           d.crashed = false;
+          d.missing = undefined;
           // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
           // the view's own flag below instead of clearing here.
           if (d.refused !== 'ssl') d.refused = null;
@@ -861,6 +871,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const now = Date.now();
       // A missing site is the page's only explanation, so it is never dropped by the limit that quiets pop-up notices.
       const explainsFailure = e.reason === 'notFound' || e.reason === 'redirectNotFound';
+      // A background tab keeps its explanation until you open it, since nothing else on the page says why it is empty.
+      if (explainsFailure && message && id !== activeIdRef.current) {
+        patch(id, (d) => void (d.missing = message));
+        return;
+      }
       if (id !== activeIdRef.current || !message || (!explainsFailure && !noticeAllowed(lastNoticeAt.current, now))) return;
       if (!explainsFailure) lastNoticeAt.current = now;
       showNotice({ message }, 3000);
