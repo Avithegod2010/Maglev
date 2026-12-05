@@ -128,7 +128,8 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
   if (PAGE_MIME.test(type)) return { kind: 'web_page', source: url, name: null, infoHash: null };
   const seg = lastSegment(url);
   const known = (FILE_EXTENSIONS as readonly string[]).includes(extensionOf(seg));
-  if (/^(?:application|video|audio)\//.test(type)) return { kind: 'file_link', source: url, name: known ? seg : null, infoHash: null };
+  // A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file.
+  if (/^(?:application|video|audio|image|font|binary)\//.test(type)) return { kind: 'file_link', source: url, name: known ? seg : null, infoHash: null };
   if (known) return { kind: 'file_link', source: url, name: seg, infoHash: null };
   return { kind: 'web_page', source: url, name: null, infoHash: null };
 }

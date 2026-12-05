@@ -173,9 +173,13 @@ impl Downloads {
         // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
         // stream without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
         let (extract, mp3) = self.update(id, |r, _| (r.extract_audio, r.audio_convert.is_some())).unwrap_or((false, false));
+        // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
+        // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
+        let rewrap = !extract && resolved.remuxable_ts(st.kind);
         let ext = match (extract, mp3) {
             (true, true) => "mp3",
             (true, false) => "m4a",
+            _ if rewrap => "mp4",
             _ => resolved.extension(),
         };
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
@@ -209,6 +213,11 @@ impl Downloads {
                         || folder.join(format!("{n}.audio.part")).exists()
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
                 });
+                rec.remux_to_mp4 = rewrap;
+            } else if rec.remux_to_mp4 && !rewrap {
+                // The name is fixed at the first probe. A later probe (a new link, a restart) that no longer finds one
+                // MPEG-TS track has bytes that already end as the `.mp4` the name says, with no rewrap.
+                rec.remux_to_mp4 = false;
             }
         }
         Ok(())
@@ -251,14 +260,62 @@ impl Downloads {
         }
         if ok {
             self.dispatch(id, Event::HashOk);
-        } else {
-            if let Some(m) = message {
-                let kind = if extract { "extracting audio" } else { "joining video and audio" };
-                warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
-            }
-            self.dispatch_inner(id, Event::MuxFailed, None, message);
+            return Ok(());
         }
+        if self.keep_as_ts(id, message) {
+            return Ok(());
+        }
+        if let Some(m) = message {
+            let kind = if extract { "extracting audio" } else { "joining video and audio" };
+            warn!("{kind} failed: {}", m.chars().take(200).collect::<String>());
+        }
+        self.dispatch_inner(id, Event::MuxFailed, None, message);
         Ok(())
+    }
+
+    /// The rewrap of a single MPEG-TS stream into an MP4 failed: the picture or sound can't go into an MP4, the
+    /// timestamps run backwards (an ad break spliced in), or the muxer refused. The download still has every byte, so
+    /// it finishes as the `.ts` file it was before the rewrap existed, never as a failed download, and a Retry has
+    /// nothing to loop on.
+    ///
+    /// Two steps, because the rename and the save of the list can't be one: first the `.ts` name is chosen and saved
+    /// while the download still waits, then `<name>.part` is renamed to it and the download finishes under one lock.
+    /// Android closing Maglev between the rename and the next save leaves the saved wait with the part gone; the next
+    /// start rewraps again, finds no part, reports a failure, and lands here, where the saved name points at the file
+    /// already in place. False when this download is not a rewrap, or when neither its part nor that file is there
+    /// (then it fails like a join with a missing part).
+    fn keep_as_ts(self: &Arc<Self>, id: &str, message: Option<&str>) -> bool {
+        let waiting = |r: &DlRecord| r.remux_to_mp4 && r.mux_needed && r.state == State::Verifying;
+        let chose = self
+            .update(id, |r, _| {
+                if !waiting(r) {
+                    return false;
+                }
+                if r.ts_fallback.is_none() {
+                    let folder = PathBuf::from(&r.folder);
+                    r.ts_fallback = Some(unique_name(&ts_name(&r.name), |n| final_path(&folder, n).exists()));
+                }
+                true
+            })
+            .unwrap_or(false);
+        if !chose {
+            return false;
+        }
+        self.save();
+        self.dispatch_if(id, None, None, |r, _| {
+            let folder = PathBuf::from(&r.folder);
+            let renamed_before = r.ts_fallback.as_deref().is_some_and(|n| final_path(&folder, n).is_file());
+            if !waiting(r) || !(part_path(&folder, &r.name).is_file() || renamed_before) {
+                return None;
+            }
+            if let Some(m) = message {
+                tracing::info!("stream {id}: kept as .ts, the MP4 rewrap failed: {}", m.chars().take(200).collect::<String>());
+            }
+            r.mux_needed = false;
+            r.mux_progress = None;
+            Some(Event::HashOk)
+        })
+        .is_some()
     }
 
     /// Kotlin reports how far the sound conversion has come, in thousandths. Negative means unknown. Ignored when the
@@ -610,8 +667,9 @@ impl Downloads {
         });
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
         // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
-        let extract = self.update(&id, |r, _| r.extract_audio).unwrap_or(false);
-        let mux = resolved.mux_needed() || extract;
+        // So does a single MPEG-TS track that Kotlin rewraps into an MP4.
+        let (extract, rewrap) = self.update(&id, |r, _| (r.extract_audio, r.remux_to_mp4)).unwrap_or((false, false));
+        let mux = resolved.mux_needed() || extract || rewrap;
         self.update(&id, |r, _| {
             r.held = held;
             r.size = Some(held);
@@ -993,6 +1051,118 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn rewrap_record(id: &str, folder: &Path) -> DlRecord {
+        DlRecord { remux_to_mp4: true, ..waiting_record(id, folder) }
+    }
+
+    #[test]
+    fn a_rewrap_waits_through_a_restart_then_finishes_as_the_mp4() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-ok");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
+        // Android closed the app mid-rewrap: the wait is still there and the rewrap runs again.
+        m.shutdown();
+        drop(m);
+        let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        assert_eq!(m.snapshots()[0]["mux_needed"], true);
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        m.finish_mux("dl_r", true, None).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert!(!part.exists());
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.mp4".into(), 8.into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_rewrap_finishes_as_the_ts_and_never_fails() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-ts");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        // A file of the same name is already there: the kept stream takes a free name, never overwrites.
+        std::fs::write(d.join("Film 1080p.ts"), b"older").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        m.finish_mux("dl_r", false, Some("This video and sound can't be joined into one file.")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        let snap = m.snapshots();
+        assert_eq!(snap[0]["name"], "Film 1080p (1).ts");
+        assert!(snap[0]["error"].is_null());
+        assert_eq!(snap[0]["mux_needed"], false);
+        assert_eq!(snap[0]["remux_to_mp4"], false);
+        assert_eq!(snap[0]["size"], 16);
+        assert!(!part.exists());
+        assert_eq!(std::fs::read(d.join("Film 1080p (1).ts")).unwrap(), b"transport stream");
+        assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"older");
+        // A late second report changes nothing, and Retry has no failure to repeat.
+        assert_eq!(m.finish_mux("dl_r", false, None).unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        // The finish was saved: a restart finds the `.ts`, not a wait for the rewrap.
+        m.shutdown();
+        drop(m);
+        let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rewrap_whose_download_is_gone_fails_like_a_join() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-gone");
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn android_closing_maglev_between_the_ts_rename_and_the_save_still_finishes_the_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-killed");
+        // Saved: still waiting, with the `.ts` name chosen. On disk: the part already renamed to it.
+        let rec = DlRecord { ts_fallback: Some("Film 1080p.ts".into()), ..rewrap_record("dl_r", &d) };
+        std::fs::write(d.join("Film 1080p.ts"), b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rec]);
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        // The next start rewraps again, finds no part, and says so.
+        m.finish_mux("dl_r", false, Some("A downloaded part is missing")).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.ts".into(), 16.into()));
+        assert!(snap[0]["error"].is_null());
+        assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"transport stream");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_record_from_before_the_rewrap_still_finishes_as_ts() {
+        let d = dir("rewrap-old");
+        // A stream download saved by an older build: no `remux_to_mp4` field, a `.ts` name, verifying without a wait.
+        let old = r#"{"version":1,"downloads":[{"id":"dl_o","url":"https://x.test/index.m3u8","name":"Clip 720p.ts",
+            "folder":"FOLDER_HERE","state":"Verifying","mux_needed":false,
+            "stream":{"kind":"hls","variant_id":"v1","audio_id":null,"segments_done":3,"segments_total":3}}]}"#;
+        let file: StoreFile = serde_json::from_str(&old.replace("FOLDER_HERE", &d.to_string_lossy())).unwrap();
+        assert!(!file.downloads[0].remux_to_mp4);
+        assert!(!file.downloads[0].mux_needed);
+        // Its finish is the plain rename: the name keeps `.ts`.
+        let mut rec = file.downloads[0].clone();
+        std::fs::write(d.join("Clip 720p.ts.part"), b"ts").unwrap();
+        crate::http_dl::driver::finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "Clip 720p.ts");
+        assert!(d.join("Clip 720p.ts").exists());
+        // The fallback name works for a name in any script, and for one without the `.mp4` ending.
+        assert_eq!(crate::http_dl::driver::ts_name("映画 1080p.mp4"), "映画 1080p.ts");
+        assert_eq!(crate::http_dl::driver::ts_name("Clip.MP4"), "Clip.ts");
+        assert_eq!(crate::http_dl::driver::ts_name("Clip"), "Clip.ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn finish_mux_refuses_a_download_that_is_not_waiting() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -1003,6 +1173,29 @@ mod tests {
         let m = manager_with(&rt, &d, vec![done]);
         assert_eq!(m.finish_mux("dl_s", true, None).unwrap_err().code, ErrorCode::InvalidState);
         assert_eq!(m.finish_mux("dl_nope", true, None).unwrap_err().code, ErrorCode::NotFound);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn finish_mux_guards_pending_layout_and_rejects_a_removed_downloads_late_callback() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("join-guard");
+        let mut ordinary = waiting_record("ordinary", &d);
+        ordinary.mux_needed = false;
+        let m = manager_with(&rt, &d, vec![ordinary, waiting_record("removed", &d), waiting_record("pending", &d)]);
+        m.update("ordinary", |r, _| r.state = State::Verifying).unwrap();
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("ordinary", ok, None).unwrap_err().code, ErrorCode::InvalidState);
+            assert_eq!(m.state_of("ordinary"), Some(State::Verifying));
+        }
+        m.remove("removed", false).unwrap();
+        // Kotlin must receive failure for both late callbacks so a just-created output is cleaned up.
+        for ok in [true, false] {
+            assert_eq!(m.finish_mux("removed", ok, None).unwrap_err().code, ErrorCode::NotFound);
+        }
+        m.finish_mux("pending", false, None).unwrap();
+        assert_eq!(m.state_of("pending"), Some(State::Error(DlError::MuxFailed)));
+        assert_eq!(m.finish_mux("pending", false, None).unwrap_err().code, ErrorCode::InvalidState);
         let _ = std::fs::remove_dir_all(&d);
     }
 
