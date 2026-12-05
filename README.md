@@ -47,6 +47,10 @@
   <img src="store/images/canon/subtitles.png" alt="Subtitle downloader for Android: subtitles from several sources in one tap, the best match first" width="31%">
   <img src="store/images/canon/feeds.png" alt="RSS torrent feeds for Android: follow a feed and new releases download automatically" width="31%">
 </div>
+<div align="center">
+  <img src="store/images/canon/ad-blocker.png" alt="Ad blocking browser for Android: ads and trackers blocked before they load, with a switch to turn blocking off for one site" width="31%">
+  <img src="store/images/canon/debrid.png" alt="Debrid torrent downloads for Android: a debrid service fetches the torrent, then Maglev saves the files to your phone" width="31%">
+</div>
 
 <p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
 
@@ -96,7 +100,7 @@ On Windows, compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS`
 | **Torrent search** | Queries 40+ public indexes from one box, merges duplicate results, warns on sources known for fake uploads, filters by size range, and supports custom Jackett or Prowlarr indexers. |
 | **RSS feeds** | Follows shows and feeds and adds matching releases automatically by rule. |
 | **Subtitle lookup** | Searches 21 free sources with no account, plus OpenSubtitles.com with your own free API key (22 in all), for downloaded videos (fingerprint matching on Subtis, Napisy24 and OpenSubtitles, filename matching elsewhere) and saves `.srt`, `.ass`, or `.vtt` next to the video. |
-| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 73 short tips. |
+| **Rules and backups** | Restricts transfers to Wi-Fi, VPN, or charging, pauses on low battery, enforces speed limits and schedules, and exports settings, sources, and transfers in one backup file (excluding API keys). Settings → Tips has 76 short tips. |
 | **Boost** | With Boost on (Settings › Network, off by default), link and video-site downloads on Wi-Fi also fetch some parts over mobile data at the same time, so the two speeds add up. It needs a file that downloads in parts; sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi. A mobile data limit is always on (250 MB to 5 GB, 1 GB a day by default, per day or per month). Boost turns off with a VPN, roaming, a proxy, Wi-Fi only, Data Saver, battery saver or a hot phone, and can be set to charging only. Nothing is uploaded over mobile data. Boost for torrents is coming. |
 | **Optional assistant** | Answers plain-language requests using your own key for OpenRouter, OpenAI, Anthropic, Groq or Google Gemini, or a local Ollama or custom server, and asks before adding or changing any transfer. Turn it off and the tab disappears. |
 | **Themes and background service** | Runs in an Android foreground service with the screen off, supports custom SAF folders, and ships OLED, Dim, and Light themes with Clean, Retro, and Mono font styles. |

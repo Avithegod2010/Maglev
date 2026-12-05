@@ -1,0 +1,93 @@
+{
+  "_note": "Sample data for the store screens. Sizes in bytes, speeds in bytes per second, times in seconds; the app's own formatters turn them into text. Content is public: Blender open movies (CC BY) and Linux releases. `pending` holds words from features that are not on dev yet, copied from their branch; a template uses the dev string instead as soon as it exists.",
+  "transfers": [
+    { "name": "Big Buck Bunny 1080p.mp4", "icon": "file-video", "done": 102760448, "total": 268435456, "speed": 1321206, "eta": 125 },
+    { "name": "Wing It! 720p.mp4", "icon": "file-video", "done": 24536678, "total": 43816550, "speed": 274432, "eta": 70 },
+    { "name": "debian-13.8.0-amd64-netinst.iso", "icon": "file-disc", "done": 536870912, "total": 790626304, "speed": 2160066, "eta": 118 },
+    { "name": "Sintel", "icon": "file-video", "seeding": true, "up": 421888 },
+    { "name": "Video by blender.official 720p.mp4", "icon": "file-video", "doneIn": "Done in 3 s", "total": 10066330, "external": true }
+  ],
+  "quality": {
+    "name": "Big Buck Bunny", "ext": "mp4",
+    "video": [["1080p", 267386880], ["720p", 160432128], ["480p", 38482739], ["360p", 28521267]],
+    "audio": ["Audio only", 10276044]
+  },
+  "search": {
+    "query": "blender open movie", "count": 38,
+    "categories": ["All", "Movies", "TV", "Anime", "Music", "Apps", "Games"],
+    "results": [
+      ["Big Buck Bunny 1080p", 724566016, 214, 9, "3 years ago", "Knaben · Internet Archive"],
+      ["Sintel 4K", 2791728742, 187, 14, "2 years ago", "Knaben · BitSearch"],
+      ["Tears of Steel 1080p", 571473920, 156, 6, "4 years ago", "Torrents-CSV · BitSearch"],
+      ["Spring 4K", 1503238553, 112, 8, "1 year ago", "Knaben"],
+      ["Cosmos Laundromat 1080p", 1932735283, 98, 4, "5 years ago", "BitSearch"],
+      ["Charge 1080p", 432013312, 76, 5, "8 months ago", "Knaben · Torrents-CSV"]
+    ]
+  },
+  "browser": {
+    "host": "peach.blender.org", "tabs": 1, "found": 3,
+    "frame": "bbb-000050.jpg", "time": "0:50 / 9:56",
+    "title": "Big Buck Bunny", "by": "blender.official · 2008 · Open movie",
+    "text": "A giant rabbit with a kind heart wakes up on a spring morning, and three bullies of the forest are about to regret it.",
+    "tags": ["Animation", "Comedy", "CC BY 3.0"]
+  },
+  "subtitles": {
+    "file": "Sintel.2010.1080p.mkv", "search": "Sintel (2010)", "doneIn": "Done in 1 min 12 s",
+    "languages": ["English", "Spanish", "Other…"], "picked": "Spanish",
+    "rows": [["Sintel.2010.1080p", true, "Subtis · Subf2m"], ["Sintel.2010.720p", false, "Subtitle Cat · Subf2m"], ["Sintel 2010 4K", false, "Subtitle Cat"], ["Sintel.2010.BluRay.1080p", false, "Subf2m"]],
+    "sources": "4 sources · 4 found"
+  },
+  "feeds": {
+    "summary": "5 feeds · 4 new", "feeds": ["Blender", "Debian", "Fedora", "Ubuntu"],
+    "items": [
+      ["Fedora Workstation 45 Live x86_64", true, 2469606195, "3 h ago", "Fedora"],
+      ["Wing It! 4K", true, 2040109465, "6 h ago", "Blender"],
+      ["Debian 13.8.0 DVD amd64", true, 3972844748, "9 h ago", "Debian"],
+      ["Ubuntu 26.10 Desktop amd64", true, 6227702579, "1 d ago", "Ubuntu"],
+      ["Charge 1080p", false, 637534208, "1 d ago", "Blender"],
+      ["Spring 1080p", false, 1181116006, "3 d ago", "Blender"]
+    ]
+  },
+  "adblock": { "host": "news.example.org", "blocked": 27, "popups": 3 },
+  "debrid": {
+    "service": "TorBox", "name": "Blender Open Movies Collection 1080p", "free": 44238471987,
+    "files": [["Sintel/Sintel.2010.1080p.mkv", "file-video", 1610612736], ["Spring/Spring.2019.1080p.mkv", "file-video", 1288490188], ["Charge/Charge.2022.1080p.mkv", "file-video", 1610612736], ["README.txt", "file-doc", 4096]],
+    "path": "Download/Maglev"
+  },
+  "boost": {
+    "speed": 6396313, "used": 327155712, "limit": 1000000000,
+    "cards": [
+      { "name": "ubuntu-26.04-desktop-amd64.iso", "icon": "file-disc", "done": 3006477107, "total": 6549825126, "speed": 18454937, "eta": 190 },
+      { "name": "Big Buck Bunny 2160p 60fps.mp4", "icon": "file-video", "done": 696254464, "total": 967049216, "speed": 3460300, "eta": 80 },
+      { "name": "Cosmos Laundromat 1080p.mp4", "icon": "file-video", "done": 211812352, "total": 529530880, "speed": 1153433, "eta": 275 },
+      { "name": "Sintel.2010.1080p.mkv", "icon": "file-video", "doneIn": "Done in 2 min 4 s", "total": 1288490188 }
+    ]
+  },
+  "photos": {
+    "title": "Post by someone", "site": "Instagram", "summary": "4 photos, 2 videos",
+    "rows": [["photo", 1, "1080 × 1350", true, "sintel-000530.jpg"], ["video", 2, "Video · 0:14", true, "bbb-000610.jpg"], ["photo", 3, "1080 × 1350", false, "sintel-001130.jpg"], ["photo", 4, "1080 × 1080", true, "bbb-000420.jpg"], ["video", 5, "Video · 0:32", true, "sintel-000240.jpg"], ["photo", 6, "1080 × 1350", true, "bbb-000050.jpg"]],
+    "path": "Download/Maglev"
+  },
+  "share": { "site": "Video site", "quality": "Up to 1080p", "frame": "sintel-000530.jpg", "title": "Sintel", "channel": "Blender Studio", "views": "12M views · 15 years ago",
+    "next": [["Big Buck Bunny", "Blender Studio · 2008", "bbb-000610.jpg"], ["Sintel, the dragon", "Blender Studio · 2010", "sintel-001130.jpg"], ["Big Buck Bunny, the meadow", "Blender Studio · 2008", "bbb-000420.jpg"]] },
+  "mp4": {
+    "cards": [
+      { "name": "Tears of Steel 1080p.mp4", "icon": "file-video", "finishing": true, "total": 389021696 },
+      { "name": "Big Buck Bunny 1080p.mp4", "icon": "file-video", "doneIn": "Done in 2 min 41 s", "total": 280160665 },
+      { "name": "Sintel trailer 1080p.mp4", "icon": "file-video", "doneIn": "Done in 18 s", "total": 46557593 },
+      { "name": "Spring 1080p.mp4", "icon": "file-video", "doneIn": "Done in 1 min 5 s", "total": 185073418 }
+    ]
+  },
+  "pending": {
+    "_from": "Words from unmerged branches, copied exactly. feat/boost-mode: networkCopy.boost, BoostStrip, the zap icon. feat/instagram-images: utils/downloadOptions.ts and photoCopy. feat/share-download-now: quickShareCopy.bar, QuickShareText. feat/hls-auto-mp4: the Finishing state.",
+    "boost": { "stripOn": "Boost on", "stop": "Stop", "onMobileData": "on mobile data", "today": "today" },
+    "photo": { "title": "Download options", "saves": "Save as", "all": "All", "video": "Video", "audio": "Audio", "photo": "Photo", "itemsLabel": "Photos and videos", "pickAll": "Pick all", "photoRow": "Photo", "videoRow": "Video", "fileName": "File name", "itemNamesHint": "Each photo and video gets its place in the post as its number.", "allOneByOne": "Photos full size, videos up to 1080p, saved one after another.", "download": "Download", "experimental": "Experimental" },
+    "share": { "addingToMaglev": "Adding to Maglev", "undo": "Undo", "open": "Open" },
+    "mp4": { "finishing": "Finishing" },
+    "icons": {
+      "boost": "M4 13h8v6h2v2h-2v2h-2v-8H2v-4h2v2Zm12 6h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2v-2h2v2Zm-6-6h8v4h-2v-2h-8V5h-2V3h2V1h2v8Zm-8 2H4V9h2v2Zm2-2H6V7h2v2Zm2-2H8V5h2v2Z",
+      "video": "M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"
+    },
+    "mobileChevron": "#C4A7FF"
+  }
+}
