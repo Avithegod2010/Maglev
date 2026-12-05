@@ -23,6 +23,8 @@ import type {
   FreeSpace,
   NetworkChangeEvent,
   NetworkState,
+  BoostState,
+  BoostStatus,
   GovernanceConfig,
   HealthTag,
   MaglevEngineApi,
@@ -379,7 +381,14 @@ export class MaglevMockEngine implements MaglevEngineApi {
     folder: () => this.getDefaultStoragePath(),
     changed: () => this.broadcast(),
     metered: () => this.settings.network.networkType === 'CELLULAR',
+    boosting: () => this.boostState() === 'boosting',
+    boostBytes: (n) => {
+      this.boostUsed += n;
+    },
   });
+  /** Boost simulation: bytes used this period, and whether the user tapped Stop for the downloads running now. */
+  private boostUsed = 0;
+  private boostStopped = false;
 
   /** Debrid services: pretend accounts and jobs whose files arrive as link downloads. */
   private debrid: MockDebrid = new MockDebrid(
@@ -1250,6 +1259,46 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async getNetworkState(): Promise<EngineResult<NetworkState>> {
     return { ok: true, metered: false, connected: true };
   }
+
+  /** Same precedence as Kotlin's BoostController, from the mock's own settings. */
+  private boostState(): BoostState {
+    const net = this.settings.network;
+    const b = net.boost;
+    if (!b.enabled) return 'off';
+    if (net.wifiOnly) return 'wifiOnly';
+    if (net.vpnOnly) return 'vpnOnly';
+    if (net.proxy.enabled) return 'proxy';
+    if (b.chargingOnly && !this.settings.power.isCharging) return 'charging';
+    if (this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
+    if (!this.downloads.anyRunning()) {
+      this.boostStopped = false; // Stop lasts only until the downloads running now are done
+      return 'idle';
+    }
+    return this.boostStopped ? 'stopped' : 'boosting';
+  }
+  public async getBoostStatus(): Promise<BoostStatus> {
+    const state = this.boostState();
+    const b = this.settings.network.boost;
+    const boosting = state === 'boosting';
+    const running = this.downloads.snapshots().filter((d) => d.state === 'downloading');
+    return {
+      state,
+      downloading: running.length > 0 && this.settings.network.networkType === 'WIFI',
+      mobileBps: boosting ? Math.floor(running.reduce((n, d) => n + d.downBps, 0) * 0.3) : 0,
+      usedBytes: this.boostUsed,
+      limitBytes: b.limitMb * 1_000_000,
+      period: b.period,
+      mobileConnections: boosting ? running.reduce((n, d) => n + (d.segmentsMobile ?? 0), 0) : 0,
+    };
+  }
+  public async boostStop(): Promise<EngineResult> {
+    this.boostStopped = true;
+    return ok();
+  }
+  public async resetBoostCount(): Promise<EngineResult> {
+    this.boostUsed = 0;
+    return ok();
+  }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.downloads.refreshUrl(id, url, options);
   }
@@ -1947,6 +1996,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (k.autoRetry === 'off' || k.autoRetry === 'after') this.settings.bandwidth.autoRetry = k.autoRetry;
     if (k.autoRetryDelayMin !== undefined && AUTO_RETRY_DELAYS.includes(k.autoRetryDelayMin)) this.settings.bandwidth.autoRetryDelayMin = k.autoRetryDelayMin;
     if (typeof k.autoRetryAlways === 'boolean') this.settings.bandwidth.autoRetryAlways = k.autoRetryAlways;
+    if (k.boost) this.settings.network.boost = { enabled: k.boost.enabled, limitMb: k.boost.limitMb, period: k.boost.period, monthStartDay: k.boost.monthStartDay, chargingOnly: k.boost.chargingOnly };
     this.recalculateGovernance();
     this.broadcast();
     return ok();

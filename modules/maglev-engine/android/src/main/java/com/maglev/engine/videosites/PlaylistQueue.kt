@@ -279,6 +279,13 @@ object PlaylistQueue {
     }
 
     /**
+     * The Stats tag's batch id: 12 hex characters, the same for every entry of one queue run. Made from the queue's own
+     * random id, so it needs no field in the saved queue and is the same after a restart.
+     */
+    private fun batchOf(qid: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(qid.toByteArray()).take(6).joinToString("") { "%02x".format(it) }
+
+    /**
      * Applies [change] to entry [eid] of queue [qid] on disk, only while the queue is in one of [states] (running unless
      * said otherwise: after Stop a late answer is refused). False when it isn't. Undo's removes write with [UNDOING].
      */
@@ -888,12 +895,13 @@ object PlaylistQueue {
         val folder = folderOf(q)
         var full: Boolean? = null
         try {
+            val tag = batchOf(qid)
             full = commit(c, qid, eid) {
                 if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, extra)
+                    AudioAdd.add(info, audio, url, folder, cover, tag, extra)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder, extra) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder) + extra)
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, extra, batch = tag) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag) + extra)
                 }
             }
         } finally {

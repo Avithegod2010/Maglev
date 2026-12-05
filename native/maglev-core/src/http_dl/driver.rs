@@ -45,9 +45,11 @@ use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_p
 use super::redirect::{send_following, CookiePicker};
 use super::stream::fetch::{host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
+use crate::boost;
 use crate::error::{EngineError, ErrorCode};
 use crate::meta::write_atomic;
 use crate::timing::{gained, Timing};
+use crate::types::StatsTag;
 
 /// How many link downloads transfer at once until the engine passes `max_active_downloads` (0 = no limit).
 /// Torrents have their own plan (`scheduler.rs`).
@@ -181,6 +183,8 @@ pub struct DownloadOptions {
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name captured from the add preview.
     pub category: Option<String>,
+    /// Where the add came from, for the Stats screen. Saved with the record and shown in the download JSON as it is.
+    pub stats: Option<StatsTag>,
 }
 
 /// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.
@@ -294,6 +298,8 @@ pub struct DlRecord {
     pub parts_ok: bool,
     /// A segment was refused or the file drifted: this download stays on one connection for good.
     pub split_off: bool,
+    /// Mobile data refused this download (the server answered a mobile part differently): Boost never tries it again.
+    pub boost_off: bool,
     pub start_paused: bool,
     pub status: Option<u16>,
     pub error: Option<DlErrInfo>,
@@ -319,6 +325,9 @@ pub struct DlRecord {
     /// The caller's mark from the add (`origin` option). Records from before this field load as None.
     #[serde(default)]
     pub origin: Option<String>,
+    /// The Stats tag the app gave with the add. Records from before this field load as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatsTag>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
@@ -391,6 +400,7 @@ impl Default for DlRecord {
             segments: 1,
             parts_ok: false,
             split_off: false,
+            boost_off: false,
             start_paused: false,
             status: None,
             error: None,
@@ -402,6 +412,7 @@ impl Default for DlRecord {
             page_url: None,
             from_read: false,
             origin: None,
+            stats: None,
             stream: None,
             mux_needed: false,
             remux_to_mp4: false,
@@ -452,6 +463,10 @@ struct Live {
     parts: Option<Arc<PartsShared>>,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
     acct: Option<u64>,
+    /// Bytes written that came over mobile data and are not yet counted by the timing pass (Boost).
+    mobile_bytes: Arc<AtomicU64>,
+    /// Stream downloads: segments being fetched over mobile data right now.
+    stream_mobile: u32,
 }
 
 #[derive(Default)]
@@ -480,8 +495,23 @@ fn account_one(rec: &mut DlRecord, live: &mut Live, elapsed: Duration, metered: 
     let timed = downloading || rec.state == State::Verifying;
     rec.timing.tick(elapsed, timed);
     let got = gained(&mut live.acct, downloading, rec.held);
-    rec.timing.add_down(got, metered);
+    add_down_split(rec, live, got, metered);
     timed
+}
+
+/// Counts `got` downloaded bytes: those Boost fetched over mobile data go to the mobile side whatever the default
+/// network is, the rest follow `metered`. The mobile bytes are counted as they are written, so a pass that sees fewer
+/// new bytes than that leaves the rest for the next one.
+fn add_down_split(rec: &mut DlRecord, live: &Live, got: u64, metered: bool) {
+    let pending = live.mobile_bytes.load(Ordering::Relaxed);
+    let m = pending.min(got);
+    if m > 0 {
+        live.mobile_bytes.fetch_sub(m, Ordering::Relaxed);
+    }
+    rec.timing.add_down(got - m, metered);
+    if m > 0 {
+        rec.timing.add_down(m, true);
+    }
 }
 
 /// A download leaves `Downloading` (or the machine ran an event while it downloads): counts the bytes of the stretch
@@ -489,7 +519,7 @@ fn account_one(rec: &mut DlRecord, live: &mut Live, elapsed: Duration, metered: 
 fn account_leave(rec: &mut DlRecord, live: &mut Live, before: State, metered: bool) {
     if before == State::Downloading {
         let got = gained(&mut live.acct, true, rec.held);
-        rec.timing.add_down(got, metered);
+        add_down_split(rec, live, got, metered);
     }
 }
 
@@ -939,6 +969,18 @@ async fn resolve_ips(host: &str) -> Result<Vec<String>, EngineError> {
         return Err(EngineError::new(ErrorCode::Network, "Couldn't find that address. Check your connection."));
     }
     Ok(ips)
+}
+
+/// Downloads Boost never touches: a debrid link, anything signed in (a cookie, basic auth) that a second address
+/// would not be allowed to use, and hosts that sign links for one address.
+fn boost_skips(r: &DlRecord, live: &Live) -> bool {
+    r.secret_link
+        || r.debrid_job_id.is_some()
+        || live.cookie.is_some()
+        || !live.host_cookies.is_empty()
+        || live.auth.is_some()
+        || boost::skip_host(&host_of(&r.url))
+        || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
 
 fn host_of(url: &str) -> String {
@@ -1681,6 +1723,9 @@ pub struct Downloads {
     /// When the list was last written; the timing pass writes again once this is older than `TIMING_SAVE_EVERY`.
     last_save: Mutex<Instant>,
     sort_config: Mutex<crate::config::SortByTypeConfig>,
+    /// Tests share the process-wide Boost switch, so only a manager that opts in takes part in Boost.
+    #[cfg(test)]
+    boost_test: AtomicBool,
 }
 
 impl Downloads {
@@ -1718,6 +1763,8 @@ impl Downloads {
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
+            #[cfg(test)]
+            boost_test: AtomicBool::new(false),
         });
         me.restore();
         me
@@ -1958,6 +2005,10 @@ impl Downloads {
     fn client_for(&self, url: &str, allow_lan: bool, pinned: &[String]) -> Result<Client, EngineError> {
         let scope = LanScope::for_host(&host_of(url), allow_lan, pinned);
         let proxy = self.proxy.lock().clone();
+        self.cached_client(proxy, scope)
+    }
+
+    fn cached_client(&self, proxy: Option<String>, scope: LanScope) -> Result<Client, EngineError> {
         let mut clients = self.clients.lock();
         if let Some(c) = clients.get(&(proxy.clone(), scope.clone())) {
             return Ok(c.clone());
@@ -1971,6 +2022,31 @@ impl Downloads {
         }
         clients.insert((proxy, scope), c.clone());
         Ok(c)
+    }
+
+    /// The client whose connections leave over mobile data (Boost): the same scope as the download's own client, but
+    /// through the local relay. `None` when Boost may not help this download, or the relay can't start.
+    fn boost_client(&self, id: &str) -> Option<Client> {
+        if !self.boost_eligible(id) {
+            return None;
+        }
+        let relay = boost::relay_url(&self.handle)?;
+        let (url, allow, pinned) = self.update(id, |r, _| (r.url.clone(), r.allow_lan, r.lan_pinned.clone()))?;
+        let scope = LanScope::for_host(&host_of(&url), allow, &pinned);
+        self.cached_client(Some(relay), scope).ok()
+    }
+
+    /// Whether Boost may fetch parts of this download over mobile data. Decided once per run.
+    fn boost_eligible(&self, id: &str) -> bool {
+        #[cfg(test)]
+        if !self.boost_test.load(Ordering::Relaxed) {
+            return false;
+        }
+        // A user proxy is for direct connections; mobile data would go around it.
+        if !boost::enabled() || self.proxy.lock().is_some() {
+            return false;
+        }
+        self.update(id, |r, live| !r.boost_off && !boost_skips(r, live)).unwrap_or(false)
     }
 
     /// A client for a link typed in the add sheet (or pasted again), with the host pinned when `allow_lan` is set.
@@ -2385,6 +2461,7 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read: opts.from_read && clean_page_url(opts.page_url.as_deref()).is_some(),
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
+                stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
@@ -2519,6 +2596,7 @@ impl Downloads {
                 rec.resumable = false;
                 // A different file: splitting may be tried again after the new probe.
                 rec.split_off = false;
+                rec.boost_off = false;
             });
         }
         // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
@@ -2550,6 +2628,7 @@ impl Downloads {
             rec.size = None;
             rec.resumable = false;
             rec.split_off = false;
+            rec.boost_off = false;
             rec.mux_needed = false;
             rec.mux_progress = None;
             rec.notice = None;
@@ -2748,6 +2827,7 @@ impl Downloads {
             rec.timing.reset();
             live.acct = Some(0);
             rec.split_off = false;
+            rec.boost_off = false;
             rec.notice = None;
             rec.name = String::new();
             bind.apply(rec, live);
@@ -2858,6 +2938,7 @@ impl Downloads {
                     "page_url": r.page_url,
                     "from_read": r.from_read,
                     "origin": r.origin,
+                    "stats": r.stats,
                     "size": r.size,
                     "downloaded": r.held,
                     "down_bps": bps,
@@ -2894,6 +2975,12 @@ impl Downloads {
                     "session_bytes": r.timing.session_bytes,
                     "bytes_wifi": r.timing.bytes_wifi,
                     "bytes_mobile": r.timing.bytes_mobile,
+                    "segments_mobile": if r.state == State::Downloading {
+                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
+                    } else {
+                        0
+                    },
+                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
                 })
             })
             .collect()
@@ -4806,9 +4893,31 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         // Paused, so nothing reaches the network.
-        d.add("http://127.0.0.1:9/a.bin", r#"{"paused":true,"page_url":"https://site.test/p?token=zz"}"#).unwrap();
+        let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true}"#;
+        d.add("http://127.0.0.1:9/a.bin", &format!(r#"{{"paused":true,"page_url":"https://site.test/p?token=zz",{tag}}}"#)).unwrap();
         let snap = d.snapshots();
         assert_eq!(snap[0]["page_url"], "https://site.test/p?token=zz");
+        // The Stats tag comes back as it went in, and survives a save and a reload.
+        let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true });
+        assert_eq!(snap[0]["stats"], want);
+        let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
+        assert_eq!(parse_store(saved.as_bytes()).records[0].stats.as_ref().map(|t| serde_json::to_value(t).unwrap()), Some(want));
+        // A tag with a long value or a bad length keeps only the good fields; no tag shows null.
+        d.add("http://127.0.0.1:9/b.bin", r#"{"paused":true,"stats":{"via":"a-very-long-source-name-here","duration_sec":999999,"format":"mp3"}}"#).unwrap();
+        d.add("http://127.0.0.1:9/c.bin", r#"{"paused":true}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
+        assert_eq!(by("b.bin")["stats"], json!({ "format": "mp3" }));
+        // A fractional length is rounded, and a negative or non-numeric one is dropped; none of them fails the add.
+        d.add("http://127.0.0.1:9/d.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":212.7}}"#).unwrap();
+        d.add("http://127.0.0.1:9/e.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":-5}}"#).unwrap();
+        d.add("http://127.0.0.1:9/f.bin", r#"{"paused":true,"stats":{"via":"video","duration_sec":"long"}}"#).unwrap();
+        let snap = d.snapshots();
+        let by = |n: &str| snap.iter().find(|s| s["name"] == n).unwrap().clone();
+        assert_eq!(by("d.bin")["stats"], json!({ "via": "video", "duration_sec": 213 }));
+        assert_eq!(by("e.bin")["stats"], json!({ "via": "video" }));
+        assert_eq!(by("f.bin")["stats"], json!({ "via": "video" }));
+        assert!(by("c.bin")["stats"].is_null());
         // The saved list never holds the secret query.
         let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
         assert!(!saved.contains("token=zz"), "{saved}");
