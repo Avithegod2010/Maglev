@@ -24,7 +24,7 @@ Maglev never ships machine translation. Each language needs a native translator 
 14. [Acceptance rules](#acceptance-rules)
 15. [Phone checks](#phone-checks)
 16. [Phase 2: the first real language](#phase-2-the-first-real-language)
-17. [Open questions](#open-questions)
+17. [Owner answers](#owner-answers)
 18. [Sources](#sources)
 
 ## What there is today
@@ -254,7 +254,7 @@ All of it goes through `constants/format.ts` (sizes, speed, percent, time left) 
 | Relative time, lists | No `RelativeTimeFormat` or `ListFormat` on Hermes: write them as catalog messages. |
 | Kotlin `SpeedText` | Same unit labels from `strings.xml`, separator from the app locale instead of `Locale.US`. `scripts/test-copy-voice.js` keeps the two twins equal in English. |
 
-`formatLocale()` in phase 1 returns what each call site uses today, so output does not move: `'en-US'` for numbers, the device default for dates. Phase 2 points it at the UI language (see [Open questions](#open-questions)).
+`formatLocale()` in phase 1 returns what each call site uses today, so output does not move: `'en-US'` for numbers, the device default for dates. Phase 2 points it at the UI language (see [Owner answers](#owner-answers)).
 
 ## Plurals
 
@@ -367,10 +367,14 @@ Needed before any language ships:
 10. **RTL** only when an RTL language is wanted.
 11. **Release:** a language ships when 100% of strings are approved by its reviewer. A partly translated language does not ship.
 
-## Open questions
+## Owner answers
 
-1. With an English UI on a phone set to a region such as Germany, should numbers and dates follow the region (`1.234,5 MB`) or stay English (`1,234.5 MB`)? Phase 1 keeps today's behaviour either way; phase 2 needs the answer.
-2. When a language is 100% approved, is the reviewer's approval enough to ship it, or does the owner want a phone pass in that language too?
+Answered by the owner on 2026-12-05.
+
+- **Approach:** A, `copy.ts` stays the typed English source with a thin layer, catalogs exported as i18next JSON v4.
+- **Build now:** the base only, U1, U2 and U7. U3 to U6 migrate existing text later, in small pull requests, while translators are found.
+- **Numbers and dates** follow the app's language, not the phone's region. An English UI shows `1,234.5 MB`. Each language formats its own way once it ships.
+- **Shipping a language** needs the native reviewer's full approval in Weblate **and** a phone screenshot pass in that language, to catch cut-off buttons and overflowing text.
 
 ## Sources
 
