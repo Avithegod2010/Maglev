@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
-import { maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
+import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -24,7 +24,10 @@ import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
-import { addMenu, addTorrentFilterCopy, banners, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
+import { pageUrlOption } from '../components/browser/pageUrlOption';
+import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
+import { torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
@@ -84,7 +87,7 @@ export default function AddTorrentScreen() {
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string }>();
-  const { telemetry, downloads, defaultStoragePath, storageStatus, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -162,6 +165,47 @@ export default function AddTorrentScreen() {
   const sourceRef = useRef<string>('');
   const fromFileRef = useRef(false);
   const token = useRef(0);
+
+  // A .torrent the browser read into the cache is only there for this screen: removed when it closes, added or not.
+  // Only files the browser itself made are kept here (removeCachedTorrent refuses any other path), so a link from
+  // outside the app cannot get a file deleted.
+  const tempTorrents = useRef<Set<string>>(new Set());
+  const rawSource = params.source ? cachedTorrentSource(params.source) : undefined;
+  if (params.source && rawSource) tempTorrents.current.add(params.source);
+  useEffect(
+    () => () => {
+      tempTorrents.current.forEach((p) => removeCachedTorrent(p));
+    },
+    [],
+  );
+  const [savingRaw, setSavingRaw] = useState(false);
+  const canSaveRaw = !!rawSource;
+  /** Keeps the .torrent itself: the browser's link goes to Transfers as a plain download. */
+  const saveRawTorrent = async () => {
+    if (!rawSource || savingRaw) return;
+    haptic('tap');
+    setSavingRaw(true);
+    try {
+      const headers = await buildDownloadHeaders(
+        rawSource,
+        getCookies,
+      );
+      const res = await startDownload(rawSource.url, { headers, ...pageUrlOption(rawSource.pageUrl) });
+      if (res.ok) {
+        haptic('commit');
+        showNotice({ message: torrentLinkCopy.saved }, 4000);
+      } else if (res.code === 'DUPLICATE') {
+        showNotice({ message: torrentLinkCopy.alreadySaved }, 4000);
+      } else {
+        haptic('fail');
+        showNotice({ message: torrentLinkCopy.saveFailed }, 4000);
+      }
+    } catch {
+      showNotice({ message: torrentLinkCopy.saveFailed }, 4000);
+    } finally {
+      setSavingRaw(false);
+    }
+  };
 
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -968,6 +1012,7 @@ export default function AddTorrentScreen() {
           </View>
           <Button label="Change" variant="secondary" disabled={adding} onPress={handleChangeFolder} />
         </View>
+        {canSaveRaw ? <Button label={torrentLinkCopy.saveFile} icon="download" variant="secondary" fullWidth loading={savingRaw} disabled={adding} onPress={() => void saveRawTorrent()} /> : null}
         {subs.show && !debridOn ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {debridOn ? null : subs.node}
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}

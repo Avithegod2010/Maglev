@@ -1891,3 +1891,12 @@ export const recognisedCopy = {
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
 };
+
+/** A .torrent link tapped in the browser opens Add torrent; this is the way to still keep the file itself. */
+export const torrentLinkCopy = {
+  opening: 'Opening the torrent…',
+  saveFile: 'Save the .torrent file',
+  saved: 'Saved the .torrent file to Transfers.',
+  alreadySaved: 'That .torrent file is already in Transfers.',
+  saveFailed: "Couldn't save the .torrent file.",
+};
