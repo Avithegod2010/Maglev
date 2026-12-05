@@ -19,6 +19,21 @@ export interface StatsRecord {
   addedAt: number;
   finishedAt: number;
   retries: number;
+  /** Added in schema 3. Absent or null on rows from before it. */
+  via?: string | null;
+  host?: string | null;
+  media?: string | null;
+  format?: string | null;
+  durationSecs?: number | null;
+  batch?: string | null;
+  boostMobileBytes?: number;
+  noSite?: 0 | 1;
+}
+
+/** What `addDaily` and `commitPlan` add to one day beyond the day counts. */
+export interface DayExtras {
+  torrentDownloaded: number;
+  blocked: number;
 }
 
 export interface DayCounts {
