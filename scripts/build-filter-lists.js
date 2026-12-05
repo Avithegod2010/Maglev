@@ -42,7 +42,7 @@ const LISTS = [
   { id: 'hagezi-pro', url: 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt', gh: ['hagezi/dns-blocklists', 'main', 'adblock/pro.txt'], min: 90000 },
 ];
 
-/** Maglev's own list: committed in this repository, copied as it is, never fetched. The phone refreshes it from `main`. */
+/** Maglev's own list: committed in this repository, copied as it is, never fetched. The phone never downloads it either: each app update brings its new text. */
 const OWN_LISTS = [{ id: 'maglev-fixes', file: path.join(__dirname, '..', 'modules/maglev-engine/filters/maglev-fixes.txt'), min: 5 }];
 
 const MAX_BYTES = 10 * 1024 * 1024;

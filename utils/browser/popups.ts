@@ -7,7 +7,7 @@ export type PopupPolicy = 'ask' | 'block' | 'allow';
 export type PopupKind = 'window' | 'redirect' | 'app';
 
 /** Host of an address, or the input itself when it already is a host. Lower case, no port, no "www.". */
-export function hostFrom(input: string): string {
+export function hostFrom(input: string, keepWww = false): string {
   let s = (input ?? '').trim();
   const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(s);
   if (m) s = m[1];
@@ -20,7 +20,7 @@ export function hostFrom(input: string): string {
     s = s.replace(/:\d*$/, '');
   }
   s = s.toLowerCase().replace(/\.$/, '');
-  return s.replace(/^www\./, '');
+  return keepWww ? s : s.replace(/^www\./, '');
 }
 
 /**

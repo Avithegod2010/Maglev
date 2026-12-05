@@ -207,6 +207,139 @@ pub fn choose_name(content_disposition: Option<&str>, final_url: &str) -> String
     FALLBACK_NAME.to_string()
 }
 
+/// True when `name` already ends in a short letters-and-digits extension (`a.mp4`, `Live at 3.30pm`). A leading dot
+/// alone (`.hidden`) is not an extension.
+pub fn has_extension(name: &str) -> bool {
+    match name.rsplit_once('.') {
+        Some((stem, e)) => !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()),
+        None => false,
+    }
+}
+
+/// The extension for a `Content-Type`. The generic types (`application/octet-stream`, `text/plain`) say nothing.
+pub fn extension_for_content_type(content_type: &str) -> Option<&'static str> {
+    let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    Some(match ct.as_str() {
+        "video/mp4" | "video/x-m4v" => "mp4",
+        "video/mp2t" | "video/mpeg2" => "ts",
+        "video/webm" | "audio/webm" => "webm",
+        "video/x-matroska" => "mkv",
+        "video/quicktime" => "mov",
+        "video/x-flv" => "flv",
+        "video/3gpp" => "3gp",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => "m4a",
+        "audio/aac" | "audio/aacp" => "aac",
+        "audio/ogg" | "application/ogg" => "ogg",
+        "audio/opus" => "opus",
+        "audio/flac" | "audio/x-flac" => "flac",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "wav",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/avif" => "avif",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "application/vnd.android.package-archive" => "apk",
+        _ => return None,
+    })
+}
+
+/// `name` with the extension of its `Content-Type` added when it has none. A name that has an extension is never changed.
+pub fn with_type_extension(name: &str, content_type: Option<&str>) -> String {
+    if has_extension(name) {
+        return name.to_string();
+    }
+    match content_type.and_then(extension_for_content_type) {
+        Some(ext) => format!("{name}.{ext}"),
+        None => name.to_string(),
+    }
+}
+
+/// The extension of a file, read from its first bytes (a few hundred are enough). `None` when the start is not a type
+/// we know, so the name stays as it is.
+pub fn sniff_extension(b: &[u8]) -> Option<&'static str> {
+    let starts = |p: &[u8]| b.starts_with(p);
+    let within = |n: usize, p: &[u8]| b[..n.min(b.len())].windows(p.len()).any(|w| w == p);
+    if b.len() >= 12 && &b[4..8] == b"ftyp" {
+        // Still images use the same box: AVIF and HEIC photos must not be named as video.
+        let image = |brand: &[u8]| -> Option<&'static str> {
+            match brand {
+                b"avif" | b"avis" => Some("avif"),
+                b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" => Some("heic"),
+                _ => None,
+            }
+        };
+        // A generic image brand names the real one among the compatible brands that follow.
+        let box_end = (u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize).clamp(16, b.len().max(16));
+        let compatible = || b.get(16..box_end.min(b.len())).into_iter().flat_map(|c| c.chunks_exact(4)).find_map(image);
+        return match &b[8..12] {
+            b"qt  " => Some("mov"),
+            b"M4A " | b"M4B " | b"M4P " => Some("m4a"),
+            x if x.starts_with(b"3gp") => Some("3gp"),
+            b"mif1" | b"msf1" => Some(compatible().unwrap_or("heif")),
+            // A camera raw file, not a video.
+            b"crx " => None,
+            x => image(x).or(Some("mp4")),
+        };
+    }
+    // MPEG-TS: a sync byte every 188 bytes.
+    if b.len() > 188 && b[0] == 0x47 && b[188] == 0x47 && (b.len() <= 376 || b[376] == 0x47) {
+        return Some("ts");
+    }
+    if starts(b"ID3") {
+        return Some("mp3");
+    }
+    if b.len() >= 2 && b[0] == 0xFF && (b[1] & 0xE0) == 0xE0 {
+        if b[1] == 0xF1 || b[1] == 0xF9 {
+            return Some("aac");
+        }
+        // Layer bits 00 are not MP3; version bits 01 are reserved.
+        if (b[1] >> 1) & 3 != 0 && (b[1] >> 3) & 3 != 1 {
+            return Some("mp3");
+        }
+    }
+    if starts(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Some(if within(64, b"webm") { "webm" } else { "mkv" });
+    }
+    if starts(b"OggS") {
+        return Some(if within(64, b"OpusHead") { "opus" } else { "ogg" });
+    }
+    if starts(b"fLaC") {
+        return Some("flac");
+    }
+    if b.len() >= 12 && starts(b"RIFF") {
+        match &b[8..12] {
+            b"WAVE" => return Some("wav"),
+            b"WEBP" => return Some("webp"),
+            _ => {}
+        }
+    }
+    if starts(b"FLV\x01") {
+        return Some("flv");
+    }
+    if starts(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if starts(&[0x89, b'P', b'N', b'G']) {
+        return Some("png");
+    }
+    if starts(b"GIF8") {
+        return Some("gif");
+    }
+    if starts(b"%PDF") {
+        return Some("pdf");
+    }
+    if starts(&[b'P', b'K', 3, 4]) {
+        return Some("zip");
+    }
+    if starts(b"#EXTM3U") {
+        return Some("m3u8");
+    }
+    None
+}
+
 /// `name`, then `name (1).ext`, `name (2).ext` ... until `taken` says the name is free.
 pub fn unique_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
@@ -363,5 +496,90 @@ mod tests {
         assert_eq!(percent_decode("100%"), b"100%".to_vec());
         assert_eq!(percent_decode("%zz"), b"%zz".to_vec());
         assert_eq!(percent_decode("%4"), b"%4".to_vec());
+    }
+
+    #[test]
+    fn a_bare_name_takes_the_extension_of_its_content_type() {
+        assert_eq!(with_type_extension("video", Some("video/mp4")), "video.mp4");
+        assert_eq!(with_type_extension("stream", Some("video/MP2T; charset=x")), "stream.ts");
+        assert_eq!(with_type_extension("видео", Some("audio/mpeg")), "видео.mp3");
+        assert_eq!(with_type_extension("動画 name", Some("video/quicktime")), "動画 name.mov");
+        assert_eq!(with_type_extension("a8f3k2", Some("image/jpeg")), "a8f3k2.jpg");
+    }
+
+    #[test]
+    fn a_name_with_an_extension_or_a_generic_type_is_left_alone() {
+        assert_eq!(with_type_extension("a.mp4", Some("video/webm")), "a.mp4");
+        assert_eq!(with_type_extension("a.bin", Some("video/mp4")), "a.bin");
+        assert_eq!(with_type_extension("video", Some("application/octet-stream")), "video");
+        assert_eq!(with_type_extension("video", Some("text/plain")), "video");
+        assert_eq!(with_type_extension("video", None), "video");
+        assert!(!has_extension(".hidden"));
+        assert!(!has_extension("noext"));
+        assert!(has_extension("x.tar.gz"));
+    }
+
+    #[test]
+    fn sniffing_knows_the_common_types() {
+        let mut ftyp = vec![0, 0, 0, 0x18];
+        ftyp.extend_from_slice(b"ftypisom");
+        assert_eq!(sniff_extension(&ftyp), Some("mp4"));
+        let mut m4a = vec![0, 0, 0, 0x18];
+        m4a.extend_from_slice(b"ftypM4A ");
+        assert_eq!(sniff_extension(&m4a), Some("m4a"));
+        let mut mov = vec![0, 0, 0, 0x14];
+        mov.extend_from_slice(b"ftypqt  ");
+        assert_eq!(sniff_extension(&mov), Some("mov"));
+        // Photos share the box with video: their brands keep them images.
+        let brand = |major: &[u8; 4], compat: &[u8]| {
+            let mut v = ((16 + compat.len()) as u32).to_be_bytes().to_vec();
+            v.extend_from_slice(b"ftyp");
+            v.extend_from_slice(major);
+            v.extend_from_slice(&[0, 0, 0, 0]);
+            v.extend_from_slice(compat);
+            v
+        };
+        assert_eq!(sniff_extension(&brand(b"avif", b"avifmif1miaf")), Some("avif"));
+        assert_eq!(sniff_extension(&brand(b"heic", b"mif1heic")), Some("heic"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1avifmiaf")), Some("avif"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1heic")), Some("heic"));
+        assert_eq!(sniff_extension(&brand(b"mif1", b"mif1")), Some("heif"));
+        assert_eq!(sniff_extension(&brand(b"crx ", b"crx isom")), None);
+        assert_eq!(sniff_extension(&brand(b"mp42", b"isommp42")), Some("mp4"));
+        let mut ts = vec![0u8; 400];
+        for i in [0, 188, 376] {
+            ts[i] = 0x47;
+        }
+        assert_eq!(sniff_extension(&ts), Some("ts"));
+        let mut not_ts = vec![0u8; 400];
+        not_ts[0] = 0x47;
+        assert_eq!(sniff_extension(&not_ts), None);
+        assert_eq!(sniff_extension(b"ID3\x04\0\0\0\0\0\0"), Some("mp3"));
+        assert_eq!(sniff_extension(&[0xFF, 0xFB, 0x90, 0x00]), Some("mp3"));
+        assert_eq!(sniff_extension(&[0xFF, 0xF1, 0x50, 0x80]), Some("aac"));
+        assert_eq!(sniff_extension(&[0xFF, 0xF9, 0x50, 0x80]), Some("aac"));
+        let mut webm = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x84];
+        webm.extend_from_slice(b"webm");
+        assert_eq!(sniff_extension(&webm), Some("webm"));
+        let mut mkv = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x82, 0x88];
+        mkv.extend_from_slice(b"matroska");
+        assert_eq!(sniff_extension(&mkv), Some("mkv"));
+        assert_eq!(sniff_extension(b"OggS\0\x02"), Some("ogg"));
+        let mut opus = b"OggS\0\x02".to_vec();
+        opus.extend_from_slice(&[0; 20]);
+        opus.extend_from_slice(b"OpusHead");
+        assert_eq!(sniff_extension(&opus), Some("opus"));
+        assert_eq!(sniff_extension(b"fLaC\0\0"), Some("flac"));
+        assert_eq!(sniff_extension(b"RIFF\x24\0\0\0WAVEfmt "), Some("wav"));
+        assert_eq!(sniff_extension(b"RIFF\x24\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(sniff_extension(b"FLV\x01\x05"), Some("flv"));
+        assert_eq!(sniff_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(sniff_extension(&[0x89, b'P', b'N', b'G', 13, 10]), Some("png"));
+        assert_eq!(sniff_extension(b"GIF89a"), Some("gif"));
+        assert_eq!(sniff_extension(b"%PDF-1.7"), Some("pdf"));
+        assert_eq!(sniff_extension(&[b'P', b'K', 3, 4, 0]), Some("zip"));
+        assert_eq!(sniff_extension(b"#EXTM3U\n"), Some("m3u8"));
+        assert_eq!(sniff_extension(b"hello world"), None);
+        assert_eq!(sniff_extension(b""), None);
     }
 }

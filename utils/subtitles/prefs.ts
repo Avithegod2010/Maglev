@@ -8,7 +8,6 @@ import { defaultLanguages } from './languages.ts';
 import type { SubtitleSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 
 export type { SubtitleSettings };
-export type HearingPref = SubtitleSettings['hearingImpaired'];
 
 export const DEFAULT_SUBTITLE_SETTINGS: SubtitleSettings = {
   enabled: true,

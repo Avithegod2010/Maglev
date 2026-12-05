@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open With Maglev</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.72);--page:#0a0d12;
+  /* Android system sheet (not Maglev's theme): Material 3 dark neutrals */
+  --sys:#1E1F24;--sysText:#E3E3E8;--sysMuted:#C4C6D0;--sysLine:#2E3036;--sysTone:#A8C7FA;--sysOnTone:#062E6F;--chat:#101418;--bubble:#1F2A33;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+    --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+    --download:#0369A1;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.45);--page:#e9e9e2;
+    --sys:#F3F3FA;--sysText:#1A1B20;--sysMuted:#44474F;--sysLine:#DCDDE5;--sysTone:#0B57D0;--sysOnTone:#FFFFFF;--chat:#EEF1F4;--bubble:#FFFFFF;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#F5F5F0;--surface:#FFFFFF;--raised:#ECECE4;--border:#DAD9CF;--borderStrong:#85837A;
+  --text:#15171A;--muted:#52555C;--faint:#6F7178;--accent:#4D7C0F;--accentText:#3F6212;--onAccent:#FFFFFF;
+  --download:#0369A1;--warning:#8A5200;--danger:#C71F4B;--overlay:rgba(21,23,26,.45);--page:#e9e9e2;
+  --sys:#F3F3FA;--sysText:#1A1B20;--sysMuted:#44474F;--sysLine:#DCDDE5;--sysTone:#0B57D0;--sysOnTone:#FFFFFF;--chat:#EEF1F4;--bubble:#FFFFFF;
+}
+:root[data-theme="dark"]{
+  --bg:#05070A;--surface:#0D1117;--raised:#161B22;--border:#1F2937;--borderStrong:#6B7280;
+  --text:#F3F4F6;--muted:#9CA3AF;--faint:#7D8590;--accent:#CCFF00;--accentText:#CCFF00;--onAccent:#05070A;
+  --download:#00E5FF;--warning:#FFB020;--danger:#FF4D79;--overlay:rgba(0,0,0,.72);--page:#0a0d12;
+  --sys:#1E1F24;--sysText:#E3E3E8;--sysMuted:#C4C6D0;--sysLine:#2E3036;--sysTone:#A8C7FA;--sysOnTone:#062E6F;--chat:#101418;--bubble:#1F2A33;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;padding:24px 16px 48px}
+h1{font:700 22px Inter;margin:0 0 4px}
+.lead{color:var(--muted);max-width:760px;margin:0 0 12px}
+.themes{display:flex;gap:8px;margin:0 0 24px}
+.themes button{height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--borderStrong);background:var(--surface);color:var(--text);font:600 14px Inter;cursor:pointer}
+.themes button[aria-pressed="true"]{border-color:var(--accent)}
+h3{font:700 15px Inter;margin:32px 0 12px;color:var(--muted)}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+figure{margin:0;width:340px;max-width:100%}
+figcaption{color:var(--muted);font-size:13px;margin:10px 2px 0}
+figcaption b{color:var(--text);font-weight:600}
+.phone{position:relative;width:340px;max-width:100%;height:680px;background:var(--bg);border:1px solid var(--border);border-radius:28px;overflow:hidden;display:flex;flex-direction:column}
+.bar{height:56px;display:flex;align-items:center;gap:4px;padding:0 6px;flex:none}
+.bar .t{font:700 20px Inter;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
+.icon44{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--text);flex:none;border-radius:10px}
+.content{padding:8px 16px 16px;display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;overflow:hidden}
+.sect{font:600 13px Inter;color:var(--muted);margin:14px 4px 6px}
+.cardlist{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.row{min-height:56px;display:flex;align-items:center;gap:12px;padding:10px 14px}
+.row + .row{border-top:1px solid var(--border)}
+.row .grow{flex:1;min-width:0}
+.row .ti{font:500 15px/20px Inter}
+.row .su{font:13px/18px Inter;color:var(--muted);margin-top:2px}
+.caption{font:13px/18px Inter;color:var(--muted);margin:8px 4px 0}
+.caption.note{color:var(--text);display:flex;gap:8px;align-items:flex-start}
+.toggle{width:52px;height:32px;border-radius:16px;position:relative;flex:none;border:2px solid var(--borderStrong);background:transparent}
+.toggle::after{content:"";position:absolute;top:6px;left:6px;width:16px;height:16px;border-radius:8px;background:var(--borderStrong)}
+.toggle.on{background:var(--accent);border-color:var(--accent)}
+.toggle.on::after{left:auto;right:4px;top:4px;width:20px;height:20px;border-radius:10px;background:var(--onAccent)}
+.tgwrap{width:56px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}
+.radio{min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.radio.sel{border-color:var(--accent)}
+/* system sheet */
+.chat{flex:1;background:var(--chat);display:flex;flex-direction:column;padding:16px;gap:10px}
+.chat .who{font:600 15px Inter;color:var(--sysText);padding:8px 0 12px}
+.bub{align-self:flex-start;max-width:86%;background:var(--bubble);color:var(--sysText);padding:10px 12px;border-radius:14px;font:14px/20px Inter}
+.bub u{color:var(--sysTone);text-decoration-thickness:1px}
+.sys-scrim{position:absolute;inset:0;background:rgba(0,0,0,.5)}
+.sys{position:absolute;left:0;right:0;bottom:0;background:var(--sys);color:var(--sysText);border-radius:28px 28px 0 0;padding:10px 0 20px;font-family:Inter,system-ui,sans-serif}
+.sys .grab{width:32px;height:4px;border-radius:2px;background:var(--sysMuted);opacity:.5;margin:0 auto 14px}
+.sys h2{font:500 20px/28px Inter;margin:0 24px 2px}
+.sys .url{font:13px/18px Inter;color:var(--sysMuted);margin:0 24px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.apps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:0 12px}
+.app{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 2px;border-radius:16px;min-height:88px;font:12px/16px Inter;color:var(--sysText);text-align:center}
+.app.sel{background:color-mix(in srgb,var(--sysTone) 18%,transparent)}
+.ic{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center}
+.ic.mag{background:#0B2A30;color:#CCFF00}
+.ic.a{background:#3B4A6B;color:#fff}.ic.b{background:#6B3B2E;color:#fff}.ic.c{background:#2E5B3E;color:#fff}
+.sysbtns{display:flex;gap:8px;justify-content:flex-end;padding:16px 24px 0}
+.sysbtn{height:44px;padding:0 20px;border-radius:22px;font:500 14px Inter;display:flex;align-items:center}
+.sysbtn.text{color:var(--sysTone)}
+.sysbtn.fill{background:var(--sysTone);color:var(--sysOnTone)}
+/* browser */
+.addr{height:44px;flex:1;min-width:0;border:1px solid var(--border);background:var(--surface);border-radius:12px;display:flex;align-items:center;gap:8px;padding:0 12px;font:14px Inter;color:var(--text)}
+.addr span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tabcount{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}
+.tabcount i{font:700 12px "Space Mono",monospace;font-style:normal;border:2px solid var(--text);border-radius:5px;min-width:24px;height:24px;display:flex;align-items:center;justify-content:center}
+.webpage{flex:1;background:#FAFAF7;color:#1b1b1b;padding:18px 16px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.webpage .kick{font:600 11px Inter;color:#7a2e2e;letter-spacing:0}
+.webpage h4{font:700 20px/26px Georgia,serif;margin:0}
+.webpage .img{height:120px;background:#d9dcd3;border-radius:4px}
+.webpage p{margin:0;font:14px/21px Georgia,serif;color:#333}
+.tabs{height:64px;border-top:1px solid var(--border);display:flex;flex:none;background:var(--bg)}
+.tabs div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:11px Inter;color:var(--muted)}
+.tabs div.on{color:var(--accentText)}
+.notice{position:absolute;left:12px;right:12px;bottom:76px;background:var(--raised);border:1px solid var(--borderStrong);border-radius:12px;padding:6px 6px 6px 14px;display:flex;align-items:center;gap:8px;font:14px/20px Inter}
+.notice .grow{flex:1}
+.notice .act{height:44px;padding:0 12px;display:flex;align-items:center;color:var(--accentText);font:600 14px Inter}
+/* quick card (floats over the sending app) */
+.qc{position:absolute;left:12px;right:12px;bottom:12px;background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:14px 16px 16px}
+.qc .hd{display:flex;align-items:center;gap:8px;font:700 13px Inter;color:var(--muted);height:24px}
+.qc .tag{font:700 11px Inter;color:var(--muted);border:1px solid var(--borderStrong);border-radius:6px;padding:1px 6px}
+.qc .main{display:flex;gap:12px;align-items:flex-start;margin-top:14px}
+.qc .nm{font:600 17px/22px Inter;word-break:break-word}
+.qc .meta{font:13px/18px "Space Mono",monospace;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+.qc .saves{font:13px/18px Inter;color:var(--muted);margin-top:12px;display:flex;gap:6px;align-items:center}
+.seg{display:flex;border:1px solid var(--borderStrong);border-radius:10px;overflow:hidden;margin-top:12px}
+.seg div{flex:1;height:44px;display:flex;align-items:center;justify-content:center;font:600 14px Inter;color:var(--muted)}
+.seg div.on{background:color-mix(in srgb,var(--accent) 16%,var(--surface));color:var(--text)}
+.b{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:10px;font:600 15px Inter;width:100%;margin-top:8px;border:1px solid transparent}
+.b.primary{background:var(--accent);color:var(--onAccent)}
+.b.secondary{background:transparent;color:var(--text);border-color:var(--borderStrong)}
+.b.ghost{background:transparent;color:var(--text);height:44px}
+.duo{display:flex;gap:8px}.duo .b{flex:1}
+.acc{color:var(--accentText)}.muted{color:var(--muted)}.warn{color:var(--warning)}
+.dimchat{filter:saturate(.7)}
+svg{flex:none}
+.notes{max-width:1100px;color:var(--muted);font-size:13px;margin-top:8px}
+.notes li{margin:4px 0}
+</style>
+</head>
+<body>
+<h1>Open with Maglev</h1>
+<p class="lead">Mockups for #508. Maglev answers ordinary web links as a browser, so it shows up in "Open with" on Android 12 and later and can be picked as the default browser. One switch in Browser settings turns it off. A page opens in Maglev's browser; a file or video link gets the share card.</p>
+<div class="themes" role="group" aria-label="Theme">
+ <button type="button" data-set="dark" aria-pressed="false">Dark</button>
+ <button type="button" data-set="light" aria-pressed="false">Light</button>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-back" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11v2H8v2H6v-2H4v-2h2V9h2v2h12zM10 7H8v2h2V7zm0 0h2V5h-2v2zm0 10H8v-2h2v2zm0 0h2v2h-2v-2z"/></symbol>
+ <symbol id="i-globe" viewBox="0 0 24 24"><path fill="currentColor" d="M6 2h12v2H6zm0 18h12v2H6zM4 4h2v2H4zm5 0h2v2H9zm0 14h2v2H9zm4 0h2v2h-2zM7 6h2v12H7zm8 0h2v12h-2zm-2-2h2v2h-2zm7 0h-2v2h2zM2 6h2v12H2zm20 0h-2v12h2zM4 18h2v2H4zm16 0h-2v2h2z"/><path fill="currentColor" d="M3 11h18v2H3z"/></symbol>
+ <symbol id="i-link" viewBox="0 0 24 24"><path fill="currentColor" d="M4 6h7v2H4v8h7v2H2V6h2zm16 0h-7v2h7v8h-7v2h9V6h-2zm-3 5H7v2h10v-2z"/></symbol>
+ <symbol id="i-file" viewBox="0 0 24 24"><path fill="currentColor" d="M3 22h18V8h-2V6h-2v2h-2V6h2V4h-2V2H3v20zm2-2V4h8v6h6v10H5z"/></symbol>
+ <symbol id="i-video" viewBox="0 0 24 24"><path fill="currentColor" d="M2 5h14v4h2V7h2V5h2v14h-2v-2h-2v-2h-2v4H2V5zm2 12h10V7H4v10z"/></symbol>
+ <symbol id="i-download" viewBox="0 0 24 24"><path fill="currentColor" d="M13 17V3h-2v10H9v-2H7v2h2v2h2v2h2zm8 2v-4h-2v4H5v-4H3v6h18v-2zm-8-6v2h2v-2h2v-2h-2v2h-2z"/></symbol>
+ <symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"/></symbol>
+ <symbol id="i-more" viewBox="0 0 24 24"><path fill="currentColor" d="M15 1v6H9V1h6zm-2 2h-2v2h2V3zm2 6v6H9V9h6zm-2 2h-2v2h2v-2zm2 6v6H9v-6h6zm-2 2h-2v2h2v-2z"/></symbol>
+ <symbol id="i-lock" viewBox="0 0 24 24"><path fill="currentColor" d="M5 8h14v2H5zm0 12h14v2H5zM3 10h2v10H3zm16 0h2v10h-2zM7 4h2v4H7zm2-2h6v2H9zm6 2h2v4h-2z"/></symbol>
+ <symbol id="i-home" viewBox="0 0 24 24"><path fill="currentColor" d="M4 20h16v2H4zm16-10h2v10h-2zM2 10h2v10H2zm2-2h2v2H4zm2-2h2v2H6zm2-2h2v2H8zm2-2h4v2h-4zm4 2h2v2h-2zm2 2h2v2h-2zm2 2h2v2h-2zM8 14h2v6H8zm2-2h4v2h-4zm4 2h2v6h-2z"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><path fill="currentColor" d="M6 2h8v2H6V2zM4 6V4h2v2H4zm0 8H2V6h2v8zm2 2H4v-2h2v2zm8 0v2H6v-2h8zm2-2h-2v2h2v2h2v2h2v2h2v-2h-2v-2h-2v-2h-2v-2zm0-8h2v8h-2V6zm0 0V4h-2v2h2z"/></symbol>
+ <symbol id="i-cog" viewBox="0 0 24 24"><path fill="currentColor" d="M4 20h3v-2h4v4h2v-4h4v2h-2v4H9v-4H7v2H2v-5h2v3Zm18 2h-5v-2h3v-3h2v5ZM6 11H2v2h4v4H4v-2H0V9h4V7h2v4Zm14-2h4v6h-4v2h-2v-4h4v-2h-4V7h2v2Zm-6 7h-4v-2h4v2Zm-4-2H8v-4h2v4Zm6 0h-2v-4h2v4Zm-2-4h-4V8h4v2ZM7 4H4v3H2V2h5v2Zm8 0h2V2h5v5h-2V4h-3v2h-4V2h-2v4H7V4h2V0h6v4Z"/></symbol>
+ <symbol id="i-info" viewBox="0 0 24 24"><path fill="currentColor" d="M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zm-9 5h2V7h-2zm0 8h2v-6h-2z"/></symbol>
+ <symbol id="i-open" viewBox="0 0 24 24"><path fill="currentColor" d="M21 11V3h-8v2h4v2h-2v2h-2v2h-2v2H9v2h2v-2h2v-2h2V9h2V7h2v4h2zM11 5H3v16h16v-8h-2v6H5V7h6V5z"/></symbol>
+</svg>
+
+<h3>1. The setting</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="icon44"><svg width="24" height="24"><use href="#i-back"/></svg></span><span class="t">General</span></div>
+  <div class="content">
+   <div class="sect">Search engine</div>
+   <div class="radio sel"><svg width="24" height="24"><use href="#i-search"/></svg><div class="grow"><div class="ti" style="font:500 15px Inter">DuckDuckGo</div><div class="su" style="font:13px Inter;color:var(--muted)">duckduckgo.com</div></div></div>
+   <div class="sect">Pages</div>
+   <div class="cardlist">
+    <div class="row"><div class="grow"><div class="ti">Dark pages</div><div class="su">Darken pages that only have a light look, when Maglev is dark.</div></div><span class="tgwrap"><span class="toggle on"></span></span></div>
+    <div class="row"><div class="grow"><div class="ti">Desktop site by default</div><div class="su">Ask sites for their desktop version by default.</div></div><span class="tgwrap"><span class="toggle"></span></span></div>
+   </div>
+   <div class="sect">Links from other apps</div>
+   <div class="cardlist">
+    <div class="row"><div class="grow"><div class="ti">Open links from other apps</div><div class="su">Shows Maglev when you tap Open with on a link.</div></div><span class="tgwrap" role="switch" aria-checked="true" aria-label="Open links from other apps"><span class="toggle on"></span></span></div>
+   </div>
+   <p class="caption">Pages open in Maglev's browser. File and video links open a card where you can download them.</p>
+  </div>
+ </div>
+ <figcaption><b>1a. On, the default.</b> Settings › Browser › General, new section at the end. Nothing else changes for people who never pick Maglev.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="bar"><span class="icon44"><svg width="24" height="24"><use href="#i-back"/></svg></span><span class="t">General</span></div>
+  <div class="content">
+   <div class="sect">Links from other apps</div>
+   <div class="cardlist">
+    <div class="row"><div class="grow"><div class="ti">Open links from other apps</div><div class="su">Shows Maglev when you tap Open with on a link.</div></div><span class="tgwrap" role="switch" aria-checked="true" aria-label="Open links from other apps"><span class="toggle on"></span></span></div>
+   </div>
+   <p class="caption">Pages open in Maglev's browser. File and video links open a card where you can download them.</p>
+   <p class="caption note"><svg width="16" height="16" style="margin-top:1px"><use href="#i-info"/></svg><span>Maglev is your default browser. If you turn this off, Android uses another browser or asks you which one to use.</span></p>
+  </div>
+  <div class="notice"><span class="grow">Maglev is no longer your default browser.</span><span class="act">Undo</span></div>
+ </div>
+ <figcaption><b>1b. Maglev is the default browser.</b> The extra line shows only then. Turning the switch off shows the notice with Undo; there is no confirm dialog.</figcaption>
+</figure>
+
+</div>
+
+<h3>2. Android's "Open with"</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone dimchat">
+  <div class="chat">
+   <div class="who">Sam</div>
+   <div class="bub">here's the build <u>https://files.example.org/builds/app-2.3.zip</u></div>
+   <div class="bub">and the talk <u>https://news.example.com/2026/talk</u></div>
+  </div>
+  <div class="sys-scrim"></div>
+  <div class="sys" role="dialog" aria-label="Open with">
+   <div class="grab"></div>
+   <h2>Open with</h2>
+   <p class="url">files.example.org</p>
+   <div class="apps">
+    <div class="app"><span class="ic a"><svg width="28" height="28"><use href="#i-globe"/></svg></span>Chrome</div>
+    <div class="app"><span class="ic b"><svg width="28" height="28"><use href="#i-globe"/></svg></span>Firefox</div>
+    <div class="app sel"><span class="ic mag"><svg width="28" height="28"><use href="#i-download"/></svg></span>Maglev</div>
+    <div class="app"><span class="ic c"><svg width="28" height="28"><use href="#i-globe"/></svg></span>Fennec</div>
+   </div>
+   <div class="sysbtns"><span class="sysbtn text">Always</span><span class="sysbtn fill">Just once</span></div>
+  </div>
+ </div>
+ <figcaption><b>2. Android 16 sheet, drawn by Android.</b> Maglev is listed with its icon and name, like any browser. Which apps show and how the sheet looks is Android's; Maglev only decides whether it is in the list.</figcaption>
+</figure>
+
+</div>
+
+<h3>3. What Maglev shows when a link arrives</h3>
+<div class="grid">
+
+<figure>
+ <div class="phone">
+  <div class="bar" style="gap:4px">
+   <div class="addr"><svg width="16" height="16"><use href="#i-lock"/></svg><span>news.example.com/2026/talk</span></div>
+   <span class="tabcount" aria-label="3 tabs"><i>3</i></span>
+   <span class="icon44"><svg width="24" height="24"><use href="#i-more"/></svg></span>
+  </div>
+  <div class="webpage">
+   <div class="kick">CONFERENCE</div>
+   <h4>The talk everyone asked about</h4>
+   <div class="img"></div>
+   <p>Recorded on stage last week, with the slides and the full transcript below.</p>
+   <p>The second half covers the questions from the room.</p>
+  </div>
+  <div class="tabs">
+   <div><svg width="24" height="24"><use href="#i-download"/></svg>Transfers</div>
+   <div><svg width="24" height="24"><use href="#i-search"/></svg>Search</div>
+   <div class="on"><svg width="24" height="24"><use href="#i-globe"/></svg>Browser</div>
+   <div><svg width="24" height="24"><use href="#i-cog"/></svg>Settings</div>
+  </div>
+ </div>
+ <figcaption><b>3a. A page.</b> Opens straight in a new tab of Maglev's browser (Browser tab if shown, else the browser screen). No card, no question. Private browsing applies if it is on. Back should return to the app you came from (phone check).</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="chat dimchat">
+   <div class="who">Sam</div>
+   <div class="bub">here's the build <u>https://files.example.org/builds/app-2.3.zip</u></div>
+  </div>
+  <div class="sys-scrim" style="background:var(--overlay)"></div>
+  <div class="qc" role="dialog" aria-label="Maglev">
+   <div class="hd"><svg width="20" height="20" class="acc"><use href="#i-download"/></svg>Maglev</div>
+   <div class="main">
+    <svg width="40" height="40"><use href="#i-file"/></svg>
+    <div><div class="nm">app-2.3.zip</div><div class="meta">files.example.org · 148 MB</div></div>
+   </div>
+   <div class="saves"><svg width="16" height="16"><use href="#i-folder"/></svg>Saves to Download/Maglev</div>
+   <button class="b primary">Download</button>
+   <button class="b secondary">Open in Maglev</button>
+  </div>
+ </div>
+ <figcaption><b>3b. A file link.</b> The same card a share gets, over the app you were in. Never adds on its own, even with "Add without asking" on, because a web page can send a link this way too.</figcaption>
+</figure>
+
+<figure>
+ <div class="phone">
+  <div class="chat dimchat">
+   <div class="who">Sam</div>
+   <div class="bub">watch this <u>https://vimeo.com/123456789</u></div>
+  </div>
+  <div class="sys-scrim" style="background:var(--overlay)"></div>
+  <div class="qc" role="dialog" aria-label="vimeo.com">
+   <div class="hd">vimeo.com <span class="tag">Experimental</span></div>
+   <div class="main">
+    <svg width="40" height="40"><use href="#i-video"/></svg>
+    <div><div class="nm">A link to a video page</div><div class="meta">vimeo.com</div></div>
+   </div>
+   <div class="seg" role="radiogroup"><div class="on">Video</div><div>Audio</div></div>
+   <div class="saves"><svg width="16" height="16"><use href="#i-folder"/></svg>Saves to Download/Maglev</div>
+   <div class="duo"><button class="b secondary">Read this video</button><button class="b primary">Download</button></div>
+   <button class="b ghost"><svg width="20" height="20"><use href="#i-globe"/></svg>Open in Maglev's browser</button>
+  </div>
+ </div>
+ <figcaption><b>3c. A video page on a known site.</b> Today's video card for a link from a page: nothing is read until you tap. New: an "Open in Maglev's browser" line, for when you only wanted to watch.</figcaption>
+</figure>
+
+</div>
+
+<ul class="notes">
+ <li>No new screens. 1a/1b add one section to an existing settings page; 3b and 3c are today's share cards; 3c gains one button.</li>
+ <li>Every target is at least 44 px. No shadows, no side borders, no animated dots. Icons are Pixelarticons.</li>
+ <li>Light theme: use the buttons above. The Android sheet (2) uses Android's own colours in both themes.</li>
+</ul>
+
+<script>
+(function(){
+  var root=document.documentElement;
+  function sync(){var cur=root.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+    document.querySelectorAll('.themes button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.set===cur));});}
+  document.querySelectorAll('.themes button').forEach(function(b){b.addEventListener('click',function(){root.setAttribute('data-theme',b.dataset.set);sync();});});
+  sync();
+})();
+</script>
+</body>
+</html>
