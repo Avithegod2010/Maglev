@@ -1243,6 +1243,15 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
+  // Peer connection encryption. Each choice says what it costs; the note is true for all three.
+  encryptionTitle: 'Encrypt peer connections',
+  encryptionPrefer: 'When possible',
+  encryptionPreferDetail: "Encrypts when the other side can, so your provider can't spot torrent traffic as easily. Falls back to a normal connection when it can't, and those can be spotted.",
+  encryptionRequire: 'Always',
+  encryptionRequireDetail: 'Only talks to peers that encrypt. Harder for your provider to spot, but you may find fewer peers.',
+  encryptionOff: 'Off',
+  encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
+  encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
 } as const;
 // endregion network advanced
 
