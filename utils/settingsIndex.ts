@@ -673,7 +673,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "backup-part-feeds",
-    "Feeds and rules",
+    "Feeds, rules and watched titles",
     "backup",
     "Backup and restore",
     ["restore", "rss", "auto-download", "rules"],

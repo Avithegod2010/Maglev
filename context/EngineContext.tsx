@@ -156,6 +156,8 @@ interface EngineContextType {
   restartRequired: boolean;
   /** Non-null when the engine fell back to a saved or default config because the supplied one was invalid. */
   configWarning: string | null;
+  /** Re-reads the whole list from the engine (pull to refresh on Transfers). Resolves when the list is in. */
+  refreshTransfers: () => Promise<void>;
   /** Re-attempts engine start after a failure. */
   retryEngine: () => Promise<void>;
   /** The "Start engine" button: restarts the native engine. Resolves true when it runs. */
@@ -187,7 +189,7 @@ type ActionKeys =
   | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
   | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
-  | 'startHttpStream' | 'refreshPermissions' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
+  | 'startHttpStream' | 'refreshPermissions' | 'refreshTransfers' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
   | 'startDownload' | 'pauseDownload' | 'resumeDownload' | 'retryDownload' | 'setDownloadLimits'
   | 'removeDownload' | 'refreshDownloadUrl';
 
@@ -597,6 +599,19 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [refreshPermissions, ingest, ingestDownloads, ingestDebrid]
   );
+
+  const refreshTransfers = useCallback(async () => {
+    try {
+      const list = await maglevEngine.listTorrents();
+      if (list.ok) {
+        ingest(list.torrents);
+        if (list.downloads) ingestDownloads(list.downloads);
+        ingestDebrid(list.debridJobs);
+      }
+    } catch {
+      // The next engine tick brings the list in; a failed pull has nothing to show.
+    }
+  }, [ingest, ingestDownloads, ingestDebrid]);
 
   const retryEngine = useCallback(async () => {
     await maglevEngine.restart(settingsStore.getSettings());
@@ -1199,6 +1214,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       watchDetail,
       startHttpStream,
       refreshPermissions,
+      refreshTransfers,
       retryEngine,
       restartEngine,
       probeUrl,
@@ -1216,7 +1232,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, deleteTorrent,
       removeTorrents, removeTransfers, undoRemove, dismissNotice, showNotice, startTorrent, addTorrent,
       resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
-      getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, retryEngine,
+      getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, refreshTransfers, retryEngine,
       restartEngine, probeUrl, probeStream, resolveFreshStreamLink, startDownload, pauseDownload, resumeDownload, retryDownload,
       setDownloadLimits, removeDownload, refreshDownloadUrl,
     ]
