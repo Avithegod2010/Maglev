@@ -247,17 +247,24 @@ mod net {
 }
 
 /// Mobile data reaches the internet only: a name that resolves onto the phone or a local network is refused, so the
-/// relay can't be used to reach the LAN either.
+/// relay can't be used to reach the LAN either. Tests run their servers on localhost, so they skip the check here
+/// and test `public_ip` itself.
 fn public(ip: IpAddr) -> bool {
-    if cfg!(test) {
-        return true;
-    }
+    cfg!(test) || public_ip(ip)
+}
+
+fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
+            let o = v.octets();
             !(v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast()
-                || v.is_multicast() || v.octets()[0] == 100 && (v.octets()[1] & 0xC0) == 64)
+                || v.is_multicast() || o[0] == 0 || o[0] == 100 && (o[1] & 0xC0) == 64)
         }
         IpAddr::V6(v) => {
+            // `::ffff:a.b.c.d` connects to the IPv4 address inside it, so it gets the IPv4 checks.
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(v4));
+            }
             let seg = v.segments()[0];
             !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (seg & 0xfe00) == 0xfc00
                 || (seg & 0xffc0) == 0xfe80)
@@ -679,7 +686,14 @@ struct Relay {
     pass: Vec<u8>,
 }
 
-static RELAY: LazyLock<Mutex<Option<Arc<Relay>>>> = LazyLock::new(|| Mutex::new(None));
+/// The running relay and its accept loop. The loop lives on the engine's runtime, so it ends when that runtime shuts
+/// down; the next engine then starts a relay of its own instead of handing out a dead address.
+struct RelaySlot {
+    relay: Arc<Relay>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+static RELAY: LazyLock<Mutex<Option<RelaySlot>>> = LazyLock::new(|| Mutex::new(None));
 
 fn random_token() -> String {
     let mut b = [0u8; 16];
@@ -697,7 +711,9 @@ fn random_token() -> String {
 pub fn relay_url(rt: &tokio::runtime::Handle) -> Option<String> {
     let mut slot = RELAY.lock();
     if let Some(r) = slot.as_ref() {
-        return Some(r.url.clone());
+        if !r.task.is_finished() {
+            return Some(r.relay.url.clone());
+        }
     }
     let std_listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
     std_listener.set_nonblocking(true).ok()?;
@@ -709,7 +725,7 @@ pub fn relay_url(rt: &tokio::runtime::Handle) -> Option<String> {
         pass: pass.into_bytes(),
     });
     let r2 = relay.clone();
-    rt.spawn(async move {
+    let task = rt.spawn(async move {
         let Ok(listener) = TcpListener::from_std(std_listener) else { return };
         loop {
             let Ok((s, _)) = listener.accept().await else { continue };
@@ -719,8 +735,9 @@ pub fn relay_url(rt: &tokio::runtime::Handle) -> Option<String> {
             });
         }
     });
-    *slot = Some(relay.clone());
-    Some(relay.url.clone())
+    let url = relay.url.clone();
+    *slot = Some(RelaySlot { relay, task });
+    Some(url)
 }
 
 fn same(a: &[u8], b: &[u8]) -> bool {
@@ -862,8 +879,7 @@ pub(crate) fn test_is_relay_port(port: u16) -> bool {
     RELAY_PORTS.lock().contains(&port)
 }
 
-/// Forgets the relay, so the next `relay_url` starts one on the calling test's own runtime (a relay lives only as long as
-/// the runtime that started it), and forgets the ports it used.
+/// Forgets the relay and the ports it used, so a test sees only its own relay connections.
 #[cfg(test)]
 pub(crate) fn test_reset_relay() {
     *RELAY.lock() = None;
@@ -900,6 +916,20 @@ mod tests {
     fn on_disk(dir: &Path) -> u64 {
         let s: Saved = serde_json::from_slice(&std::fs::read(dir.join(COUNT_FILE)).unwrap()).unwrap();
         s.used
+    }
+
+    #[test]
+    fn only_public_addresses_pass_the_relay_filter() {
+        for a in [
+            "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "0.1.2.3",
+            "255.255.255.255", "224.0.0.1", "::1", "::", "fc00::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1",
+            "::ffff:192.168.1.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:0.0.0.0",
+        ] {
+            assert!(!public_ip(a.parse().unwrap()), "{a} must be refused");
+        }
+        for a in ["1.1.1.1", "93.184.216.34", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
+            assert!(public_ip(a.parse().unwrap()), "{a} must pass");
+        }
     }
 
     #[test]
@@ -1074,5 +1104,32 @@ mod tests {
             assert_eq!(r, [1, 1]);
             set_network(0);
         });
+    }
+
+    #[test]
+    fn a_new_runtime_gets_a_live_relay_after_the_old_one_shut_down() {
+        let _g = test_lock();
+        test_reset_relay();
+        let greet = |url: &str| {
+            let addr = url.rsplit_once('@').unwrap().1.to_string();
+            let mut s = std::net::TcpStream::connect(addr)?;
+            s.set_read_timeout(Some(Duration::from_secs(5)))?;
+            io::Write::write_all(&mut s, &[5, 1, 2])?;
+            let mut r = [0u8; 2];
+            io::Read::read_exact(&mut s, &mut r)?;
+            Ok::<_, io::Error>(r)
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(1).build().unwrap();
+        let first = relay_url(rt.handle()).unwrap();
+        assert_eq!(relay_url(rt.handle()).unwrap(), first, "one relay while its runtime runs");
+        assert_eq!(greet(&first).unwrap(), [5, 2]);
+        drop(rt); // the engine shut down: its runtime and the relay's accept loop are gone
+        assert!(greet(&first).is_err(), "the old relay is dead");
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(1).build().unwrap();
+        let second = relay_url(rt.handle()).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(greet(&second).unwrap(), [5, 2]);
+        drop(rt);
+        test_reset_relay();
     }
 }
