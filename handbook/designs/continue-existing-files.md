@@ -240,7 +240,7 @@ Each has the recommended answer. Building can start on the recommended answers; 
 | 4 | Which folder to allow in the picker: the torrent's own each time, or `Download/Maglev` once? | `Download/Maglev` once: later cases need no picker. | W3 |
 | 5 | Keep file for another app's file adds no card to Transfers (Maglev can't open it). OK? | Yes, with the notice "Kept the file already there." | W5, W6 |
 | 6 | Playlists: skip videos already downloaded without asking? | Yes, counted on the playlist card. | W6 |
-| 7 | Checking screen: variant A (file list) or B (season grid)? | B for many files of one kind (a season fits on one screen); A when names share nothing. Recommended: B, falling back to A's list past 24 files or when no labels can be made shorter than the names. | W4 |
+| 7 | Checking screen: variant A (file list) or B (season grid)? | **Decided (owner, 2026-12-05): A, the file list.** B stays in the mockup for reference only. | W4 |
 
 ## Work split
 
@@ -249,7 +249,7 @@ Each has the recommended answer. Building can start on the recommended answers; 
 | W1 | `stat` pass, counts in the hold and the add result, longer-file guard | 0.5 day |
 | W2 | Own-files gate after librqbit's check, `files_mismatch`, answers Skip / Replace | 1.5 days |
 | W3 | Take-over: Rust copy with hashing across files, journal, start-up recovery; Kotlin provider side, grant check, restat, delete; progress and Cancel | 3 days |
-| W4 | The sheets (1, 4, 5, 6, 7 in the mockup), the checking page (variant A or B), the card phrases, copy strings; no new setting | 2 days |
+| W4 | The sheets (1, 4, 5, 6, 7 in the mockup), the checking page (variant A, the file list), the card phrases, copy strings; no new setting | 2 days |
 | W5 | File links: record adoption, same-name finished file with slice check, shorter file take-over | 2 days |
 | W6 | Video: `origin` and `last_len` in the record, part and track adoption, own finished file by duration and height, other app's file Keep / Download again, playlist skip | 2.5 days |
 | W7 | Staging-mode folders: read the tree's files into staging through the provider; copy-out skips a file already there only when its hashes match (today `copyFileIntoTree` trusts an equal size) | 1.5 days |
