@@ -82,7 +82,7 @@ A pull request that touches versioning, the ABI split, the updater or these scri
 
 ## Updater rules
 
-Every updater we shipped is still installed somewhere and can't be changed, so these rules hold for every release. They are moved here from the contributor guide (AGENTS.md), which keeps a short list of the nevers.
+Every updater we shipped is still installed somewhere and can't be changed, so these rules hold for every release. AGENTS.md keeps a short list of the nevers.
 
 **Versions and tags.** Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` (1.0 onward; 0.x releases were tagged `v0.x-beta`); the release workflow refuses a tag that doesn't match `app.json`. A fix release needs `release-notes/<x.y.z>.md`. The in-app updater reads the 20 most recent releases and offers the highest one it can install, so a draft, a prerelease or a tag it can't read never hides a good one. Apps from 1.1 on understand patch tags; 1.0 reads only `v<major>.<minor>`, which is why the fixes after 1.0 shipped as 1.1. Apps up to 1.0 read only GitHub's latest release, so a patch tag is published without the latest mark and the latest release is always a `v<major>.<minor>` tag. Before building, the release workflow runs `node scripts/check-updater-reach.js <tag>`. It loads the updater from the previous release tag and fails the release if apps on that version wouldn't be offered the new one. For a `v<major>.<minor>` tag it also checks every earlier updater that reads only the latest release (0.23 to 1.0). Override only on purpose, by running the workflow by hand with `allow_unreachable`.
 
