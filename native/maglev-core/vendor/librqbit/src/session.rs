@@ -122,6 +122,7 @@ pub struct Session {
     // MAGLEV PATCH: web seed URLs come from torrent files and magnet links nobody vetted, so the embedder can hand
     // the workers a client of its own (public hosts only); None keeps `reqwest_client`.
     pub(crate) web_seed_client: Option<reqwest::Client>,
+    pub(crate) web_seed_url_ok: Option<WebSeedUrlCheck>,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
     disable_web_seeds: bool,
@@ -427,6 +428,9 @@ impl SessionPersistenceConfig {
     }
 }
 
+/// MAGLEV PATCH: see `SessionOptions::web_seed_url_ok`.
+pub type WebSeedUrlCheck = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Configuration for the DHT subsystem.
 /// Set to `None` in `SessionOptions::dht` to disable DHT entirely.
 pub struct DhtSessionConfig {
@@ -471,6 +475,10 @@ pub struct SessionOptions {
     /// MAGLEV PATCH: the HTTP client the web seed workers use instead of the session's own. It must refuse local
     /// addresses itself (resolver and redirects), because a seed URL is chosen by whoever made the torrent.
     pub web_seed_client: Option<reqwest::Client>,
+
+    /// MAGLEV PATCH: asked before a worker requests anything from a web seed URL, including URLs restored from an
+    /// earlier run. An IP literal never reaches a resolver, so the client can't vet those itself.
+    pub web_seed_url_ok: Option<WebSeedUrlCheck>,
 
     /// Enable fastresume, to restore state quickly after restart.
     pub fastresume: bool,
@@ -539,6 +547,7 @@ impl Default for SessionOptions {
             disable_trackers: false,
             disable_web_seeds: false,
             web_seed_client: None,
+            web_seed_url_ok: None,
             fastresume: false,
             persistence: None,
             peer_id: None,
@@ -872,6 +881,7 @@ impl Session {
                 disable_trackers: opts.disable_trackers,
                 disable_web_seeds: opts.disable_web_seeds,
                 web_seed_client: opts.web_seed_client,
+                web_seed_url_ok: opts.web_seed_url_ok,
                 peer_limit: opts.peer_limit,
                 client_name_and_version,
 

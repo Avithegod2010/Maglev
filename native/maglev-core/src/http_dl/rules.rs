@@ -341,6 +341,16 @@ pub fn is_lan_host(host: &str) -> bool {
     }
 }
 
+/// A host a server nobody typed may not be: a literal address `is_non_public_ip` refuses, or a name that looks like a
+/// device at home. `host` may be a bracketed IPv6 literal.
+pub fn is_non_public_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    match h.parse::<IpAddr>() {
+        Ok(ip) => is_non_public_ip(ip),
+        Err(_) => looks_like_lan_name(h),
+    }
+}
+
 /// Which local addresses a download's connections may use. Chosen from the download's own typed
 /// host, never from a list shared between downloads.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

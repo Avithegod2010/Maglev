@@ -61,13 +61,13 @@ fn a_magnet_exact_source_is_never_fetched_from_http_or_the_local_network() {
     // the client the seed workers use refuses plain http (an IP literal skips the name resolver, so https only is
     // what stops it).
     let list = ["http://192.168.1.1/f", "http://127.0.0.1:8080/", "https://10.0.0.5/", "https://localhost/x",
-        "https://user:pw@mirror.example.org/", "http://mirror.example.org/", "https://[::1]/", "https://mirror.example.org/pub/"];
+        "https://user:pw@mirror.example.org/", "http://mirror.example.org/", "https://[::1]/", "https://198.18.0.1/", "https://[2001:db8::1]/", "https://mirror.example.org/pub/"];
     let mut bytes = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi16384e6:pieces20:AAAAAAAAAAAAAAAAAAAAe8:url-listl".to_vec();
     for u in list {
         bytes.extend_from_slice(format!("{}:{}", u.len(), u).as_bytes());
     }
     bytes.extend_from_slice(b"ee");
-    let kept = super::add::web_seeds_for(&["https://magnet.example.org/".to_string(), "https://192.168.1.1/".to_string()], &bytes);
+    let kept = super::add::web_seeds_for(&["https://magnet.example.org/".to_string(), "https://192.168.1.1/".to_string(), "https://203.0.113.9/".to_string()], &bytes);
     assert_eq!(kept, vec!["https://magnet.example.org/".to_string(), "https://mirror.example.org/pub/".to_string()]);
 
     rt.block_on(async {

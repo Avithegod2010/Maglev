@@ -35,7 +35,7 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
 pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) -> Result<reqwest::Client, String> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         let ok = attempt.url().scheme() == "https"
-            && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_lan_host(h));
+            && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_non_public_host(h));
         if attempt.previous().len() > MAX_EXACT_SOURCE_REDIRECTS {
             attempt.error("too many redirects")
         } else if !ok {
@@ -44,9 +44,9 @@ pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) 
             attempt.follow()
         }
     });
-    // An IP literal in a URL never reaches the resolver, so plain http is refused outright here, and the engine drops
-    // local literals before a seed is added (`web_seeds_for`). A local https literal would also need a certificate
-    // the platform trusts.
+    // An IP literal in a URL never reaches the resolver, so plain http is refused outright here, and web seed URLs
+    // are also checked before every worker starts (`SessionOptions::web_seed_url_ok`), which covers literals
+    // restored from an earlier run.
     let mut builder = reqwest::Client::builder()
         .redirect(policy)
         .https_only(true)

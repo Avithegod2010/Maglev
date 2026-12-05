@@ -430,4 +430,5 @@ Running these tests: this crate is not a workspace member, so `cargo test -p lib
 `src/session.rs` (`SessionOptions::web_seed_client`, `Session::web_seed_client`) and `src/webseed/worker.rs` (`Worker::new`):
 the web seed workers use the embedder's HTTP client when one is set, and the session's own otherwise. Maglev sets one
 that is https only, resolves names to public addresses only and refuses local redirect targets, because a seed URL is
-chosen by whoever made the .torrent or the magnet link.
+chosen by whoever made the .torrent or the magnet link. `SessionOptions::web_seed_url_ok` is asked in
+`run_worker` before a seed is used (an IP literal never reaches the resolver, and restored seeds skip the add path).

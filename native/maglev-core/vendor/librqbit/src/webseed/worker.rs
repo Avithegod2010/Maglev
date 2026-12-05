@@ -133,6 +133,17 @@ impl Drop for WorkerGuard<'_> {
 
 async fn run_worker(state: &TorrentStateLive, seed: &WebSeed) {
     let _guard = WorkerGuard { state, seed };
+    // MAGLEV PATCH: a URL the embedder refuses is never requested, whichever way it got into the list.
+    let refused = state
+        .shared
+        .session
+        .upgrade()
+        .and_then(|s| s.web_seed_url_ok.as_ref().map(|ok| !ok(seed.url())))
+        .unwrap_or(false);
+    if refused {
+        seed.set_error(WebSeedState::Disabled, "this address is not allowed".to_string());
+        return;
+    }
     let Some(mut worker) = Worker::new(state, seed) else {
         return;
     };
