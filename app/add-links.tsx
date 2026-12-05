@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -9,7 +9,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
-import { Banner, Button, Chip, EmptyBlock, Screen, Sheet } from '../components/ui';
+import { Banner, Button, Chip, EmptyBlock, PressableScale, Screen, Sheet } from '../components/ui';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
@@ -244,7 +244,6 @@ export default function AddLinksScreen() {
     setAdding(true);
     setAddError(null);
     setAddStopped(false);
-    haptic('tap');
     const entries = buildQueueEntries(pickedRows.map((r) => r.link), nameOf);
     let res;
     try {
@@ -355,10 +354,10 @@ export default function AddLinksScreen() {
             <Banner tone="danger" title={addError} />
           )
         ) : null}
-        <Pressable ref={optionsRowRef} style={styles.optionsRow} onPress={() => { haptic('tap'); setOptionsOpen(true); }} accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
+        <PressableScale pressableRef={optionsRowRef} style={styles.optionsRow} onPress={() => setOptionsOpen(true)} haptic="tap" accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
           <Text style={styles.optionsText} numberOfLines={1} ellipsizeMode="middle">{optionsLine}</Text>
           <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
-        </Pressable>
+        </PressableScale>
         <Button label={n ? C.add(n) : C.addNone} size="lg" fullWidth loading={adding} disabled={!n || adding} onPress={() => void add()} />
       </View>
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title} returnFocusRef={optionsRowRef}>
