@@ -1713,6 +1713,13 @@ export const audioCopy = {
 
 /** Download notifications: the menu row that gives one download its own notification. */
 export const notificationsCopy = {
+  downloadsTitle: 'Downloads in notifications',
+  summaryTitle: 'One summary',
+  summaryBody: 'One calm notification for everything.',
+  eachTitle: 'One per download',
+  eachBody: 'A notification for each download, up to 5.',
+  bigTitle: 'Own notification for big downloads',
+  bigBody: 'Downloads over 1 GB get their own notification.',
   followTitle: 'Show in notifications',
   followBody: "Gets its own notification until it's done.",
 } as const;

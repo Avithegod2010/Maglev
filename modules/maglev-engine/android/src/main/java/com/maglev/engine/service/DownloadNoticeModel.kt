@@ -76,6 +76,8 @@ object DownloadNoticeModel {
         val boostText: String? = null,
         /** Boost is running or waiting for mobile data, so Stop boost is offered when an action slot is free. */
         val boostStoppable: Boolean = false,
+        /** One per download with at least one child showing: this is the group's summary. */
+        val grouped: Boolean = false,
     ) {
         /** The text of the expanded view: the line under the title, then the rows. */
         val expandedText: String get() = (listOf(text).filter { it.isNotEmpty() } + rows).joinToString("\n")
@@ -200,6 +202,9 @@ object DownloadNoticeModel {
         Phase.SEEDING -> 3
         else -> 2
     }
+
+    /** [items] in the expanded rows' order, which is also the order One per download picks its children in. */
+    fun inRowOrder(items: List<Item>): List<Item> = items.sortedWith(ROW_ORDER)
 
     private val ROW_ORDER: Comparator<Item> = Comparator { a, b ->
         val r = rank(a).compareTo(rank(b))

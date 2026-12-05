@@ -67,6 +67,8 @@ object Notifications {
     const val CH_REMINDERS = "maglev_reminders"
     const val ID_SCHEDULE_READY = 4103
     const val GROUP_COMPLETED = "maglev_completed"
+    /** One per download: the summary and a notification for each download, shown as one group. */
+    const val GROUP_DOWNLOADS = "maglev_downloads"
     const val ID_COMPLETED_SUMMARY = 4999
     /** The one notification, with the one sound, when a batch of downloads is over. */
     const val ID_BATCH_DONE = 4109
@@ -172,6 +174,9 @@ object Notifications {
             .setPublicVersion(publicVersion(context, n.publicTitle, n.publicText))
             .setContentIntent(tapIntent(context, n))
         n.boostText?.let { b.setSubText(it) }
+        // Only while a download's own notification is up: a group summary with no children may be removed by Android,
+        // and this one is the service's. The poster posts a child first and drops the group before the last child goes.
+        if (n.grouped) b.setGroup(GROUP_DOWNLOADS).setGroupSummary(true)
         val segmented = n.showBar && Build.VERSION.SDK_INT >= API_PROGRESS_STYLE
         if (segmented) {
             val style = NotificationCompat.ProgressStyle()
@@ -195,7 +200,8 @@ object Notifications {
             if (n.showBar) b.setProgress(100, n.barPct.coerceAtLeast(0), n.barPct < 0)
             if (n.rows.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.expandedText))
         }
-        if (n.promote) {
+        // A group summary can't be promoted, so One per download has no Live Update chip while its children show.
+        if (n.promote && !n.grouped) {
             b.setRequestPromotedOngoing(true)
             n.chip?.let { b.setShortCriticalText(it) }
         }
@@ -229,7 +235,7 @@ object Notifications {
      * promotion (the summary holds the app's one Live Update chip) and the system removes it 30 minutes after its last
      * post if nobody renews it. The lock screen gets "1 download · 45%".
      */
-    fun followed(context: Context, c: DownloadNoticeModel.Child): Notification {
+    fun followed(context: Context, c: DownloadNoticeModel.Child, grouped: Boolean = false): Notification {
         val route = DownloadNoticeModel.routeOf(c.key)
         val tap = if (route != null) contentIntent(context, route = route.first + "/" + Uri.encode(route.second)) else contentIntent(context)
         val b = NotificationCompat.Builder(context, CH_TRANSFERS)
@@ -247,6 +253,7 @@ object Notifications {
             .setContentIntent(tap)
             .setDeleteIntent(dismissIntent(context, c.key))
             .setTimeoutAfter(NoticePoster.CHILD_TIMEOUT_MS)
+        if (grouped) b.setGroup(GROUP_DOWNLOADS)
         if (Build.VERSION.SDK_INT >= API_PROGRESS_STYLE) {
             val style = NotificationCompat.ProgressStyle()
             if (c.pct < 0) {

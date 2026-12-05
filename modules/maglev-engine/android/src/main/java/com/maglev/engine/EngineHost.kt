@@ -36,6 +36,7 @@ import com.maglev.engine.service.DownloadNoticeModel
 import com.maglev.engine.service.NoticeFollow
 import com.maglev.engine.service.NoticeIds
 import com.maglev.engine.service.NoticePoster
+import com.maglev.engine.service.NoticePrefs
 import com.maglev.engine.service.StorageHealthDriver
 import com.maglev.engine.service.MaglevTileService
 import com.maglev.engine.service.MaglevTorrentService
@@ -892,14 +893,18 @@ object EngineHost {
         // What the summary leaves out of its count is exactly what gets its own notice (swiped away or over the limit
         // counts in the summary again).
         val moving = torrents.filter { it["state"] == "MOVING" }.mapNotNull { (it["id"] as? String)?.let(DownloadNoticeModel::keyOfTorrent) }.toSet()
-        val followShown = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0) } ?: emptyList()
+        val followPicked = ctx?.let { NoticeFollow.onPoll(it, items, moving, summary.initializing == 0) } ?: emptyList()
+        // One per download replaces the follows with the first five in the rows' order; the follows stay stored.
+        val each = ctx?.let { NoticePrefs.eachDownload(it) } == true
+        val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0) else followPicked
         noticeFollowed = followShown.map { it.key }.toSet()
-        val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot())
+        val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
+        val notice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         lastNotice = notice
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         noticeBatch.observe(items, summary.initializing == 0, SystemClock.elapsedRealtime())?.let { deliverBatchDone(it) }
         driveService(summary, notice)
-        postFollowed(followShown)
+        postFollowed(followShown, grouped)
         healthTick(torrents, summary)
         copyStagedTorrents(torrents)
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
@@ -1317,7 +1322,7 @@ object EngineHost {
      * Hands the followed downloads' notices to the poster and drops every other one in the band. They are posted only
      * while the service runs: they aren't the service's, so one posted with no service would have nothing to remove it.
      */
-    private fun postFollowed(shown: List<DownloadNoticeModel.Item>) {
+    private fun postFollowed(shown: List<DownloadNoticeModel.Item>, grouped: Boolean) {
         if (ctx == null) return
         val up = MaglevTorrentService.instance?.isForeground == true
         val wanted = if (up) shown else emptyList()
@@ -1327,7 +1332,7 @@ object EngineHost {
             val id = NoticeIds.idFor(i.key)
             ids.add(id)
             val child = DownloadNoticeModel.childOf(i)
-            NoticePoster.postChild(id, child.contentKey) { Notifications.followed(it, child) }
+            NoticePoster.postChild(id, child.contentKey, grouped) { Notifications.followed(it, child, grouped) }
         }
         NoticePoster.retainChildren(ids)
     }

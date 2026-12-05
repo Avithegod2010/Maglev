@@ -352,7 +352,8 @@ export default function TorrentDetailScreen() {
 
   const snap = detail?.snapshot ?? null;
   // Show in notifications only makes sense for a torrent that is still on its way.
-  const canFollow = snap != null && !snap.finished && snap.state !== 'SEEDING' && snap.state !== 'COMPLETED' && snap.state !== 'ERROR';
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow = settings.notifications.downloads !== 'each' && snap != null && !snap.finished && snap.state !== 'SEEDING' && snap.state !== 'COMPLETED' && snap.state !== 'ERROR';
   const [followed, setFollowed] = useFollowToggle(snap ? `t:${snap.id}` : null, moreOpen && canFollow);
   // Pause/Resume follows the list row, which shows a tap at once. The polled snapshot can be up to a
   // second behind, and a quick second tap on a stale button would send the same action again.

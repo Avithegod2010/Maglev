@@ -72,6 +72,26 @@ async function main() {
   const downloads = read('app/settings/downloads.tsx');
   check('rendered on the downloads page', /<RetrySection \/>/.test(downloads) && /<PartsSection \/>/.test(downloads));
 
+  // Downloads in notifications rides in the same governance payload and is read only by Kotlin and the menus.
+  console.log('download notifications setting');
+  const n = DEFAULT_SETTINGS.notifications;
+  check('defaults: one summary, big switch off', n.downloads === 'summary' && n.bigOwn === false);
+  check('an old save without the section gets the defaults', migrateSettings({ settings: { bandwidth: {} } }).notifications.downloads === 'summary');
+  const badN = migrateSettings({ settings: { notifications: { downloads: 'weird', bigOwn: 'yes' } } }).notifications;
+  check('anything but each is one summary, anything but true is off', badN.downloads === 'summary' && badN.bigOwn === false);
+  const keptN = migrateSettings({ settings: { notifications: { downloads: 'each', bigOwn: true } } }).notifications;
+  check('a saved choice survives', keptN.downloads === 'each' && keptN.bigOwn === true);
+  const sn = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  sn.notifications = { downloads: 'each', bigOwn: true };
+  const gn = toGovernance(sn);
+  check('pushed to Kotlin as downloadNotices and bigDownloadOwnNotice', gn.downloadNotices === 'each' && gn.bigDownloadOwnNotice === true);
+  check('module saves it from setGovernance and redraws', /NoticePrefs\.save\(c, rules\)/.test(read(KT + 'MaglevEngineModule.kt')));
+  const prefsKt = read(KT + 'service/NoticePrefs.kt');
+  check('Kotlin key names match the payload', /"downloadNotices"/.test(prefsKt) && /KEY_BIG_OWN = "bigDownloadOwnNotice"/.test(read(KT + 'service/NoticeFollow.kt')));
+  const page = read('app/settings/notifications.tsx');
+  check('page: two choices, then the big switch only with one summary', /copy\.summaryTitle/.test(page) && /copy\.eachTitle/.test(page) && /notices\.downloads !== 'each' \? \(/.test(page));
+  check('follow switch hidden with one per download', ['app/download/[id].tsx', 'app/torrent/[id].tsx'].every((f) => /settings\.notifications\.downloads !== 'each'/.test(read(f))));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);

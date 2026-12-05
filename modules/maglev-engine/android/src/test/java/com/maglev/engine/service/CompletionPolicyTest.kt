@@ -690,6 +690,19 @@ class NoticeFollowTest {
         assertEquals(setOf("d:c"), NoticeFollow.effective(listOf(checking), setOf("d:c"), emptySet(), false))
     }
 
+    @Test fun onePerDownloadTakesTheFirstFiveInRowOrderAndSkipsSwipedAndEnded() {
+        val items = (1..7).map { item("d:$it", added = it.toLong()) } +
+            item("d:q", p = DownloadNoticeModel.Phase.QUEUED) +
+            item("d:err", errored = true) +
+            item("t:seed", p = DownloadNoticeModel.Phase.SEEDING)
+        val picked = NoticeFollow.pickEach(items, emptySet(), false)
+        assertEquals(5, picked.size)
+        // Downloading first, newest first on equal speed; the queued one is past the five.
+        assertEquals(listOf("d:7", "d:6", "d:5", "d:4", "d:3"), picked.map { it.key })
+        assertEquals(false, NoticeFollow.pickEach(items, setOf("d:7"), false).any { it.key == "d:7" })
+        assertEquals(listOf("d:q"), NoticeFollow.pickEach(items.filter { it.key == "d:q" || it.key == "t:seed" || it.key == "d:err" }, emptySet(), false).map { it.key })
+    }
+
     @Test fun bigNeedsTheSwitchAKnownSizeOverOneGibAndNoOptOut() {
         val big = item("t:big", total = 2 * gib)
         val small = item("d:small", total = 50L * 1024 * 1024)

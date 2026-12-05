@@ -34,6 +34,7 @@ object NoticePoster {
     /** The notice of a single download goes by itself this long after its last post, if nothing renews it. */
     const val CHILD_TIMEOUT_MS = 30 * 60_000L
     private const val RECONCILE_MS = 1_000L
+    private const val CHILD_WAIT_MS = 250L
 
     /** Ids of single downloads' notices: their own band, above the debrid one, so no other notice can share an id. */
     const val CHILD_BAND_START = 0x0200_0000
@@ -43,8 +44,11 @@ object NoticePoster {
 
     private enum class Prio { BATCH, SUMMARY, CHILD }
 
-    /** What to post: [key] is its content key, [build] makes the notification on the poster's thread. */
-    private class Request(val key: String, val build: (Context) -> Notification)
+    /**
+     * What to post: [key] is its content key, [build] makes the notification on the poster's thread. [group]: the
+     * summary as a group summary, or a child in that group (One per download).
+     */
+    private class Request(val key: String, val group: Boolean = false, val build: (Context) -> Notification)
 
     private class Entry(val id: Int, val prio: Prio, val interval: Long) {
         var wanted: Request? = null
@@ -52,6 +56,8 @@ object NoticePoster {
         var lastKey: String? = null
         var lastReq: Request? = null
         var lastPostAt = 0L
+        /** The last post was in the group (a child) or its summary. */
+        var lastGroup = false
     }
 
     private var thread: HandlerThread? = null
@@ -63,6 +69,13 @@ object NoticePoster {
     private val window = ArrayDeque<Long>()
     private var reconcileOn = false
     private var lastReconcileAt = 0L
+    /** The summary on screen is a group summary. */
+    private var summaryGrouped = false
+    /**
+     * Children whose cancel waits for the summary to be posted without its group: with the last child gone, Android may
+     * remove a group summary, and this one is the service's notification.
+     */
+    private val deferred = HashSet<Int>()
 
     private val tickRunnable = Runnable { tick() }
 
@@ -100,23 +113,24 @@ object NoticePoster {
      * when it equals what is showing.
      */
     fun postSummary(notice: DownloadNoticeModel.Notice) {
-        submit(Notifications.ID_ONGOING, Prio.SUMMARY, SUMMARY_INTERVAL_MS, Request(notice.contentKey) { Notifications.ongoing(it, notice) })
+        submit(Notifications.ID_ONGOING, Prio.SUMMARY, SUMMARY_INTERVAL_MS, Request(notice.contentKey, notice.grouped) { Notifications.ongoing(it, notice) })
     }
 
     /** The one sound: posted ahead of everything else that waits, and every time it is handed over. */
     fun postBatchDone(done: DownloadBatch.Done, openFile: PendingIntent?) {
         // A batch can end twice with the same names; each must be heard, so the key is never "unchanged".
         val key = "batch:" + SystemClock.elapsedRealtimeNanos()
-        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key) { Notifications.batchDone(it, done, openFile) })
+        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key, false) { Notifications.batchDone(it, done, openFile) })
     }
 
     /**
      * Content for one download's notice, in the child band ([isChildId]). At most one post per 2 s, reposted every 10
      * minutes while unchanged. [key] changes whenever [build]'s result would.
      */
-    fun postChild(id: Int, key: String, build: (Context) -> Notification) {
+    fun postChild(id: Int, key: String, group: Boolean, build: (Context) -> Notification) {
         require(isChildId(id)) { "not a child id: $id" }
-        submit(id, Prio.CHILD, CHILD_INTERVAL_MS, Request(key, build))
+        // The same content in or out of the group is a different post.
+        submit(id, Prio.CHILD, CHILD_INTERVAL_MS, Request(if (group) "$key|group" else key, group, build))
     }
 
     /** Removes a notice at once and forgets anything waiting for it, so a late update can't bring it back. */
@@ -128,8 +142,18 @@ object NoticePoster {
                 e.lastKey = null
                 e.lastReq = null
             }
-            if (e != null && e.prio == Prio.CHILD) entries.remove(id)
-            ctx?.let { Notifications.cancel(it, id) }
+            if (id == Notifications.ID_ONGOING) {
+                summaryGrouped = false
+                ctx?.let { Notifications.cancel(it, id) }
+                flushDeferred()
+                return@onThread
+            }
+            if (!isChildId(id)) {
+                ctx?.let { Notifications.cancel(it, id) }
+                return@onThread
+            }
+            entries.remove(id)
+            ctx?.let { cancelChildren(it, listOf(id)) }
         }
     }
 
@@ -139,6 +163,7 @@ object NoticePoster {
             // The engine is stopping: nothing is wanted, and no sweep should run until it starts and polls again.
             reconcileOn = false
             val c = ctx ?: return@onThread
+            deferred.clear()
             for (id in entries.keys.filter { isChildId(it) }) {
                 entries.remove(id)
                 Notifications.cancel(c, id)
@@ -151,10 +176,9 @@ object NoticePoster {
     fun retainChildren(ids: Set<Int>) {
         onThread {
             val c = ctx ?: return@onThread
-            for (id in entries.keys.filter { isChildId(it) && it !in ids }) {
-                entries.remove(id)
-                Notifications.cancel(c, id)
-            }
+            val gone = entries.keys.filter { isChildId(it) && it !in ids }
+            gone.forEach { entries.remove(it) }
+            cancelChildren(c, gone)
         }
     }
 
@@ -203,14 +227,43 @@ object NoticePoster {
                 it.lastKey = null
                 it.lastReq = null
             }
+            summaryGrouped = false
             ctx?.let { Notifications.cancel(it, Notifications.ID_ONGOING) }
+            flushDeferred()
         }
     }
+
+    /**
+     * Cancels children whose entries are already gone. While the summary on screen is the group's summary, the last
+     * posted children of the group wait in [deferred] until the summary is posted without the group.
+     */
+    private fun cancelChildren(c: Context, ids: List<Int>) {
+        if (ids.isEmpty()) return
+        val groupLeft = entries.values.any { it.prio == Prio.CHILD && it.lastKey != null && it.lastGroup }
+        if (summaryGrouped && !groupLeft) {
+            deferred.addAll(ids)
+            return
+        }
+        ids.forEach { Notifications.cancel(c, it) }
+    }
+
+    private fun flushDeferred() {
+        val c = ctx ?: return
+        deferred.forEach { Notifications.cancel(c, it) }
+        deferred.clear()
+    }
+
+    /** A grouped summary waits until a child of the group is up, so Android never holds a group summary on its own. */
+    private fun waitsForChild(e: Entry): Boolean =
+        e.id == Notifications.ID_ONGOING && e.wanted?.group == true &&
+            entries.values.none { it.prio == Prio.CHILD && it.lastKey != null && it.lastGroup }
 
     // endregion
 
     private fun submit(id: Int, prio: Prio, interval: Long, req: Request) {
         onThread {
+            // Wanted again before its deferred cancel ran: it stays.
+            deferred.remove(id)
             val e = entries.getOrPut(id) { Entry(id, prio, interval) }
             if (req.key == e.lastKey) {
                 // Same as what shows: nothing to post, and whatever waited with other content is stale.
@@ -244,6 +297,7 @@ object NoticePoster {
             .sortedWith(compareBy<Entry>({ it.prio.ordinal }, { it.waitingSince }))
         for (e in due) {
             if (window.size >= WINDOW_MAX) break
+            if (waitsForChild(e)) continue
             val req = e.wanted ?: continue
             val ok = try {
                 Notifications.post(c, e.id, req.build(c))
@@ -256,7 +310,13 @@ object NoticePoster {
             e.lastReq = req
             // Not handed to the system (notifications off): try again with the next content instead of skipping it.
             e.lastKey = if (ok) req.key else null
+            e.lastGroup = req.group
             window.addLast(t)
+            if (e.id == Notifications.ID_ONGOING && ok) {
+                summaryGrouped = req.group
+                // The summary is out of the group now: the children it held back can go.
+                if (!req.group) flushDeferred()
+            }
         }
 
         if (reconcileOn && t - lastReconcileAt >= RECONCILE_MS) {
@@ -273,7 +333,7 @@ object NoticePoster {
     private fun reconcile(c: Context, t: Long) {
         val active = activeBandIds(c)
         for (id in active) {
-            if (entries[id]?.lastReq == null) Notifications.cancel(c, id)
+            if (entries[id]?.lastReq == null && id !in deferred) Notifications.cancel(c, id)
         }
         for (e in entries.values) {
             if (e.prio == Prio.CHILD && e.lastKey != null && e.id !in active && t - e.lastPostAt >= 3_000L) {
@@ -299,6 +359,8 @@ object NoticePoster {
             if (e.wanted != null) {
                 val turn = if (e.lastPostAt == 0L) t else e.lastPostAt + e.interval
                 var at = maxOf(turn, t)
+                // Waiting for a child: the child's own post wakes the thread; this only keeps a slow retry.
+                if (waitsForChild(e)) at = maxOf(at, t + CHILD_WAIT_MS)
                 if (window.size >= WINDOW_MAX) at = maxOf(at, window.first() + WINDOW_MS)
                 next = minOf(next, at)
             } else if (e.prio == Prio.CHILD && e.lastKey != null) {
