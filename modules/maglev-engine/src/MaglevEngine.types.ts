@@ -1166,6 +1166,8 @@ export interface MaglevEngineApi {
   // Engine
   init(config: NativeConfig): Promise<EngineResult>;
   shutdown(): Promise<EngineResult>;
+  /** Same as the notification's old Shut down: stops the engine, remembers the stop, and closes the app. */
+  stopMaglev(): Promise<EngineResult>;
   resolveMetadata(source: string, timeoutMs: number): Promise<EngineResult<Metadata>>;
   /** Peers seen while a magnet resolves; NOT_FOUND when no resolve is running. */
   getResolveActivity(infoHash: string): Promise<EngineResult<ResolveActivity>>;

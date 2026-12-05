@@ -1756,6 +1756,17 @@ export const audioCopy = {
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
 
+/** Stop Maglev: the row in Settings and in the Transfers menu, and its confirmation. */
+export const notificationsCopy = {
+  stopTitle: 'Stop Maglev',
+  stopBody: 'Stops every download and closes Maglev.',
+  stopConfirmTitle: 'Stop Maglev?',
+  stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
+  stopConfirmAction: 'Stop',
+  stopFailed: "Couldn't stop Maglev. Try again.",
+  stopRetry: 'Try again',
+} as const;
+
 // ---------------------------------------------------------------------------------------------
 // small touches (#531): refresh, copied, link recognised
 // ---------------------------------------------------------------------------------------------
